@@ -1,29 +1,48 @@
 //! Revocation reaches open sockets, including a subscription not registered yet: it
 //! ends what the connection followed, and tells it, and leaves the connection.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use ContainerVisibility::{Open, Private};
+use WorkspaceRole::{Guest, Member};
 use futures_util::{SinkExt as _, StreamExt as _};
 use fvoci_model::{Block, BlockType, ContainerVisibility, OrgRole, WorkspaceRole, new_id};
 use fvoci_server::realtime::SubscriptionPause;
 use fvoci_server::scheduler;
 use serde_json::{Value, json};
-use tokio::net::TcpStream;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite::Message};
+use tokio_tungstenite::tungstenite::Message;
 
-use crate::common::{ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TestServer};
+use crate::common::{ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TestServer, WebSocket as Socket};
 use crate::org_admin::{make_workspace, org_of};
+use crate::steps::Steps;
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 /// How long a test waits for what is to come. Every wait ends once it comes, so this
 /// costs only a failing test its time; a machine running the whole suite at once can
 /// take seconds to come to a socket.
 const WAIT: Duration = Duration::from_secs(30);
 
+/// What is to come, which `what` names, waited for no longer than [`WAIT`].
+async fn within<T>(what: &str, coming: impl Future<Output = T>) -> T {
+    let came = tokio::time::timeout(WAIT, coming).await;
+    came.unwrap_or_else(|late| panic!("{what}: {late}"))
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Moment {
     Registered,
     Validated,
+}
+
+/// The command that follows a workspace.
+fn workspace(id: &str) -> Value {
+    json!({"type": "subscribeWorkspace", "workspaceId": id})
+}
+
+/// The command that follows a block of a workspace by the token of its board's link.
+fn shared(workspace: &str, block: &Block, token: &str) -> Value {
+    json!({"type": "subscribeBlocks", "workspaceId": workspace, "blockIds": [block.id], "readToken": token})
 }
 
 async fn subscribe(
@@ -36,19 +55,29 @@ async fn subscribe(
         Moment::Registered => None,
         Moment::Validated => Some(ts.app.ws().pause_next_subscription()),
     };
-    socket
-        .send(Message::Text(command.to_string().into()))
-        .await
-        .expect("subscription sent");
+    let sent = Message::Text(command.to_string().into());
+    socket.send(sent).await.expect("subscription sent");
     if let Some(pause) = &pause {
-        tokio::time::timeout(WAIT, pause.reached())
-            .await
-            .expect("the subscription reaches the registration seam");
+        let seam = "the subscription reaches the registration seam";
+        within(seam, pause.reached()).await;
     } else {
         let came = crate::common::carried_out(ts.app.ws(), socket).await;
         acknowledged(socket, &came, &command).await;
     }
     pause
+}
+
+/// The next text the server sends, as JSON. A connection that is closed or ends before
+/// it fails the test.
+async fn next_text(socket: &mut Socket) -> Value {
+    while let Some(frame) = socket.next().await {
+        match frame.expect("a protocol frame") {
+            Message::Text(text) => return serde_json::from_str(&text).expect("JSON"),
+            Message::Close(frame) => panic!("the connection was closed: {frame:?}"),
+            _ => {}
+        }
+    }
+    panic!("the connection ended without telling the peer why");
 }
 
 /// Reads up to the answer that says the subscription `command` is registered, among
@@ -70,16 +99,11 @@ async fn acknowledged(socket: &mut Socket, came: &[Message], command: &Value) {
     if came.iter().any(answers) {
         return;
     }
-    tokio::time::timeout(WAIT, async {
-        while let Some(frame) = socket.next().await {
-            if answers(&frame.expect("a frame")) {
-                return;
-            }
-        }
-        panic!("the connection ended before {answer}");
+    let answered = format!("the subscription is answered with {answer}");
+    within(&answered, async {
+        while next_text(socket).await["type"] != answer {}
     })
-    .await
-    .unwrap_or_else(|_| panic!("the subscription is answered with {answer}"));
+    .await;
 }
 
 /// Waits until the server has carried out what `socket` sent before.
@@ -89,11 +113,9 @@ async fn barrier(ts: &TestServer, socket: &mut Socket) {
 
 /// Shows the connection is open: the server answers its Ping.
 async fn still_open(socket: &mut Socket) {
-    socket
-        .send(Message::Ping(vec![9].into()))
-        .await
-        .expect("the Ping is sent");
-    tokio::time::timeout(WAIT, async {
+    let ping = Message::Ping(vec![9].into());
+    socket.send(ping).await.expect("the Ping is sent");
+    within("the server answers a Ping", async {
         while let Some(message) = socket.next().await {
             if matches!(message.expect("a frame"), Message::Pong(_)) {
                 return;
@@ -101,42 +123,103 @@ async fn still_open(socket: &mut Socket) {
         }
         panic!("the connection ended");
     })
-    .await
-    .expect("the server answers a Ping");
+    .await;
 }
 
 /// Reads until the server says it stopped what the connection followed
 /// (`workspaceUnsubscribed`, `blocksUnsubscribed`), and shows the connection is still
-/// open: access that ends takes the subscription, not the connection.
-async fn ended(socket: &mut Socket) -> Value {
-    let told = tokio::time::timeout(WAIT, async {
-        while let Some(message) = socket.next().await {
-            match message.expect("a protocol frame") {
-                Message::Text(text) => {
-                    let message: Value = serde_json::from_str(&text).expect("JSON");
-                    if matches!(
-                        message["type"].as_str(),
-                        Some("workspaceUnsubscribed" | "blocksUnsubscribed")
-                    ) {
-                        return message;
-                    }
-                }
-                Message::Close(frame) => panic!("the connection was closed: {frame:?}"),
-                _ => {}
+/// open: access that ends takes the subscription, not the connection. No message of
+/// the type `never` comes before that one.
+async fn ended_without(socket: &mut Socket, never: &str) -> Value {
+    let told = within("revocation promptly tells the connection", async {
+        loop {
+            let message = next_text(socket).await;
+            assert_ne!(message["type"], never, "what is stale was not queued");
+            let kind = message["type"].as_str();
+            if matches!(kind, Some("workspaceUnsubscribed" | "blocksUnsubscribed")) {
+                return message;
             }
         }
-        panic!("the connection ended without telling the peer why");
     })
-    .await
-    .expect("revocation promptly tells the connection");
-    assert!(
-        told["reason"]
-            .as_str()
-            .is_some_and(|reason| !reason.is_empty()),
-        "the message explains revocation: {told}"
-    );
+    .await;
+    let reason = told["reason"].as_str();
+    let explained = reason.is_some_and(|reason| !reason.is_empty());
+    assert!(explained, "the message explains revocation: {told}");
     still_open(socket).await;
     told
+}
+
+/// As [`ended_without`], whatever comes before.
+async fn ended(socket: &mut Socket) -> Value {
+    ended_without(socket, "").await
+}
+
+/// As [`ended`], of what followed a block by a link, when nothing may come before the
+/// end: the change checked before the link closed is not queued after it.
+async fn ended_untold(socket: &mut Socket) {
+    let told = ended_without(socket, "blockChanged").await;
+    assert_eq!(told["type"], "blocksUnsubscribed", "{told}");
+}
+
+/// Reads up to the change of a block that the server tells.
+async fn updated(socket: &mut Socket, phase: &str) {
+    let arrives = format!("{phase}: an authorized update arrives");
+    let message = within(&arrives, async {
+        loop {
+            let message = next_text(socket).await;
+            // A user who renamed themselves is told too, as is a subscription ACK.
+            let kind = message["type"].as_str();
+            if !matches!(
+                kind,
+                Some("userChanged" | "blocksSubscribed" | "workspaceSubscribed")
+            ) {
+                return message;
+            }
+        }
+    })
+    .await;
+    assert_eq!(message["type"], "blockChanged", "{phase}: a block update");
+}
+
+/// The code and reason the server closes the socket with.
+async fn close_frame(socket: &mut Socket) -> (u16, String) {
+    let frame = within("the connection is closed", async {
+        while let Some(message) = socket.next().await {
+            if let Message::Close(frame) = message.expect("the close is a protocol frame") {
+                return frame;
+            }
+        }
+        None
+    })
+    .await;
+    let frame = frame.expect("the page is told why");
+    (u16::from(frame.code), frame.reason.to_string())
+}
+
+/// A card of the board, stored past the routes.
+async fn stored_card(ts: &TestServer, board: &str, user: &str) -> Block {
+    let mut block = Block {
+        id: new_id(),
+        container_id: board.to_owned(),
+        block_type: BlockType::Card,
+        ..Block::default()
+    };
+    let stored = ts.app.store().insert_block(&mut block, user).await;
+    stored.expect("a card is stored");
+    block
+}
+
+/// Tells those who follow the workspace, or the block, that the block changed.
+async fn changed(ts: &TestServer, workspace: &str, block: &Block) {
+    let hub = ts.app.ws();
+    hub.broadcast_block_change(workspace, block).await;
+}
+
+/// A write of a board that is not there: it changes nothing, and moves the revision of
+/// the organization that the store it is given to is of.
+fn touch() -> String {
+    let nothing = new_id();
+    format!("UPDATE containers SET title = title WHERE id = '{nothing}'")
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -157,70 +240,35 @@ impl EndShare {
         Self::OrganizationOff,
     ];
 
+    /// Ends what the link of a board of the second workspace lets in, as the first user.
     async fn apply(self, ts: &TestServer, board: &str) {
-        let at = format!("/w/{TEST_WORKSPACE_ID}/containers/{board}");
-        match self {
-            Self::Off => ts
-                .client
-                .post(&format!("{at}/public-link"), &json!({"enabled": false}))
-                .await
-                .check_ok(),
-            Self::Rotate => ts
-                .client
-                .post(
-                    &format!("{at}/public-link"),
-                    &json!({"enabled": true, "regenerate": true}),
-                )
-                .await
-                .check_ok(),
-            Self::BoardTrash => ts.client.delete(&at).await.check_no_content(),
-            Self::WorkspaceTrash => {
-                let org = org_of(ts).await;
-                ts.client
-                    .delete(&format!("/org/{org}/workspaces/{TEST_WORKSPACE_ID}"))
-                    .await
-                    .check_no_content();
+        let mut steps = Steps::of(ts);
+        steps.name("link", format!("/w/{TEST_WORKSPACE_ID}/containers/{board}"));
+        let asked = match self {
+            Self::Off => r#"POST {link}/public-link {"enabled": false} => 200"#,
+            Self::Rotate => {
+                r#"POST {link}/public-link {"enabled": true, "regenerate": true} => 200"#
             }
-            Self::OrganizationOff => {
-                let org = org_of(ts).await;
-                ts.client
-                    .patch(&format!("/org/{org}"), &json!({"publicLinks": false}))
-                    .await
-                    .check_ok();
-            }
+            Self::BoardTrash => "DELETE {link} => 204",
+            Self::WorkspaceTrash => "DELETE /org/{org}/workspaces/{workspace} => 204",
+            Self::OrganizationOff => r#"PATCH /org/{org} {"publicLinks": false} => 200"#,
+        };
+        if asked.contains("{org}") {
+            steps.name("org", org_of(ts).await);
         }
+        steps.run(asked).await;
     }
 }
 
 async fn public_subscription_ends(ending: EndShare, moment: Moment) {
     let ts = Setup::local_mode().start().await.init_basic().await;
     let user = ts.client.me().await.id;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
-        .await;
-    let mut card = Block {
-        id: new_id(),
-        container_id: board.id.clone(),
-        block_type: BlockType::Card,
-        ..Block::default()
-    };
-    ts.app
-        .store()
-        .insert_block(&mut card, &user)
-        .await
-        .expect("a card is stored");
+    let board = ts.create_board(TEST_WORKSPACE_ID, Private).await;
+    let card = stored_card(&ts, &board.id, &user).await;
     let token = ts.share(&board.id).await;
     let mut socket = ts.anonymous().as_browser().connect_websocket().await;
-    let pause = subscribe(
-        &ts,
-        &mut socket,
-        json!({
-            "type": "subscribeBlocks", "workspaceId": TEST_WORKSPACE_ID,
-            "blockIds": [card.id], "readToken": token,
-        }),
-        moment,
-    )
-    .await;
+    let command = shared(TEST_WORKSPACE_ID, &card, &token);
+    let pause = subscribe(&ts, &mut socket, command, moment).await;
     ending.apply(&ts, &board.id).await;
     if let Some(pause) = &pause {
         pause.resume();
@@ -254,26 +302,16 @@ enum EndMembership {
 
 async fn workspace_subscription_ends(ending: EndMembership, moment: Moment) {
     let ts = Setup::native().start().await.init_basic().await;
-    let user = ts.client2.me().await.id;
+    let mut steps = Steps::of(&ts);
+    steps.name("user", ts.client2.me().await.id);
     let mut socket = ts.client2.connect_websocket().await;
-    let pause = subscribe(
-        &ts,
-        &mut socket,
-        json!({
-            "type": "subscribeWorkspace", "workspaceId": ROOT_WORKSPACE_ID,
-        }),
-        moment,
-    )
-    .await;
-    let at = format!("/w/{ROOT_WORKSPACE_ID}/members/{user}");
-    match ending {
-        EndMembership::Guest => ts
-            .client
-            .put(&at, &json!({"role": "guest"}))
-            .await
-            .check_ok(),
-        EndMembership::Remove => ts.client.delete(&at).await.check_no_content(),
-    }
+    let command = workspace(ROOT_WORKSPACE_ID);
+    let pause = subscribe(&ts, &mut socket, command, moment).await;
+    let asked = match ending {
+        EndMembership::Guest => r#"PUT {root}/members/{user} {"role": "guest"} => 200"#,
+        EndMembership::Remove => "DELETE {root}/members/{user} => 204",
+    };
+    steps.run(asked).await;
     if let Some(pause) = &pause {
         pause.resume();
     }
@@ -292,40 +330,34 @@ async fn removed_and_demoted_members_are_told_their_subscription_ended() {
     }
 }
 
+/// A server with a workspace of its organization that the first user made by `name`,
+/// and is `prior` in if anything. Its steps name the organization, `{org}`, the
+/// workspace under it, `{joined}`, and the first user, `{admin}`; the workspace's
+/// identifier is returned too.
+async fn made_workspace(prior: Option<WorkspaceRole>, name: &str) -> (TestServer, Steps, String) {
+    let ts = Setup::native().start().await.init_basic().await;
+    let org = org_of(&ts).await;
+    let made = make_workspace(&ts, &org, name).await;
+    let mut steps = Steps::of(&ts);
+    steps.name("joined", format!("/org/{org}/workspaces/{made}"));
+    steps.name("org", org);
+    steps.name("admin", ts.client.me().await.id);
+    if let Some(role) = prior {
+        let (store, admin) = (ts.app.store(), steps.named("admin"));
+        let let_in = store.add_workspace_member(&made, admin, role).await;
+        let_in.expect("prior membership");
+    }
+    (ts, steps, made)
+}
+
 #[tokio::test]
 async fn withdrawing_an_administrators_joining_ends_the_subscription() {
-    for prior in [
-        None,
-        Some(WorkspaceRole::Member),
-        Some(WorkspaceRole::Guest),
-    ] {
-        let ts = Setup::native().start().await.init_basic().await;
-        let org = org_of(&ts).await;
-        let workspace = make_workspace(&ts, &org, "Joined workspace").await;
-        if let Some(role) = prior {
-            let user = ts.client.me().await.id;
-            ts.app
-                .store()
-                .add_workspace_member(&workspace, &user, role)
-                .await
-                .expect("prior membership");
-        }
-        let at = format!("/org/{org}/workspaces/{workspace}");
-        ts.client.post_empty(&format!("{at}/join")).await.check_ok();
+    for prior in [None, Some(Member), Some(Guest)] {
+        let (ts, mut steps, joined) = made_workspace(prior, "Joined workspace").await;
+        steps.run("POST {joined}/join => 200").await;
         let mut socket = ts.client.connect_websocket().await;
-        subscribe(
-            &ts,
-            &mut socket,
-            json!({
-                "type": "subscribeWorkspace", "workspaceId": workspace,
-            }),
-            Moment::Registered,
-        )
-        .await;
-        ts.client
-            .post_empty(&format!("{at}/leave"))
-            .await
-            .check_ok();
+        subscribe(&ts, &mut socket, workspace(&joined), Moment::Registered).await;
+        steps.run("POST {joined}/leave => 200").await;
         ended(&mut socket).await;
         ts.teardown().await;
     }
@@ -333,52 +365,17 @@ async fn withdrawing_an_administrators_joining_ends_the_subscription() {
 
 #[tokio::test]
 async fn demoting_an_organization_administrator_ends_the_joined_subscription() {
-    for prior in [
-        None,
-        Some(WorkspaceRole::Member),
-        Some(WorkspaceRole::Guest),
-    ] {
-        let ts = Setup::native().start().await.init_basic().await;
-        let org = org_of(&ts).await;
-        let admin = ts.client.me().await.id;
-        let other = ts.client2.me().await.id;
-        let workspace = make_workspace(&ts, &org, "Joined workspace").await;
-        if let Some(role) = prior {
-            let user = ts.client.me().await.id;
-            ts.app
-                .store()
-                .add_workspace_member(&workspace, &user, role)
-                .await
-                .expect("prior membership");
-        }
-        ts.client
-            .post_empty(&format!("/org/{org}/workspaces/{workspace}/join"))
-            .await
-            .check_ok();
-        ts.client
-            .put(
-                &format!("/org/{org}/members/{other}/role"),
-                &json!({"role": "admin"}),
-            )
-            .await
-            .check_no_content();
+    for prior in [None, Some(Member), Some(Guest)] {
+        let (ts, mut steps, joined) = made_workspace(prior, "Joined workspace").await;
+        steps.name("other", ts.client2.me().await.id);
+        let asked = r#"
+POST {joined}/join => 200
+PUT /org/{org}/members/{other}/role {"role": "admin"} => 204"#;
+        steps.run(asked).await;
         let mut socket = ts.client.connect_websocket().await;
-        subscribe(
-            &ts,
-            &mut socket,
-            json!({
-                "type": "subscribeWorkspace", "workspaceId": workspace,
-            }),
-            Moment::Registered,
-        )
-        .await;
-        ts.client2
-            .put(
-                &format!("/org/{org}/members/{admin}/role"),
-                &json!({"role": "member"}),
-            )
-            .await
-            .check_no_content();
+        subscribe(&ts, &mut socket, workspace(&joined), Moment::Registered).await;
+        let asked = r#"member: PUT /org/{org}/members/{admin}/role {"role": "member"} => 204"#;
+        steps.run(asked).await;
         ended(&mut socket).await;
         ts.teardown().await;
     }
@@ -388,52 +385,29 @@ async fn demoting_an_organization_administrator_ends_the_joined_subscription() {
 async fn an_unrelated_revocation_does_not_end_a_validating_subscription() {
     let ts = Setup::local_mode().start().await.init_basic().await;
     let user = ts.client.me().await.id;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
-        .await;
-    let unrelated = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
-        .await;
+    let board = ts.create_board(TEST_WORKSPACE_ID, Private).await;
+    let unrelated = ts.create_board(TEST_WORKSPACE_ID, Private).await;
     ts.share(&unrelated.id).await;
-    let mut card = Block {
-        id: new_id(),
-        container_id: board.id.clone(),
-        block_type: BlockType::Card,
-        ..Block::default()
-    };
-    ts.app
-        .store()
-        .insert_block(&mut card, &user)
-        .await
-        .expect("card stored");
+    let card = stored_card(&ts, &board.id, &user).await;
     let token = ts.share(&board.id).await;
     let mut socket = ts.anonymous().as_browser().connect_websocket().await;
-    let command = json!({
-        "type": "subscribeBlocks", "workspaceId": TEST_WORKSPACE_ID,
-        "blockIds": [card.id], "readToken": token,
-    });
-    let pause = subscribe(&ts, &mut socket, command.clone(), Moment::Validated)
-        .await
-        .expect("the seam is installed");
+    let command = shared(TEST_WORKSPACE_ID, &card, &token);
+    let pause = subscribe(&ts, &mut socket, command.clone(), Moment::Validated).await;
+    let pause = pause.expect("the seam is installed");
     EndShare::Off.apply(&ts, &unrelated.id).await;
     pause.resume();
     let came = crate::common::carried_out(ts.app.ws(), &mut socket).await;
     acknowledged(&mut socket, &came, &command).await;
-    ts.app
-        .ws()
-        .broadcast_block_change(TEST_WORKSPACE_ID, &card)
-        .await;
-    let message = tokio::time::timeout(WAIT, socket.next())
-        .await
-        .expect("valid subscription receives its change")
-        .expect("socket stays open")
-        .expect("a frame");
+    changed(&ts, TEST_WORKSPACE_ID, &card).await;
+    let message = within("valid subscription receives its change", socket.next()).await;
+    let message = message.expect("socket stays open").expect("a frame");
     let Message::Text(text) = message else {
         panic!("expected a change, got {message:?}");
     };
     let value: Value = serde_json::from_str(&text).expect("JSON update");
+    let told = &value["block"]["id"];
     assert_eq!(
-        value["block"]["id"], card.id,
+        *told, card.id,
         "unrelated revocation preserves the subscription"
     );
     ts.teardown().await;
@@ -447,19 +421,12 @@ async fn an_unrelated_revocation_does_not_end_a_validating_subscription() {
 async fn the_barrier_waits_for_a_subscription_that_a_pong_does_not() {
     let ts = Setup::native().start().await.init_basic().await;
     let user = ts.client.me().await.id;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
-        .await;
+    let board = ts.create_board(TEST_WORKSPACE_ID, Private).await;
     let card = stored_card(&ts, &board.id, &user).await;
     let mut socket = ts.client.connect_websocket().await;
-    let pause = subscribe(
-        &ts,
-        &mut socket,
-        json!({"type": "subscribeWorkspace", "workspaceId": TEST_WORKSPACE_ID}),
-        Moment::Validated,
-    )
-    .await
-    .expect("the seam is installed");
+    let command = workspace(TEST_WORKSPACE_ID);
+    let pause = subscribe(&ts, &mut socket, command, Moment::Validated).await;
+    let pause = pause.expect("the seam is installed");
     // Held: the server answers a Ping all the same, and is told of no change yet.
     still_open(&mut socket).await;
     let hub = ts.app.ws();
@@ -467,7 +434,7 @@ async fn the_barrier_waits_for_a_subscription_that_a_pong_does_not() {
     assert!(held.is_err(), "the hub waits for the held subscription");
     pause.resume();
     barrier(&ts, &mut socket).await;
-    hub.broadcast_block_change(TEST_WORKSPACE_ID, &card).await;
+    changed(&ts, TEST_WORKSPACE_ID, &card).await;
     updated(&mut socket, "after the barrier").await;
     ts.teardown().await;
 }
@@ -476,98 +443,40 @@ async fn the_barrier_waits_for_a_subscription_that_a_pong_does_not() {
 async fn trashing_a_workspace_tells_its_subscribed_members() {
     let ts = Setup::native().start().await.init_basic().await;
     let mut socket = ts.client2.connect_websocket().await;
-    subscribe(
-        &ts,
-        &mut socket,
-        json!({"type": "subscribeWorkspace", "workspaceId": TEST_WORKSPACE_ID}),
-        Moment::Registered,
-    )
-    .await;
-    let org = org_of(&ts).await;
-    ts.client
-        .delete(&format!("/org/{org}/workspaces/{TEST_WORKSPACE_ID}"))
-        .await
-        .check_no_content();
+    let command = workspace(TEST_WORKSPACE_ID);
+    subscribe(&ts, &mut socket, command, Moment::Registered).await;
+    let mut steps = Steps::of(&ts);
+    steps.name("org", org_of(&ts).await);
+    steps
+        .run("DELETE /org/{org}/workspaces/{workspace} => 204")
+        .await;
     ended(&mut socket).await;
     ts.teardown().await;
 }
 
 #[tokio::test]
 async fn joining_as_an_administrator_ends_a_subscription_made_under_the_prior_role() {
-    for role in [WorkspaceRole::Member, WorkspaceRole::Guest] {
-        let ts = Setup::native().start().await.init_basic().await;
-        let org = org_of(&ts).await;
-        let user = ts.client.me().await.id;
-        let workspace = make_workspace(&ts, &org, "Joined after subscribing").await;
-        ts.app
-            .store()
-            .add_workspace_member(&workspace, &user, role)
-            .await
-            .expect("prior membership");
+    for role in [Member, Guest] {
+        let name = "Joined after subscribing";
+        let (ts, mut steps, joined) = made_workspace(Some(role), name).await;
         let mut socket = ts.client.connect_websocket().await;
-        subscribe(
-            &ts,
-            &mut socket,
-            json!({"type": "subscribeWorkspace", "workspaceId": workspace}),
-            Moment::Registered,
-        )
-        .await;
-        ts.client
-            .post_empty(&format!("/org/{org}/workspaces/{workspace}/join"))
-            .await
-            .check_ok();
+        subscribe(&ts, &mut socket, workspace(&joined), Moment::Registered).await;
+        steps.run("POST {joined}/join => 200").await;
         ended(&mut socket).await;
         ts.teardown().await;
     }
 }
 
 #[derive(Debug, Clone, Default)]
-struct Reads(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+struct Reads(Arc<AtomicUsize>);
 
 impl fvoci_store::Observer for Reads {
     fn called(&self, call: fvoci_store::Call) {
         if call.access == fvoci_store::Access::Read && !scheduler::in_background_upkeep() {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.0.fetch_add(1, Ordering::Relaxed);
         }
     }
     fn waited_for_connection(&self, _: Duration) {}
-}
-
-async fn updated(socket: &mut Socket, phase: &str) {
-    tokio::time::timeout(WAIT, async {
-        while let Some(frame) = socket.next().await {
-            if let Message::Text(text) = frame.expect("update frame") {
-                let message: Value = serde_json::from_str(&text).expect("JSON update");
-                // A user who renamed themselves is told too, as is a subscription ACK.
-                if matches!(
-                    message["type"].as_str(),
-                    Some("userChanged" | "blocksSubscribed" | "workspaceSubscribed")
-                ) {
-                    continue;
-                }
-                assert_eq!(message["type"], "blockChanged", "{phase}: a block update");
-                return;
-            }
-        }
-        panic!("socket ended before update");
-    })
-    .await
-    .unwrap_or_else(|error| panic!("{phase}: an authorized update arrives: {error}"));
-}
-
-async fn stored_card(ts: &TestServer, board: &str, user: &str) -> Block {
-    let mut block = Block {
-        id: new_id(),
-        container_id: board.to_owned(),
-        block_type: BlockType::Card,
-        ..Block::default()
-    };
-    ts.app
-        .store()
-        .insert_block(&mut block, user)
-        .await
-        .expect("another card stored");
-    block
 }
 
 /// Two hundred dispatches with the cache warm read nothing of the store; how long they
@@ -579,16 +488,12 @@ async fn warm_dispatch_reads_nothing(
     block: &Block,
     [member, reader]: [&mut Socket; 2],
 ) {
-    use std::sync::atomic::Ordering;
     reads.0.store(0, Ordering::Relaxed);
     let started = std::time::Instant::now();
     let mut dispatch_time = Duration::ZERO;
     for _ in 0..200 {
         let dispatch = std::time::Instant::now();
-        ts.app
-            .ws()
-            .broadcast_block_change(ROOT_WORKSPACE_ID, block)
-            .await;
+        changed(ts, ROOT_WORKSPACE_ID, block).await;
         dispatch_time += dispatch.elapsed();
         updated(member, "member").await;
         updated(reader, "reader").await;
@@ -611,131 +516,78 @@ async fn writes_elsewhere_read_nothing(
     block: &Block,
     [member, reader]: [&mut Socket; 2],
 ) {
-    use std::sync::atomic::Ordering;
-    ts.app
-        .store()
-        .for_org(&new_id())
-        .expect("an identifier")
-        .execute_unchecked(&format!(
-            "UPDATE containers SET title = title WHERE id = '{}'",
-            new_id()
-        ))
-        .await
-        .expect("a write of another organization");
-    assert_eq!(
-        revision,
-        ts.app.store().visibility_version().await,
-        "another organization's write is not this one's revision"
-    );
-    ts.client
-        .patch("/users/me", &json!({"customName": "renamed"}))
-        .await
-        .check_ok();
-    assert_eq!(
-        revision,
-        ts.app.store().visibility_version().await,
-        "a user's own row is no authorization"
-    );
+    let store = ts.app.store();
+    let elsewhere = store.for_org(&new_id()).expect("an identifier");
+    let written = elsewhere.execute_unchecked(&touch()).await;
+    written.expect("a write of another organization");
+    let now = store.visibility_version().await;
+    assert_eq!(revision, now, "another organization's write is not ours");
+    let renamed = json!({"customName": "renamed"});
+    ts.client.patch("/users/me", &renamed).await.check_ok();
+    let now = store.visibility_version().await;
+    assert_eq!(revision, now, "a user's own row is no authorization");
     // What the rename tells, in the background, reads whom each follower sees.
-    assert!(
-        ts.app.finish_background(WAIT).await,
-        "the rename is told in time"
-    );
+    let told = ts.app.finish_background(WAIT).await;
+    assert!(told, "the rename is told in time");
     reads.0.store(0, Ordering::Relaxed);
-    ts.app
-        .ws()
-        .broadcast_block_change(ROOT_WORKSPACE_ID, block)
-        .await;
+    changed(ts, ROOT_WORKSPACE_ID, block).await;
     updated(member, "member").await;
     updated(reader, "reader").await;
+    let count = reads.0.load(Ordering::Relaxed);
     assert_eq!(
-        reads.0.load(Ordering::Relaxed),
-        0,
-        "dispatch after another organization's write reads nothing"
+        count, 0,
+        "nothing is read after another organization's write"
     );
 }
 
 #[tokio::test]
 async fn dispatch_reuses_authorization_reads_until_visibility_changes() {
-    use std::sync::atomic::Ordering;
     let ts = Setup::local_mode().start().await.init_basic().await;
     let user = ts.client.me().await.id;
-    let board = ts
-        .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Private)
-        .await;
-    assert!(
-        ts.app.finish_background(WAIT).await,
-        "fixture announcements finish before subscribing"
-    );
-    let mut block = Block {
-        id: new_id(),
-        container_id: board.id.clone(),
-        block_type: BlockType::Card,
-        ..Block::default()
-    };
-    ts.app
-        .store()
-        .insert_block(&mut block, &user)
-        .await
-        .expect("card stored");
+    let board = ts.create_board(ROOT_WORKSPACE_ID, Private).await;
+    let announced = ts.app.finish_background(WAIT).await;
+    assert!(announced, "fixture announcements finish before subscribing");
+    let block = stored_card(&ts, &board.id, &user).await;
     let token = ts.share(&board.id).await;
     let mut member = ts.client.connect_websocket().await;
     let mut reader = ts.anonymous().as_browser().connect_websocket().await;
-    subscribe(
-        &ts,
-        &mut member,
-        json!({"type": "subscribeWorkspace", "workspaceId": ROOT_WORKSPACE_ID}),
-        Moment::Registered,
-    )
-    .await;
-    subscribe(&ts, &mut reader, json!({"type": "subscribeBlocks", "workspaceId": ROOT_WORKSPACE_ID, "blockIds": [block.id], "readToken": token}), Moment::Registered).await;
-    let reads = Reads::default();
-    assert!(
-        ts.app.store().observe(Box::new(reads.clone())),
-        "observer installed once"
-    );
-    ts.app
-        .ws()
-        .broadcast_block_change(ROOT_WORKSPACE_ID, &block)
-        .await;
+    let command = workspace(ROOT_WORKSPACE_ID);
+    subscribe(&ts, &mut member, command, Moment::Registered).await;
+    let command = shared(ROOT_WORKSPACE_ID, &block, &token);
+    subscribe(&ts, &mut reader, command, Moment::Registered).await;
+    let (store, reads) = (ts.app.store(), Reads::default());
+    let observed = store.observe(Box::new(reads.clone()));
+    assert!(observed, "observer installed once");
+    changed(&ts, ROOT_WORKSPACE_ID, &block).await;
     updated(&mut member, "member").await;
     updated(&mut reader, "reader").await;
-    assert!(
-        reads.0.load(Ordering::Relaxed) > 0,
-        "cold dispatch reads permissions"
-    );
-    let revision = ts.app.store().visibility_version().await;
-    assert!(
-        revision.cacheable(),
-        "normal setup leaves a cacheable revision"
-    );
+    let cold = reads.0.load(Ordering::Relaxed);
+    assert!(cold > 0, "cold dispatch reads permissions");
+    let revision = store.visibility_version().await;
+    let cacheable = revision.cacheable();
+    assert!(cacheable, "normal setup leaves a cacheable revision");
     // A real card write, including its history, must not flush permission caches.
     let _next = stored_card(&ts, &board.id, &user).await;
-    assert_eq!(revision, ts.app.store().visibility_version().await);
+    assert_eq!(revision, store.visibility_version().await);
     warm_dispatch_reads_nothing(&ts, &reads, &block, [&mut member, &mut reader]).await;
     writes_elsewhere_read_nothing(&ts, revision, &reads, &block, [&mut member, &mut reader]).await;
-    ts.app.store().execute_unchecked(&format!("DELETE FROM workspace_members WHERE user_id = '{user}' AND workspace_id = '{ROOT_WORKSPACE_ID}'")).await.expect("membership revoked below app hooks");
-    assert_ne!(revision, ts.app.store().visibility_version().await);
+    let leave = format!(
+        "DELETE FROM workspace_members WHERE user_id = '{user}' AND workspace_id = '{ROOT_WORKSPACE_ID}'"
+    );
+    let left = store.execute_unchecked(&leave).await;
+    left.expect("membership revoked below app hooks");
+    assert_ne!(revision, store.visibility_version().await);
     // User-directed messages must also recheck, not only board updates.
-    ts.app
-        .ws()
-        .broadcast_category_reorder(ROOT_WORKSPACE_ID, &user, &[])
+    let hub = ts.app.ws();
+    hub.broadcast_category_reorder(ROOT_WORKSPACE_ID, &user, &[])
         .await;
     ended(&mut member).await;
-    ts.app
-        .ws()
-        .broadcast_block_change(ROOT_WORKSPACE_ID, &block)
-        .await;
+    changed(&ts, ROOT_WORKSPACE_ID, &block).await;
     updated(&mut reader, "reader").await;
-    ts.app
-        .store()
-        .set_public_link(&board.id, fvoci_model::PublicLinkChange::Off, "", &user)
-        .await
-        .expect("sharing revoked below app hooks");
-    ts.app
-        .ws()
-        .broadcast_block_change(ROOT_WORKSPACE_ID, &block)
-        .await;
+    let off = fvoci_model::PublicLinkChange::Off;
+    let unshared = store.set_public_link(&board.id, off, "", &user).await;
+    unshared.expect("sharing revoked below app hooks");
+    changed(&ts, ROOT_WORKSPACE_ID, &block).await;
     ended(&mut reader).await;
     ts.teardown().await;
 }
@@ -745,122 +597,57 @@ async fn revocation_between_dispatch_check_and_queue_is_rechecked() {
     for public in [false, true] {
         let ts = Setup::local_mode().start().await.init_basic().await;
         let user = ts.client.me().await.id;
-        let board = ts
-            .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Private)
-            .await;
-        assert!(
-            ts.app.finish_background(WAIT).await,
-            "fixture announcements finish before subscribing"
-        );
-        let mut block = Block {
-            id: new_id(),
-            container_id: board.id.clone(),
-            block_type: BlockType::Card,
-            ..Block::default()
-        };
-        ts.app
-            .store()
-            .insert_block(&mut block, &user)
-            .await
-            .expect("stored card");
+        let board = ts.create_board(ROOT_WORKSPACE_ID, Private).await;
+        let announced = ts.app.finish_background(WAIT).await;
+        assert!(announced, "fixture announcements finish before subscribing");
+        let block = stored_card(&ts, &board.id, &user).await;
         let mut socket = if public {
             ts.anonymous().as_browser().connect_websocket().await
         } else {
             ts.client.connect_websocket().await
         };
         let command = if public {
-            let token = ts.share(&board.id).await;
-            json!({"type": "subscribeBlocks", "workspaceId": ROOT_WORKSPACE_ID, "blockIds": [block.id], "readToken": token})
+            shared(ROOT_WORKSPACE_ID, &block, &ts.share(&board.id).await)
         } else {
-            json!({"type": "subscribeWorkspace", "workspaceId": ROOT_WORKSPACE_ID})
+            workspace(ROOT_WORKSPACE_ID)
         };
         subscribe(&ts, &mut socket, command, Moment::Registered).await;
-        let pause = ts.app.ws().pause_next_dispatch();
+        let (hub, store) = (ts.app.ws(), ts.app.store());
+        let pause = hub.pause_next_dispatch();
         let app = ts.app.clone();
         let sending = tokio::spawn(async move {
-            app.ws()
-                .broadcast_block_change(ROOT_WORKSPACE_ID, &block)
-                .await;
+            let hub = app.ws();
+            hub.broadcast_block_change(ROOT_WORKSPACE_ID, &block).await;
         });
-        tokio::time::timeout(WAIT, pause.reached())
-            .await
-            .expect("dispatch passed authorization");
+        within("dispatch passed authorization", pause.reached()).await;
         if public {
-            ts.app
-                .store()
-                .set_public_link(&board.id, fvoci_model::PublicLinkChange::Off, "", &user)
-                .await
-                .expect("sharing ends without connection hook");
+            let off = fvoci_model::PublicLinkChange::Off;
+            let unshared = store.set_public_link(&board.id, off, "", &user).await;
+            unshared.expect("sharing ends without connection hook");
         } else {
-            ts.app
-                .store()
-                .execute_unchecked(&format!(
-                    "DELETE FROM container_members WHERE container_id = '{}' AND user_id = '{user}'",
-                    board.id
-                ))
-                .await
-                .expect("board membership ends without connection hook");
+            let leave = format!(
+                "DELETE FROM container_members WHERE container_id = '{}' AND user_id = '{user}'",
+                board.id
+            );
+            let left = store.execute_unchecked(&leave).await;
+            left.expect("board membership ends without connection hook");
         }
         pause.resume();
         sending.await.expect("dispatch ends");
         if public {
             ended_untold(&mut socket).await;
         } else {
-            ts.app
-                .ws()
-                .broadcast_category_reorder(ROOT_WORKSPACE_ID, &user, &[])
+            hub.broadcast_category_reorder(ROOT_WORKSPACE_ID, &user, &[])
                 .await;
-            tokio::time::timeout(WAIT, async {
-                while let Some(frame) = socket.next().await {
-                    if let Message::Text(text) = frame.expect("frame") {
-                        let message: Value = serde_json::from_str(&text).expect("JSON");
-                        assert_eq!(
-                            message["type"], "categoriesReordered",
-                            "the stale private block was not queued"
-                        );
-                        return;
-                    }
-                }
-                panic!("the workspace connection remains usable");
-            })
-            .await
-            .expect("category barrier");
+            let message = within("category barrier", next_text(&mut socket)).await;
+            let kind = &message["type"];
+            assert_eq!(
+                *kind, "categoriesReordered",
+                "the stale private block was not queued"
+            );
         }
         ts.teardown().await;
     }
-}
-
-/// As [`ended`], when nothing may come before the end: the change checked before the
-/// link closed is not queued after it.
-async fn ended_untold(socket: &mut Socket) {
-    let told = tokio::time::timeout(WAIT, async {
-        while let Some(frame) = socket.next().await {
-            match frame.expect("a protocol frame") {
-                Message::Text(text) => {
-                    let message: Value = serde_json::from_str(&text).expect("JSON");
-                    assert_ne!(
-                        message["type"], "blockChanged",
-                        "the stale shared block was not queued"
-                    );
-                    if message["type"] == "blocksUnsubscribed" {
-                        return message;
-                    }
-                }
-                Message::Close(frame) => panic!("the connection was closed: {frame:?}"),
-                _ => {}
-            }
-        }
-        panic!("the connection ended without telling the peer why");
-    })
-    .await
-    .expect("revocation promptly tells the connection");
-    assert!(
-        told["reason"]
-            .as_str()
-            .is_some_and(|reason| !reason.is_empty()),
-        "the message explains revocation: {told}"
-    );
-    still_open(socket).await;
 }
 
 /// The answer to a subscription that the server writes after the Pong of the barrier
@@ -871,31 +658,18 @@ async fn an_answer_written_after_the_barrier_is_read_as_the_subscriptions() {
     let ts = Setup::local_mode().start().await.init_basic().await;
     let user = ts.client.me().await.id;
     let mut socket = ts.client.connect_websocket().await;
-    let command = json!({"type": "subscribeWorkspace", "workspaceId": ROOT_WORKSPACE_ID});
-    let pause = subscribe(&ts, &mut socket, command.clone(), Moment::Validated)
-        .await
-        .expect("the subscription is held");
+    let command = workspace(ROOT_WORKSPACE_ID);
+    let pause = subscribe(&ts, &mut socket, command.clone(), Moment::Validated).await;
+    let pause = pause.expect("the subscription is held");
     // The barrier's Pong, while the subscription waits to be registered and answered.
     still_open(&mut socket).await;
     pause.resume();
-    tokio::time::timeout(WAIT, ts.app.ws().carried_out())
-        .await
-        .expect("the subscription completes promptly");
+    let hub = ts.app.ws();
+    within("the subscription completes promptly", hub.carried_out()).await;
     acknowledged(&mut socket, &[], &command).await;
-    ts.app
-        .ws()
-        .broadcast_category_reorder(ROOT_WORKSPACE_ID, &user, &[])
+    hub.broadcast_category_reorder(ROOT_WORKSPACE_ID, &user, &[])
         .await;
-    let next = tokio::time::timeout(WAIT, async {
-        while let Some(frame) = socket.next().await {
-            if let Message::Text(text) = frame.expect("a frame") {
-                return serde_json::from_str::<Value>(&text).expect("JSON");
-            }
-        }
-        panic!("the connection ended");
-    })
-    .await
-    .expect("the reorder is told");
+    let next = within("the reorder is told", next_text(&mut socket)).await;
     assert_eq!(next["type"], "categoriesReordered", "{next}");
     ts.teardown().await;
 }
@@ -909,32 +683,21 @@ async fn a_role_change_asks_another_organizations_workspace_anew() {
     let ts = Setup::local_mode().start().await.init_basic().await;
     let user = ts.client.me().await.id;
     let (theirs, their_workspace, _board) = crate::workspaces::another_organization(&ts).await;
-    theirs
-        .add_organization_member(&user, OrgRole::Member)
-        .await
-        .expect("the user joins their organization");
-    theirs
-        .add_workspace_member(&their_workspace, &user, WorkspaceRole::Member)
-        .await
-        .expect("the user is let into their workspace");
+    let joined = theirs.add_organization_member(&user, OrgRole::Member).await;
+    joined.expect("the user joins their organization");
+    let let_in = theirs.add_workspace_member(&their_workspace, &user, Member);
+    let_in.await.expect("the user is let into their workspace");
     let mut socket = ts.client.connect_websocket().await;
-    subscribe(
-        &ts,
-        &mut socket,
-        json!({"type": "subscribeWorkspace", "workspaceId": their_workspace}),
-        Moment::Registered,
-    )
-    .await;
+    let command = workspace(&their_workspace);
+    subscribe(&ts, &mut socket, command, Moment::Registered).await;
     // Asked from this organization while the user is still in their workspace.
     ts.app.ws().follow_only_own_workspaces(&user).await;
     barrier(&ts, &mut socket).await;
-    theirs
-        .execute_unchecked(&format!(
-            "DELETE FROM workspace_members WHERE user_id = '{user}' \
-             AND workspace_id = '{their_workspace}'"
-        ))
-        .await
-        .expect("the membership ends there, below the app's hooks");
+    let leave = format!(
+        "DELETE FROM workspace_members WHERE user_id = '{user}' AND workspace_id = '{their_workspace}'"
+    );
+    let left = theirs.execute_unchecked(&leave).await;
+    left.expect("the membership ends there, below the app's hooks");
     ts.app.ws().follow_only_own_workspaces(&user).await;
     ended(&mut socket).await;
     ts.teardown().await;
@@ -948,57 +711,24 @@ async fn a_subscription_checked_too_often_is_given_up_as_retryable() {
     let ts = Setup::local_mode().start().await.init_basic().await;
     let user = ts.client.me().await.id;
     let mut socket = ts.client.connect_websocket().await;
-    let mut pause = subscribe(
-        &ts,
-        &mut socket,
-        json!({"type": "subscribeWorkspace", "workspaceId": ROOT_WORKSPACE_ID}),
-        Moment::Validated,
-    )
-    .await
-    .expect("the first check is paused");
+    let command = workspace(ROOT_WORKSPACE_ID);
+    let pause = subscribe(&ts, &mut socket, command, Moment::Validated).await;
+    let mut pause = pause.expect("the first check is paused");
     // Eight checks in all, each overtaken by this user's role in this workspace being
     // changed, which ends nothing the connection follows yet.
+    let hub = ts.app.ws();
     for _ in 1..8 {
-        let next = ts.app.ws().pause_next_subscription();
-        ts.app.ws().workspace_role_changed(ROOT_WORKSPACE_ID, &user);
+        let next = hub.pause_next_subscription();
+        hub.workspace_role_changed(ROOT_WORKSPACE_ID, &user);
         pause.resume();
-        tokio::time::timeout(WAIT, next.reached())
-            .await
-            .expect("the subscription is checked again");
+        within("the subscription is checked again", next.reached()).await;
         pause = next;
     }
-    ts.app.ws().workspace_role_changed(ROOT_WORKSPACE_ID, &user);
+    hub.workspace_role_changed(ROOT_WORKSPACE_ID, &user);
     pause.resume();
-    let frame = tokio::time::timeout(WAIT, async {
-        while let Some(message) = socket.next().await {
-            if let Message::Close(frame) = message.expect("the close is a protocol frame") {
-                return frame;
-            }
-        }
-        None
-    })
-    .await
-    .expect("the connection is closed");
-    let frame = frame.expect("the page is told why");
-    assert_eq!(u16::from(frame.code), 1013, "a retryable close");
-    assert_eq!(frame.reason.as_str(), "try again");
+    let closed = close_frame(&mut socket).await;
+    assert_eq!(closed, (1013, "try again".to_owned()), "a retryable close");
     ts.teardown().await;
-}
-
-/// The code and reason the server closes the socket with.
-async fn close_frame(socket: &mut Socket) -> (u16, String) {
-    let frame = tokio::time::timeout(WAIT, async {
-        while let Some(message) = socket.next().await {
-            if let Message::Close(frame) = message.expect("the close is a protocol frame") {
-                return frame;
-            }
-        }
-        None
-    })
-    .await
-    .expect("the connection is closed")
-    .expect("the page is told why");
-    (u16::from(frame.code), frame.reason.to_string())
 }
 
 /// A store that cannot be read closes the connections it could not check as
@@ -1008,55 +738,30 @@ async fn close_frame(socket: &mut Socket) -> (u16, String) {
 async fn a_store_that_cannot_be_read_closes_as_retryable() {
     use crate::metrics::{sample, scrape_until};
 
-    let ts = Setup::local_mode()
-        .metrics_at("127.0.0.1:0")
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let board = ts
-        .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
-    let subscription = json!({"type": "subscribeWorkspace", "workspaceId": ROOT_WORKSPACE_ID});
+    let setup = Setup::local_mode().metrics_at("127.0.0.1:0");
+    let ts = setup.start().await.init_basic().await;
+    let board = ts.create_board(ROOT_WORKSPACE_ID, Open).await;
+    let subscription = workspace(ROOT_WORKSPACE_ID);
     let mut following = ts.client.connect_websocket().await;
-    subscribe(
-        &ts,
-        &mut following,
-        subscription.clone(),
-        Moment::Registered,
-    )
-    .await;
+    let command = subscription.clone();
+    subscribe(&ts, &mut following, command, Moment::Registered).await;
     let mut asking = ts.client.connect_websocket().await;
     barrier(&ts, &mut asking).await;
     // Nothing is left cached: the change is checked against the store.
-    ts.app
-        .store()
-        .execute_unchecked(&format!(
-            "UPDATE containers SET title = title WHERE id = '{}'",
-            new_id()
-        ))
-        .await
-        .expect("a write that moves the revision");
+    let written = ts.app.store().execute_unchecked(&touch()).await;
+    written.expect("a write that moves the revision");
     ts.app.store().close().await;
 
-    ts.app
-        .ws()
-        .broadcast_container_change(ROOT_WORKSPACE_ID, &board)
+    let hub = ts.app.ws();
+    hub.broadcast_container_change(ROOT_WORKSPACE_ID, &board)
         .await;
     let try_again = (1013, "try again".to_owned());
     assert_eq!(close_frame(&mut following).await, try_again, "a recipient");
-    asking
-        .send(Message::Text(subscription.to_string().into()))
-        .await
-        .expect("subscription sent");
+    let sent = Message::Text(subscription.to_string().into());
+    asking.send(sent).await.expect("subscription sent");
     assert_eq!(close_frame(&mut asking).await, try_again, "a subscription");
-    let closed = |body: &str| {
-        sample(
-            body,
-            "fvoci_websocket_disconnections_total",
-            &[("reason", "store_unavailable")],
-        )
-    };
+    let reason = [("reason", "store_unavailable")];
+    let closed = |body: &str| sample(body, "fvoci_websocket_disconnections_total", &reason);
     let body = scrape_until(&ts, |body| closed(body) == Some(2.0)).await;
     assert_eq!(closed(&body), Some(2.0), "both, and for that: {body}");
 }
@@ -1067,47 +772,30 @@ async fn a_store_that_cannot_be_read_closes_as_retryable() {
 #[tokio::test]
 async fn a_change_checked_too_often_is_given_up_as_retryable() {
     let ts = Setup::local_mode().start().await.init_basic().await;
-    let board = ts
-        .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let board = ts.create_board(ROOT_WORKSPACE_ID, Open).await;
     let mut socket = ts.client.connect_websocket().await;
-    subscribe(
-        &ts,
-        &mut socket,
-        json!({"type": "subscribeWorkspace", "workspaceId": ROOT_WORKSPACE_ID}),
-        Moment::Registered,
-    )
-    .await;
+    let command = workspace(ROOT_WORKSPACE_ID);
+    subscribe(&ts, &mut socket, command, Moment::Registered).await;
     let mut pause = ts.app.ws().pause_next_dispatch();
     let app = ts.app.clone();
     let sending = tokio::spawn(async move {
-        app.ws()
-            .broadcast_container_change(ROOT_WORKSPACE_ID, &board)
+        let hub = app.ws();
+        hub.broadcast_container_change(ROOT_WORKSPACE_ID, &board)
             .await;
     });
     // Eight checks in all, each overtaken by a write that moves the revision.
     for check in 1..=8 {
-        tokio::time::timeout(WAIT, pause.reached())
-            .await
-            .expect("the change is checked");
+        within("the change is checked", pause.reached()).await;
         let next = (check < 8).then(|| ts.app.ws().pause_next_dispatch());
-        ts.app
-            .store()
-            .execute_unchecked(&format!(
-                "UPDATE containers SET title = title WHERE id = '{}'",
-                new_id()
-            ))
-            .await
-            .expect("a write that moves the revision");
+        let written = ts.app.store().execute_unchecked(&touch()).await;
+        written.expect("a write that moves the revision");
         pause.resume();
         if let Some(next) = next {
             pause = next;
         }
     }
-    tokio::time::timeout(WAIT, sending)
-        .await
-        .expect("the change ends")
-        .expect("the change does not panic");
+    let sent = within("the change ends", sending).await;
+    sent.expect("the change does not panic");
     let told = ended(&mut socket).await;
     assert_eq!(
         (told["type"].as_str(), told["workspaceId"].as_str()),
