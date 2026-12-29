@@ -84,16 +84,16 @@ fn what_is_at_its_limit_is_within_it() {
 #[test]
 fn a_long_file_and_a_long_function_are_refused() {
     let measured = [
-        file(CODE, 871),
-        file("crates/a/tests/api/main.rs", 1601),
+        file(CODE, 761),
+        file("crates/a/tests/api/main.rs", 1201),
         function("grown", 101, 7),
         function("tests::a_scene", 201, 900),
     ];
     assert_eq!(
         judge(&measured),
         [
-            "crates/a/src/lib.rs:1: crates/a/src/lib.rs has 871 lines, the limit is 870",
-            "crates/a/tests/api/main.rs:1: crates/a/tests/api/main.rs has 1601 lines, the limit is 1600",
+            "crates/a/src/lib.rs:1: crates/a/src/lib.rs has 761 lines, the limit is 760",
+            "crates/a/tests/api/main.rs:1: crates/a/tests/api/main.rs has 1201 lines, the limit is 1200",
             "crates/a/src/lib.rs:7: crates/a/src/lib.rs: fn grown has 101 lines, the limit is 100",
             "crates/a/src/lib.rs:900: crates/a/src/lib.rs: fn tests::a_scene has 201 lines, the limit is 200",
         ]
@@ -102,11 +102,12 @@ fn a_long_file_and_a_long_function_are_refused() {
 
 #[test]
 fn only_the_tests_of_a_crate_get_the_limits_of_tests() {
+    // What is of tests by its own path. A file under a test module is so by that module.
     for (path, of_tests) in [
         ("crates/a/tests/api/main.rs", true),
         ("xtask/tests/it.rs", true),
         ("crates/a/src/app/tests.rs", true),
-        ("crates/a/src/tests/production.rs", false),
+        ("crates/a/src/app/tests/scenes.rs", false),
         ("crates/a/src/testsuite.rs", false),
         ("crates/a/src/app/contests.rs", false),
     ] {
@@ -119,10 +120,37 @@ fn only_the_tests_of_a_crate_get_the_limits_of_tests() {
         limit("crates/a/tests/it.rs", "scene"),
         MAX_TEST_FUNCTION_LINES
     );
+}
+
+#[test]
+fn what_a_test_module_keeps_under_its_directory_gets_the_limits_of_tests() {
+    let kept = "crates/a/src/app/tests/scenes.rs";
+    let measured = [
+        file(kept, MAX_TEST_FILE_LINES),
+        function_in(kept, "a_scene", MAX_TEST_FUNCTION_LINES, 1),
+        file("crates/a/src/app/contests/scenes.rs", MAX_FILE_LINES + 1),
+        function_in("crates/a/src/app/testsuite/scenes.rs", "run", 101, 1),
+    ];
+    let over = judge(&measured);
     assert_eq!(
-        limit("crates/a/src/tests/production.rs", "run"),
-        MAX_FUNCTION_LINES,
-        "a directory named tests inside src is code"
+        over.len(),
+        2,
+        "a directory of another name is code: {over:?}"
+    );
+    assert!(
+        over[0].ends_with("the limit is 760") && over[1].ends_with("the limit is 100"),
+        "{over:?}"
+    );
+    // The file does not say that it is of tests: the module above it does, or is refused.
+    assert!(
+        refused("crates/a/src/app.rs", "#[cfg(test)]\nmod tests;").is_empty()
+            && refused("crates/a/src/app.rs", "mod tests;").len() == 1,
+        "the module that keeps the directory is for tests alone"
+    );
+    assert_eq!(
+        refused(kept, "fn tests() {}").len(),
+        1,
+        "and inside src its name is kept for it, as it is not in the test directory of a crate"
     );
 }
 
@@ -353,7 +381,7 @@ fn planted_long_code_is_found_in_a_workspace() {
     assert_eq!(
         differences(&root),
         [
-            "crates/a/src/long.rs:1: crates/a/src/long.rs has 871 lines, the limit is 870",
+            "crates/a/src/long.rs:1: crates/a/src/long.rs has 761 lines, the limit is 760",
             "crates/a/src/lib.rs:1: crates/a/src/lib.rs: fn planted has 101 lines, the limit is 100",
         ],
         "a test file and a test of that length are within their limits, and only Rust is measured"

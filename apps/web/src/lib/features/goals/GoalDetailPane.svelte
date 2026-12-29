@@ -1,9 +1,12 @@
 <!--
   The goal on the page: its light, title, period and days, the goal it is
   aligned under and those under it, its progress with the sparkline of its
-  check-ins, and its key results. What is done to it is the caller's.
+  check-ins, where it is headed (`outlook`), and its key results. What is done
+  to it is the caller's.
 -->
 <script lang="ts">
+  import type { Snippet } from 'svelte';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { wholePercent } from '$lib/logic/goal-view.ts';
   import type { GoalDetail, GoalView, KeyResultView } from '$lib/state/goal-types.ts';
@@ -19,6 +22,8 @@
     goals: readonly GoalView[];
     /** Whether the caller may remove the goal (owner, maker, or workspace admin). */
     canDelete: boolean;
+    /** Where the goal is headed (`GoalOutlook`), for one under way. */
+    outlook?: Snippet | undefined;
     goalHref: (goalId: string) => string;
     containerHref: (containerId: string) => string;
     onGoal: (goalId: string) => void;
@@ -35,6 +40,7 @@
     detail,
     goals,
     canDelete,
+    outlook,
     goalHref,
     containerHref,
     onGoal,
@@ -115,6 +121,8 @@
     </p>
     <GoalSparkline history={detail.history} />
   </section>
+
+  {@render outlook?.()}
 
   {#if goal.parentGoalId || detail.childGoalIds.length > 0}
     <section class="alignment">

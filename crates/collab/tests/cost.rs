@@ -72,6 +72,13 @@ fn timed_with<S, T>(mut setup: impl FnMut() -> S, mut run: impl FnMut(S) -> T) -
     (Runs::of(&times), runs.swap_remove(RUNS / 2).1)
 }
 
+/// The document a worker holds of `state` and the count of its changes, with what
+/// else the opening made dropped.
+fn held_of(state: &[u8]) -> (BodyDoc, u64) {
+    let opened = BodyDoc::from_state(state, &LIMITS).expect("opened");
+    (opened.doc, opened.changes)
+}
+
 #[test]
 #[ignore = "a measurement, run by name in a release build"]
 fn times() {
@@ -87,23 +94,14 @@ fn times() {
         let changes = changes_of(&state);
         let (projected, read) = timed(|| to_body(&doc).expect("a body"));
         assert!(read.is_some(), "{name}: a body");
-        let update = typed(&doc);
-        let (taken, with) = timed_with(
-            || BodyDoc::from_state(&state, &LIMITS).expect("opened").doc,
-            |held| {
-                held.take_in_place(None, changes, &update, &LIMITS)
-                    .expect("taken")
-            },
-        );
+        let take = |update: &[u8], what: &str| {
+            let take = |held: BodyDoc| held.take_in_place(None, changes, update, &LIMITS);
+            timed_with(|| held_of(&state).0, |held| take(held).expect(what))
+        };
+        let (taken, with) = take(&typed(&doc), "taken");
         assert_eq!(with.repair.deleted, 0, "{name}: nothing to repair");
         let update = unknown(&doc);
-        let (repaired, with) = timed_with(
-            || BodyDoc::from_state(&state, &LIMITS).expect("opened").doc,
-            |held| {
-                held.take_in_place(None, changes, &update, &LIMITS)
-                    .expect("repaired")
-            },
-        );
+        let (repaired, with) = take(&update, "repaired");
         assert_eq!(with.repair.deleted, 1, "{name}: the unknown node went");
         let (opened, _) = timed(|| from_state(&state, &LIMITS).expect("opened"));
         // Reading the lists of the document, which an update of many changes pays
@@ -675,22 +673,14 @@ fn memory() {
         drop(sample);
 
         let before = allocated();
-        let opened = BodyDoc::from_state(&state, &LIMITS).expect("opened");
-        let doc = opened.doc;
-        let changes = opened.changes;
-        drop(opened.repair);
-        drop(opened.state);
+        let (doc, changes) = held_of(&state);
         let holding = allocated().saturating_sub(before);
         let taking = most_during(|| {
             doc.take_in_place(None, changes, &typed, &LIMITS)
                 .expect("taken")
         });
 
-        let opened = BodyDoc::from_state(&state, &LIMITS).expect("opened");
-        let doc = opened.doc;
-        let changes = opened.changes;
-        drop(opened.repair);
-        drop(opened.state);
+        let (doc, changes) = held_of(&state);
         let repairing = most_during(|| {
             doc.take_in_place(None, changes, &unknown, &LIMITS)
                 .expect("repaired")
@@ -1096,7 +1086,11 @@ fn middle() {
         drop(sample);
         let changes = changes_of(&state);
         for (name, update, deleted) in [("one letter", &typed, 0), ("unknown node", &unknown, 1)] {
-            let held = BodyDoc::from_state(&state, &LIMITS).expect("opened").doc;
+            let take = |held: BodyDoc| {
+                held.take_in_place(None, changes, update, &LIMITS)
+                    .expect("taken")
+            };
+            let (held, _) = held_of(&state);
             let copied = median_of(
                 || (),
                 |()| {
@@ -1107,11 +1101,9 @@ fn middle() {
             );
             drop(held);
             let in_place = median_of(
-                || BodyDoc::from_state(&state, &LIMITS).expect("opened").doc,
+                || held_of(&state).0,
                 |held| {
-                    let taken = held
-                        .take_in_place(None, changes, update, &LIMITS)
-                        .expect("taken");
+                    let taken = take(held);
                     assert_eq!(taken.repair.deleted, deleted, "{name}: repaired as it is");
                     taken
                 },
@@ -1119,11 +1111,7 @@ fn middle() {
             // What the worker reads after the take: once after the document is opened
             // (whose cache keeps the order of its files from then on), and again after
             // the next letter, which leaves the order as it was.
-            let opened_then_taken = || {
-                let held = BodyDoc::from_state(&state, &LIMITS).expect("opened").doc;
-                held.take_in_place(None, changes, update, &LIMITS)
-                    .expect("taken")
-            };
+            let opened_then_taken = || take(held_of(&state).0);
             let next = {
                 let taken = opened_then_taken();
                 let after = taken.state.unwrap_or_else(|| taken.doc.state());
@@ -1146,11 +1134,8 @@ fn middle() {
                 },
                 after_the_take,
             );
-            let held = BodyDoc::from_state(&state, &LIMITS).expect("opened").doc;
-            let spike = most_during(|| {
-                held.take_in_place(None, changes, update, &LIMITS)
-                    .expect("taken")
-            });
+            let (held, _) = held_of(&state);
+            let spike = most_during(|| take(held));
             println!(
                 "| {shape} | {name} | {nodes} | {:.2} MB | {copied} | {in_place} | {first_reads} | {next_reads} | +{:.3} MB |",
                 mega(state.len()),

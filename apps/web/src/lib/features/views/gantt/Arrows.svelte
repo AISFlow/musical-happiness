@@ -10,7 +10,8 @@
 
   An arrow between two cards whose dates are out of order is dashed, one
   that lies on a loop is dotted, and one that is both has a dot after each
-  dash: the colour they also get is not the only sign.
+  dash: the colour they also get is not the only sign. While the critical path is
+  shown, the arrows that hold it together are drawn thick.
 
   Interactive hit targets and accessible controls live in `ArrowControls.svelte`
   above the rows; this layer stays behind bars and the sticky title column.
@@ -25,9 +26,11 @@
     rows: number;
     /** The arrow currently hovered, focused, or being edited. */
     activeKey?: string;
+    /** The arrows of the critical path, by key, while it is shown. */
+    critical?: ReadonlySet<string>;
   }
 
-  let { arrows, width, rows, activeKey }: Props = $props();
+  let { arrows, width, rows, activeKey, critical }: Props = $props();
 
   /** In pixels, as the thickness of the line is. A dot is a dash of no length with a round end. */
   const DASHED = '6 4';
@@ -51,6 +54,7 @@
   >
     {#each arrows as arrow (arrow.key)}
       {@const active = activeKey === arrow.key}
+      {@const onPath = critical?.has(arrow.key) ?? false}
       <g
         data-arrow
         data-from={arrow.from}
@@ -61,16 +65,18 @@
         data-violated={arrow.late ? '' : undefined}
         data-loop={arrow.loop ? '' : undefined}
         data-active={active ? '' : undefined}
+        data-critical={onPath ? '' : undefined}
         class={[
           (arrow.late || arrow.loop) && 'text-destructive',
           active && !arrow.late && !arrow.loop && 'text-primary',
+          onPath && !active && !arrow.late && 'text-foreground',
         ]}
       >
         <path
           d={arrow.path}
           fill="none"
           stroke="currentColor"
-          stroke-width={active ? 2.5 : arrow.late ? 1.75 : 1.5}
+          stroke-width={active || onPath ? 2.5 : arrow.late ? 1.75 : 1.5}
           stroke-linejoin="round"
           stroke-linecap={arrow.loop ? 'round' : undefined}
           stroke-dasharray={dashes(arrow)}

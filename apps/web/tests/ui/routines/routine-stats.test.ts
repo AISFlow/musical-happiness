@@ -1,12 +1,12 @@
 /** What the days of a routine add up to, on its card and in the CSV file of them. */
-import { cleanup, render, screen } from '@testing-library/svelte';
+import { cleanup, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { logged, routineCsv } from '$lib/features/routines/routine-csv.ts';
-import { bestDayRun, completionRate } from '$lib/features/routines/routine-view.ts';
 import RoutineCard from '$lib/features/routines/RoutineCard.svelte';
 import { RoutinesStore } from '$lib/features/routines/routines.svelte.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
+import { bestDayRun, completionRate } from '$lib/logic/routine-consistency.ts';
 import { addDays, isoWeekday } from '$lib/logic/routine-days.ts';
 import type { RoutineView } from '$lib/state/routine-types.ts';
 
@@ -169,6 +169,26 @@ describe('the card', () => {
     expect(screen.getByTestId('routine-rate')).toHaveTextContent(m.routine_rate({ percent: 50 }));
   });
 
+  it('has the last 12 weeks: the rate and the runs, the weeks that met it, the weekdays', () => {
+    // Every day of the last two weeks and of this one so far, a Tuesday.
+    show(routine({ targetDaysPerWeek: 5, logs: logs(range(0, 15)) }));
+    const strip = within(screen.getByTestId('routine-consistency'));
+    expect(strip.getByTestId('routine-consistency-summary')).toHaveTextContent(
+      '18% of target days · 16-day run now · longest 16',
+    );
+    const name = m.routine_consistency_weeks({ title: 'Run', met: 2 });
+    const weeks = within(strip.getByRole('list', { name })).getAllByRole('listitem');
+    expect(weeks).toHaveLength(12);
+    expect(weeks.at(-1)).toHaveAccessibleName('Week of Dec 7: 2/5 days');
+    expect(strip.getByRole('img')).toHaveAccessibleName(/Mon 25%, Tue 25%, Wed 18%.*Sun 18%/);
+  });
+
+  it('does not call a day of the week missed that has not come by', () => {
+    show(routine({ createdAt: Date.UTC(2026, 11, 6, 3), logs: logs([1]) }));
+    const names = [/Sun 0%/, /Mon 100%, Tue –, Wed –/];
+    for (const name of names) expect(screen.getByRole('img', { name })).toBeInTheDocument();
+  });
+
   // 11:30 on the 7th in UTC: the 7th in Seoul too, and the 8th, today, on Kiritimati.
   it.each([
     ['UTC', 0],
@@ -207,6 +227,22 @@ describe('the CSV file of the days', () => {
       '"2026-12-02","Run",1,,1,1,"\'=1+1"',
       '"2026-12-02","\'@Read ""it""",10,"min",30,0,"\'-tired"',
     ]);
+  });
+
+  it.each([
+    ['=1+1', `"'=1+1"`],
+    ['+1+1', `"'+1+1"`],
+    ['-1+1', `"'-1+1"`],
+    ['@SUM(A1)', `"'@SUM(A1)"`],
+    ['  =1+1', `"'  =1+1"`],
+    ['\t=1+1', `"'\t=1+1"`],
+    ['\r=1+1', `"'\r=1+1"`],
+    ['\tplain', `"'\tplain"`],
+    ['a, "b"\nc', '"a, ""b""\nc"'],
+    ['1 = 1', '"1 = 1"'],
+  ])('takes %j for text and no formula', (note, cell) => {
+    const text = routineCsv({ routines: [routine({ logs: [{ date: TODAY, value: 1, note }] })] });
+    expect(text.endsWith(`,1,${cell}\r\n`)).toBe(true);
   });
 
   it('is offered once a day is logged', () => {

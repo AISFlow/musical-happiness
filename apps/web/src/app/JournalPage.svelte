@@ -23,11 +23,13 @@
   import CardBody from '$lib/features/card/CardBody.svelte';
   import JournalLoadingSkeleton from '$lib/features/journal/JournalLoadingSkeleton.svelte';
   import JournalScreen from '$lib/features/journal/JournalScreen.svelte';
+  import JournalTemplatePicker from '$lib/features/journal/JournalTemplatePicker.svelte';
   import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
   import { wikiSettingsDialogChunk } from '$lib/features/wiki/dialog-chunks.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
+  import type { JournalTemplate } from '$lib/logic/journal-templates.ts';
   import { offersAssistant } from '$lib/state/assistant.ts';
   import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
   import { embeddedTransclusions } from '$lib/state/embedded-transclusions.svelte.ts';
@@ -44,6 +46,7 @@
   import BodyStudiosHost from './BodyStudiosHost.svelte';
   import {
     deleteJournal,
+    EntryTemplates,
     journalDeleteCopy,
     journalDeleteEntryCopy,
     journalEntryTrash,
@@ -71,6 +74,7 @@
   /** The body of the shown entry, as the assistant is asked about it. */
   const assisted = new AssistedBody();
   const studios = new BodyStudios();
+  const templates = new EntryTemplates();
 
   nameWindow(() => [
     journal?.openEntry?.detail && (journal.openEntry.detail.title || m.journal_entry_untitled()),
@@ -178,6 +182,31 @@
     }
   }
 
+  /** The entry a template is on its way into: that waits for who joins by it, and one press adds one. */
+  let adding = $state.raw<JournalEntryStore>();
+
+  async function addTemplate(
+    store: JournalStore,
+    entry: JournalEntryStore,
+    template: JournalTemplate,
+  ): Promise<void> {
+    if (adding === entry) return;
+    adding = entry;
+    // A join that is refused leaves it to the write after it to say so: that one asks again here.
+    const join = () =>
+      store.writeJoined(async () => {
+        if (store.joinsOnWrite) await workspace.backend.joinContainer(store.journalId);
+      });
+    try {
+      const isAdded = await templates.add(entry, template, store.joinsOnWrite ? join : undefined);
+      if (!entry.isClosed) notice = isAdded ? undefined : m.journal_template_not_added();
+    } catch (error) {
+      workspace.report('save', error);
+    } finally {
+      if (adding === entry) adding = undefined;
+    }
+  }
+
   async function keepEntryVersion(store: JournalStore, entry: JournalEntryStore) {
     try {
       const api = await store.api();
@@ -263,6 +292,7 @@
             onEditor={(editor: TiptapEditor) => {
               assisted.hold(entry.entryId, editor);
               studios.adopt(entry.entryId, editor);
+              templates.hold(entry.entryId, editor);
             }}
           />
           <CardBacklinks {workspace} blockId={entry.entryId} of="page" heading="h2" />
@@ -285,6 +315,14 @@
                 drafts={assisted.drafts(workspace, router, entry.entryId)}
               />
             {/key}
+          {/if}
+          {#if store.canEdit}
+            <JournalTemplatePicker
+              label={m.journal_template_add()}
+              hint={m.journal_template_add_hint()}
+              busy={adding === entry}
+              onPick={(template: JournalTemplate) => void addTemplate(store, entry, template)}
+            />
           {/if}
           <FavoriteToggle stars={workspaceFavorites(workspace)} targetId={entry.entryId} />
           <IconButton

@@ -32,10 +32,10 @@ import {
   type BarBox,
   type ChartRelations,
   type ChartRow,
+  type ChartZoom,
   type RowList,
   type Scale,
 } from '$lib/logic/gantt.ts';
-import type { GanttZoom } from '$lib/logic/view-members.ts';
 import type { BoardView, Card, PropertyColor, PropertyTemplate } from '$lib/logic/wire.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 
@@ -54,13 +54,17 @@ export interface ChartSource {
   cards: () => readonly Card[];
   /** Today on the reader's calendar. */
   today: () => CalendarDate;
-  zoom: () => GanttZoom;
+  zoom: () => ChartZoom;
   /** How many days the page has room for. */
   minDays: () => number;
   /** Days the axis shows besides the cards': where a bar is being dragged. */
   reach?: () => Days | undefined;
+  /** Days it shows only where the cards leave room: where cards were in a baseline. */
+  also?: () => readonly Days[];
   /** Whether single-day cards render as milestone diamonds (`true` by default). */
   milestones?: () => boolean;
+  /** Sentences the name of a card's bar ends in, besides what the chart says of it. */
+  notes?: (cardId: string) => readonly string[];
 }
 
 /** The row of a card as it is drawn. */
@@ -169,6 +173,7 @@ export class GanttChart {
       weekStart: this.#regional.weekStart,
       today: this.#source.today(),
       spans: reach ? [...this.placed.spans, reach] : this.placed.spans,
+      also: this.#source.also?.() ?? [],
       minDays: this.#source.minDays(),
     });
     const last = this.#lastAxis;
@@ -200,6 +205,13 @@ export class GanttChart {
     );
   });
 
+  /** The cards that have days, whether or not a collapsed parent hides them; none of a hidden group. */
+  readonly scheduled = $derived.by<readonly Card[]>(
+    () =>
+      this.#groups?.flatMap((group) => group.cards) ??
+      this.placed.spans.flatMap((span) => this.placed.card(span.id) ?? []),
+  );
+
   /** The cards that have days, grouped parent-before-children with expand/collapse applied. */
   readonly #groupedRows = $derived.by(() => {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- rebuilt per derivation, never mutated later
@@ -213,11 +225,7 @@ export class GanttChart {
     };
     const lists: RowList[] = this.#groups
       ? this.#groups.map((group) => ({ groupId: group.option.id, cardIds: build(group.cards) }))
-      : [
-          {
-            cardIds: build(this.placed.spans.flatMap((span) => this.placed.card(span.id) ?? [])),
-          },
-        ];
+      : [{ cardIds: build(this.scheduled) }];
     return { lists, byCardId, hasHierarchy };
   });
 
@@ -386,6 +394,7 @@ export class GanttChart {
       ...late,
       this.relations.loopCards.has(card.id) ? m.gantt_bar_loop() : undefined,
       group === undefined ? undefined : m.gantt_bar_group({ group }),
+      ...(this.#source.notes?.(card.id) ?? []),
     ].filter((part) => part !== undefined);
     // The title and the days are a sentence of their own once another follows.
     const first = before

@@ -35,16 +35,24 @@
     /** The check-in before this one, whose focus for the week is looked back on. */
     previous?: GoalCheckin | null | undefined;
     saving: boolean;
+    /** What is written of the progress, for a draft to be put in it. */
+    progressNote?: string;
     /** Posts the check-in; whether it was posted. */
     onPost: (request: CreateGoalCheckinRequest) => Promise<boolean>;
   }
 
-  let { current, manualPercent, previous, saving, onPost }: Props = $props();
+  let {
+    current,
+    manualPercent,
+    previous,
+    saving,
+    progressNote = $bindable(''),
+    onPost,
+  }: Props = $props();
 
   const uid = $props.id();
   let status = $derived<CheckinStatus>(current);
   let percent = $derived(manualPercent ?? 0);
-  let progressNote = $state('');
   let blockersNote = $state('');
   let nextFocusNote = $state('');
   let failed = $state(false);
@@ -66,13 +74,18 @@
     pulled ? 0 : Math.max(0, Array.from(joined).length - GOALS.checkinNoteMaxChars),
   );
 
-  /** Takes the last focus into the progress, whole or not at all, to go on writing from there. */
-  async function pullLastFocus(): Promise<void> {
-    if (pulled || over > 0) return;
-    progressNote = joined;
+  /** Brings the reader to the end of the progress, to go on writing from there. */
+  export async function writeOn(): Promise<void> {
     await tick();
     progressField?.focus();
     progressField?.setSelectionRange(progressNote.length, progressNote.length);
+  }
+
+  /** Takes the last focus into the progress, whole or not at all. */
+  async function pullLastFocus(): Promise<void> {
+    if (pulled || over > 0) return;
+    progressNote = joined;
+    await writeOn();
   }
 
   async function submit(event: SubmitEvent): Promise<void> {
@@ -299,7 +312,10 @@
   }
   textarea {
     width: 100%;
-    min-height: 2.75rem;
+    /* Two lines, and as many as are written up to a point: a draft is there to be read over. */
+    field-sizing: content;
+    min-height: 4rem;
+    max-height: 20rem;
     padding: 0.5rem;
     border: 1px solid var(--input-border);
     border-radius: var(--radius);

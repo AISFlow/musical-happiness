@@ -30,6 +30,11 @@
   where they stay in sight while the days scroll (next to the bar they would
   lie on the arrows that leave it). The marks are for the eye; the name of
   the bar says the same in words.
+
+  While the critical path is shown, a card off it is an outline and one on it
+  stays solid: a milestone out of order or on a loop too, whose warning is
+  then in its border. A card that has moved since the baseline was taken has a
+  thin line under it where it was, with an angle at an end the axis cuts.
 -->
 <script lang="ts">
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -78,6 +83,10 @@
     ontoggle?: (cardId: string) => void;
     /** The card's "…", over the end of the title: given the card. */
     menu?: Snippet<[string]>;
+    /** Whether the card is on the critical path, while that is shown. */
+    critical?: boolean;
+    /** Where the card was in the baseline, if it has moved since. */
+    ghost?: BarBox;
     /** The bar is being dragged: where it is drawn meanwhile, its days in words, and where they are said. */
     dragged?: {
       /** The first day it would go to. */
@@ -105,6 +114,8 @@
     draggable = false,
     ontoggle,
     menu,
+    critical,
+    ghost,
     dragged,
   }: Props = $props();
 
@@ -154,6 +165,8 @@
 
   /** The bar is wide enough for a few letters of the title; a narrower one is a plain block. */
   const labelled = $derived(!isMilestone && bar.width >= LABEL_MIN_WIDTH);
+  /** Off the critical path; not while dragged, when the bar stands out from the others. */
+  const outlined = $derived(critical === false && !dragged);
 
   function follow(event: MouseEvent): void {
     // A new tab or window is the browser's to open.
@@ -248,6 +261,36 @@
     {/if}
   </div>
   <div class="relative min-w-(--gantt-width) flex-1">
+    {#if ghost}
+      <span
+        data-baseline
+        aria-hidden="true"
+        class={[
+          'pointer-events-none absolute h-1 rounded-full bg-muted-foreground opacity-50',
+          ghost.fromBefore && 'rounded-l-none',
+          ghost.toAfter && 'rounded-r-none',
+        ]}
+        style:bottom="0.125rem"
+        style:left="{ghost.x}rem"
+        style:width="{ghost.width}rem"
+      ></span>
+      {#if ghost.fromBefore}
+        <ChevronLeftIcon
+          data-baseline-cut="before"
+          aria-hidden="true"
+          class="pointer-events-none absolute size-3 text-muted-foreground"
+          style="bottom: -0.125rem; left: {ghost.x}rem"
+        />
+      {/if}
+      {#if ghost.toAfter}
+        <ChevronRightIcon
+          data-baseline-cut="after"
+          aria-hidden="true"
+          class="pointer-events-none absolute size-3 text-muted-foreground"
+          style="bottom: -0.125rem; left: {ghost.x + ghost.width - 0.75}rem"
+        />
+      {/if}
+    {/if}
     <button
       type="button"
       data-bar={line.id}
@@ -255,6 +298,7 @@
       data-milestone={isMilestone ? '' : undefined}
       data-late={line.late ? '' : undefined}
       data-loop={line.loop ? '' : undefined}
+      data-critical={critical}
       data-dragged={dragged ? '' : undefined}
       data-drag-first={dragged?.first}
       tabindex={current ? 0 : -1}
@@ -266,7 +310,9 @@
         'group/bar absolute top-1/2 flex h-6 -translate-y-1/2 items-center gap-1 rounded-sm text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background data-dragged:z-5 roomy:h-8 roomy:after:absolute roomy:after:-inset-y-1.5',
         isMilestone
           ? 'z-2 justify-center bg-transparent text-foreground'
-          : 'bg-primary text-primary-foreground data-dragged:bg-primary data-dragged:shadow-lg data-dragged:ring-2 data-dragged:ring-ring can-hover:hover:bg-primary/90',
+          : outlined
+            ? 'border border-input-border bg-background text-foreground can-hover:hover:bg-muted'
+            : 'bg-primary text-primary-foreground data-dragged:bg-primary data-dragged:shadow-lg data-dragged:ring-2 data-dragged:ring-ring can-hover:hover:bg-primary/90',
         // The room at the sides is the grips', where there are grips for a finger.
         draggable && bar.width >= GRIPS_MIN_WIDTH
           ? 'roomy:after:inset-x-0'
@@ -310,9 +356,12 @@
           aria-hidden="true"
           class={[
             'pointer-events-none absolute top-1/2 left-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px] border shadow-xs transition-transform roomy:size-4',
-            line.late || line.loop
-              ? 'border-destructive bg-destructive'
-              : 'border-primary bg-primary/90 group-hover/bar:bg-primary group-hover/row:bg-primary',
+            line.late || line.loop ? 'border-destructive' : 'border-primary',
+            outlined
+              ? 'bg-background'
+              : line.late || line.loop
+                ? 'bg-destructive'
+                : 'bg-primary/90 group-hover/bar:bg-primary group-hover/row:bg-primary',
             dragged && [
               'scale-110 shadow-md ring-2 ring-ring',
               line.late || line.loop ? 'bg-destructive' : 'bg-primary',

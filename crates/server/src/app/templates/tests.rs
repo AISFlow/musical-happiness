@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use fvoci_model::{ContainerKind, ContainerVisibility};
+
 use super::*;
 
 /// A built-in template as the import stores it, in English, without the mark of
