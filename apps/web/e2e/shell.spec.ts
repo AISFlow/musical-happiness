@@ -6,7 +6,7 @@
  */
 import path from 'node:path';
 
-import { expect, test, type Page, type Request, type Response } from '@playwright/test';
+import { expect, test, type Page, type Response } from '@playwright/test';
 
 import { primaryKey, primaryName } from './keyboard.support.ts';
 import { boardPath } from './address.ts';
@@ -61,18 +61,13 @@ test('the app starts and requests only hashed, compressed files', async ({ page 
     });
   };
   page.on('response', onResponse);
-  const unanswered = new Set<Request>();
-  page.on('request', (request) => unanswered.add(request));
-  page.on('requestfinished', (request) => unanswered.delete(request));
-  page.on('requestfailed', (request) => unanswered.delete(request));
 
   try {
     await page.goto('/');
-    await expect(page.getByTestId('app-shell')).toBeVisible();
-    // The board, whose pieces come after the shell, then its fonts, and all that was asked for.
-    await expect(page.getByTestId('board-page')).toBeVisible();
+    // The board in its frame, then its fonts, and an answer to all that was asked for last.
+    await expect(page.getByTestId('app-shell').getByTestId('board-page')).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    await expect.poll(() => unanswered.size).toBe(0);
+    await Promise.all((await page.requests()).map((request) => request.response()));
   } finally {
     page.off('response', onResponse);
   }
