@@ -84,16 +84,16 @@ fn what_is_at_its_limit_is_within_it() {
 #[test]
 fn a_long_file_and_a_long_function_are_refused() {
     let measured = [
-        file(CODE, 871),
-        file("crates/a/tests/api/main.rs", 1601),
+        file(CODE, 761),
+        file("crates/a/tests/api/main.rs", 1201),
         function("grown", 101, 7),
         function("tests::a_scene", 201, 900),
     ];
     assert_eq!(
         judge(&measured),
         [
-            "crates/a/src/lib.rs:1: crates/a/src/lib.rs has 871 lines, the limit is 870",
-            "crates/a/tests/api/main.rs:1: crates/a/tests/api/main.rs has 1601 lines, the limit is 1600",
+            "crates/a/src/lib.rs:1: crates/a/src/lib.rs has 761 lines, the limit is 760",
+            "crates/a/tests/api/main.rs:1: crates/a/tests/api/main.rs has 1201 lines, the limit is 1200",
             "crates/a/src/lib.rs:7: crates/a/src/lib.rs: fn grown has 101 lines, the limit is 100",
             "crates/a/src/lib.rs:900: crates/a/src/lib.rs: fn tests::a_scene has 201 lines, the limit is 200",
         ]
@@ -353,7 +353,7 @@ fn planted_long_code_is_found_in_a_workspace() {
     assert_eq!(
         differences(&root),
         [
-            "crates/a/src/long.rs:1: crates/a/src/long.rs has 871 lines, the limit is 870",
+            "crates/a/src/long.rs:1: crates/a/src/long.rs has 761 lines, the limit is 760",
             "crates/a/src/lib.rs:1: crates/a/src/lib.rs: fn planted has 101 lines, the limit is 100",
         ],
         "a test file and a test of that length are within their limits, and only Rust is measured"
