@@ -13,7 +13,7 @@ use fvoci_model::{
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::common::{Client, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::diaries::{a_diary, text_of, write_body, written};
 use crate::guests::guest_of_the_workspace;
 use crate::own_space::own_workspace;
@@ -38,10 +38,8 @@ pub(crate) async fn archive_at(client: &Client, path: &str) -> BTreeMap<String, 
 /// `millis` as the archive writes a moment: UTC to the second.
 fn utc(millis: &Value) -> String {
     let millis = millis.as_i64().expect("milliseconds");
-    jiff::Timestamp::from_millisecond(millis)
-        .expect("a moment")
-        .strftime("%Y-%m-%dT%H:%M:%SZ")
-        .to_string()
+    let moment = jiff::Timestamp::from_millisecond(millis).expect("a moment");
+    moment.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 /// `text` with each value of `known` written as its name, so that what a run makes
@@ -73,59 +71,25 @@ pub(crate) fn doc(text: &str) -> Value {
 /// `PINNED` that holds them.
 async fn what_came_before(ts: &TestServer) -> BTreeMap<&'static str, Vec<(&'static str, String)>> {
     let client = &ts.client;
-    let board: Value = client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "Pinned Board", "visibility": "open"}),
-        )
-        .await
-        .created_json();
-    let board_id = board["id"].as_str().expect("id").to_owned();
-    let card: Value = client
-        .post(
-            &format!("{TEST_WS}/boards/{board_id}/cards"),
-            &json!({"title": "Pinned card"}),
-        )
-        .await
-        .created_json();
-    let wiki: Value = client
-        .post(
-            &format!("{TEST_WS}/wikis"),
-            &json!({"title": "Pinned Wiki", "visibility": "open"}),
-        )
-        .await
-        .created_json();
-    let wiki_id = wiki["id"].as_str().expect("id").to_owned();
+    let board = json!({"title": "Pinned Board", "visibility": "open"});
+    let board_id = id_of(&made(client, &format!("{TEST_WS}/boards"), &board).await);
+    let cards = format!("{TEST_WS}/boards/{board_id}/cards");
+    let card = made(client, &cards, &json!({"title": "Pinned card"})).await;
+    let wiki = json!({"title": "Pinned Wiki", "visibility": "open"});
+    let wiki_id = id_of(&made(client, &format!("{TEST_WS}/wikis"), &wiki).await);
     let pages = format!("{TEST_WS}/wikis/{wiki_id}/pages");
-    let page: Value = client
-        .post(&pages, &json!({"title": "Pinned page"}))
-        .await
-        .created_json();
-    let page_id = page["id"].as_str().expect("id").to_owned();
-    let page = client
-        .patch(
-            &format!("{pages}/{page_id}"),
-            &json!({"readAt": page["updatedAt"], "body": doc("Wiki page body")}),
-        )
-        .await;
+    let page = made(client, &pages, &json!({"title": "Pinned page"})).await;
+    let body = json!({"readAt": page["updatedAt"], "body": doc("Wiki page body")});
+    let at = format!("{pages}/{}", id_of(&page));
+    let page = client.patch(&at, &body).await;
     page.check_ok();
     let page = page.value();
     let own_ws = format!("/w/{}", own_workspace(client).await.id);
     let diary = a_diary(client, &own_ws).await;
-    let made = written(
-        client,
-        &diary,
-        &json!({"date": "2026-12-08", "mood": "good"}),
-    )
-    .await;
-    let made_id = made["id"].as_str().expect("id").to_owned();
-    let entry = write_body(
-        client,
-        &format!("{diary}/entries/{made_id}"),
-        &made,
-        "Diary body text",
-    )
-    .await;
+    let day = json!({"date": "2026-12-08", "mood": "good"});
+    let day = written(client, &diary, &day).await;
+    let at = format!("{diary}/entries/{}", id_of(&day));
+    let entry = write_body(client, &at, &day, "Diary body text").await;
     let moments = |made: &Value| {
         vec![
             ("created", format!("created: {}", utc(&made["createdAt"]))),
@@ -178,28 +142,18 @@ const PINNED: [(&str, &str); 3] = [
 /// data. The manifest is the one entry that changes: its counts name the new kinds.
 #[tokio::test]
 async fn what_the_archive_held_before_keeps_its_bytes() {
-    let ts = crate::common::Setup::native()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = Setup::native().start().await.init_basic().await;
     let known = what_came_before(&ts).await;
     let confirmed = confirm_password(&ts, &ts.client).await;
     let entries = archive(&confirmed).await;
 
-    let held: Vec<(&str, String)> = PINNED
-        .iter()
-        .map(|(path, _)| (*path, named(entry(&entries, path), &known[path])))
-        .collect();
-    let pinned: Vec<(&str, String)> = PINNED
-        .iter()
-        .map(|(path, text)| (*path, (*text).to_owned()))
-        .collect();
+    let held = PINNED.map(|(path, _)| (path, named(entry(&entries, path), &known[path])));
+    let pinned = PINNED.map(|(path, text)| (path, text.to_owned()));
     assert_eq!(held, pinned, "what the archive held before, byte for byte");
-    let study: Vec<(&String, &String)> = entries
+    let study = entries
         .iter()
-        .filter(|(path, _)| path.starts_with("study/"))
-        .collect();
+        .filter(|(path, _)| path.starts_with("study/"));
+    let study: Vec<(&String, &String)> = study.collect();
     assert!(!study.is_empty(), "the study data is in the archive");
     for (path, text) in study {
         assert_eq!(
@@ -229,11 +183,7 @@ async fn what_the_archive_held_before_keeps_its_bytes() {
 /// download at a time and five an hour.
 #[tokio::test]
 async fn the_download_keeps_its_step_up_slot_and_limiter() {
-    let ts = crate::common::Setup::native()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = Setup::native().start().await.init_basic().await;
     let refused = ts.client.get(EXPORT).await;
     refused.check_forbidden();
     assert_eq!(
@@ -246,24 +196,15 @@ async fn the_download_keeps_its_step_up_slot_and_limiter() {
     let me = confirmed.me().await.id;
     let held = ts.app.start_export(&me).expect("a place for the member");
     let busy = confirmed.get(EXPORT).await;
-    assert_eq!(
-        busy.status,
-        StatusCode::TOO_MANY_REQUESTS,
-        "{}",
-        busy.text()
-    );
+    let limit = StatusCode::TOO_MANY_REQUESTS;
+    assert_eq!(busy.status, limit, "{}", busy.text());
     assert_eq!(busy.error_reason(), "export_running", "{}", busy.text());
     drop(held);
     for _ in 0..5 {
         archive(&confirmed).await;
     }
     let limited = confirmed.get(EXPORT).await;
-    assert_eq!(
-        limited.status,
-        StatusCode::TOO_MANY_REQUESTS,
-        "{}",
-        limited.text()
-    );
+    assert_eq!(limited.status, limit, "{}", limited.text());
     assert_eq!(
         limited.error_reason(),
         "personal_export_rate_limited",
@@ -331,67 +272,40 @@ pub(crate) async fn journal_with(
 /// with an amount, a day and a body, and a unit `Appendix` at its top, and a shared
 /// schedule; the course's identifier.
 pub(crate) async fn course_with_units(client: &Client) -> String {
-    let course = made(
-        client,
-        &format!("{TEST_WS}/courses"),
-        &json!({"title": "Rust Course", "visibility": "open"}),
-    )
-    .await;
-    let course = id_of(&course);
+    let course = json!({"title": "Rust Course", "visibility": "open"});
+    let course = id_of(&made(client, &format!("{TEST_WS}/courses"), &course).await);
     let units = format!("{TEST_WS}/courses/{course}/units");
-    let chapter = id_of(
-        &made(
-            client,
-            &units,
-            &json!({"kind": "chapter", "title": "Basics"}),
-        )
-        .await,
-    );
+    let chapter = json!({"kind": "chapter", "title": "Basics"});
+    let chapter = id_of(&made(client, &units, &chapter).await);
     let unit = json!({"title": "Ownership", "parentId": chapter, "amount": 30,
                       "amountUnit": "minutes", "scheduledDate": "2026-12-14"});
     let unit = made(client, &units, &unit).await;
     let body = json!({"readAt": unit["updatedAt"], "body": doc("Each value has one owner")});
-    client
-        .patch(&format!("{units}/{}", id_of(&unit)), &body)
-        .await
-        .check_ok();
+    let at = format!("{units}/{}", id_of(&unit));
+    client.patch(&at, &body).await.check_ok();
     made(client, &units, &json!({"title": "Appendix"})).await;
     let schedule = json!({"startDate": "2026-12-14", "targetDate": "2026-12-31", "studyDays": 31});
-    client
-        .put(&format!("{TEST_WS}/courses/{course}/schedule"), &schedule)
-        .await
-        .check_ok();
+    let at = format!("{TEST_WS}/courses/{course}/schedule");
+    client.put(&at, &schedule).await.check_ok();
     course
 }
 
 /// A trip of the test workspace with a day whose note names two places, a traveler and
 /// an expense; the trip's identifier and how many notes it has.
 pub(crate) async fn trip_with_a_day(client: &Client) -> (String, usize) {
-    let trip = id_of(
-        &made(
-            client,
-            &format!("{TEST_WS}/trips"),
-            &json!({"title": "Seoul Walk", "visibility": "open"}),
-        )
-        .await,
-    );
+    let trip = json!({"title": "Seoul Walk", "visibility": "open"});
+    let trip = id_of(&made(client, &format!("{TEST_WS}/trips"), &trip).await);
     let base = format!("{TEST_WS}/trips/{trip}");
     let day = json!({"title": "Palace day", "sectionKind": "day", "dayDate": "2026-12-20"});
-    let day: TripNote = client
-        .post(&format!("{base}/notes"), &day)
-        .await
-        .created_json();
+    let day = client.post(&format!("{base}/notes"), &day).await;
+    let day: TripNote = day.created_json();
     let lines = [
         "10:00 Gyeongbokgung 37.5796, 126.9770",
         "13:00 Bukchon 37.5826, 126.9831",
     ];
     crate::trips::write_lines(client, &base, &day, &lines).await;
-    let traveler = made(
-        client,
-        &format!("{base}/travelers"),
-        &json!({"name": "Alice"}),
-    )
-    .await;
+    let travelers = format!("{base}/travelers");
+    let traveler = made(client, &travelers, &json!({"name": "Alice"})).await;
     let expense = json!({"expenseDate": "2026-12-20", "title": "Palace tickets", "category": "tickets",
                          "paidByTravelerId": traveler["id"], "amountMinor": 3000, "currency": "KRW"});
     made(client, &format!("{base}/expenses"), &expense).await;
@@ -408,31 +322,17 @@ pub(crate) async fn trip_with_a_day(client: &Client) -> (String, usize) {
     reason = "one archive read kind by kind against what was made"
 )]
 async fn the_archive_holds_the_journals_courses_and_trips_the_member_reads() {
-    let ts = crate::common::Setup::native()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = Setup::native().start().await.init_basic().await;
     let client = &ts.client;
     let own_ws = format!("/w/{}", own_workspace(client).await.id);
-    let own = id_of(
-        &made(
-            client,
-            &format!("{own_ws}/journals"),
-            &json!({"title": "Own Log"}),
-        )
-        .await,
-    );
+    let journals = format!("{own_ws}/journals");
+    let own = id_of(&made(client, &journals, &json!({"title": "Own Log"})).await);
+    let own_entries = format!("{journals}/{own}/entries");
     let bench = json!({"title": "Bench notes", "recordedAt": RECORDED + 250, "tags": ["lab", "#Bench"],
                        "body": doc("Measured twice")});
-    let bench = made(client, &format!("{own_ws}/journals/{own}/entries"), &bench).await;
+    let bench = made(client, &own_entries, &bench).await;
     let untitled = json!({"recordedAt": RECORDED + 3_600_000, "body": doc("Untitled thought")});
-    made(
-        client,
-        &format!("{own_ws}/journals/{own}/entries"),
-        &untitled,
-    )
-    .await;
+    made(client, &own_entries, &untitled).await;
     journal_with(client, TEST_WS, "Team Log", &["Standup"]).await;
     let course = course_with_units(client).await;
     let (trip, note_count) = trip_with_a_day(client).await;
@@ -457,40 +357,27 @@ async fn the_archive_holds_the_journals_courses_and_trips_the_member_reads() {
         entry(&own_log, "2026-12-08-1030.md").ends_with("Untitled thought\n"),
         "an untitled entry is named by when it was recorded"
     );
-    assert!(
-        entry(
-            &held_in(&entries, "journals", "Team Log"),
-            "2026-12-08-0930-Standup.md"
-        )
-        .ends_with("# Standup\n\nStandup\n"),
-        "a journal of a shared workspace"
-    );
+    let team_log = held_in(&entries, "journals", "Team Log");
+    let standup = entry(&team_log, "2026-12-08-0930-Standup.md");
+    let whole = standup.ends_with("# Standup\n\nStandup\n");
+    assert!(whole, "a journal of a shared workspace");
 
     let course_files = held_in(&entries, "courses", "Rust Course");
     let outline = json_entry(&course_files, "course.json");
     assert_eq!(outline["course"]["id"], course, "{outline}");
-    assert_eq!(
-        outline["course"]["schedule"]["startDate"], "2026-12-14",
-        "{outline}"
-    );
-    assert_eq!(outline["course"]["schedule"]["studyDays"], 31, "{outline}");
+    let schedule = &outline["course"]["schedule"];
+    assert_eq!(schedule["startDate"], "2026-12-14", "{outline}");
+    assert_eq!(schedule["studyDays"], 31, "{outline}");
     let nodes = outline["outline"].as_array().expect("the outline");
-    let titles: Vec<&str> = nodes
-        .iter()
-        .filter_map(|node| node["title"].as_str())
-        .collect();
+    let titles = nodes.iter().filter_map(|node| node["title"].as_str());
+    let titles: Vec<&str> = titles.collect();
     assert_eq!(titles.len(), 3, "a chapter and two units: {titles:?}");
-    let ownership = nodes
-        .iter()
-        .find(|node| node["title"] == "Ownership")
-        .expect("Ownership");
+    let ownership = nodes.iter().find(|node| node["title"] == "Ownership");
+    let ownership = ownership.expect("Ownership");
+    let amount = ["amount", "amountUnit", "scheduledDate"].map(|name| &ownership[name]);
     assert_eq!(
-        (
-            &ownership["amount"],
-            &ownership["amountUnit"],
-            &ownership["scheduledDate"]
-        ),
-        (&json!(30), &json!("minutes"), &json!("2026-12-14")),
+        amount,
+        [&json!(30), &json!("minutes"), &json!("2026-12-14")],
         "a unit's amount and day as the contract has them"
     );
     let unit = entry(&course_files, "chapters/Basics/Ownership.md");
@@ -501,10 +388,8 @@ async fn the_archive_holds_the_journals_courses_and_trips_the_member_reads() {
     ] {
         assert!(unit.contains(line), "{line:?} in {unit}");
     }
-    assert!(
-        unit.ends_with("# Ownership\n\nEach value has one owner\n"),
-        "{unit}"
-    );
+    let whole = unit.ends_with("# Ownership\n\nEach value has one owner\n");
+    assert!(whole, "{unit}");
     assert!(
         course_files.contains_key("units/Appendix.md"),
         "a unit at the top of the course: {:?}",
@@ -518,21 +403,14 @@ async fn the_archive_holds_the_journals_courses_and_trips_the_member_reads() {
     assert_eq!(held["travelers"][0]["name"], "Alice", "{held}");
     let held_notes = held["notes"].as_array().expect("the notes");
     assert_eq!(held_notes.len(), note_count, "every note: {held}");
-    let day = held_notes
-        .iter()
-        .find(|note| note["title"] == "Palace day")
-        .expect("the day");
+    let day = held_notes.iter().find(|note| note["title"] == "Palace day");
+    let day = day.expect("the day");
     assert_eq!(day["places"].as_array().map(Vec::len), Some(2), "{day}");
     assert_eq!(day["places"][0]["label"], "Gyeongbokgung", "{day}");
-    assert_eq!(
-        day["route"]["legs"].as_array().map(Vec::len),
-        Some(1),
-        "{day}"
-    );
-    assert!(
-        day.get("body").is_none(),
-        "a note's body is its Markdown: {day}"
-    );
+    let legs = day["route"]["legs"].as_array().map(Vec::len);
+    assert_eq!(legs, Some(1), "{day}");
+    let bodiless = day.get("body").is_none();
+    assert!(bodiless, "a note's body is its Markdown: {day}");
     assert_eq!(held["expenses"][0]["title"], "Palace tickets", "{held}");
     assert_eq!(held["expenses"][0]["amountMinor"], 3000, "{held}");
     let day_file = entry(&trip_files, "notes/Palace day.md");
@@ -553,14 +431,8 @@ async fn the_archive_holds_the_journals_courses_and_trips_the_member_reads() {
     ] {
         assert!(seeded.contains(line), "{line:?} in {seeded}");
     }
-    assert_eq!(
-        trip_files
-            .keys()
-            .filter(|path| path.starts_with("notes/"))
-            .count(),
-        note_count,
-        "a file a note"
-    );
+    let files = trip_files.keys().filter(|path| path.starts_with("notes/"));
+    assert_eq!(files.count(), note_count, "a file a note");
 
     let manifest = json_entry(&entries, "manifest.json");
     let note_count = u64::try_from(note_count).expect("a count");
@@ -587,11 +459,7 @@ async fn the_archive_holds_the_journals_courses_and_trips_the_member_reads() {
 /// wrote in what it was let into, and nothing a member wrote there.
 #[tokio::test]
 async fn another_members_records_are_left_out_whatever_the_member_reads() {
-    let ts = crate::common::Setup::native()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = Setup::native().start().await.init_basic().await;
     // Confirming the password turns the session over: the first member goes on with the
     // confirmed one.
     let first = &confirm_password(&ts, &ts.client).await;
@@ -601,20 +469,14 @@ async fn another_members_records_are_left_out_whatever_the_member_reads() {
         made(second, &format!("{TEST_WS}/{kind}"), &private).await;
     }
     let private = journal_with(second, TEST_WS, "Private journals", &["Private words"]).await;
-    second
-        .patch(
-            &format!("{TEST_WS}/containers/{private}"),
-            &json!({"visibility": "private"}),
-        )
-        .await
-        .check_ok();
+    let at = format!("{TEST_WS}/containers/{private}");
+    let closed = second.patch(&at, &json!({"visibility": "private"})).await;
+    closed.check_ok();
     let their_space = format!("/w/{}", own_workspace(second).await.id);
     journal_with(second, &their_space, "Their Own Log", &["Their own words"]).await;
     let open = journal_with(second, TEST_WS, "Open Journal", &["Open words"]).await;
-    first
-        .get(&format!("{TEST_WS}/journals/{open}/entries"))
-        .await
-        .check_ok();
+    let read = format!("{TEST_WS}/journals/{open}/entries");
+    first.get(&read).await.check_ok();
 
     let entries = archive(first).await;
     let paths: Vec<&String> = entries.keys().collect();
@@ -640,22 +502,12 @@ async fn another_members_records_are_left_out_whatever_the_member_reads() {
     let guest = guest_of_the_workspace(&ts).await;
     let invited = journal_with(first, TEST_WS, "Invited Journal", &["For the guest"]).await;
     journal_with(first, TEST_WS, "Uninvited Journal", &["Not for the guest"]).await;
-    first
-        .add_member(&ContainerMember::new(
-            &invited,
-            &guest,
-            ContainerRole::Editor,
-        ))
-        .await
-        .check_ok();
+    let editor = ContainerMember::new(&invited, &guest, ContainerRole::Editor);
+    first.add_member(&editor).await.check_ok();
     let second = &confirm_password(&ts, second).await;
     let words = json!({"title": "Guest words", "recordedAt": RECORDED, "body": doc("Guest words")});
-    made(
-        second,
-        &format!("{TEST_WS}/journals/{invited}/entries"),
-        &words,
-    )
-    .await;
+    let to = format!("{TEST_WS}/journals/{invited}/entries");
+    made(second, &to, &words).await;
     let entries = archive(second).await;
     let invited_files = held_in(&entries, "journals", "Invited Journal");
     assert_eq!(
@@ -664,16 +516,15 @@ async fn another_members_records_are_left_out_whatever_the_member_reads() {
         "the guest's own entry: {:?}",
         entries.keys().collect::<Vec<_>>()
     );
+    let own = invited_files
+        .values()
+        .all(|text| text.contains("Guest words"));
+    assert!(own, "{invited_files:?}");
+    let theirs =
+        |text: &String| text.contains("For the guest") || text.contains("Not for the guest");
+    let leaked = entries.values().any(theirs);
     assert!(
-        invited_files
-            .values()
-            .all(|text| text.contains("Guest words")),
-        "{invited_files:?}"
-    );
-    assert!(
-        !entries
-            .values()
-            .any(|text| text.contains("For the guest") || text.contains("Not for the guest")),
+        !leaked,
         "nothing the member wrote where the guest was let in"
     );
     assert!(
@@ -687,25 +538,14 @@ async fn another_members_records_are_left_out_whatever_the_member_reads() {
 /// one, and back in its place in the next archive once it is restored.
 #[tokio::test]
 async fn what_is_in_the_trash_is_left_out_until_it_is_restored() {
-    let ts = crate::common::Setup::native()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = Setup::native().start().await.init_basic().await;
     // Confirming the password turns the session over: the member works in the confirmed
     // one throughout.
     let client = &confirm_password(&ts, &ts.client).await;
-    let journal = journal_with(
-        client,
-        TEST_WS,
-        "Kept Log",
-        &["Kept entry", "Trashed entry"],
-    )
-    .await;
-    let listed: Value = client
-        .get(&format!("{TEST_WS}/journals/{journal}/entries"))
-        .await
-        .ok_json();
+    let kept = ["Kept entry", "Trashed entry"];
+    let journal = journal_with(client, TEST_WS, "Kept Log", &kept).await;
+    let listed = format!("{TEST_WS}/journals/{journal}/entries");
+    let listed: Value = client.get(&listed).await.ok_json();
     let trashed_entry = listed["entries"]
         .as_array()
         .and_then(|all| all.iter().find(|entry| entry["title"] == "Trashed entry"))
@@ -729,10 +569,8 @@ async fn what_is_in_the_trash_is_left_out_until_it_is_restored() {
 
     let entries = archive(client).await;
     let paths: Vec<&String> = entries.keys().collect();
-    assert!(
-        paths.iter().any(|path| path.contains("Kept entry")),
-        "{paths:?}"
-    );
+    let kept = paths.iter().any(|path| path.contains("Kept entry"));
+    assert!(kept, "{paths:?}");
     let (in_trash, live): (Vec<&String>, Vec<&String>) =
         paths.iter().partition(|path| path.starts_with("trash/"));
     for trashed in ["Trashed entry", "Trashed unit", "Trashed Log", "Seoul Walk"] {
@@ -741,10 +579,8 @@ async fn what_is_in_the_trash_is_left_out_until_it_is_restored() {
             "{trashed}: {paths:?}"
         );
     }
-    let trash_text: String = in_trash
-        .iter()
-        .map(|path| entries[*path].as_str())
-        .collect();
+    let trash_text = in_trash.iter().map(|path| entries[*path].as_str());
+    let trash_text: String = trash_text.collect();
     for trashed in ["Trashed entry", "Trashed unit", "Gone a while"] {
         assert!(
             trash_text.contains(trashed),
@@ -791,26 +627,13 @@ async fn what_is_in_the_trash_is_left_out_until_it_is_restored() {
 async fn a_journal_read_over_many_pages_is_written_whole() {
     /// More than two pages of the most a page holds (200).
     const ENTRIES: i64 = 2 * 200 + 37;
-    let ts = crate::common::Setup::native()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = Setup::native().start().await.init_basic().await;
     let client = &ts.client;
-    let journal = id_of(
-        &made(
-            client,
-            &format!("{TEST_WS}/journals"),
-            &json!({"title": "Long Log"}),
-        )
-        .await,
-    );
+    let journals = format!("{TEST_WS}/journals");
+    let journal = id_of(&made(client, &journals, &json!({"title": "Long Log"})).await);
     let workspaces: Vec<UserWorkspace> = client.get("/users/me/workspaces").await.ok_json();
-    let org_id = workspaces
-        .iter()
-        .find(|ws| ws.id == TEST_WORKSPACE_ID)
-        .map(|ws| ws.org_id.clone())
-        .expect("the test workspace's organization");
+    let shared = workspaces.iter().find(|ws| ws.id == TEST_WORKSPACE_ID);
+    let org_id = &shared.expect("the test workspace's organization").org_id;
     let me = client.me().await.id;
     let mut blocks: Vec<Block> = (0..ENTRIES)
         .map(|index| {
@@ -829,29 +652,18 @@ async fn a_journal_read_over_many_pages_is_written_whole() {
             }
         })
         .collect();
-    ts.app
-        .store()
-        .for_org(&org_id)
-        .expect("the organization")
-        .insert_blocks(&mut blocks, &me)
-        .await
-        .expect("the entries are stored");
+    let store = ts.app.store().for_org(org_id).expect("the organization");
+    let stored = store.insert_blocks(&mut blocks, &me).await;
+    stored.expect("the entries are stored");
 
     let entries = archive(&confirm_password(&ts, client).await).await;
     let files = held_in(&entries, "journals", "Long Log");
-    assert_eq!(
-        files.len(),
-        usize::try_from(ENTRIES).expect("a count"),
-        "{:?}",
-        files.keys()
-    );
+    let count = usize::try_from(ENTRIES).expect("a count");
+    assert_eq!(files.len(), count, "{:?}", files.keys());
     for index in 0..ENTRIES {
         let title = format!("Entry {index:03}.md");
-        assert_eq!(
-            files.keys().filter(|file| file.ends_with(&title)).count(),
-            1,
-            "{title} once"
-        );
+        let named = files.keys().filter(|file| file.ends_with(&title));
+        assert_eq!(named.count(), 1, "{title} once");
     }
     let manifest = json_entry(&entries, "manifest.json");
     assert_eq!(manifest["counts"]["journalEntries"], ENTRIES, "{manifest}");
@@ -865,21 +677,13 @@ async fn a_journal_read_over_many_pages_is_written_whole() {
 async fn a_trip_of_many_expenses_is_written_whole_from_one_read() {
     /// More than a page of blocks holds (200), over three days.
     const EXPENSES: usize = 200 + 23;
-    let ts = crate::common::Setup::native()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = Setup::native().start().await.init_basic().await;
     let client = &confirm_password(&ts, &ts.client).await;
     let trip = json!({"title": "Long Trip", "visibility": "open"});
     let trip = id_of(&made(client, &format!("{TEST_WS}/trips"), &trip).await);
     let base = format!("{TEST_WS}/trips/{trip}");
-    let traveler = made(
-        client,
-        &format!("{base}/travelers"),
-        &json!({"name": "Alice"}),
-    )
-    .await;
+    let travelers = format!("{base}/travelers");
+    let traveler = made(client, &travelers, &json!({"name": "Alice"})).await;
     for index in 0..EXPENSES {
         let expense = json!({"expenseDate": format!("2026-12-2{}", index % 3),
                              "title": format!("Expense {index:03}"), "category": "tickets",
@@ -893,12 +697,8 @@ async fn a_trip_of_many_expenses_is_written_whole_from_one_read() {
 
     let entries = archive(client).await;
     let held = json_entry(&held_in(&entries, "trips", "Long Trip"), "trip.json");
-    let written: Vec<&str> = held["expenses"]
-        .as_array()
-        .expect("the expenses")
-        .iter()
-        .filter_map(|expense| expense["id"].as_str())
-        .collect();
+    let written = held["expenses"].as_array().expect("the expenses").iter();
+    let written: Vec<&str> = written.filter_map(|one| one["id"].as_str()).collect();
     assert_eq!(written, in_order, "every expense once, in the trip's order");
     let manifest = json_entry(&entries, "manifest.json");
     assert_eq!(manifest["counts"]["tripExpenses"], EXPENSES, "{manifest}");
@@ -909,11 +709,7 @@ async fn a_trip_of_many_expenses_is_written_whole_from_one_read() {
 /// moved to the top is first, whenever it was made.
 #[tokio::test]
 async fn a_trip_lists_its_notes_in_the_trips_order() {
-    let ts = crate::common::Setup::native()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = Setup::native().start().await.init_basic().await;
     let client = &confirm_password(&ts, &ts.client).await;
     let trip = json!({"title": "Ordered Trip", "visibility": "open"});
     let trip = id_of(&made(client, &format!("{TEST_WS}/trips"), &trip).await);
@@ -924,26 +720,17 @@ async fn a_trip_lists_its_notes_in_the_trips_order() {
         made_notes.push(id_of(&made(client, &format!("{base}/notes"), &note).await));
     }
     let moved = &made_notes[2];
-    client
-        .patch(&format!("{base}/notes/{moved}"), &json!({"after": ""}))
-        .await
-        .check_ok();
+    let at = format!("{base}/notes/{moved}");
+    client.patch(&at, &json!({"after": ""})).await.check_ok();
     let snapshot: TripSnapshot = client.get(&base).await.ok_json();
     let in_order: Vec<String> = snapshot.notes.iter().map(|note| note.id.clone()).collect();
-    assert_eq!(
-        in_order.first(),
-        Some(moved),
-        "the trip's order: {in_order:?}"
-    );
+    let first = in_order.first();
+    assert_eq!(first, Some(moved), "the trip's order: {in_order:?}");
 
     let entries = archive(client).await;
     let held = json_entry(&held_in(&entries, "trips", "Ordered Trip"), "trip.json");
-    let written: Vec<String> = held["notes"]
-        .as_array()
-        .expect("the notes")
-        .iter()
-        .map(id_of)
-        .collect();
+    let written = held["notes"].as_array().expect("the notes");
+    let written: Vec<String> = written.iter().map(id_of).collect();
     assert_eq!(written, in_order, "the notes in the trip's order");
     ts.teardown().await;
 }
