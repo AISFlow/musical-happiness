@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use fvoci_collab::testing::{Editor, to_body};
 use fvoci_collab::{
-    BodyDoc, BodyTakeError, FIELD, TakeError, UpdateLimits, from_state, new_doc, state_counts,
-    state_of, take_update,
+    BodyDoc, BodyTakeError, FIELD, TakeError, TakenInPlace, UpdateLimits, from_state, new_doc,
+    state_counts, state_of, take_update,
 };
 use fvoci_model::{
     BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES, Body, BodyError, TABLE_MAX_COLUMNS,
@@ -164,6 +164,15 @@ impl Held {
             doc,
             state,
             changes,
+        }
+    }
+
+    /// What a state opened to, at the state it was opened with.
+    fn opened(opened: TakenInPlace) -> Self {
+        Self {
+            state: opened.state.expect("from_state encodes"),
+            changes: opened.changes,
+            doc: opened.doc,
         }
     }
 
@@ -807,11 +816,7 @@ fn format_item_at_root_exposed_by_delete_or_repair_cannot_bypass_cache() {
     )
     .bytes();
     let opened_c = BodyDoc::from_state(&base_c, &ROOMY).expect("(c) valid initial doc");
-    let mut held_c = Held {
-        state: opened_c.state.expect("from_state encodes"),
-        changes: opened_c.changes,
-        doc: opened_c.doc,
-    };
+    let mut held_c = Held::opened(opened_c);
     let del_first = Update {
         runs: Vec::new(),
         deleted: vec![(10, vec![(0, 1)])],
@@ -1031,11 +1036,7 @@ fn root_map_entry_injection_matches_scratch_take_and_never_leaks_files() {
     }));
     let opened = BodyDoc::from_state(&BodyDoc::from_body(Some(&initial)).state(), &ROOMY)
         .expect("initial opens");
-    let mut held = Held {
-        state: opened.state.expect("from_state encodes"),
-        changes: opened.changes,
-        doc: opened.doc,
-    };
+    let mut held = Held::opened(opened);
 
     // Scenario 1a: wire update injecting `XmlText("evil")` list child + valid `paragraph`
     // and `image`/`file` map entries (`key = Some(b"k")` / `Some(b"f")`) under `root`.
@@ -1113,11 +1114,7 @@ fn standalone_root_map_entry_matches_scratch_take_and_recovers() {
     }));
     let opened = BodyDoc::from_state(&BodyDoc::from_body(Some(&initial)).state(), &ROOMY)
         .expect("initial opens");
-    let mut held = Held {
-        state: opened.state.expect("from_state encodes"),
-        changes: opened.changes,
-        doc: opened.doc,
-    };
+    let mut held = Held::opened(opened);
 
     let scenario_2_wire = Update::of(
         42,

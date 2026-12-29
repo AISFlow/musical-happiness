@@ -213,7 +213,7 @@ impl<'bytes> Walk<'bytes> {
     }
 
     /// What a change of a kind holds, read to its end.
-    pub(super) fn content(&mut self, kind: u8) -> Result<Content<'bytes>, Refusal> {
+    fn content(&mut self, kind: u8) -> Result<Content<'bytes>, Refusal> {
         match kind {
             // Deleted content: its length.
             1 => Ok(Content::Deleted(self.number(MAX_CLOCK)?)),

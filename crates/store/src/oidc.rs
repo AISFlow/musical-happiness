@@ -16,7 +16,7 @@ use crate::accounts::{self, Which};
 use crate::db::{FromRow, Id, LockRank, Row, RowLock, Scope};
 use crate::error::StoreError;
 use crate::oidc_identities::TiedTo;
-use crate::sessions::{self};
+use crate::sessions;
 
 /// The columns of a provider, in the order [`StoredProvider::from_row`] reads them.
 const PROVIDER_COLUMNS: &str = "id, org_id, issuer, client_id, client_secret, auto_join, enabled, \

@@ -20,7 +20,7 @@ use crate::containers::find_member;
 use crate::db::{FromRow, Id, LockRank, OptId, Param, Row, RowLock, Scope, Sql, Time};
 use crate::error::StoreError;
 use crate::link_locks::{self, Turn};
-use crate::trash::{self};
+use crate::trash;
 use crate::{Standing, Store};
 
 pub use accepting::{Acceptance, Accepted, Acceptor, Inviter, InviterOfContainer};

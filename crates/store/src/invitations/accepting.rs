@@ -10,7 +10,7 @@ use crate::audit::{self, AuditEntry};
 use crate::containers::{find_member, save_member};
 use crate::db::{Id, Scope};
 use crate::error::{StoreError, Taken};
-use crate::link_locks::{self};
+use crate::link_locks;
 use crate::trash::{self, TrashedRoles};
 use crate::{Standing, Store, signups};
 use fvoci_model::InstanceRole;
