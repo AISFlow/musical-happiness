@@ -1,6 +1,7 @@
 /**
- * "Load more" of a journal read by a public link, while its list is read anew: the cursor is
- * of the rows shown before, and asks for nothing until the list has one of its own.
+ * "Load more" of a journal read by a public link. Where it fails, the rows loaded stay and the
+ * same ones are asked for again; while the list is read anew, the cursor is of the rows shown
+ * before, and asks for nothing until the list has one of its own.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -50,7 +51,8 @@ const pageOf = (title: string, next?: string): JournalEntriesPage => ({
   ...(next === undefined ? {} : { nextBeforeRecordedAt: AT, nextBeforeId: next }),
 });
 
-it('asks for no more rows while the list is read anew, and reads one that failed again first', async () => {
+/** The page at its first rows (`A`, more of them to ask for), and how its list is asked. */
+async function opened() {
   const listEntries = vi.fn<SharedJournalApi['listEntries']>().mockResolvedValue(pageOf('A', 'a'));
   const api = { listEntries, listTags: () => Promise.resolve([{ tag: 'pcr', count: 2 }]) };
   const route = { kind: 'shared', boardId: 'j1', viewId: undefined, readToken: 'tok' };
@@ -59,6 +61,47 @@ it('asks for no more rows while the list is read anew, and reads one that failed
   render(SharedJournalPage, { backend, containerId: 'j1', locale: 'en', router });
   const more = await screen.findByTestId('journal-load-more');
   expect(more).toBeEnabled();
+  const asked = (): unknown[] => listEntries.mock.calls.map(([query]) => query?.beforeId);
+  return { listEntries, more, asked };
+}
+const shown = (): (string | null)[] =>
+  screen.getAllByTestId('journal-timeline-item').map((item) => item.getAttribute('data-entry-id'));
+
+it('keeps the rows loaded where more of them fail to come, and asks for the same ones again', async () => {
+  const { listEntries, more, asked } = await opened();
+  listEntries.mockRejectedValueOnce(new Error('offline'));
+  await fireEvent.click(more);
+  const notice = await screen.findByTestId('shared-journal-more-failed');
+  expect(notice).toHaveTextContent('This could not be loaded.');
+  expect(shown()).toEqual(['A']);
+
+  // Gone while it asks again, back where that fails too, and gone for good once the rows are there.
+  listEntries.mockRejectedValueOnce(new Error('offline'));
+  await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await screen.findByTestId('shared-journal-more-failed');
+  listEntries.mockResolvedValueOnce(pageOf('B'));
+  await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await waitFor(() => {
+    expect(shown()).toEqual(['A', 'B']);
+  });
+  expect(screen.queryByTestId('shared-journal-more-failed')).toBeNull();
+  expect(asked()).toEqual([undefined, 'a', 'a', 'a']);
+});
+
+it('says nothing of rows that failed to come once the list is read anew', async () => {
+  const { listEntries, more } = await opened();
+  listEntries.mockRejectedValueOnce(new Error('offline'));
+  await fireEvent.click(more);
+  await screen.findByTestId('shared-journal-more-failed');
+  await fireEvent.click(screen.getByTestId('journal-tag-filter'));
+  await waitFor(() => {
+    expect(listEntries).toHaveBeenLastCalledWith(expect.objectContaining({ tag: 'pcr' }));
+  });
+  expect(screen.queryByTestId('shared-journal-more-failed')).toBeNull();
+});
+
+it('asks for no more rows while the list is read anew, and reads one that failed again first', async () => {
+  const { listEntries, more, asked } = await opened();
 
   const reading = holdNext(listEntries);
   await fireEvent.click(screen.getByTestId('journal-tag-filter'));
@@ -72,7 +115,6 @@ it('asks for no more rows while the list is read anew, and reads one that failed
   });
 
   listEntries.mockResolvedValueOnce(pageOf('B', 'b')).mockResolvedValueOnce(pageOf('C'));
-  const asked = (): unknown[] => listEntries.mock.calls.map(([query]) => query?.beforeId);
   await fireEvent.click(more);
   await waitFor(() => {
     expect(screen.getByTestId('journal-timeline-item')).toHaveTextContent('B');

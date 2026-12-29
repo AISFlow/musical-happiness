@@ -1,14 +1,12 @@
 /**
- * The card detail, end to end, on the in-memory backend. Every test runs in
- * the three projects, which are the three stages of the page: `desktop`
- * (expanded: the card is a dialog), `middle` (medium: a panel at the right),
- * `mobile` (compact: the whole screen).
+ * The card detail, end to end, on the in-memory backend. Every test runs in the three projects,
+ * which are the three stages of the page: `desktop` (expanded: the card is a dialog), `middle`
+ * (medium: a panel at the right), `mobile` (compact: the whole screen).
  *
- * A card is reached by its address, which does not depend on how the board
- * behind it draws its cards. The tests that are about coming from the board
- * (back closes, the focus returns) press a card on the board instead. Its
- * comments and attachments are in `card-comments.spec.ts`, its body and the
- * pictures of it in `card-body.spec.ts`.
+ * A card is reached by its address, which does not depend on how the board behind it draws its
+ * cards. The tests that are about coming from the board (back closes, the focus returns) press a
+ * card on the board instead. Its comments and attachments are in `card-comments.spec.ts`, its
+ * body and the pictures of it in `card-body.spec.ts`.
  */
 import { expect, test, type Locator } from '@playwright/test';
 
@@ -18,6 +16,7 @@ import {
   bodyEditor,
   cardMenu,
   cardPath,
+  cardStands,
   cardTitle,
   closePicker,
   commentField,
@@ -36,11 +35,18 @@ import {
 } from './card.support.ts';
 import { clipboardPermissions, documentBoundary } from './keyboard.support.ts';
 import { scrollTo } from './scroll.support.ts';
-import { FIRST_BOARD_DAY, dev, openApp, openFirstBoard, pressInBar } from './shell.support.ts';
+import {
+  FIRST_BOARD_DAY,
+  chooseFromMenu,
+  dev,
+  openApp,
+  openFirstBoard,
+  pressAtRest,
+  pressInBar,
+} from './shell.support.ts';
 
-// The longer tests here take a dozen steps each. On a machine that is busy with
-// other work they have run past the default of thirty seconds without anything
-// being wrong, so every test of this file gets three times that.
+// The longer tests here take a dozen steps each, and on a busy machine have run past the default
+// of thirty seconds without anything being wrong: every test of this file gets three times that.
 test.describe.configure({ mode: 'parallel', timeout: 90_000 });
 
 test('the card has the frame of its stage', async ({ page }) => {
@@ -294,10 +300,8 @@ test('a property is added, named, changed to another kind after a warning, and d
   const types = page.getByTestId('property-types');
   const confirm = page.getByTestId('confirm-dialog');
   /** Opens the menu of the property, and chooses a line of it. */
-  const choose = async (action: string): Promise<void> => {
-    await notes.getByTestId('property-name').click();
-    await menu.locator(`[data-action="${action}"]`).click();
-  };
+  const choose = (action: string): Promise<void> =>
+    chooseFromMenu(page, notes.getByTestId('property-name'), action);
   const answer = (name: string): Promise<void> => confirm.getByRole('button', { name }).click();
 
   // Add: the kinds to choose from; the new property is the last line and its menu is open for naming it.
@@ -305,7 +309,7 @@ test('a property is added, named, changed to another kind after a warning, and d
   await expect(page.locator('[data-action="number"]')).toHaveText('Number');
   await expect(page.locator('[data-action="multiSelect"]')).toHaveText('Multi select');
   await expect(page.locator('[data-action="updatedBy"]')).toHaveText('Last updated by');
-  await page.locator('[data-action="text"]').click();
+  await pressAtRest(page.locator('[data-action="text"]'));
   await expect(dialog(page).locator('[data-property]')).toHaveCount(count + 1);
   await expect(menu).toBeVisible();
   // The menu says what kind the property is.
@@ -363,13 +367,10 @@ test('a property is added, named, changed to another kind after a warning, and d
   await expect.poll(async () => (await definitions()).length).toBe(count);
 });
 
-test('a name typed into the menu is kept when a kind is chosen right after it', async ({
-  page,
-}) => {
+test('a name typed into the menu is kept when a kind is chosen after it', async ({ page }) => {
   await openTaskCard(page);
   // Add an unused link property so changing its kind needs no confirmation.
-  await page.getByTestId('add-property').click();
-  await page.locator('[data-action="url"]').click();
+  await chooseFromMenu(page, page.getByTestId('add-property'), 'url');
   const menu = page.getByTestId('property-menu');
   await menu.getByRole('textbox', { name: 'Property name' }).fill('Source');
   await menu.locator('[data-action="type"]').click();
@@ -387,14 +388,13 @@ test('menus that open and close inside the card leave the history alone: one ste
   await expect(onBoard).toBeVisible();
   const board = page.url();
   await onBoard.click();
-  await expect(page.getByTestId('card-comments')).toBeVisible();
+  await cardStands(page);
   const opened = page.url();
 
   // The card's menu, then a property added from one menu while the next opens by itself:
   // on a compact page these are sheets, and each takes a step of the history while it is open.
   await cardMenu(page, 'copy-link');
-  await page.getByTestId('add-property').click();
-  await page.locator('[data-action="checkbox"]').click();
+  await chooseFromMenu(page, page.getByTestId('add-property'), 'checkbox');
   await expect(page.getByTestId('property-menu')).toBeVisible();
   await closePicker(page);
   await expect(page.getByTestId('property-menu')).toBeHidden();

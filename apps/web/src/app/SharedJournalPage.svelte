@@ -21,6 +21,7 @@
     type JournalEntrySummary,
     type JournalTagCount,
   } from '$lib/state/journal-types.ts';
+  import { Button } from '$lib/ui/button/index.js';
 
   import type { Router } from './router.svelte.ts';
 
@@ -41,6 +42,8 @@
   let tags = $state.raw<JournalTagCount[]>([]);
   let hasMore = $state(false);
   let loadingMore = $state(false);
+  /** The last "Load more" failed: the rows loaded stay, and the same ones can be asked for again. */
+  let moreFailed = $state(false);
   let nextBeforeRecordedAt: number | undefined;
   let nextBeforeId: string | undefined;
   let tagFilter = $state<string | undefined>(undefined);
@@ -127,6 +130,7 @@
     }
     const seq = ++listSeq;
     loadingMore = false;
+    moreFailed = false;
     status = 'loading';
     const bounds = monthBounds(activeMonth);
     try {
@@ -167,6 +171,7 @@
     if (nextBeforeRecordedAt === undefined || !nextBeforeId) return;
     const seq = listSeq;
     loadingMore = true;
+    moreFailed = false;
     const bounds = monthBounds(monthFilter);
     try {
       const api = await backend.sharedJournal();
@@ -185,7 +190,7 @@
       nextBeforeRecordedAt = page.nextBeforeRecordedAt;
       nextBeforeId = page.nextBeforeId;
     } catch {
-      if (seq === listSeq) status = 'failed';
+      if (seq === listSeq) moreFailed = true;
     } finally {
       if (seq === listSeq) loadingMore = false;
     }
@@ -244,6 +249,25 @@
   const narrow = $derived(!pane.columns);
 </script>
 
+{#snippet moreFailedNotice()}
+  <div
+    class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t p-3"
+    data-testid="shared-journal-more-failed"
+  >
+    <p class="text-sm text-destructive" role="alert">{m.app_problem_load()}</p>
+    <Button
+      variant="outline"
+      size="sm"
+      class="roomy:min-h-touch"
+      onclick={() => {
+        void loadMore();
+      }}
+    >
+      {m.app_retry()}
+    </Button>
+  </div>
+{/snippet}
+
 <div
   class={narrow ? 'flex h-full min-h-0 flex-col' : 'flex h-full min-h-0 flex-row'}
   data-testid="shared-journal-page"
@@ -282,6 +306,7 @@
         monthFilter = '';
       }}
       onLoadMore={() => void loadMore()}
+      footer={moreFailed ? moreFailedNotice : undefined}
     />
   </aside>
 
