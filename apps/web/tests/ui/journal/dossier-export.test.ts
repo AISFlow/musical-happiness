@@ -158,6 +158,17 @@ it('names who a text mentions, and says that they are unknown only when the serv
   // Let in since, though the visit has it that they are left out.
   people.mockResolvedValue([user]);
   expect(await next('md')).toContain('@Jo');
+  // The workspace is read anew as the name comes, which is lost by it.
+  const again = () => {
+    workspace.info = workspace.info && { ...workspace.info };
+  };
+  workspace.users = users;
+  again();
+  people.mockImplementationOnce(() => {
+    again();
+    return Promise.resolve([user]);
+  });
+  expect(await next('md')).toContain('@Jo');
 });
 
 it('saves nothing when a text cannot be read', async () => {

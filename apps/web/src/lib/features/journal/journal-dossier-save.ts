@@ -83,15 +83,17 @@ function openText({ openEntry }: JournalStore): Pick<Read, 'id' | 'body'> | unde
 type LearnPeople = (userIds: readonly string[]) => Promise<void>;
 
 function peopleOf({ workspace }: JournalStore): LearnPeople {
-  const visit = workspace.info;
+  const workspaceId = workspace.info?.id;
   const leftOut = new Set<string>();
   const unnamed = (ids: readonly string[]): string[] =>
-    workspace.info === visit ? ids.filter((id) => !leftOut.has(id) && !workspace.user(id)) : [];
+    workspace.info?.id === workspaceId
+      ? ids.filter((id) => !leftOut.has(id) && !workspace.user(id))
+      : [];
   return async (userIds) => {
     await workspace.learnUsers(userIds);
     const asked = unnamed(userIds);
-    if (!visit || asked.length === 0) return;
-    const found = await workspace.backend.usersById(visit.id, asked);
+    if (!workspaceId || asked.length === 0) return;
+    const found = await workspace.backend.usersById(workspaceId, asked);
     const known = new Set(found.map(({ id }) => id));
     for (const id of asked) if (!known.has(id)) leftOut.add(id);
     // Someone left out before, and let in since, is asked for again only as a member.
