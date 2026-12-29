@@ -56,7 +56,11 @@ async fn fixture() -> (TestServer, Steps) {
     steps.run(board).await.json::<Container>();
     let page = "POST {ws}/boards/{board}/booking-pages {every day} => 201
     | id=/id | token=/token";
-    steps.run(page).await;
+    let page = steps.run(page).await.value();
+    assert!(
+        page["token"].is_string(),
+        "what the address ends in is a string"
+    );
     steps.name("page", steps.filled("{ws}/booking-pages/{id}"));
     steps.name("book", steps.filled("/book/{token}"));
     (ts, steps)
@@ -135,10 +139,11 @@ nobody: POST {book}/slots {bea} => 200"#;
 #[tokio::test]
 async fn an_address_given_a_new_token_or_turned_off_opens_nothing() {
     let (ts, mut steps) = fixture().await;
-    let asked = r#"
-POST {page}/rotate-token => 200 | /token not "{token}" | new=/token
-nobody: GET {book} => 404"#;
-    let nothing = steps.run(asked).await;
+    let rotated = steps.run("POST {page}/rotate-token => 200").await.value();
+    let new = rotated["token"].as_str().expect("a token");
+    assert_ne!(new, steps.named("token"), "another token");
+    steps.name("new", new);
+    let nothing = steps.run("nobody: GET {book} => 404").await;
     let unknown = "nobody: GET /book/not-a-token-of-anything";
     let unknown = steps.ask(unknown).await;
     let told = |answer: &ApiResponse| (answer.status, answer.value()["detail"].clone());

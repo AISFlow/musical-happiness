@@ -210,13 +210,20 @@ async fn assert_same_citekey_and_reingest_visibility(
     org_id: &str,
     alice_id: &str,
 ) {
-    let asked = r#"
-# Distinct DOIs with identical citekey must keep distinct DAV files.
-POST {ws}/library/ingest/identifier {"identifier": "10.1000/same-citekey-a"} => 201
-    | first=/item/davNodeId
-POST {ws}/library/ingest/identifier {"identifier": "10.1000/same-citekey-b"} => 201
-    | /item/davNodeId not "{first}""#;
-    steps.run(asked).await;
+    let same_a = r#"POST {ws}/library/ingest/identifier {"identifier": "10.1000/same-citekey-a"}"#;
+    let same_b = r#"POST {ws}/library/ingest/identifier {"identifier": "10.1000/same-citekey-b"}"#;
+    let same_a: Value = steps.ask(same_a).await.created_json();
+    let same_b: Value = steps.ask(same_b).await.created_json();
+    // The identifiers as they were answered: a captured one is text whatever it was.
+    let (node_a, node_b) = (&same_a["item"]["davNodeId"], &same_b["item"]["davNodeId"]);
+    assert!(
+        node_a.is_string() && node_b.is_string(),
+        "{node_a} and {node_b}"
+    );
+    assert_ne!(
+        node_a, node_b,
+        "distinct DOIs with identical citekey must keep distinct DAV files"
+    );
 
     let dav_tok = json!({"name": "reingest-dav", "scopes": ["dav"], "orgId": org_id});
     let dav_tok = issue_dav_token(&ts.client, dav_tok).await;

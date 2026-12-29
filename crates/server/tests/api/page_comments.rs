@@ -374,11 +374,20 @@ DELETE {ws}/wikis/{wiki}/pages/{page} => 204
 POST {comments}/{own}/restore {} => 404
 POST {ws}/wikis/{wiki}/pages/{page}/restore {} => 200
 POST {comments}/{with}/restore {} => 404
-# Back with its page; the one deleted on its own before stays in the trash, and
-# comes back on its own.
-GET {comments} => 200 | some {"id": "{with}"} | no {"id": "{own}"}
-POST {comments}/{own}/restore {} => 200"#;
-    steps.run(asked).await;
+GET {comments} => 200"#;
+    let listed = steps.run(asked).await.value();
+    let listed: Vec<String> = listed.as_array().expect("a list").iter().map(id).collect();
+    let (with_page, own) = (
+        steps.named("with").to_owned(),
+        steps.named("own").to_owned(),
+    );
+    assert!(
+        listed.contains(&with_page),
+        "back with its page: {listed:?}"
+    );
+    // The one deleted on its own before stays in the trash, and comes back on its own.
+    assert!(!listed.contains(&own), "{listed:?}");
+    steps.run("POST {comments}/{own}/restore {} => 200").await;
     th.teardown().await;
 }
 
