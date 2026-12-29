@@ -5,6 +5,8 @@
   beside them on a wide page and under them otherwise. A new routine, a
   change and a day are edited over the page (RoutineEditor, RoutineDayEditor).
   The reader's days are saved as a CSV file to look back on (routine-csv.ts).
+  Their plan of today and focus timer are the page's to give (`loop`), and what
+  came of asking for either is said at the foot of the screen.
   The team docks beside the cards once the page is wide, and the cards stand
   in two columns once there is room beside it: measured, not queried, so the
   app's stylesheet gains no rule for it.
@@ -19,6 +21,7 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
+  import { displayTime } from '$lib/logic/format.ts';
   import { DeviceToday } from '$lib/state/device-today.svelte.ts';
   import type { RoutineView } from '$lib/state/routine-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -29,22 +32,33 @@
   import RoutineEditor from './RoutineEditor.svelte';
   import RoutineTeamPanel from './RoutineTeamPanel.svelte';
   import { logged, saveRoutineCsv } from './routine-csv.ts';
+  import type { RoutineLoop } from './routine-loop.ts';
   import { RoutinesStore } from './routines.svelte.ts';
 
-  let { workspace, workspaceId }: { workspace: Workspace; workspaceId: string } = $props();
+  interface Props {
+    workspace: Workspace;
+    workspaceId: string;
+    /** The reader's own day, where they have one here. */
+    loop?: RoutineLoop | undefined;
+  }
+
+  let { workspace, workspaceId, loop }: Props = $props();
 
   /** Pixels: where the team docks, its column with the gap, and where cards scale to 2–3 cols. */
   const TEAM_DOCKS_AT = 1100;
   const TEAM_WIDTH = 336;
   const TWO_COLUMNS_AT = 780;
   const THREE_COLUMNS_AT = 1220;
+  /** How long what came of a press is said, in milliseconds. */
+  const SAID_MS = 8000;
 
-  // The screen is made anew for another workspace (`RoutinesPage` keys it).
+  // The screen is made anew for another workspace or reader (`RoutinesPage` keys it).
   // svelte-ignore state_referenced_locally
   const store = new RoutinesStore(workspace, workspaceId);
   void store.load();
   onDestroy(() => {
     store.dispose();
+    clearTimeout(silence);
   });
   nameWindow(() => [m.routine_title()]);
 
@@ -82,6 +96,33 @@
     edited = routine;
     opener = from;
     editing = true;
+  }
+
+  let said = $state('');
+  let silence: ReturnType<typeof setTimeout> | undefined;
+
+  function say(text: string): void {
+    said = text;
+    clearTimeout(silence);
+    silence = setTimeout(() => {
+      said = '';
+    }, SAID_MS);
+  }
+
+  function planToday({ id, title }: RoutineView, { onPlanToday }: RoutineLoop): void {
+    const planned = onPlanToday(id);
+    if (!planned) {
+      say(m.today_plan_no_room({ title }));
+      return;
+    }
+    const { timeZone, hourCycle } = workspace.regional;
+    const time = displayTime(planned.at, { locale, timeZone, hourCycle });
+    const added = m.my_work_plan_added({ title, time });
+    say(planned.kept ? added : `${added} ${m.today_plan_not_kept()}`);
+  }
+
+  async function focusOn({ id, title }: RoutineView, { onFocus }: RoutineLoop): Promise<void> {
+    if (await onFocus({ id, title })) say(m.my_work_focus_started({ title }));
   }
 
   async function unarchive(routineId: string): Promise<void> {
@@ -174,6 +215,13 @@
                   today={list.today}
                   {locale}
                   timeZone={workspace.regional.timeZone}
+                  loop={loop && {
+                    planned: loop.isPlannedToday(routine.id),
+                    onPlan: () => {
+                      planToday(routine, loop);
+                    },
+                    onFocus: () => void focusOn(routine, loop),
+                  }}
                   onEdit={edit}
                   onPickDay={(
                     picked: RoutineView,
@@ -219,6 +267,7 @@
         {/if}
       </div>
     {/if}
+    <p role="status" class={{ said }} data-testid="routine-said">{said}</p>
   </div>
 </div>
 
@@ -283,6 +332,18 @@
     border-radius: 0.5rem;
     background: var(--muted);
     font-size: 0.875rem;
+  }
+
+  .said {
+    position: sticky;
+    bottom: 0.5rem;
+    z-index: 10;
+    justify-self: center;
+    padding: 0.25rem 0.625rem;
+    border-radius: 0.375rem;
+    background: var(--foreground);
+    color: var(--background);
+    font-size: 0.8125rem;
   }
 
   .empty {

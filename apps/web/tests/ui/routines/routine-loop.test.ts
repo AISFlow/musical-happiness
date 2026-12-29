@@ -1,0 +1,173 @@
+/**
+ * The routines with the reader's own day, as the page puts them together: a place in the plan
+ * of today and the focus timer, for who reads the space now and while it is open to them.
+ */
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { focusSession } from '$lib/features/today/focus-session.svelte.ts';
+import { m } from '$lib/i18n/paraglide/messages.js';
+import type { Workspace } from '$lib/state/workspace.svelte.ts';
+
+import RoutinesPage from '../../../src/app/RoutinesPage.svelte';
+import { settle } from '../../state/support.ts';
+import { makeToday, stopClock } from '../today/support.ts';
+
+const TITLE = 'Stretch in private';
+
+beforeEach(() => {
+  stopClock();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    },
+  );
+});
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+async function opened() {
+  const made = await makeToday();
+  const { workspace, workspaceId } = made;
+  const api = await made.backend.routines();
+  const create = (title: string) =>
+    api.create(workspaceId, {
+      title,
+      icon: '',
+      color: 'green',
+      kind: 'check',
+      unit: '',
+      targetValue: 1,
+      targetDaysPerWeek: 7,
+    });
+  const routine = await create(TITLE);
+  const read = await create('Read');
+  const { unmount } = render(RoutinesPage, { workspace, workspaceId });
+  await screen.findAllByTestId('routine-plan');
+  return { ...made, api, routine, read, unmount };
+}
+
+const cardOf = (title: string) => {
+  const found = screen
+    .getAllByTestId('routine-card')
+    .find((one) => one.textContent.includes(title));
+  if (!found) throw new Error(`no card of ${title}`);
+  return within(found);
+};
+const planOf = (title: string) => cardOf(title).getByTestId('routine-plan');
+const said = () => screen.getByTestId('routine-said').textContent;
+const plans = () =>
+  Array.from({ length: localStorage.length }, (_, at) => localStorage.key(at) ?? '')
+    .filter((key) => key.startsWith('fvoci:day-plan:'))
+    .map((key) => [key, localStorage.getItem(key) ?? ''] as const);
+
+describe('planning a routine for today', () => {
+  it('puts it at the next free time, once, by its identifier alone', async () => {
+    const { routine, unmount, workspace, workspaceId } = await opened();
+    await fireEvent.click(planOf(TITLE));
+    expect(planOf(TITLE)).toHaveTextContent(m.routine_planned_today());
+    expect(planOf(TITLE)).toHaveAttribute('aria-disabled', 'true');
+    expect(planOf('Read')).toHaveTextContent(m.routine_plan_today());
+    expect(said()).toMatch(/Stretch in private.*12:00/);
+
+    await fireEvent.click(planOf(TITLE));
+    const [plan, ...others] = plans();
+    expect(others).toEqual([]);
+    expect(plan?.[0]).toContain(`${workspace.me?.id}:${workspaceId}:2026-12-27`);
+    expect(plan?.[1].match(/"routine"/g)).toHaveLength(1);
+    expect(plan?.[1]).toContain(routine.id);
+    expect(plan?.[1]).not.toContain(TITLE);
+
+    unmount();
+    render(RoutinesPage, { workspace, workspaceId });
+    await screen.findAllByTestId('routine-plan');
+    expect(planOf(TITLE)).toHaveTextContent(m.routine_planned_today());
+  });
+
+  it('says that the day has no room left', async () => {
+    await opened();
+    vi.setSystemTime(Date.UTC(2026, 11, 27, 14, 55));
+    await fireEvent.click(planOf(TITLE));
+    expect(said()).toBe(m.today_plan_no_room({ title: TITLE }));
+    expect(plans()).toEqual([]);
+  });
+
+  it('says that the browser keeps no plan', async () => {
+    await opened();
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    await fireEvent.click(planOf(TITLE));
+    expect(said()).toContain(m.today_plan_not_kept());
+  });
+
+  it('is not offered for one that is done, unless it is planned already', async () => {
+    const { api, routine, read, workspace, workspaceId, unmount } = await opened();
+    await fireEvent.click(planOf('Read'));
+    for (const { id } of [routine, read]) {
+      await api.putLog(workspaceId, id, '2026-12-27', { value: 1 });
+    }
+    unmount();
+    render(RoutinesPage, { workspace, workspaceId });
+    await screen.findAllByTestId('routine-focus');
+    expect(cardOf(routine.title).queryByTestId('routine-plan')).toBeNull();
+    expect(planOf('Read')).toHaveTextContent(m.routine_planned_today());
+  });
+});
+
+describe('a focus on a routine', () => {
+  it('sets the timer of the page going on it', async () => {
+    const { workspace, workspaceId, routine } = await opened();
+    const focusOn = vi.spyOn(focusSession(workspace) ?? { focusOn: vi.fn() }, 'focusOn');
+    await fireEvent.click(cardOf(TITLE).getByTestId('routine-focus'));
+    await waitFor(() => {
+      expect(said()).toBe(m.my_work_focus_started({ title: TITLE }));
+    });
+    const target = { kind: 'routine', workspaceId, containerId: '', refId: routine.id };
+    expect(focusOn).toHaveBeenCalledExactlyOnceWith(target, TITLE);
+  });
+});
+
+describe('a reader who may not have the space', () => {
+  const locks = (workspace: Workspace) => {
+    if (workspace.info) workspace.info = { ...workspace.info, passwordRequired: true };
+  };
+  const enters = (workspace: Workspace) => {
+    if (workspace.info) workspace.info = { ...workspace.info, id: 'another' };
+  };
+
+  it.each([
+    ['a space that locked', locks],
+    ['another space', enters],
+  ])('has neither in %s, nor what they asked for before it', async (_name, change) => {
+    const { workspace } = await opened();
+    const focusOn = vi.spyOn(focusSession(workspace) ?? { focusOn: vi.fn() }, 'focusOn');
+    await fireEvent.click(cardOf(TITLE).getByTestId('routine-focus'));
+    change(workspace);
+    await settle();
+    await waitFor(() => {
+      expect(screen.queryByTestId('routine-focus')).toBeNull();
+    });
+    expect(focusOn).not.toHaveBeenCalled();
+    expect(screen.queryByText(m.my_work_focus_started({ title: TITLE }))).toBeNull();
+  });
+
+  it('has a plan of their own when somebody else signs in', async () => {
+    const { workspace } = await opened();
+    await fireEvent.click(planOf(TITLE));
+    expect(said()).not.toBe('');
+    if (workspace.me) workspace.me = { ...workspace.me, id: 'somebody-else' };
+    await waitFor(() => {
+      expect(planOf(TITLE)).toHaveTextContent(m.routine_plan_today());
+    });
+    expect(said()).toBe('');
+  });
+});

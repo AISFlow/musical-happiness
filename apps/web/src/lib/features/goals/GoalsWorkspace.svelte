@@ -1,7 +1,7 @@
 <!--
   The goals of a workspace (`/w/{workspaceId}/goals`): the alignment tree with
-  the period and status pills above it, the goal selected with its key results,
-  and its weekly check-ins. Three panes side by side on a wide screen (from
+  the period, status and pace pills above it, the goal selected with where it
+  is headed and its key results, and its weekly check-ins (GoalCheckins.svelte). Three panes side by side on a wide screen (from
   1440px), two on a laptop (from 1024px: the check-ins under the goal), and one
   over another below that, where the goal replaces the list and the check-in is
   written in a sheet from the bottom on a compact page.
@@ -10,16 +10,14 @@
   import { untrack } from 'svelte';
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
-  import BottomSheet from '$lib/components/sheet/BottomSheet.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { page } from '$lib/layout/room.svelte.ts';
-  import { alignmentOrder, statusCounts, wholePercent } from '$lib/logic/goal-view.ts';
+  import { paceCounts, paceOf, type PaceState, type ReaderDay } from '$lib/logic/goal-forecast.ts';
+  import { alignmentOrder, statusCounts } from '$lib/logic/goal-view.ts';
   import type {
     CheckinStatus,
-    CreateGoalCheckinRequest,
     CreateGoalRequest,
     CreateKeyResultRequest,
-    GoalCheckin,
     KeyResultView,
   } from '$lib/state/goal-types.ts';
   import { GoalsStore } from '$lib/state/goals.svelte.ts';
@@ -27,11 +25,12 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import CheckinComposer from './CheckinComposer.svelte';
-  import CheckinTimeline from './CheckinTimeline.svelte';
   import GoalCard from './GoalCard.svelte';
+  import GoalCheckins from './GoalCheckins.svelte';
   import GoalDetailPane from './GoalDetailPane.svelte';
   import GoalFormDialog from './GoalFormDialog.svelte';
+  import GoalOutlook from './GoalOutlook.svelte';
+  import GoalPaceStrip from './GoalPaceStrip.svelte';
   import GoalsToolbar from './GoalsToolbar.svelte';
   import KeyResultFormDialog from './KeyResultFormDialog.svelte';
 
@@ -40,16 +39,24 @@
     workspaceId: string;
     /** The goal the address names. */
     goalId: string | undefined;
+    /** The reader's day, by which the goals keep pace; without it none is said. */
+    day?: ReaderDay | undefined;
     goalHref: (goalId: string | undefined) => string;
     containerHref: (containerId: string) => string;
     onGoal: (goalId: string | undefined) => void;
     onOpenContainer: (containerId: string) => void;
   }
 
-  let { workspace, workspaceId, goalId, goalHref, containerHref, onGoal, onOpenContainer }: Props =
-    $props();
-
-  const uid = $props.id();
+  let {
+    workspace,
+    workspaceId,
+    goalId,
+    day,
+    goalHref,
+    containerHref,
+    onGoal,
+    onOpenContainer,
+  }: Props = $props();
 
   const store = untrack(() => new GoalsStore(workspace, workspaceId));
   $effect(() => {
@@ -65,16 +72,24 @@
 
   const goals = $derived(store.list?.goals ?? []);
   const allGoals = $derived(store.catalog.length > 0 ? store.catalog : goals);
-  const placed = $derived(alignmentOrder(goals));
+  const paces = $derived(
+    new Map(
+      goals.flatMap((view) => {
+        const pace = day && paceOf(view, day.today);
+        return pace ? [[view.goal.id, pace] as const] : [];
+      }),
+    ),
+  );
+  let paceChosen = $state<PaceState>();
+  const placed = $derived(
+    alignmentOrder(
+      paceChosen ? goals.filter(({ goal }) => paces.get(goal.id)?.state === paceChosen) : goals,
+    ),
+  );
   const counts = $derived(statusCounts(store.statusPool));
   const detail = $derived(store.detail?.view.goal.id === goalId ? store.detail : undefined);
-  const archived = $derived(detail !== undefined && detail.view.goal.archivedAt !== null);
-  /** A check-in's light would bring a dropped goal back under way; the server refuses one. */
-  const dropped = $derived(detail?.view.goal.status === 'dropped');
-  /** The progress a check-in sets: a goal's own where no key results make it. */
-  const manualPercent = $derived(
-    detail?.view.keyResults.length === 0 ? wholePercent(detail.view.progressPercent) : undefined,
-  );
+  /** Of the goal opened; none for one that takes no check-ins. */
+  const pace = $derived(detail && day && paceOf(detail.view, day.today));
   const canDeleteGoal = $derived(
     detail !== undefined &&
       (detail.view.goal.ownerUserId === workspace.me?.id ||
@@ -92,12 +107,11 @@
   let goalFormMode = $state<'new' | 'edit'>('new');
   let krForm = $state(false);
   let sheet = $state(false);
+  let checkins = $state<{ draft: (text: string) => boolean }>();
   let deleting = $state(false);
-  /** The key result or check-in whose removal waits for a yes. */
+  /** The key result whose removal waits for a yes. */
   let removingKr = $state<KeyResultView>();
   let confirmKr = $state(false);
-  let removingCheckin = $state<GoalCheckin>();
-  let confirmCheckin = $state(false);
 
   /** Runs a write, telling the form whether it went through; the shell shows why not. */
   async function saved(write: () => Promise<unknown>): Promise<boolean> {
@@ -125,26 +139,11 @@
     return id ? saved(() => store.addKeyResult(id, request)) : Promise.resolve(false);
   }
 
-  async function checkIn(request: CreateGoalCheckinRequest): Promise<boolean> {
-    const id = detail?.view.goal.id;
-    if (!id) return false;
-    const posted = await saved(() => store.checkIn(id, request));
-    if (posted) sheet = false;
-    return posted;
+  function showAll(): void {
+    paceChosen = undefined;
+    void store.load({ ...store.query, status: undefined });
   }
-
-  function canRemove(checkin: GoalCheckin): boolean {
-    return checkin.authorId === workspace.me?.id || administers(workspace);
-  }
-
-  const current = $derived<CheckinStatus>(
-    detail && detail.view.goal.status !== 'dropped' ? detail.view.goal.status : 'on_track',
-  );
 </script>
-
-{#snippet composer(previous: GoalCheckin | null)}
-  <CheckinComposer {current} {manualPercent} {previous} saving={store.saving} onPost={checkIn} />
-{/snippet}
 
 <div
   class="goals"
@@ -157,12 +156,14 @@
       periods={store.list?.periods ?? []}
       period={store.query.period}
       status={store.query.status === 'dropped' ? undefined : store.query.status}
+      paced={paceChosen !== undefined}
       includeArchived={store.query.includeArchived === true}
       {counts}
       activeCount={store.list?.activeCount ?? 0}
       activeLimit={store.list?.activeLimit ?? 200}
       onPeriod={(period: string | undefined) => void store.load({ ...store.query, period })}
       onStatus={(status: CheckinStatus | undefined) => void store.load({ ...store.query, status })}
+      onAll={showAll}
       onIncludeArchived={(includeArchived: boolean) =>
         void store.load({ ...store.query, includeArchived: includeArchived || undefined })}
       onSearch={(q: string) => void store.load({ ...store.query, q: q || undefined })}
@@ -170,6 +171,11 @@
         goalFormMode = 'new';
         goalFormOpen = true;
       }}
+    />
+    <GoalPaceStrip
+      counts={paceCounts(paces.values())}
+      chosen={paceChosen}
+      onPace={(chosen: PaceState | undefined) => (paceChosen = chosen)}
     />
   </header>
 
@@ -198,7 +204,7 @@
       </div>
     {:else if placed.length === 0}
       <p class="muted" data-testid="goals-empty">
-        {store.query.q || store.query.status || store.query.period
+        {store.query.q || store.query.status || store.query.period || paceChosen
           ? m.goals_empty_filtered()
           : m.goals_empty()}
       </p>
@@ -208,6 +214,7 @@
           <li>
             <GoalCard
               {view}
+              pace={paces.get(view.goal.id)}
               {depth}
               selected={view.goal.id === goalId}
               href={goalHref(view.goal.id)}
@@ -236,6 +243,7 @@
         {detail}
         goals={allGoals}
         canDelete={canDeleteGoal}
+        outlook={pace && outlook}
         goalHref={(id: string) => goalHref(id)}
         {containerHref}
         onGoal={(id: string) => {
@@ -262,60 +270,31 @@
     {:else}
       <p class="muted pick">{m.goals_select_prompt()}</p>
     {/if}
+    {#snippet outlook()}
+      {#if detail && pace && day}
+        <GoalOutlook
+          {workspace}
+          {detail}
+          {pace}
+          {day}
+          onDraft={(draft: string) => checkins?.draft(draft) ?? false}
+        />
+      {/if}
+    {/snippet}
   </section>
 
   {#if detail}
-    <section class="checkins" aria-labelledby="{uid}-checkins">
-      <h3 id="{uid}-checkins">{m.goals_checkin_title()}</h3>
-      {#if archived}
-        <p class="muted" data-testid="checkin-archived-notice">
-          {m.goals_archived_no_checkins()}
-        </p>
-      {:else if dropped}
-        <div class="failed-load" data-testid="checkin-dropped-notice">
-          <p class="muted">{m.goals_dropped_no_checkins()}</p>
-          <Button
-            variant="outline"
-            size="sm"
-            class="roomy:min-h-touch"
-            disabled={store.saving}
-            data-testid="goal-take-up"
-            onclick={() =>
-              void saved(() => store.patch(detail.view.goal.id, { status: 'on_track' }))}
-          >
-            {m.goals_take_up()}
-          </Button>
-        </div>
-      {:else if compact}
-        <Button class="touch" onclick={() => (sheet = true)} data-testid="checkin-open">
-          {m.goals_checkin_open()}
-        </Button>
-      {:else}
-        {@render composer(detail.view.latestCheckin)}
-      {/if}
-      <h3>{m.goals_timeline_title()}</h3>
-      <CheckinTimeline
-        checkins={store.checkins}
-        hasMore={store.nextCursor !== null}
-        authorName={(userId: string) => workspace.userName(userId) ?? '…'}
-        {canRemove}
-        onRemove={(checkin: GoalCheckin) => {
-          removingCheckin = checkin;
-          confirmCheckin = true;
-        }}
-        onMore={() => void store.more()}
-      />
-    </section>
+    <GoalCheckins
+      bind:this={checkins}
+      bind:sheet
+      {workspace}
+      {store}
+      {detail}
+      {compact}
+      save={saved}
+    />
   {/if}
 </div>
-
-{#if compact && detail && !archived && !dropped}
-  <BottomSheet bind:open={sheet} title={m.goals_checkin_title()} subtitle={detail.view.goal.title}>
-    <div class="sheet">
-      {@render composer(detail.view.latestCheckin)}
-    </div>
-  </BottomSheet>
-{/if}
 
 <GoalFormDialog
   bind:open={goalFormOpen}
@@ -354,20 +333,10 @@
       if (kr) void saved(() => store.removeKeyResult(kr.goalId, kr.id));
     }}
   />
-  <ConfirmDialog
-    bind:open={confirmCheckin}
-    title={m.goals_checkin_delete_confirm()}
-    confirmLabel={m.goals_delete()}
-    destructive
-    onConfirm={() => {
-      const checkin = removingCheckin;
-      if (checkin) void saved(() => store.removeCheckin(checkin.goalId, checkin.id));
-    }}
-  />
 {/if}
 
 <style>
-  /* A load that failed, or a dropped goal: a line, and what to do about it under it. */
+  /* A load that failed: a line, and what to do about it under it. */
   .failed-load {
     display: grid;
     justify-items: start;
@@ -394,13 +363,6 @@
     grid-area: detail;
     min-width: 0;
   }
-  .checkins {
-    grid-area: checkins;
-    display: grid;
-    gap: 0.75rem;
-    align-content: start;
-    min-width: 0;
-  }
   .list ul {
     display: grid;
     gap: 0.5rem;
@@ -408,18 +370,10 @@
     padding: 0;
     list-style: none;
   }
-  h3 {
-    margin: 0;
-    font-size: 1rem;
-    font-weight: 500;
-  }
   .muted {
     margin: 0;
     font-size: 0.875rem;
     color: var(--muted-foreground);
-  }
-  .sheet {
-    padding: 1rem;
   }
   .goals :global(.back),
   .goals :global(.touch) {
@@ -447,10 +401,6 @@
       grid-template-columns: minmax(18rem, 24rem) minmax(0, 1fr) minmax(20rem, 28rem);
       grid-template-areas: 'top top top' 'list detail checkins';
       grid-template-rows: auto 1fr;
-    }
-    .checkins {
-      border-inline-start: 1px solid var(--border);
-      padding-inline-start: 1.25rem;
     }
   }
   @media (min-width: 120rem) {

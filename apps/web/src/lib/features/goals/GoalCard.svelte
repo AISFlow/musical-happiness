@@ -1,24 +1,29 @@
 <!--
-  A goal in the alignment tree: its light, its title and period, and the
-  weighted progress of its key results as a bar. A goal aligned under another
-  is set in under it; one that asks for this week's check-in says so.
+  A goal in the alignment tree: its light, its title and period, how it keeps
+  pace with its days, and the weighted progress of its key results as a bar. A
+  goal aligned under another is set in under it; one that asks for this week's
+  check-in says so.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import type { GoalPace } from '$lib/logic/goal-forecast.ts';
   import { wholePercent } from '$lib/logic/goal-view.ts';
   import type { GoalView } from '$lib/state/goal-types.ts';
 
+  import GoalPacePill from './GoalPacePill.svelte';
   import GoalStatusBadge from './GoalStatusBadge.svelte';
 
   interface Props {
     view: GoalView;
+    /** None for a goal that is archived or dropped. */
+    pace: GoalPace | undefined;
     depth: 0 | 1;
     selected: boolean;
     href: string;
     onSelect: () => void;
   }
 
-  let { view, depth, selected, href, onSelect }: Props = $props();
+  let { view, pace, depth, selected, href, onSelect }: Props = $props();
 
   const percent = $derived(wholePercent(view.progressPercent));
 </script>
@@ -44,6 +49,7 @@
   <span class="meta">
     {#if view.goal.periodLabel}<span>{view.goal.periodLabel}</span>{/if}
     <span>{m.goals_progress({ percent })}</span>
+    {#if pace}<GoalPacePill {pace} />{/if}
     {#if view.needsCheckin}
       <span class="due" data-testid="goal-needs-checkin">{m.goals_needs_checkin()}</span>
     {/if}
@@ -106,6 +112,7 @@
   .meta {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 0.25rem 0.75rem;
     font-size: 0.75rem;
     color: var(--muted-foreground);
