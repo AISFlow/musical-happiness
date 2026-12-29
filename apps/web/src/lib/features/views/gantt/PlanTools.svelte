@@ -7,7 +7,7 @@
 <script lang="ts">
   import DownloadIcon from '@lucide/svelte/icons/download';
   import FlagIcon from '@lucide/svelte/icons/flag';
-  import RouteIcon from '@lucide/svelte/icons/route';
+  import PathIcon from '@lucide/svelte/icons/git-commit-horizontal';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
@@ -66,7 +66,7 @@
       plan.setCritical(!plan.critical);
     }}
   >
-    <RouteIcon aria-hidden="true" />
+    <PathIcon aria-hidden="true" />
     <span>{m.gantt_critical_label()}</span>
   </Button>
 {/if}
