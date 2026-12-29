@@ -1,6 +1,8 @@
 //! Which operations of the workspace route inventory (`WORKSPACE_ROUTES`) a guest of
 //! the workspace reaches by what they name, and what they are told there about nothing.
 
+use std::sync::LazyLock;
+
 use reqwest::StatusCode;
 use serde_json::json;
 
@@ -61,356 +63,94 @@ pub(super) const REFUSED_IN_REACH: [StatusCode; 4] = [
 /// The operations of `WORKSPACE_ROUTES` that a guest of the workspace reaches by what
 /// they name, as a member does: for the guest the workspace is there, and what is refused
 /// is what the path names (a board, a card, an upload, a user), or the operation.
-pub(super) const REACHED_BY_ITEM: &[&str] = &[
-    "getReferencesTo",
-    "createSyncedBlock",
-    "getSyncedBlock",
-    "updateSyncedBlock",
-    "deleteSyncedBlock",
-    "putFavorite",
-    "deleteFavorite",
-    "createBoard",
-    "previewSpreadsheet",
-    "importSpreadsheetBoard",
-    "importSpreadsheetCards",
-    "createWiki",
-    "getPageTree",
-    "createPage",
-    "importPage",
-    "getPage",
-    "patchPage",
-    "deletePage",
-    "getPageProperties",
-    "putPageProperties",
-    "createPageFromStub",
-    "exportObsidianVault",
-    "getUnlinkedMentions",
-    "linkUnlinkedMention",
-    "exportCanvas",
-    "importCanvas",
-    "getPageComments",
-    "createPageComment",
-    "patchPageComment",
-    "deletePageComment",
-    "getPageCommentVersions",
-    "getPageBodyVersions",
-    "getPageBodyVersion",
-    "getPageBodyVersionDiff",
-    "restorePageBodyVersion",
-    "keepPageBodyVersion",
-    "listPageRevisionSeals",
-    "sealPageBodyVersion",
-    "verifyPageRevisionSeal",
-    "counterSignPageRevisionSeal",
-    "downloadPageRevisionSealReceipt",
-    "movePage",
-    "duplicatePage",
-    "getDeletedPages",
-    "restorePage",
-    "restorePageComment",
-    "createCourse",
-    "getUnitTree",
-    "createUnit",
-    "getUnit",
-    "patchUnit",
-    "deleteUnit",
-    "getUnitComments",
-    "createUnitComment",
-    "patchUnitComment",
-    "deleteUnitComment",
-    "getUnitCommentVersions",
-    "restoreUnitComment",
-    "getUnitBodyVersions",
-    "keepUnitBodyVersion",
-    "getUnitBodyVersion",
-    "restoreUnitBodyVersion",
-    "moveUnit",
-    "getDeletedUnits",
-    "restoreUnit",
-    "getMyCourseProgress",
-    "putUnitProgress",
-    "getCourseProgressSummary",
-    "listCourseMeetings",
-    "createCourseMeeting",
-    "patchCourseMeeting",
-    "deleteCourseMeeting",
-    "putMeetingAttendance",
-    "listCourseExams",
-    "createCourseExam",
-    "patchCourseExam",
-    "deleteCourseExam",
-    "putMyExamScore",
-    "deleteMyExamScore",
-    "publishCourseExamResults",
-    "unpublishCourseExamResults",
-    "listMyCourseReviews",
-    "scheduleUnitReview",
-    "completeUnitReview",
-    "deleteUnitReview",
-    "listMyUnitNotes",
-    "createUnitNote",
-    "patchUnitNote",
-    "deleteUnitNote",
-    "createFsrsCard",
-    "patchFsrsCard",
-    "deleteFsrsCard",
-    "reviewFsrsCard",
-    "resolveFsrsCardSource",
-    "importAnkiTsv",
-    "getCourseSchedule",
-    "putCourseSchedule",
-    "deleteCourseSchedule",
-    "redistributeCourseSchedule",
-    "redistributeMyCourseSchedule",
-    "putUnitSchedule",
-    "deleteContainer",
-    "getContainer",
-    "patchContainer",
-    "exportContainerArchive",
-    "exportContainerMarkdown",
-    "createCard",
-    "getCards",
-    "getCardByNumber",
-    "listBoardCardTemplates",
-    "createBoardCardTemplate",
-    "updateBoardCardTemplate",
-    "deleteBoardCardTemplate",
-    "instantiateBoardCardTemplate",
-    "duplicateContainer",
-    "uploadFile",
-    "getFile",
-    "getFileRecord",
-    "getFileVersions",
-    "listContainerFiles",
-    "addFileVersion",
-    "getFileVersion",
-    "getFileVersionDiff",
-    "restoreFileVersion",
-    "getFileLease",
-    "holdFileLease",
-    "releaseFileLease",
-    "joinContainer",
-    "leaveContainer",
-    "addMember",
-    "getMembers",
-    "removeMember",
-    "updateMember",
-    "reorderCardProperties",
-    "getPublicLink",
-    "setPublicLink",
-    "getPublicSiteSettings",
-    "setPublicSiteSettings",
-    "deletePublicSiteSettings",
-    "listBoardForms",
-    "createBoardForm",
-    "updateBoardForm",
-    "deleteBoardForm",
-    "rotateBoardFormToken",
-    "getCardFormConsent",
-    "listBoardAutomations",
-    "createBoardAutomation",
-    "dryRunBoardAutomations",
-    "updateBoardAutomation",
-    "deleteBoardAutomation",
-    "enableBoardAutomation",
-    "disableBoardAutomation",
-    "listBoardAutomationRuns",
-    "getDeletedCards",
-    "restoreContainer",
-    "tusOptions",
-    "tusCreate",
-    "getCard",
-    "patchCard",
-    "getCardActivity",
-    "getCardBodyVersions",
-    "getCardBodyVersion",
-    "restoreCardBodyVersion",
-    "keepCardBodyVersion",
-    "createSubscription",
-    "deleteSubscription",
-    "getSubscriptions",
-    "tusTerminate",
-    "tusHead",
-    "tusPatch",
-    "openSignedUpload",
-    "signSignedUpload",
-    "commitSignedUpload",
-    "cancelSignedUpload",
-    "getWorkspaceUser",
-    "getMyContainerPermissions",
-    "copyContainerToWorkspace",
-    "duplicateCard",
-    "batchDeleteCards",
-    "batchRestoreCards",
-    "createBoardView",
-    "moveBoardView",
-    "duplicateBoardView",
-    "moveViewCards",
-    "getCardComments",
-    "createCardComment",
-    "patchCardComment",
-    "deleteCardComment",
-    "restoreCardComment",
-    "getCardCommentVersions",
-    "addReaction",
-    "removeReaction",
-    "createCardAttachment",
-    "getCardAttachments",
-    "deleteCardAttachment",
-    "restoreCardAttachment",
-    "batchPatchCards",
-    "revertCards",
-    "getBoardCardPreviews",
-    "getBoardViews",
-    "getBoardSnapshot",
-    "getBoardComputed",
-    "previewBoardFormula",
-    "getBoardView",
-    "patchBoardView",
-    "deleteBoardView",
-    "restoreBoardView",
-    "listCardFiles",
-    "appendCardMarkdown",
-    "createTrip",
-    "importTripXlsx",
-    "downloadTripTemplateXlsx",
-    "getTrip",
-    "putTripSettings",
-    "createTripTraveler",
-    "patchTripTraveler",
-    "deleteTripTraveler",
-    "createTripNote",
-    "getTripNote",
-    "patchTripNote",
-    "deleteTripNote",
-    "getTripNoteComments",
-    "createTripNoteComment",
-    "patchTripNoteComment",
-    "deleteTripNoteComment",
-    "restoreTripNoteComment",
-    "getTripNoteCommentVersions",
-    "getTripNoteBodyVersions",
-    "keepTripNoteBodyVersion",
-    "getTripNoteBodyVersion",
-    "restoreTripNoteBodyVersion",
-    "createTripExpense",
-    "patchTripExpense",
-    "deleteTripExpense",
-    "parseTripLocation",
-    "searchTripPlaces",
-    "computeTripRoute",
-    "getTripStaticMap",
-    "exportTripGpx",
-    "exportTripGeoJson",
-    "exportTripIcs",
-    "listInlineCommentThreads",
-    "createInlineCommentThread",
-    "createInlineCommentMessage",
-    "patchInlineCommentMessage",
-    "deleteInlineCommentMessage",
-    "resolveInlineCommentThread",
-    "reopenInlineCommentThread",
-    "createJournal",
-    "listJournalEntries",
-    "createJournalEntry",
-    "listJournalTags",
-    "getJournalEntry",
-    "patchJournalEntry",
-    "deleteJournalEntry",
-    "getDeletedJournalEntries",
-    "restoreJournalEntry",
-    "getJournalEntryBodyVersions",
-    "keepJournalEntryBodyVersion",
-    "getJournalEntryBodyVersion",
-    "restoreJournalEntryBodyVersion",
-    "getJournalEntryBodyVersionDiff",
-    "listJournalEntryRevisionSeals",
-    "sealJournalEntryBodyVersion",
-    "verifyJournalEntryRevisionSeal",
-    "counterSignJournalEntryRevisionSeal",
-    "downloadJournalEntryRevisionSealReceipt",
-    "exportTripXlsx",
-    "replaceTripFromXlsx",
-    "listCardCitations",
-    "createCardCitation",
-    "deleteCardCitation",
-    "listBlockCitations",
-    "createBlockCitation",
-    "deleteBlockCitation",
-    "getAppearance",
-    "putAppearance",
-    "deleteAppearance",
-    "getAppearanceCover",
-    "uploadAppearanceCover",
-    "unfurlBookmark",
-];
+pub(super) static REACHED_BY_ITEM: LazyLock<Vec<&str>> =
+    LazyLock::new(|| REACHED.split_whitespace().collect());
+const REACHED: &str = "
+    getReferencesTo createSyncedBlock getSyncedBlock updateSyncedBlock deleteSyncedBlock
+    putFavorite deleteFavorite createBoard previewSpreadsheet importSpreadsheetBoard
+    importSpreadsheetCards createWiki getPageTree createPage importPage getPage patchPage
+    deletePage getPageProperties putPageProperties createPageFromStub exportObsidianVault
+    getUnlinkedMentions linkUnlinkedMention exportCanvas importCanvas getPageComments
+    createPageComment patchPageComment deletePageComment getPageCommentVersions
+    getPageBodyVersions getPageBodyVersion getPageBodyVersionDiff restorePageBodyVersion
+    keepPageBodyVersion listPageRevisionSeals sealPageBodyVersion verifyPageRevisionSeal
+    counterSignPageRevisionSeal downloadPageRevisionSealReceipt movePage duplicatePage
+    getDeletedPages restorePage restorePageComment createCourse getUnitTree createUnit getUnit
+    patchUnit deleteUnit getUnitComments createUnitComment patchUnitComment deleteUnitComment
+    getUnitCommentVersions restoreUnitComment getUnitBodyVersions keepUnitBodyVersion
+    getUnitBodyVersion restoreUnitBodyVersion moveUnit getDeletedUnits restoreUnit
+    getMyCourseProgress putUnitProgress getCourseProgressSummary listCourseMeetings
+    createCourseMeeting patchCourseMeeting deleteCourseMeeting putMeetingAttendance
+    listCourseExams createCourseExam patchCourseExam deleteCourseExam putMyExamScore
+    deleteMyExamScore publishCourseExamResults unpublishCourseExamResults listMyCourseReviews
+    scheduleUnitReview completeUnitReview deleteUnitReview listMyUnitNotes createUnitNote
+    patchUnitNote deleteUnitNote createFsrsCard patchFsrsCard deleteFsrsCard reviewFsrsCard
+    resolveFsrsCardSource importAnkiTsv getCourseSchedule putCourseSchedule deleteCourseSchedule
+    redistributeCourseSchedule redistributeMyCourseSchedule putUnitSchedule deleteContainer
+    getContainer patchContainer exportContainerArchive exportContainerMarkdown createCard
+    getCards getCardByNumber listBoardCardTemplates createBoardCardTemplate
+    updateBoardCardTemplate deleteBoardCardTemplate instantiateBoardCardTemplate
+    duplicateContainer uploadFile getFile getFileRecord getFileVersions listContainerFiles
+    addFileVersion getFileVersion getFileVersionDiff restoreFileVersion getFileLease
+    holdFileLease releaseFileLease joinContainer leaveContainer addMember getMembers
+    removeMember updateMember reorderCardProperties getPublicLink setPublicLink
+    getPublicSiteSettings setPublicSiteSettings deletePublicSiteSettings listBoardForms
+    createBoardForm updateBoardForm deleteBoardForm rotateBoardFormToken getCardFormConsent
+    listBoardAutomations createBoardAutomation dryRunBoardAutomations updateBoardAutomation
+    deleteBoardAutomation enableBoardAutomation disableBoardAutomation listBoardAutomationRuns
+    getDeletedCards restoreContainer tusOptions tusCreate getCard patchCard getCardActivity
+    getCardBodyVersions getCardBodyVersion restoreCardBodyVersion keepCardBodyVersion
+    createSubscription deleteSubscription getSubscriptions tusTerminate tusHead tusPatch
+    openSignedUpload signSignedUpload commitSignedUpload cancelSignedUpload getWorkspaceUser
+    getMyContainerPermissions copyContainerToWorkspace duplicateCard batchDeleteCards
+    batchRestoreCards createBoardView moveBoardView duplicateBoardView moveViewCards
+    getCardComments createCardComment patchCardComment deleteCardComment restoreCardComment
+    getCardCommentVersions addReaction removeReaction createCardAttachment getCardAttachments
+    deleteCardAttachment restoreCardAttachment batchPatchCards revertCards getBoardCardPreviews
+    getBoardViews getBoardSnapshot getBoardComputed previewBoardFormula getBoardView
+    patchBoardView deleteBoardView restoreBoardView listCardFiles appendCardMarkdown createTrip
+    importTripXlsx downloadTripTemplateXlsx getTrip putTripSettings createTripTraveler
+    patchTripTraveler deleteTripTraveler createTripNote getTripNote patchTripNote deleteTripNote
+    getTripNoteComments createTripNoteComment patchTripNoteComment deleteTripNoteComment
+    restoreTripNoteComment getTripNoteCommentVersions getTripNoteBodyVersions
+    keepTripNoteBodyVersion getTripNoteBodyVersion restoreTripNoteBodyVersion createTripExpense
+    patchTripExpense deleteTripExpense parseTripLocation searchTripPlaces computeTripRoute
+    getTripStaticMap exportTripGpx exportTripGeoJson exportTripIcs listInlineCommentThreads
+    createInlineCommentThread createInlineCommentMessage patchInlineCommentMessage
+    deleteInlineCommentMessage resolveInlineCommentThread reopenInlineCommentThread
+    createJournal listJournalEntries createJournalEntry listJournalTags getJournalEntry
+    patchJournalEntry deleteJournalEntry getDeletedJournalEntries restoreJournalEntry
+    getJournalEntryBodyVersions keepJournalEntryBodyVersion getJournalEntryBodyVersion
+    restoreJournalEntryBodyVersion getJournalEntryBodyVersionDiff listJournalEntryRevisionSeals
+    sealJournalEntryBodyVersion verifyJournalEntryRevisionSeal
+    counterSignJournalEntryRevisionSeal downloadJournalEntryRevisionSealReceipt exportTripXlsx
+    replaceTripFromXlsx listCardCitations createCardCitation deleteCardCitation
+    listBlockCitations createBlockCitation deleteBlockCitation getAppearance putAppearance
+    deleteAppearance getAppearanceCover uploadAppearanceCover unfurlBookmark
+";
 
 /// The paper library and citation operations under `/w/{workspaceId}`.
-pub(super) const LIBRARY_ROUTES: &[(&str, &str, &str)] = &[
-    ("GET", "/library/items", "listLibraryItems"),
-    ("GET", "/library/items/{itemKey}", "getLibraryItemDetail"),
-    (
-        "POST",
-        "/library/visibility",
-        "batchUpdateLibraryVisibility",
-    ),
-    ("GET", "/library/search?q=secret", "searchLibraryPapers"),
-    ("GET", "/library/pages", "readLibraryPages"),
-    ("GET", "/library/similar", "listSimilarLibraryPapers"),
-    ("GET", "/library/files/{davNodeId}", "downloadLibraryFile"),
-    (
-        "POST",
-        "/library/ingest/identifier",
-        "ingestPaperIdentifier",
-    ),
-    ("POST", "/library/import/bibliography", "importBibliography"),
-    ("GET", "/library/backlinks", "listPaperBacklinks"),
-    ("GET", "/cards/{cardId}/citations", "listCardCitations"),
-    ("POST", "/cards/{cardId}/citations", "createCardCitation"),
-    (
-        "DELETE",
-        "/cards/{cardId}/citations/{citationId}",
-        "deleteCardCitation",
-    ),
-    (
-        "GET",
-        "/containers/{containerId}/blocks/{blockId}/citations",
-        "listBlockCitations",
-    ),
-    (
-        "POST",
-        "/containers/{containerId}/blocks/{blockId}/citations",
-        "createBlockCitation",
-    ),
-    (
-        "DELETE",
-        "/containers/{containerId}/blocks/{blockId}/citations/{citationId}",
-        "deleteBlockCitation",
-    ),
-    ("GET", "/library/sync/cards", "searchLibrarySyncCards"),
-    (
-        "GET",
-        "/library/annotations",
-        "listWorkspaceLibraryAnnotations",
-    ),
-    (
-        "GET",
-        "/library/citekeys?keys=kim2026parity",
-        "resolveCitekeys",
-    ),
-    (
-        "GET",
-        "/library/export?format=bibtex",
-        "exportLibraryBibliography",
-    ),
-    (
-        "GET",
-        "/containers/{containerId}/blocks/{blockId}/bibliography?format=ris",
-        "exportBlockBibliography",
-    ),
-    (
-        "GET",
-        "/containers/{containerId}/blocks/{blockId}/overleaf",
-        "exportBlockOverleaf",
-    ),
-];
+pub(super) const LIBRARY_ROUTES: &str = "
+    GET /library/items listLibraryItems
+    GET /library/items/{itemKey} getLibraryItemDetail
+    POST /library/visibility batchUpdateLibraryVisibility
+    GET /library/search?q=secret searchLibraryPapers
+    GET /library/pages readLibraryPages
+    GET /library/similar listSimilarLibraryPapers
+    GET /library/files/{davNodeId} downloadLibraryFile
+    POST /library/ingest/identifier ingestPaperIdentifier
+    POST /library/import/bibliography importBibliography
+    GET /library/backlinks listPaperBacklinks
+    GET /cards/{cardId}/citations listCardCitations
+    POST /cards/{cardId}/citations createCardCitation
+    DELETE /cards/{cardId}/citations/{citationId} deleteCardCitation
+    GET /containers/{containerId}/blocks/{blockId}/citations listBlockCitations
+    POST /containers/{containerId}/blocks/{blockId}/citations createBlockCitation
+    DELETE /containers/{containerId}/blocks/{blockId}/citations/{citationId} deleteBlockCitation
+    GET /library/sync/cards searchLibrarySyncCards
+    GET /library/annotations listWorkspaceLibraryAnnotations
+    GET /library/citekeys?keys=kim2026parity resolveCitekeys
+    GET /library/export?format=bibtex exportLibraryBibliography
+    GET /containers/{containerId}/blocks/{blockId}/bibliography?format=ris exportBlockBibliography
+    GET /containers/{containerId}/blocks/{blockId}/overleaf exportBlockOverleaf
+";

@@ -919,7 +919,7 @@ async fn every_contract_operation_answers_a_plain_member_alike_in_both_organizat
         "every operation of the contract is asked"
     );
     // What a member reads of their workspace and its board is there in the second too.
-    for &read in MEMBER_READ_OPERATIONS {
+    for &read in MEMBER_READ_OPERATIONS.iter() {
         assert_eq!(
             of_second.get(read),
             Some(&200),
