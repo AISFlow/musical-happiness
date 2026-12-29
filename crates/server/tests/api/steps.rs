@@ -32,8 +32,8 @@
 //! status. `MISCALL` is a call that is none of the tool, answered by the error of the
 //! protocol. `BARE` is a GET without the header of the API's clients, as a calendar asks.
 //!
-//! A check that fails shows the step as it is written here, not what its names stand for,
-//! and the answer without what lets one in ([`Steps::name_redacted`], [`REDACTED`]).
+//! A check that fails shows the step as it is written here, what [`Steps::each`] ran it for,
+//! and the answer: without what lets one in ([`Steps::name_redacted`], [`REDACTED`]).
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,6 +58,8 @@ pub(crate) struct Steps {
     names: BTreeMap<String, String>,
     /// What no failure shows.
     redacted: BTreeSet<String>,
+    /// What [`Steps::each`] runs the steps for, as a failure says it after the step.
+    case: String,
 }
 
 /// The first user of the server, whom a step that names nobody is asked by.
@@ -80,14 +82,10 @@ impl Steps {
     /// The steps that `client` asks where they name nobody.
     pub(crate) fn asked_by(client: &Client) -> Self {
         let mut steps = Self::default();
-        for (name, value) in [
-            ("ws", TEST_WS),
-            ("workspace", TEST_WORKSPACE_ID),
-            ("root", ROOT_WS),
-            ("unknown", UNKNOWN_ID),
-        ] {
-            steps.name(name, value);
-        }
+        steps.name("ws", TEST_WS);
+        steps.name("workspace", TEST_WORKSPACE_ID);
+        steps.name("root", ROOT_WS);
+        steps.name("unknown", UNKNOWN_ID);
         steps.redacted.insert(PASSWORD.to_owned());
         steps.person(FIRST, client);
         steps
@@ -204,7 +202,7 @@ impl Steps {
             let (who, call) = asked_by(asked);
             for who in who.split(", ") {
                 let answer = self.ask_as(who, call).await;
-                self.check(&format!("{who}: {step}"), &answer, told);
+                self.check(&format!("{who}: {step}{}", self.case), &answer, told);
                 last = Some(answer);
             }
         }
@@ -215,8 +213,19 @@ impl Steps {
     pub(crate) async fn each(&mut self, name: &str, values: &[&str], steps: &str) {
         for value in values {
             self.name(name, *value);
+            self.case = format!(" [{name}={:?}]", self.hidden((*value).to_owned()));
             self.run(steps).await;
         }
+        self.case.clear();
+    }
+
+    /// The text without what no failure shows.
+    fn hidden(&self, text: String) -> String {
+        let mut redacted: Vec<&String> = self.redacted.iter().collect();
+        // The longest first: the address of a server is how that of a feed begins.
+        redacted.sort_by_key(|text| Reverse(text.len()));
+        let redacted = redacted.iter().filter(|one| !one.is_empty());
+        redacted.fold(text, |text, one| text.replace(*one, "[redacted]"))
     }
 
     /// The answer as a failure may show it, which is what the checks of [`ApiResponse`] are
@@ -225,19 +234,11 @@ impl Steps {
         // A body that is no JSON has no members.
         let body = serde_json::from_slice(&answer.body).unwrap_or_default();
         redact(&body, &mut self.redacted);
-        self.redacted.remove("");
-        let mut redacted: Vec<&String> = self.redacted.iter().collect();
-        // The longest first: the address of a server is how that of a feed begins.
-        redacted.sort_by_key(|text| Reverse(text.len()));
-        let shown = |text: String| {
-            let redacted = redacted.iter();
-            redacted.fold(text, |text, one| text.replace(*one, "[redacted]"))
-        };
         ApiResponse {
-            path: shown(answer.path.clone()),
+            path: self.hidden(answer.path.clone()),
             status: answer.status,
             headers: answer.headers.clone(),
-            body: shown(answer.text()).into_bytes(),
+            body: self.hidden(answer.text()).into_bytes(),
         }
     }
 

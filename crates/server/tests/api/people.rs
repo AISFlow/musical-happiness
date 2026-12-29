@@ -2,17 +2,18 @@
 //! board with them in a workspace they are in, and themselves. A guest sees who is on
 //! its boards. Anybody else is as one who does not exist.
 
-use fvoci_model::{ContainerMember, ContainerVisibility, User, WorkspaceRole};
+use fvoci_model::ContainerRole::{self, Editor, Viewer};
+use fvoci_model::ContainerVisibility::{Open, Private};
+use fvoci_model::{Container, ContainerMember, User, WorkspaceRole};
 use reqwest::StatusCode;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::boards::{member, new_board};
-use crate::common::ROOT_WS;
-use crate::common::TEST_WS;
 use crate::common::{
     ApiResponse, Client, HIDDEN_WORKSPACE_ID, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID,
-    TestServer, UNKNOWN_ID,
+    TestServer,
 };
+use crate::steps::Steps;
 
 /// The problem of an answer without what identifies the request.
 fn answer(response: &ApiResponse) -> (StatusCode, Value) {
@@ -33,130 +34,111 @@ fn names(users: &[User]) -> Vec<&str> {
 /// A user who is in the hidden workspace only.
 async fn somebody_elsewhere(th: &TestServer) -> String {
     let user_id = th.add_user("elsewhere").await.me().await.id;
-    for workspace_id in [ROOT_WORKSPACE_ID, TEST_WORKSPACE_ID] {
-        th.app
-            .store()
-            .execute_unchecked(&format!(
-                "DELETE FROM workspace_members WHERE user_id = '{user_id}' \
-                 AND workspace_id = '{workspace_id}'"
-            ))
-            .await
-            .expect("the user leaves the workspace");
-    }
-    th.app
-        .store()
-        .add_workspace_member(HIDDEN_WORKSPACE_ID, &user_id, WorkspaceRole::Member)
-        .await
-        .expect("the user works in the hidden workspace");
+    leave_every_workspace(th, &user_id).await;
+    let (store, member) = (th.app.store(), WorkspaceRole::Member);
+    let let_in = store
+        .add_workspace_member(HIDDEN_WORKSPACE_ID, &user_id, member)
+        .await;
+    let_in.expect("the user works in the hidden workspace");
     user_id
 }
 
-async fn search(client: &Client, workspace_id: &str, term: &str) -> Vec<User> {
-    client
-        .get(&format!("/w/{workspace_id}/users?search={term}"))
-        .await
-        .ok_json()
+/// Ends a user's membership of every workspace of the test server.
+async fn leave_every_workspace(th: &TestServer, user_id: &str) {
+    for workspace_id in [ROOT_WORKSPACE_ID, TEST_WORKSPACE_ID] {
+        let of = format!("user_id = '{user_id}' AND workspace_id = '{workspace_id}'");
+        let leave = format!("DELETE FROM workspace_members WHERE {of}");
+        let left = th.app.store().execute_unchecked(&leave).await;
+        left.expect("the user leaves the workspace");
+    }
+}
+
+/// Makes a user a guest: of the one workspace, or of every workspace they are in.
+async fn make_guest(th: &TestServer, user_id: &str, of: Option<&str>) {
+    let whom = match of {
+        Some(of) => format!("user_id = '{user_id}' AND workspace_id = '{of}'"),
+        None => format!("user_id = '{user_id}'"),
+    };
+    let demote = format!("UPDATE workspace_members SET role = 'guest' WHERE {whom}");
+    let demoted = th.app.store().execute_unchecked(&demote).await;
+    demoted.expect("the user becomes a guest");
+}
+
+/// Makes the board as `client`.
+async fn made(client: &Client, board: Container) -> Container {
+    client.create_board(&board).await.created_json()
+}
+
+/// Puts the user on the board with the role, as the first user does.
+async fn put_on(th: &TestServer, board: &Container, user_id: &str, role: ContainerRole) {
+    let member = member(&board.id, user_id, role);
+    let added = th.client.add_member_in(&board.workspace_id, &member).await;
+    added.check_ok();
+}
+
+/// Whether `client` is given the user by their identifier, and how their profile answers.
+async fn named(client: &Client, steps: &mut Steps, user: &str) -> (usize, StatusCode) {
+    steps.person("asker", client);
+    steps.name("asked", user);
+    let found = r#"asker: POST {root}/users ["{asked}"] => 200"#;
+    let found: Vec<User> = steps.run(found).await.json();
+    let profile = steps.ask("asker: GET {root}/users/{asked}").await;
+    (found.len(), profile.status)
 }
 
 #[tokio::test]
 async fn a_user_sees_who_shares_a_workspace_and_nobody_else() {
     let th = Setup::native().start().await.init_basic().await;
-    let user2 = th.client2.me().await.id;
-    let elsewhere = somebody_elsewhere(&th).await;
+    let mut steps = Steps::of(&th);
+    steps.name("user2", th.client2.me().await.id);
+    steps.name("elsewhere", somebody_elsewhere(&th).await);
 
-    let listed: Vec<User> = th.client.get(&format!("{TEST_WS}/users")).await.ok_json();
-    let found = search(&th.client, TEST_WORKSPACE_ID, "elsewhere").await;
-    let profile = th.client.get(&format!("{TEST_WS}/users/{elsewhere}")).await;
-    let unknown = th
-        .client
-        .get(&format!("{TEST_WS}/users/{UNKNOWN_ID}"))
-        .await;
-    let by_ids = th
-        .client
-        .post(&format!("{TEST_WS}/users"), &[&user2, &elsewhere, &user2])
-        .await;
-    let in_workspace = th
-        .client
-        .post(&format!("{TEST_WS}/users"), &[&elsewhere])
-        .await;
-    let with_nobody = th
-        .client
-        .post(&format!("{TEST_WS}/users"), &[&user2, UNKNOWN_ID, &user2])
-        .await;
-    let coworker = th.client.get(&format!("{TEST_WS}/users/{user2}")).await;
-    th.teardown().await;
-
+    let listed: Vec<User> = steps.run("GET {ws}/users => 200").await.json();
     assert_eq!(names(&listed), ["user1", "user2"], "the workspace's people");
-    assert!(found.is_empty(), "{found:?}");
+    let found = "GET {ws}/users?search=elsewhere => 200 | is []";
+    steps.run(found).await;
+    let profile = steps.ask("GET {ws}/users/{elsewhere}").await;
+    let unknown = steps.ask("GET {ws}/users/{unknown}").await;
     assert_eq!(answer(&profile), answer(&unknown), "a stranger is nobody");
     // Whom the user does not see is left out of the list, which is not refused, as
     // somebody who does not exist is; who is named twice is there once.
-    assert_eq!(
-        answer(&by_ids),
-        answer(&with_nobody),
-        "unseen is as missing"
-    );
-    assert_eq!(
-        names(&by_ids.ok_json::<Vec<User>>()),
-        ["user2"],
-        "the coworker alone"
-    );
-    assert!(
-        names(&in_workspace.ok_json::<Vec<User>>()).is_empty(),
-        "nobody"
-    );
-    coworker.check_ok();
+    let by_ids = r#"POST {ws}/users ["{user2}", "{elsewhere}", "{user2}"] => 200"#;
+    let by_ids = steps.run(by_ids).await;
+    let seen: Vec<User> = by_ids.json();
+    assert_eq!(names(&seen), ["user2"], "the coworker alone");
+    let in_workspace = r#"POST {ws}/users ["{elsewhere}"] => 200 | is []"#;
+    steps.run(in_workspace).await;
+    let nobody = r#"POST {ws}/users ["{user2}", "{unknown}", "{user2}"]"#;
+    let nobody = steps.ask(nobody).await;
+    assert_eq!(answer(&by_ids), answer(&nobody), "unseen is as missing");
+    steps.run("GET {ws}/users/{user2} => 200").await;
+    th.teardown().await;
 }
 
 #[tokio::test]
 async fn a_guest_sees_who_is_on_its_boards() {
     let th = Setup::native().start().await.init_basic().await;
     let guest = th.client2.me().await.id;
-    th.app
-        .store()
-        .execute_unchecked(&format!(
-            "UPDATE workspace_members SET role = 'guest' WHERE user_id = '{guest}' \
-             AND workspace_id = '{TEST_WORKSPACE_ID}'"
-        ))
-        .await
-        .expect("the second user becomes a guest of the test workspace");
+    make_guest(&th, &guest, Some(TEST_WORKSPACE_ID)).await;
     // A third user works in the test workspace and shares no board with the guest.
     let third = th.add_user("third").await.me().await.id;
-    let board: fvoci_model::Container = th
-        .client
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Private,
-            "Shared",
-        ))
-        .await
-        .created_json();
-    th.client
-        .add_member(&member(
-            &board.id,
-            &guest,
-            fvoci_model::ContainerRole::Viewer,
-        ))
-        .await
-        .check_ok();
+    let board = made(&th.client, new_board(TEST_WORKSPACE_ID, Private, "Shared")).await;
+    put_on(&th, &board, &guest, Viewer).await;
+    let mut steps = Steps::of(&th);
+    steps.name("third", third);
 
-    let listed: Vec<User> = th.client2.get(&format!("{TEST_WS}/users")).await.ok_json();
-    let found = search(&th.client2, TEST_WORKSPACE_ID, "third").await;
-    let third_by_id = th
-        .client2
-        .post(&format!("{TEST_WS}/users"), &[&third])
-        .await;
-    // In the root workspace, where the second user works, the third is a coworker.
-    let third_from_root = search(&th.client2, ROOT_WORKSPACE_ID, "third").await;
-    th.teardown().await;
-
+    let listed = steps.run("member: GET {ws}/users => 200").await;
+    let listed: Vec<User> = listed.json();
     assert_eq!(names(&listed), ["user1", "user2"], "the board's people");
-    assert!(found.is_empty(), "{found:?}");
-    assert!(
-        names(&third_by_id.ok_json::<Vec<User>>()).is_empty(),
-        "the third is left out"
-    );
+    let asked = r#"
+member: GET {ws}/users?search=third => 200 | is []
+# The third is left out.
+member: POST {ws}/users ["{third}"] => 200 | is []
+# In the root workspace, where the second user works, the third is a coworker.
+member: GET {root}/users?search=third => 200"#;
+    let third_from_root: Vec<User> = steps.run(asked).await.json();
     assert_eq!(names(&third_from_root), ["third"]);
+    th.teardown().await;
 }
 
 /// Who left a workspace keeps the author of what they wrote: they are named to who
@@ -166,253 +148,103 @@ async fn a_guest_sees_who_is_on_its_boards() {
 async fn who_left_a_workspace_is_named_where_they_wrote_and_found_nowhere() {
     let th = Setup::native().start().await.init_basic().await;
     let leaver = th.client2.me().await.id;
-    let board: fvoci_model::Container = th
-        .client
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Private,
-            "Ours",
-        ))
-        .await
-        .created_json();
-    th.client
-        .add_member(&member(
-            &board.id,
-            &leaver,
-            fvoci_model::ContainerRole::Editor,
-        ))
-        .await
-        .check_ok();
-    th.client2
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards", board.id),
-            &json!({"title": "Mine"}),
-        )
-        .await
-        .check_created();
-    for workspace_id in [ROOT_WORKSPACE_ID, TEST_WORKSPACE_ID] {
-        th.app
-            .store()
-            .execute_unchecked(&format!(
-                "DELETE FROM workspace_members WHERE user_id = '{leaver}' \
-                 AND workspace_id = '{workspace_id}'"
-            ))
-            .await
-            .expect("the second user leaves every workspace");
-    }
+    let board = made(&th.client, new_board(TEST_WORKSPACE_ID, Private, "Ours")).await;
+    put_on(&th, &board, &leaver, Editor).await;
+    let mut steps = Steps::of(&th);
+    steps.name("board", &board.id);
+    steps.name("leaver", &leaver);
+    steps.name("user1", th.client.me().await.id);
+    let wrote = r#"member: POST {ws}/boards/{board}/cards {"title": "Mine"} => 201"#;
+    steps.run(wrote).await;
+    leave_every_workspace(&th, &leaver).await;
 
     // The first user reads the board, where the leaver wrote a card.
-    let by_id: Vec<User> = th
-        .client
-        .post(&format!("{TEST_WS}/users"), &[&leaver])
-        .await
-        .ok_json();
-    let profile = th.client.get(&format!("{TEST_WS}/users/{leaver}")).await;
-    let found: Vec<User> = th
-        .client
-        .get(&format!("{TEST_WS}/users?search=user2"))
-        .await
-        .ok_json();
-    let members: Vec<ContainerMember> = th
-        .client
-        .get(&format!("{TEST_WS}/containers/{}/members", board.id))
-        .await
-        .ok_json();
-    let archive = th
-        .client
-        .get(&format!("{TEST_WS}/containers/{}/archive/export", board.id))
-        .await;
-    archive.check_ok();
-    let archive = archive_text(&archive.body);
-    // The leaver sees nobody but themselves.
-    let user1 = th.client.me().await.id;
-    let seen_by_leaver = th.client2.get(&format!("{TEST_WS}/users/{user1}")).await;
-    let themselves = th.client2.get(&format!("{TEST_WS}/users/{leaver}")).await;
-    th.teardown().await;
-
+    let by_id = r#"POST {ws}/users ["{leaver}"] => 200"#;
+    let by_id: Vec<User> = steps.run(by_id).await.json();
     assert_eq!(names(&by_id), ["user2"], "the card's author is named");
-    profile.check_ok();
-    assert!(found.is_empty(), "nobody finds who left: {found:?}");
-    assert!(
-        members.iter().all(|member| member.user_id != leaver),
-        "the board's members leave out who left: {members:?}"
-    );
-    assert!(
-        !archive.contains(&format!("\"userId\":\"{leaver}\"")),
-        "the archive's members leave out who left"
-    );
-    // The workspace is not there for who left it any more, whoever they ask about.
-    seen_by_leaver.check_not_found();
-    themselves.check_not_found();
+    let asked = "
+GET {ws}/users/{leaver} => 200
+# Nobody finds who left.
+GET {ws}/users?search=user2 => 200 | is []
+GET {ws}/containers/{board}/members => 200";
+    let members: Vec<ContainerMember> = steps.run(asked).await.json();
+    let left_out = members.iter().all(|member| member.user_id != leaver);
+    assert!(left_out, "the members leave out who left: {members:?}");
+    let archive = "GET {ws}/containers/{board}/archive/export => 200";
+    let archive = archive_text(&steps.run(archive).await.body);
+    let member = format!("\"userId\":\"{leaver}\"");
+    let named = archive.contains(&member);
+    assert!(!named, "the archive's members leave out who left");
+    let asked = "
+# The leaver sees nobody but themselves. The workspace is not there for who left it
+# any more, whoever they ask about.
+member: GET {ws}/users/{user1} => 404
+member: GET {ws}/users/{leaver} => 404";
+    steps.run(asked).await;
+    th.teardown().await;
 }
 
 #[tokio::test]
 async fn a_guest_sees_by_identifier_who_is_on_a_board_with_a_role_and_nobody_else() {
     let th = Setup::native().start().await.init_basic().await;
     let guest = th.client2.me().await.id;
-    th.app
-        .store()
-        .execute_unchecked(&format!(
-            "UPDATE workspace_members SET role = 'guest' WHERE user_id = '{guest}'"
-        ))
-        .await
-        .expect("the second user becomes a guest of every workspace");
-    let user1 = th.client.me().await.id;
+    make_guest(&th, &guest, None).await;
     let third = th.add_user("third").await.me().await.id;
-    let shared: fvoci_model::Container = th
-        .client
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Private,
-            "Shared",
-        ))
-        .await
-        .created_json();
-    th.client
-        .add_member(&member(
-            &shared.id,
-            &guest,
-            fvoci_model::ContainerRole::Viewer,
-        ))
-        .await
-        .check_ok();
+    let shared = made(&th.client, new_board(TEST_WORKSPACE_ID, Private, "Shared")).await;
+    put_on(&th, &shared, &guest, Viewer).await;
     // On this board the third user is a viewer; a request without a role is refused and
     // leaves the guest off the board.
-    let other_board: fvoci_model::Container = th
-        .client
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Private,
-            "No role",
-        ))
-        .await
-        .created_json();
-    th.client
-        .add_member(&member(
-            &other_board.id,
-            &third,
-            fvoci_model::ContainerRole::Viewer,
-        ))
-        .await
-        .check_ok();
-    th.client
-        .post(
-            &format!("{TEST_WS}/containers/{}/members", other_board.id),
-            &json!({"userId": guest}),
-        )
-        .await
-        .check_bad_request();
-
-    let coworker = th.client2.get(&format!("{TEST_WS}/users/{user1}")).await;
-    let not_shared = th
-        .client2
-        .post(&format!("{TEST_WS}/users"), &[&third])
-        .await;
-    let missing = th
-        .client2
-        .post(&format!("{TEST_WS}/users"), &[UNKNOWN_ID])
-        .await;
-    let found = search(&th.client2, TEST_WORKSPACE_ID, "third").await;
+    let other_board = made(&th.client, new_board(TEST_WORKSPACE_ID, Private, "No role")).await;
+    put_on(&th, &other_board, &third, Viewer).await;
+    let mut steps = Steps::of(&th);
+    steps.name("user1", th.client.me().await.id);
+    steps.name("guest", guest);
+    steps.name("third", third);
+    steps.name("other", other_board.id);
+    let asked = r#"
+POST {ws}/containers/{other}/members {"userId": "{guest}"} => 400
+member: GET {ws}/users/{user1} => 200
+# Left out.
+member: POST {ws}/users ["{third}"] => 200 | is []"#;
+    let unseen = steps.run(asked).await;
+    let missing = steps.ask(r#"member: POST {ws}/users ["{unknown}"]"#).await;
+    assert_eq!(answer(&unseen), answer(&missing), "unseen is as missing");
+    let found = "member: GET {ws}/users?search=third => 200 | is []";
+    steps.run(found).await;
     th.teardown().await;
-
-    coworker.check_ok();
-    assert!(
-        names(&not_shared.ok_json::<Vec<User>>()).is_empty(),
-        "left out"
-    );
-    assert_eq!(
-        answer(&not_shared),
-        answer(&missing),
-        "unseen is as missing"
-    );
-    assert!(found.is_empty(), "{found:?}");
 }
 
 #[tokio::test]
 async fn a_guest_editing_an_open_board_adds_nobody() {
     let th = Setup::native().start().await.init_basic().await;
     let guest = th.client2.me().await.id;
-    th.app
-        .store()
-        .execute_unchecked(&format!(
-            "UPDATE workspace_members SET role = 'guest' WHERE user_id = '{guest}' \
-             AND workspace_id = '{TEST_WORKSPACE_ID}'"
-        ))
-        .await
-        .expect("the second user becomes a guest of the test workspace");
+    make_guest(&th, &guest, Some(TEST_WORKSPACE_ID)).await;
     let third = th.add_user("third").await.me().await.id;
-    let board: fvoci_model::Container = th
-        .client
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Open,
-            "Open",
-        ))
-        .await
-        .created_json();
-    th.client
-        .add_member(&member(
-            &board.id,
-            &guest,
-            fvoci_model::ContainerRole::Editor,
-        ))
-        .await
-        .check_ok();
+    let board = made(&th.client, new_board(TEST_WORKSPACE_ID, Open, "Open")).await;
+    put_on(&th, &board, &guest, Editor).await;
 
-    let added = th
-        .client2
-        .add_member(&member(
-            &board.id,
-            &third,
-            fvoci_model::ContainerRole::Viewer,
-        ))
-        .await;
-    let nobody = th
-        .client2
-        .add_member(&member(
-            &board.id,
-            UNKNOWN_ID,
-            fvoci_model::ContainerRole::Viewer,
-        ))
-        .await;
+    let added = member(&board.id, &third, Viewer);
+    let added = th.client2.add_member(&added).await;
+    let nobody = member(&board.id, crate::common::UNKNOWN_ID, Viewer);
+    let nobody = th.client2.add_member(&nobody).await;
     th.teardown().await;
 
     added.check_forbidden();
-    assert_eq!(
-        answer(&added),
-        answer(&nobody),
-        "a guest learns nothing of who is there"
-    );
+    // A guest learns nothing of who is there.
+    assert_eq!(answer(&added), answer(&nobody), "a guest learns nothing");
 }
 
 /// The text of every entry of an archive, one after the other.
 fn archive_text(bytes: &[u8]) -> String {
     use std::io::Read as _;
-    let mut archive =
-        zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("the export is an archive");
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(bytes));
+    let mut archive = archive.expect("the export is an archive");
     let mut text = String::new();
     for index in 0..archive.len() {
-        archive
-            .by_index(index)
-            .expect("an entry")
-            .read_to_string(&mut text)
-            .expect("an entry of text");
+        let mut entry = archive.by_index(index).expect("an entry");
+        entry.read_to_string(&mut text).expect("an entry of text");
     }
     text
-}
-
-/// Ends a user's membership of every workspace of the test server.
-async fn leave_every_workspace(th: &TestServer, user_id: &str) {
-    for workspace_id in [ROOT_WORKSPACE_ID, TEST_WORKSPACE_ID] {
-        th.app
-            .store()
-            .execute_unchecked(&format!(
-                "DELETE FROM workspace_members WHERE user_id = '{user_id}' \
-                 AND workspace_id = '{workspace_id}'"
-            ))
-            .await
-            .expect("the user leaves the workspace");
-    }
 }
 
 /// An open board is read without joining by whoever works in the workspace (and by no
@@ -422,68 +254,21 @@ async fn who_left_is_named_on_an_open_board_to_its_members_only() {
     let th = Setup::native().start().await.init_basic().await;
     let leaver = th.client2.me().await.id;
     let third = th.add_user("third").await;
-    let private_board: fvoci_model::Container = th
-        .client
-        .create_board(&new_board(
-            ROOT_WORKSPACE_ID,
-            ContainerVisibility::Private,
-            "Private",
-        ))
-        .await
-        .created_json();
-    th.client
-        .add_member_in(
-            ROOT_WORKSPACE_ID,
-            &fvoci_model::ContainerMember::new(
-                &private_board.id,
-                &leaver,
-                fvoci_model::ContainerRole::Editor,
-            ),
-        )
-        .await
-        .check_ok();
-    th.client2
-        .post(
-            &format!("{ROOT_WS}/boards/{}/cards", private_board.id),
-            &json!({"title": "Mine"}),
-        )
-        .await
-        .check_created();
+    let private_board = made(&th.client, new_board(ROOT_WORKSPACE_ID, Private, "Private")).await;
+    put_on(&th, &private_board, &leaver, Editor).await;
+    let mut steps = Steps::of(&th);
+    steps.name("board", &private_board.id);
+    let wrote = r#"member: POST {root}/boards/{board}/cards {"title": "Mine"} => 201"#;
+    steps.run(wrote).await;
     leave_every_workspace(&th, &leaver).await;
-    let by_id = async |client: &crate::common::Client| {
-        let found: Vec<User> = client
-            .post(&format!("{ROOT_WS}/users"), &[&leaver])
-            .await
-            .ok_json();
-        found.len()
-    };
 
-    let before = (
-        by_id(&third).await,
-        third.get(&format!("{ROOT_WS}/users/{leaver}")).await.status,
-    );
-    let open: fvoci_model::Container = th
-        .client
-        .create_board(&new_board(
-            ROOT_WORKSPACE_ID,
-            ContainerVisibility::Open,
-            "Open",
-        ))
-        .await
-        .created_json();
+    let before = named(&third, &mut steps, &leaver).await;
+    let open = made(&th.client, new_board(ROOT_WORKSPACE_ID, Open, "Open")).await;
     // Once the private board becomes open, workspace workers read it unjoined and see the author.
-    th.client
-        .patch(
-            &format!("{ROOT_WS}/containers/{}", private_board.id),
-            &json!({"visibility": "open"}),
-        )
-        .await
-        .check_ok();
+    let opened = r#"PATCH {root}/containers/{board} {"visibility": "open"} => 200"#;
+    steps.run(opened).await;
     drop(open);
-    let after = (
-        by_id(&third).await,
-        third.get(&format!("{ROOT_WS}/users/{leaver}")).await.status,
-    );
+    let after = named(&third, &mut steps, &leaver).await;
     th.teardown().await;
 
     assert_eq!(before, (0, StatusCode::NOT_FOUND));
@@ -497,49 +282,17 @@ async fn who_left_is_named_on_an_open_wiki_to_whoever_works_there() {
     let th = Setup::native().start().await.init_basic().await;
     let leaver = th.client2.me().await.id;
     let third = th.add_user("third").await;
-    let wiki = th
-        .client
-        .post(&format!("{ROOT_WS}/wikis"), &json!({"visibility": "open"}))
-        .await
-        .value()["id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
-    th.client2
-        .post_empty(&format!("{ROOT_WS}/containers/{wiki}/join"))
-        .await
-        .check_ok();
-    th.client2
-        .post(
-            &format!("{ROOT_WS}/wikis/{wiki}/pages"),
-            &json!({"title": "Mine"}),
-        )
-        .await
-        .check_created();
+    let mut steps = Steps::of(&th);
+    let asked = r#"
+POST {root}/wikis {"visibility": "open"} => 201 | wiki=/id
+member: POST {root}/containers/{wiki}/join => 200
+member: POST {root}/wikis/{wiki}/pages {"title": "Mine"} => 201"#;
+    steps.run(asked).await;
     leave_every_workspace(&th, &leaver).await;
-    let named = async |client: &crate::common::Client| {
-        let found: Vec<User> = client
-            .post(&format!("{ROOT_WS}/users"), &[&leaver])
-            .await
-            .ok_json();
-        (
-            found.len(),
-            client
-                .get(&format!("{ROOT_WS}/users/{leaver}"))
-                .await
-                .status,
-        )
-    };
-    let unjoined = named(&third).await;
+    let unjoined = named(&third, &mut steps, &leaver).await;
     let third_id = third.me().await.id;
-    th.app
-        .store()
-        .execute_unchecked(&format!(
-            "UPDATE workspace_members SET role = 'guest' WHERE user_id = '{third_id}'"
-        ))
-        .await
-        .expect("the third user becomes a guest");
-    let as_guest = named(&third).await;
+    make_guest(&th, &third_id, None).await;
+    let as_guest = named(&third, &mut steps, &leaver).await;
     th.teardown().await;
 
     assert_eq!(unjoined, (1, StatusCode::OK), "unjoined, as a reader");
@@ -552,68 +305,23 @@ async fn who_left_is_named_on_an_open_wiki_to_whoever_works_there() {
 async fn a_guest_names_who_wrote_on_its_board_and_finds_them_nowhere() {
     let th = Setup::native().start().await.init_basic().await;
     let guest = th.client2.me().await.id;
-    th.app
-        .store()
-        .execute_unchecked(&format!(
-            "UPDATE workspace_members SET role = 'guest' WHERE user_id = '{guest}'"
-        ))
-        .await
-        .expect("the second user becomes a guest of every workspace");
+    make_guest(&th, &guest, None).await;
     let writer = th.add_user("writer").await;
     let writer_id = writer.me().await.id;
-    let board: fvoci_model::Container = th
-        .client
-        .create_board(&new_board(
-            ROOT_WORKSPACE_ID,
-            ContainerVisibility::Private,
-            "Ours",
-        ))
-        .await
-        .created_json();
-    for (user_id, editor) in [(&guest, false), (&writer_id, true)] {
-        th.client
-            .add_member_in(
-                ROOT_WORKSPACE_ID,
-                &member(
-                    &board.id,
-                    user_id,
-                    if editor {
-                        fvoci_model::ContainerRole::Editor
-                    } else {
-                        fvoci_model::ContainerRole::Viewer
-                    },
-                ),
-            )
-            .await
-            .check_ok();
-    }
-    writer
-        .post(
-            &format!("{ROOT_WS}/boards/{}/cards", board.id),
-            &json!({"title": "Mine"}),
-        )
-        .await
-        .check_created();
-    th.client
-        .delete(&format!(
-            "{ROOT_WS}/containers/{}/members/{writer_id}",
-            board.id
-        ))
-        .await
-        .check_no_content();
-
-    let named: Vec<User> = th
-        .client2
-        .post(&format!("{ROOT_WS}/users"), &[&writer_id])
-        .await
-        .ok_json();
-    let found: Vec<User> = th
-        .client2
-        .get(&format!("{ROOT_WS}/users?search=writer"))
-        .await
-        .ok_json();
-    th.teardown().await;
-
+    let board = made(&th.client, new_board(ROOT_WORKSPACE_ID, Private, "Ours")).await;
+    put_on(&th, &board, &guest, Viewer).await;
+    put_on(&th, &board, &writer_id, Editor).await;
+    let mut steps = Steps::of(&th);
+    steps.person("writer", &writer);
+    steps.name("board", &board.id);
+    steps.name("wrote", writer_id);
+    let asked = r#"
+writer: POST {root}/boards/{board}/cards {"title": "Mine"} => 201
+DELETE {root}/containers/{board}/members/{wrote} => 204
+member: POST {root}/users ["{wrote}"] => 200"#;
+    let named: Vec<User> = steps.run(asked).await.json();
     assert_eq!(names(&named), ["writer"]);
-    assert!(found.is_empty(), "{found:?}");
+    let found = "member: GET {root}/users?search=writer => 200 | is []";
+    steps.run(found).await;
+    th.teardown().await;
 }

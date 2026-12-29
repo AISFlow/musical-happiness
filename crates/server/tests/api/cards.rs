@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::board_broadcasts::WorkspaceSocket;
 use crate::common::TEST_WS;
 use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TestServer, UNKNOWN_ID};
+use crate::steps::Steps;
 
 /// How long background notifications may take to finish.
 const BACKGROUND: Duration = Duration::from_secs(10);
@@ -76,6 +77,25 @@ async fn open_board() -> (TestServer, Container) {
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
     (th, board)
+}
+
+/// The steps of a server's users about a board: `{board}`, and `{cards}`, the path of
+/// its cards. The first user asks as `admin` too, where several ask a step.
+fn steps_of(th: &TestServer, board: &Container) -> Steps {
+    let mut steps = Steps::of(th);
+    steps.name("board", &board.id);
+    steps.name("cards", cards_path(&board.id));
+    steps.person("admin", &th.client);
+    steps
+}
+
+/// As [`steps_of`], with the member of each role asking under its name.
+fn steps_of_roles(th: &TestServer, roles: &Roles) -> Steps {
+    let mut steps = steps_of(th, &roles.board);
+    steps.person("editor", &roles.editor);
+    steps.person("commenter", &roles.commenter);
+    steps.person("viewer", &roles.viewer);
+    steps
 }
 
 /// `GetCard`, expecting success.
@@ -387,26 +407,18 @@ async fn create_card_answer_and_stored_block() {
 async fn create_card_refusals() {
     let th = Setup::native().start().await.init_basic().await;
     let roles = board_with_roles(&th).await;
+    let mut steps = steps_of_roles(&th, &roles);
     let path = cards_path(&roles.board.id);
 
     // Creating a card takes the permission to manage the board's cards. Who is no
     // member of the private board is told that there is no such board, as for a board
     // that does not exist; the body is not looked at.
-    let (forbidden, not_found) = (StatusCode::FORBIDDEN, StatusCode::NOT_FOUND);
-    for (who, client, status, message) in [
-        (
-            "commenter",
-            &roles.commenter,
-            forbidden,
-            "access denied to create card",
-        ),
-        (
-            "viewer",
-            &roles.viewer,
-            forbidden,
-            "access denied to create card",
-        ),
-        ("outsider", &th.client2, not_found, "board not found"),
+    let denied = (StatusCode::FORBIDDEN, "access denied to create card");
+    let hidden = (StatusCode::NOT_FOUND, "board not found");
+    for (who, client, (status, message)) in [
+        ("commenter", &roles.commenter, denied),
+        ("viewer", &roles.viewer, denied),
+        ("outsider", &th.client2, hidden),
     ] {
         for body in ["{\"title\":\"x\"}", "{\"title\":", "null"] {
             let response = client.send_raw_body(Method::POST, &path, body).await;
@@ -414,11 +426,10 @@ async fn create_card_refusals() {
             response.check_error(status, message);
         }
     }
-    let card = json!({"title": "x"});
-    for board_id in [UNKNOWN_ID, "no-such-board"] {
-        let response = th.client.post(&cards_path(board_id), &card).await;
-        response.check_error(not_found, "board not found");
-    }
+    let asked = r#"
+POST {ws}/boards/{unknown}/cards {"title": "x"} => 404 | /detail is "board not found"
+POST {ws}/boards/no-such-board/cards {"title": "x"} => 404 | /detail is "board not found""#;
+    steps.run(asked).await;
 
     // A body that is no card is a bad request.
     let (cut, title, icon) = ("{\"title\":", "{\"title\":5}", "{\"icon\":5}");
@@ -427,19 +438,17 @@ async fn create_card_refusals() {
         response.check_bad_request();
         assert_eq!(response.problem_type(), "/problems/bad-request", "{body}");
     }
-    let by_editor = create_card(&roles.editor, &roles.board.id, card).await;
-    let editor = roles.editor.me().await.id;
-    assert_eq!(by_editor.created_by, editor, "an editor creates cards");
-
-    let another_board = "the card names another board than the path";
-    for (card, message) in [
-        (json!({"boardId": UNKNOWN_ID}), another_board),
-        (json!({"boardId": "other"}), another_board),
-        (json!({"icon": "😱😱"}), ICON_TOO_LONG),
-    ] {
-        let response = th.client.post(&path, &card).await;
-        response.check_error(StatusCode::BAD_REQUEST, message);
-    }
+    steps.name("editor", roles.editor.me().await.id);
+    // An editor creates cards, and the card is stored as answered.
+    let made = r#"editor: POST {cards} {"title": "x"} => 201
+    | made=/ | id=/id | /createdBy is "{editor}""#;
+    steps.run(made).await.json::<Card>();
+    let asked = r#"
+editor: GET {ws}/cards/{id} => 200 | is {made}
+POST {cards} {"boardId": "{unknown}"} => 400 | /detail is "the card names another board than the path"
+POST {cards} {"boardId": "other"} => 400 | /detail is "the card names another board than the path"
+POST {cards} {"icon": "😱😱"} => 400 | /detail is "an icon is at most one grapheme""#;
+    steps.run(asked).await;
     // The store's limits are the client's mistake too.
     let too_long = json!({"title": "a".repeat(BLOCK_TITLE_MAX_CHARS + 1)});
     let response = th.client.post(&path, &too_long).await;
@@ -452,9 +461,8 @@ async fn create_card_refusals() {
         block_id.is_some_and(is_id),
         "the message names the block by the identifier it would have had: {message}"
     );
-
-    let cards = cards_of(&th.client, &roles.board.id, "").await;
-    assert_eq!(cards, [by_editor], "only the editor's card was created");
+    // Only the editor's card was created.
+    steps.run("GET {cards} => 200 | is [{made}]").await;
     th.teardown().await;
 }
 
@@ -466,53 +474,33 @@ async fn create_card_refusals() {
 async fn get_cards_permissions_and_malformed_paging() {
     let th = Setup::native().start().await.init_basic().await;
     let roles = board_with_roles(&th).await;
-    let board_id = roles.board.id.as_str();
-    let path = cards_path(board_id);
-    let card = create_card(&th.client, board_id, json!({"title": "card"})).await;
-    for client in [&th.client, &roles.editor, &roles.commenter, &roles.viewer] {
-        let cards = cards_of(client, board_id, "").await;
-        let expected = std::slice::from_ref(&card);
-        assert_eq!(cards, expected, "every member reads the cards");
-    }
-    // The private board answers an outsider as a board that does not exist, and that
-    // before the paging is looked at.
-    for (client, path) in [
-        (&th.client2, path.clone()),
-        (&th.client2, format!("{path}?page=x")),
-        (&th.client, cards_path(UNKNOWN_ID)),
-        (&th.client, cards_path("no-such-board")),
-    ] {
-        let response = client.get(&path).await;
-        response.check_error(StatusCode::NOT_FOUND, "board not found");
-    }
-
-    // Invalid paging parameters return a single error response naming the parameter.
-    for (query, name, reason) in [
-        ("?page=x", "page", "not a whole number"),
-        ("?perPage=x", "perPage", "not a whole number"),
-        ("?perPage=1.5", "perPage", "not a whole number"),
-        ("?perPage=%202", "perPage", "not a whole number"),
-        ("?page=99999999999999999999", "page", "out of range"),
-    ] {
-        let response = th.client.get(&format!("{path}{query}")).await;
-        let message = format!("invalid `{name}` parameter: {reason}");
-        response.check_error(StatusCode::BAD_REQUEST, &message);
-        let refused = format!("parameter {name}");
-        assert_eq!(response.refused_at(), refused, "{query}");
-    }
-    // Both wrong: both are told, each with its own words.
-    let response = th.client.get(&format!("{path}?page=x&perPage=y")).await;
-    let message = "2 things of the request were refused";
-    response.check_error(StatusCode::BAD_REQUEST, message);
-    let places = response.refused_places();
-    assert_eq!(places, ["parameter page", "parameter perPage"]);
-    assert_eq!(
-        response.value()["errors"],
-        json!([
-            {"parameter": "page", "reason": "invalid"},
-            {"parameter": "perPage", "reason": "invalid"},
-        ])
-    );
+    let mut steps = steps_of_roles(&th, &roles);
+    let made = r#"POST {cards} {"title": "card"} => 201 | card=/ | id=/id"#;
+    steps.run(made).await.json::<Card>();
+    let asked = r#"
+GET {ws}/cards/{id} => 200 | is {card}
+# Every member reads the cards.
+admin, editor, commenter, viewer: GET {cards} => 200 | is [{card}]
+# The private board answers an outsider as a board that does not exist, and that before
+# the paging is looked at.
+member: GET {cards} => 404 | /detail is "board not found"
+member: GET {cards}?page=x => 404 | /detail is "board not found"
+GET {ws}/boards/{unknown}/cards => 404 | /detail is "board not found"
+GET {ws}/boards/no-such-board/cards => 404 | /detail is "board not found"
+# Invalid paging parameters return a single error response naming the parameter.
+GET {cards}?page=x => 400 | /detail is "invalid `page` parameter: not a whole number" | at parameter page
+GET {cards}?perPage=x => 400 | /detail is "invalid `perPage` parameter: not a whole number" | at parameter perPage
+GET {cards}?perPage=1.5 => 400 | /detail is "invalid `perPage` parameter: not a whole number"
+  | at parameter perPage
+GET {cards}?perPage=%202 => 400 | /detail is "invalid `perPage` parameter: not a whole number"
+  | at parameter perPage
+GET {cards}?page=99999999999999999999 => 400 | /detail is "invalid `page` parameter: out of range"
+  | at parameter page
+# Both wrong: both are told, each with its own words.
+GET {cards}?page=x&perPage=y => 400 | /detail is "2 things of the request were refused"
+  | refuses parameter page invalid, parameter perPage invalid
+  | /errors is [{"parameter": "page", "reason": "invalid"}, {"parameter": "perPage", "reason": "invalid"}]"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -666,52 +654,30 @@ async fn u0000_is_refused_where_it_is() {
     let (cards, card) = (cards_path(&board.id), card_path(&card.id));
     let board = json!({"workspaceId": TEST_WORKSPACE_ID, "visibility": "open", "title": "x\u{0}"});
     let named = json!({"updatedCardProperties": [{"id": "p", "name": "a\u{0}", "type": "text"}]});
+    let (title, icon) = (json!({"title": "a\u{0}b"}), json!({"icon": "\u{0}"}));
+    let view = json!({"title": "a\u{0}b", "viewType": "board"});
+    // In a field, as in the title: a value of a property, or the icon.
+    let value = json!({"title": "t", "properties": {"note": "a\u{0}"}});
+    let updated = json!({"updatedProperties": {"note": "\u{0}"}});
+    let description = json!({"description": "\u{0}"});
+    let property = json!({"updatedProperties": {"k": "a\u{0}"}});
+    let key = json!({"updatedProperties": {"a\u{0}": "v"}});
+    let renamed = json!({"title": "a\u{0}"});
     let (post, patch) = (Method::POST, Method::PATCH);
     for (method, path, body, place) in [
-        (&post, &cards, json!({"title": "a\u{0}b"}), "/title"),
-        (
-            &post,
-            &views,
-            json!({"title": "a\u{0}b", "viewType": "board"}),
-            "/title",
-        ),
-        (&patch, &card, json!({"title": "a\u{0}b"}), "/title"),
-        // In a field, as in the title: a value of a property, or the icon.
-        (
-            &post,
-            &cards,
-            json!({"title": "t", "properties": {"note": "a\u{0}"}}),
-            "/properties",
-        ),
-        (
-            &patch,
-            &card,
-            json!({"updatedProperties": {"note": "\u{0}"}}),
-            "/updatedProperties",
-        ),
-        (&patch, &card, json!({"icon": "\u{0}"}), "/icon"),
-        (&patch, &container, json!({"title": "a\u{0}"}), "/title"),
-        (
-            &patch,
-            &container,
-            json!({"description": "\u{0}"}),
-            "/description",
-        ),
-        (&patch, &container, json!({"icon": "\u{0}"}), "/icon"),
-        (
-            &patch,
-            &container,
-            json!({"updatedProperties": {"k": "a\u{0}"}}),
-            "/updatedProperties",
-        ),
-        (
-            &patch,
-            &container,
-            json!({"updatedProperties": {"a\u{0}": "v"}}),
-            "/updatedProperties",
-        ),
-        (&patch, &container, named, "/updatedCardProperties"),
-        (&post, &boards, board, "/title"),
+        (&post, &cards, &title, "/title"),
+        (&post, &views, &view, "/title"),
+        (&patch, &card, &title, "/title"),
+        (&post, &cards, &value, "/properties"),
+        (&patch, &card, &updated, "/updatedProperties"),
+        (&patch, &card, &icon, "/icon"),
+        (&patch, &container, &renamed, "/title"),
+        (&patch, &container, &description, "/description"),
+        (&patch, &container, &icon, "/icon"),
+        (&patch, &container, &property, "/updatedProperties"),
+        (&patch, &container, &key, "/updatedProperties"),
+        (&patch, &container, &named, "/updatedCardProperties"),
+        (&post, &boards, &board, "/title"),
     ] {
         let sent = body.to_string();
         let response = th.client.send_raw_body(method.clone(), path, &sent).await;
@@ -731,24 +697,25 @@ async fn get_card_permissions_and_refusals() {
     let th = Setup::native().start().await.init_basic().await;
     let roles = board_with_roles(&th).await;
     let board_id = roles.board.id.as_str();
-    let outsider = &th.client2;
-    let card = create_card(&th.client, board_id, json!({"title": "card"})).await;
-    for client in [&th.client, &roles.editor, &roles.commenter, &roles.viewer] {
-        let read = read_card(client, &card.id).await;
-        assert_eq!(read, card, "every member of the board reads the card");
-    }
-    let response = outsider.get(&card_path(&card.id)).await;
-    response.check_error(StatusCode::NOT_FOUND, "card not found");
+    let mut steps = steps_of_roles(&th, &roles);
+    let made = r#"POST {cards} {"title": "card"} => 201 | card=/ | id=/id"#;
+    steps.run(made).await.json::<Card>();
+    let asked = r#"
+GET {ws}/cards/{id} => 200 | is {card}
+# Every member of the board reads the card.
+admin, editor, commenter, viewer: GET {ws}/cards/{id} => 200 | is {card}
+member: GET {ws}/cards/{id} => 404 | /detail is "card not found""#;
+    steps.run(asked).await;
 
     // No card: an identifier nobody has, a block that is no card, a board.
-    let text = new_block(board_id, &card.id, BlockType::Attachment);
-    let text = insert_block(&th.client, &text).await;
-    for card_id in [UNKNOWN_ID, "nope", text.id.as_str(), board_id] {
-        for client in [&th.client, outsider] {
-            let response = client.get(&card_path(card_id)).await;
-            response.check_error(StatusCode::NOT_FOUND, "card not found");
-        }
-    }
+    let text = new_block(board_id, steps.named("id"), BlockType::Attachment);
+    steps.name("text", insert_block(&th.client, &text).await.id);
+    let asked = r#"
+admin, member: GET {ws}/cards/{unknown} => 404 | /detail is "card not found"
+admin, member: GET {ws}/cards/nope => 404 | /detail is "card not found"
+admin, member: GET {ws}/cards/{text} => 404 | /detail is "card not found"
+admin, member: GET {ws}/cards/{board} => 404 | /detail is "card not found""#;
+    steps.run(asked).await;
 
     // A card block without fields is an empty card.
     let bare = store_card_block(&th, board_id, json!({})).await;
@@ -787,21 +754,14 @@ async fn patch_card_refusals() {
 
     // No card: not found for everyone, whatever the body. A card on a board the user
     // cannot read answers the same.
-    let not_found = StatusCode::NOT_FOUND;
+    let (not_found, gone) = (StatusCode::NOT_FOUND, "card not found");
     for card_id in [UNKNOWN_ID, "nope", text.id.as_str()] {
         for client in [&th.client, outsider] {
-            refused(
-                client,
-                &card_path(card_id),
-                cut,
-                not_found,
-                "card not found",
-            )
-            .await;
+            refused(client, &card_path(card_id), cut, not_found, gone).await;
         }
     }
     for body in [fine, cut] {
-        refused(outsider, &path, body, not_found, "card not found").await;
+        refused(outsider, &path, body, not_found, gone).await;
     }
     // No permission to manage the board's cards: refused, whatever the body.
     let denied = "access denied to patch card";
@@ -871,6 +831,8 @@ async fn patch_card_changes() {
     });
     let card = create_card(&th.client, board_id, card).await;
     let send = async |body: Value| patch_card(&th.client, &card.id, body).await;
+    let mut steps = steps_of_roles(&th, &roles);
+    steps.name("id", &card.id);
 
     // The title alone; the answer is the whole card.
     let patched = send(json!({"title": "patched"})).await;
@@ -893,31 +855,18 @@ async fn patch_card_changes() {
         patched.updated_at = expected.updated_at;
         assert_eq!(patched, expected, "nothing changed by {body}");
     }
-
-    for (patch, left, what) in [
-        (
-            json!({"updatedProperties": {"z": "only", "p": "w"}}),
-            json!({"p": "w", "q": ["1", "2"], "z": "only"}),
-            "the others stay",
-        ),
-        (
-            json!({"deletedProperties": ["p", "q"]}),
-            json!({"z": "only"}),
-            "deleted",
-        ),
-        (
-            json!({"updatedProperties": {"z": "again"}, "deletedProperties": ["z"]}),
-            json!({}),
-            "set and deleted: deleted, the last value too",
-        ),
-        (
-            json!({"updatedProperties": {"z": "only", "y": "1"}, "deletedProperties": ["y"]}),
-            json!({"z": "only"}),
-            "set beside a deleted one",
-        ),
-    ] {
-        assert_eq!(values(&send(patch).await), left, "{what}");
-    }
+    let asked = r#"
+# The others stay.
+PATCH {ws}/cards/{id} {"updatedProperties": {"z": "only", "p": "w"}} => 200
+  | /properties is {"p": "w", "q": ["1", "2"], "z": "only"}
+PATCH {ws}/cards/{id} {"deletedProperties": ["p", "q"]} => 200 | /properties is {"z": "only"}
+# Set and deleted: deleted, the last value too.
+PATCH {ws}/cards/{id} {"updatedProperties": {"z": "again"}, "deletedProperties": ["z"]} => 200
+  | /properties is {}
+# Set beside a deleted one.
+PATCH {ws}/cards/{id} {"updatedProperties": {"z": "only", "y": "1"}, "deletedProperties": ["y"]} => 200
+  | /properties is {"z": "only"}"#;
+    steps.run(asked).await;
 
     // The icon, by an editor, without notification. A content order is not a member
     // of a card any more and changes nothing.

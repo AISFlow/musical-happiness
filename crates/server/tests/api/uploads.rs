@@ -8,10 +8,12 @@ use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use fvoci_model::{BLOB_PART_BYTES, ContainerMember, ContainerVisibility};
+use fvoci_model::{
+    BLOB_PART_BYTES, Container, ContainerMember, ContainerRole, ContainerVisibility,
+};
 use fvoci_server::auth::now_millis;
 use fvoci_server::config::{Configuration, S3Config};
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, RequestBuilder, StatusCode};
 use sha2::{Digest as _, Sha256};
 
 use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
@@ -34,12 +36,22 @@ pub(crate) fn tus_checksum(bytes: &[u8]) -> String {
 /// Decodes a `Fvoci-File-Name-Base64` response header into UTF-8.
 pub(crate) fn decode_file_name(response: &ApiResponse) -> String {
     let encoded = response.header("fvoci-file-name-base64");
-    String::from_utf8(
-        STANDARD
-            .decode(encoded.as_bytes())
-            .expect("valid base64 filename header"),
-    )
-    .expect("valid utf8 filename header")
+    let name = STANDARD.decode(encoded.as_bytes());
+    let name = name.expect("valid base64 filename header");
+    String::from_utf8(name).expect("valid utf8 filename header")
+}
+
+/// A request of `method` to `path` in the protocol's version.
+fn tus(client: &Client, method: Method, path: &str) -> RequestBuilder {
+    let request = client.request(method, path);
+    request.header("Tus-Resumable", "1.0.0")
+}
+
+/// A request that opens an upload of `size` bytes described by `meta`.
+fn creation(client: &Client, workspace_id: &str, size: usize, meta: String) -> RequestBuilder {
+    let request = tus(client, Method::POST, &format!("/w/{workspace_id}/uploads"));
+    let request = request.header("Upload-Length", size.to_string());
+    request.header("Upload-Metadata", meta)
 }
 
 /// Opens a TUS upload session for a container file (`purpose=file`).
@@ -55,12 +67,7 @@ pub(crate) async fn tus_create_file(
         ("containerId", board_id),
         ("filename", name),
     ]);
-    let request = client
-        .request(Method::POST, &format!("/w/{workspace_id}/uploads"))
-        .header("Tus-Resumable", "1.0.0")
-        .header("Upload-Length", size.to_string())
-        .header("Upload-Metadata", meta);
-    Client::send(request).await
+    Client::send(creation(client, workspace_id, size, meta)).await
 }
 
 /// Opens a TUS upload session for a workspace archive import (`purpose=import`).
@@ -71,12 +78,7 @@ pub(crate) async fn tus_create_import(
     size: usize,
 ) -> ApiResponse {
     let meta = tus_metadata(&[("purpose", "import"), ("filename", name)]);
-    let request = client
-        .request(Method::POST, &format!("/w/{workspace_id}/uploads"))
-        .header("Tus-Resumable", "1.0.0")
-        .header("Upload-Length", size.to_string())
-        .header("Upload-Metadata", meta);
-    Client::send(request).await
+    Client::send(creation(client, workspace_id, size, meta)).await
 }
 
 /// Sends a TUS `PATCH` request at `offset` with an optional `Upload-Checksum`.
@@ -88,15 +90,11 @@ pub(crate) async fn tus_patch(
     bytes: &[u8],
     checksum: Option<&str>,
 ) -> ApiResponse {
-    let mut request = client
-        .request(
-            Method::PATCH,
-            &format!("/w/{workspace_id}/uploads/{upload_id}"),
-        )
-        .header("Tus-Resumable", "1.0.0")
-        .header("Upload-Offset", offset.to_string())
-        .header("Content-Type", "application/offset+octet-stream")
-        .body(bytes.to_vec());
+    let path = format!("/w/{workspace_id}/uploads/{upload_id}");
+    let request = tus(client, Method::PATCH, &path);
+    let request = request.header("Upload-Offset", offset.to_string());
+    let request = request.header("Content-Type", "application/offset+octet-stream");
+    let mut request = request.body(bytes.to_vec());
     if let Some(cs) = checksum {
         request = request.header("Upload-Checksum", cs);
     }
@@ -105,13 +103,8 @@ pub(crate) async fn tus_patch(
 
 /// Sends a TUS `HEAD` request to inspect `Upload-Offset` and `Upload-Length`.
 pub(crate) async fn tus_head(client: &Client, workspace_id: &str, upload_id: &str) -> ApiResponse {
-    let request = client
-        .request(
-            Method::HEAD,
-            &format!("/w/{workspace_id}/uploads/{upload_id}"),
-        )
-        .header("Tus-Resumable", "1.0.0");
-    Client::send(request).await
+    let path = format!("/w/{workspace_id}/uploads/{upload_id}");
+    Client::send(tus(client, Method::HEAD, &path)).await
 }
 
 /// Sends a TUS `DELETE` termination request.
@@ -120,13 +113,8 @@ pub(crate) async fn tus_terminate(
     workspace_id: &str,
     upload_id: &str,
 ) -> ApiResponse {
-    let request = client
-        .request(
-            Method::DELETE,
-            &format!("/w/{workspace_id}/uploads/{upload_id}"),
-        )
-        .header("Tus-Resumable", "1.0.0");
-    Client::send(request).await
+    let path = format!("/w/{workspace_id}/uploads/{upload_id}");
+    Client::send(tus(client, Method::DELETE, &path)).await
 }
 
 /// Uploads `bytes` to `board_id` via TUS `POST` + 10 MiB `PATCH` slices, returning `(fileId, name)`.
@@ -143,15 +131,8 @@ pub(crate) async fn tus_upload_file(
     let mut offset = 0_usize;
     let mut last = created;
     if bytes.is_empty() {
-        last = tus_patch(
-            client,
-            workspace_id,
-            &upload_id,
-            0,
-            b"",
-            Some(&tus_checksum(b"")),
-        )
-        .await;
+        let sum = tus_checksum(b"");
+        last = tus_patch(client, workspace_id, &upload_id, 0, b"", Some(&sum)).await;
         last.check_no_content();
     } else {
         for chunk in bytes.chunks(BLOB_PART_BYTES) {
@@ -178,15 +159,8 @@ pub(crate) async fn tus_upload_import(
     let upload_id = created.header("fvoci-upload-id");
     let mut offset = 0_usize;
     if bytes.is_empty() {
-        let resp = tus_patch(
-            client,
-            workspace_id,
-            &upload_id,
-            0,
-            b"",
-            Some(&tus_checksum(b"")),
-        )
-        .await;
+        let sum = tus_checksum(b"");
+        let resp = tus_patch(client, workspace_id, &upload_id, 0, b"", Some(&sum)).await;
         if resp.status != StatusCode::NO_CONTENT {
             return Err(Box::new(resp));
         }
@@ -229,15 +203,34 @@ pub(crate) async fn s3_server() -> TestServer {
             && std::env::var("FVOCI_S3_TEST_BUCKET").is_ok(),
         "set FVOCI_S3_TEST_ENDPOINT and FVOCI_S3_TEST_BUCKET to run this test"
     );
-    Setup::native()
-        .configure(|config| {
-            let bucket = std::env::var("FVOCI_S3_TEST_BUCKET").unwrap_or_default();
-            configure_s3(config, &bucket);
-        })
-        .start()
-        .await
-        .init_basic()
-        .await
+    let setup = Setup::native().configure(|config| {
+        let bucket = std::env::var("FVOCI_S3_TEST_BUCKET").unwrap_or_default();
+        configure_s3(config, &bucket);
+    });
+    setup.start().await.init_basic().await
+}
+
+/// An open board of the test workspace.
+async fn open_board(ts: &TestServer) -> Container {
+    let open = ContainerVisibility::Open;
+    ts.create_board(TEST_WORKSPACE_ID, open).await
+}
+
+/// Sends `bytes` at `offset` of an upload of the test workspace, with their checksum.
+async fn summed(client: &Client, upload_id: &str, offset: usize, bytes: &[u8]) -> ApiResponse {
+    let (ws, sum) = (TEST_WORKSPACE_ID, tus_checksum(bytes));
+    tus_patch(client, ws, upload_id, offset, bytes, Some(&sum)).await
+}
+
+/// What a `HEAD` of an upload of the test workspace is answered with.
+async fn head_status(client: &Client, upload_id: &str) -> StatusCode {
+    tus_head(client, TEST_WORKSPACE_ID, upload_id).await.status
+}
+
+/// The file `file_id` of a board of the test workspace, as it is served.
+async fn served(client: &Client, board_id: &str, file_id: &str) -> ApiResponse {
+    let path = format!("{TEST_WS}/containers/{board_id}/files/{file_id}");
+    client.get(&path).await
 }
 
 fn pattern_bytes(size: usize) -> Vec<u8> {
@@ -261,11 +254,10 @@ fn dir_files(dir: &Path) -> Vec<String> {
 #[tokio::test]
 async fn tus_options_advertises_extensions_and_max_size() {
     let ts = Setup::native().start().await.init_basic().await;
-    let resp = Client::send(
-        ts.client
-            .request(Method::OPTIONS, &format!("{TEST_WS}/uploads")),
-    )
-    .await;
+    let options = ts
+        .client
+        .request(Method::OPTIONS, &format!("{TEST_WS}/uploads"));
+    let resp = Client::send(options).await;
     resp.check_no_content();
     assert_eq!(resp.header("tus-resumable"), "1.0.0");
     assert_eq!(resp.header("tus-version"), "1.0.0");
@@ -278,53 +270,31 @@ async fn tus_options_advertises_extensions_and_max_size() {
         "expiration",
         "termination",
     ] {
-        assert!(
-            ext.contains(required),
-            "missing extension {required} in {ext}"
-        );
+        let advertised = ext.contains(required);
+        assert!(advertised, "missing extension {required} in {ext}");
     }
-    let max_size: u64 = resp
-        .header("tus-max-size")
-        .parse()
-        .expect("numeric max size");
-    assert_eq!(
-        max_size,
-        u64::try_from(ts.app.config().max_file_bytes).unwrap()
-    );
+    let max_size = resp.header("tus-max-size");
+    let max_size: u64 = max_size.parse().expect("numeric max size");
+    let most = u64::try_from(ts.app.config().max_file_bytes).unwrap();
+    assert_eq!(max_size, most);
     ts.teardown().await;
 }
 
 #[tokio::test]
 async fn tus_multi_slice_upload_round_trips_and_cleans_up_temp_files() {
     let ts = Setup::native().start().await.init_basic().await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let board = open_board(&ts).await;
     let data = pattern_bytes(BLOB_PART_BYTES + 128 * 1024);
+    let (client, size) = (&ts.client, data.len());
 
-    let created = tus_create_file(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &board.id,
-        "big.bin",
-        data.len(),
-    )
-    .await;
+    let created = tus_create_file(client, TEST_WORKSPACE_ID, &board.id, "big.bin", size).await;
     created.check_created();
     let upload_id = created.header("fvoci-upload-id");
     assert_eq!(created.header("upload-offset"), "0");
     assert_ne!(created.header("upload-expires"), "");
 
     let p1 = &data[..BLOB_PART_BYTES];
-    let r1 = tus_patch(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &upload_id,
-        0,
-        p1,
-        Some(&tus_checksum(p1)),
-    )
-    .await;
+    let r1 = summed(client, &upload_id, 0, p1).await;
     r1.check_no_content();
     assert_eq!(r1.header("upload-offset"), BLOB_PART_BYTES.to_string());
 
@@ -334,15 +304,7 @@ async fn tus_multi_slice_upload_round_trips_and_cleans_up_temp_files() {
     assert_eq!(head.header("upload-length"), data.len().to_string());
 
     let p2 = &data[BLOB_PART_BYTES..];
-    let r2 = tus_patch(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &upload_id,
-        BLOB_PART_BYTES,
-        p2,
-        Some(&tus_checksum(p2)),
-    )
-    .await;
+    let r2 = summed(client, &upload_id, BLOB_PART_BYTES, p2).await;
     r2.check_no_content();
     assert_eq!(r2.header("upload-offset"), data.len().to_string());
     let file_id = r2.header("fvoci-file-id");
@@ -355,45 +317,17 @@ async fn tus_multi_slice_upload_round_trips_and_cleans_up_temp_files() {
     assert_eq!(after_done.header("upload-offset"), data.len().to_string());
     assert_eq!(after_done.header("fvoci-file-id"), file_id);
     assert_eq!(decode_file_name(&after_done), "big.bin");
-    assert_eq!(
-        tus_patch(
-            &ts.client,
-            TEST_WORKSPACE_ID,
-            &upload_id,
-            data.len(),
-            b"",
-            None
-        )
-        .await
-        .status,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        dir_files(&ts.app.config().tmp_dir().join("tus-tails")),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        dir_files(&ts.app.config().tmp_dir().join("tus-local")),
-        Vec::<String>::new()
-    );
-    ts.app
-        .clean_up_uploads(now_millis() + fvoci_server::app::CLOSED_UPLOAD_GRACE_MILLIS + 1_000)
-        .await
-        .expect("reap grace row");
-    assert_eq!(
-        tus_head(&ts.client, TEST_WORKSPACE_ID, &upload_id)
-            .await
-            .status,
-        StatusCode::NOT_FOUND
-    );
+    let late = tus_patch(client, TEST_WORKSPACE_ID, &upload_id, size, b"", None).await;
+    assert_eq!(late.status, StatusCode::NOT_FOUND);
+    let tmp_dir = ts.app.config().tmp_dir();
+    assert_eq!(dir_files(&tmp_dir.join("tus-tails")), Vec::<String>::new());
+    assert_eq!(dir_files(&tmp_dir.join("tus-local")), Vec::<String>::new());
+    let past_grace = now_millis() + fvoci_server::app::CLOSED_UPLOAD_GRACE_MILLIS + 1_000;
+    let reaped = ts.app.clean_up_uploads(past_grace).await;
+    reaped.expect("reap grace row");
+    assert_eq!(head_status(client, &upload_id).await, StatusCode::NOT_FOUND);
 
-    let downloaded = ts
-        .client
-        .get(&format!(
-            "{TEST_WS}/containers/{}/files/{file_id}",
-            board.id
-        ))
-        .await;
+    let downloaded = served(client, &board.id, &file_id).await;
     downloaded.check_ok();
     assert_eq!(Sha256::digest(&downloaded.body), Sha256::digest(&data));
     ts.teardown().await;
@@ -402,9 +336,7 @@ async fn tus_multi_slice_upload_round_trips_and_cleans_up_temp_files() {
 #[tokio::test]
 async fn tus_creation_with_upload_handles_small_and_zero_byte_files() {
     let ts = Setup::native().start().await.init_basic().await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let board = open_board(&ts).await;
 
     let payload = b"inline creation-with-upload bytes";
     let meta = tus_metadata(&[
@@ -413,27 +345,14 @@ async fn tus_creation_with_upload_handles_small_and_zero_byte_files() {
         ("filename", "inline.txt"),
         ("contentType", "text/plain"),
     ]);
-    let created = Client::send(
-        ts.client
-            .request(Method::POST, &format!("{TEST_WS}/uploads"))
-            .header("Tus-Resumable", "1.0.0")
-            .header("Upload-Length", payload.len().to_string())
-            .header("Upload-Metadata", meta)
-            .header("Content-Type", "application/offset+octet-stream")
-            .header("Upload-Checksum", tus_checksum(payload))
-            .body(payload.to_vec()),
-    )
-    .await;
+    let request = creation(&ts.client, TEST_WORKSPACE_ID, payload.len(), meta);
+    let request = request.header("Content-Type", "application/offset+octet-stream");
+    let request = request.header("Upload-Checksum", tus_checksum(payload));
+    let created = Client::send(request.body(payload.to_vec())).await;
     created.check_created();
     let file_id = created.header("fvoci-file-id");
     assert_eq!(decode_file_name(&created), "inline.txt");
-    let fetched = ts
-        .client
-        .get(&format!(
-            "{TEST_WS}/containers/{}/files/{file_id}",
-            board.id
-        ))
-        .await;
+    let fetched = served(&ts.client, &board.id, &file_id).await;
     fetched.check_ok();
     assert_eq!(fetched.body, payload);
 
@@ -441,13 +360,7 @@ async fn tus_creation_with_upload_handles_small_and_zero_byte_files() {
     let (empty_id, empty_name) =
         tus_upload_file(&ts.client, TEST_WORKSPACE_ID, &board.id, "empty.txt", b"").await;
     assert_eq!(empty_name, "empty.txt");
-    let empty_body = ts
-        .client
-        .get(&format!(
-            "{TEST_WS}/containers/{}/files/{empty_id}",
-            board.id
-        ))
-        .await;
+    let empty_body = served(&ts.client, &board.id, &empty_id).await;
     empty_body.check_ok();
     assert_eq!(empty_body.body, Vec::<u8>::new());
     ts.teardown().await;
@@ -456,16 +369,12 @@ async fn tus_creation_with_upload_handles_small_and_zero_byte_files() {
 #[tokio::test]
 async fn tus_checksum_mismatch_460_and_offset_conflict_409_and_version_412() {
     let ts = Setup::native().start().await.init_basic().await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let board = open_board(&ts).await;
+    let client = &ts.client;
 
     // Missing Tus-Resumable -> 412 with Tus-Version: 1.0.0.
-    let no_ver = Client::send(
-        ts.client
-            .request(Method::POST, &format!("{TEST_WS}/uploads")),
-    )
-    .await;
+    let bare = client.request(Method::POST, &format!("{TEST_WS}/uploads"));
+    let no_ver = Client::send(bare).await;
     no_ver.check_status(StatusCode::PRECONDITION_FAILED);
     assert_eq!(no_ver.header("tus-version"), "1.0.0");
 
@@ -474,185 +383,100 @@ async fn tus_checksum_mismatch_460_and_offset_conflict_409_and_version_412() {
     let upload_id = created.header("fvoci-upload-id");
 
     // Wrong SHA-256 -> 460 Checksum Mismatch without advancing offset.
-    let bad = tus_patch(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &upload_id,
-        0,
-        b"12345",
-        Some(&tus_checksum(b"wrong")),
-    )
-    .await;
+    let (ws, wrong) = (TEST_WORKSPACE_ID, tus_checksum(b"wrong"));
+    let bad = tus_patch(client, ws, &upload_id, 0, b"12345", Some(&wrong)).await;
     bad.check_status(StatusCode::from_u16(460).unwrap());
     let head = tus_head(&ts.client, TEST_WORKSPACE_ID, &upload_id).await;
     head.check_ok();
     assert_eq!(head.header("upload-offset"), "0");
 
     // Wrong Upload-Offset -> 409 Conflict.
-    let wrong_off = tus_patch(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &upload_id,
-        3,
-        b"12345",
-        Some(&tus_checksum(b"12345")),
-    )
-    .await;
+    let wrong_off = summed(client, &upload_id, 3, b"12345").await;
     wrong_off.check_status(StatusCode::CONFLICT);
 
     // Valid first half then valid second half completes cleanly.
-    tus_patch(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &upload_id,
-        0,
-        b"12345",
-        Some(&tus_checksum(b"12345")),
-    )
-    .await
-    .check_no_content();
-    let done = tus_patch(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &upload_id,
-        5,
-        b"67890",
-        Some(&tus_checksum(b"67890")),
-    )
-    .await;
+    let half = summed(client, &upload_id, 0, b"12345").await;
+    half.check_no_content();
+    let done = summed(client, &upload_id, 5, b"67890").await;
     done.check_no_content();
     let file_id = done.header("fvoci-file-id");
-    assert_eq!(
-        ts.client
-            .get(&format!(
-                "{TEST_WS}/containers/{}/files/{file_id}",
-                board.id
-            ))
-            .await
-            .body,
-        b"1234567890"
-    );
+    let whole = served(client, &board.id, &file_id).await;
+    assert_eq!(whole.body, b"1234567890");
     ts.teardown().await;
 }
 
 #[tokio::test]
 async fn tus_termination_expiry_and_permissions() {
     let ts = Setup::native().start().await.init_basic().await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
-        .await;
+    let (private, gone) = (ContainerVisibility::Private, StatusCode::NOT_FOUND);
+    let board = ts.create_board(TEST_WORKSPACE_ID, private).await;
     let u2 = ts.client2.me().await;
-    ts.client
-        .add_member(&ContainerMember {
-            container_id: board.id.clone(),
-            user_id: u2.id.clone(),
-            role: fvoci_model::ContainerRole::Editor,
-            synthetic: false,
-            inherited_role: None,
-        })
-        .await
-        .check_ok();
+    let member = |role| ContainerMember {
+        container_id: board.id.clone(),
+        user_id: u2.id.clone(),
+        role,
+        synthetic: false,
+        inherited_role: None,
+    };
+    let added = ts.client.add_member(&member(ContainerRole::Editor)).await;
+    added.check_ok();
 
     let created = tus_create_file(&ts.client2, TEST_WORKSPACE_ID, &board.id, "priv.bin", 100).await;
     created.check_created();
     let upload_id = created.header("fvoci-upload-id");
 
     // Another user cannot inspect, patch, or terminate it.
-    assert_eq!(
-        tus_head(&ts.client, TEST_WORKSPACE_ID, &upload_id)
-            .await
-            .status,
-        StatusCode::NOT_FOUND
-    );
-    tus_terminate(&ts.client, TEST_WORKSPACE_ID, &upload_id)
-        .await
-        .check_not_found();
+    assert_eq!(head_status(&ts.client, &upload_id).await, gone);
+    let foreign = tus_terminate(&ts.client, TEST_WORKSPACE_ID, &upload_id).await;
+    foreign.check_not_found();
 
     // Demote user2 to viewer mid-upload: PATCH is refused with 403 and terminates the session.
-    ts.client
-        .put(
-            &format!("{TEST_WS}/containers/{}/members/{}", board.id, u2.id),
-            &ContainerMember {
-                container_id: board.id.clone(),
-                user_id: u2.id.clone(),
-                role: fvoci_model::ContainerRole::Viewer,
-                synthetic: false,
-                inherited_role: None,
-            },
-        )
-        .await
-        .check_ok();
-    tus_patch(&ts.client2, TEST_WORKSPACE_ID, &upload_id, 0, b"abc", None)
-        .await
-        .check_forbidden();
-    assert_eq!(
-        tus_head(&ts.client2, TEST_WORKSPACE_ID, &upload_id)
-            .await
-            .status,
-        StatusCode::NOT_FOUND
-    );
+    let membership = format!("{TEST_WS}/containers/{}/members/{}", board.id, u2.id);
+    let viewer = member(ContainerRole::Viewer);
+    ts.client.put(&membership, &viewer).await.check_ok();
+    let demoted = tus_patch(&ts.client2, TEST_WORKSPACE_ID, &upload_id, 0, b"abc", None).await;
+    demoted.check_forbidden();
+    assert_eq!(head_status(&ts.client2, &upload_id).await, gone);
 
     // Owner DELETE termination frees reservation immediately.
     let owner_up = tus_create_file(&ts.client, TEST_WORKSPACE_ID, &board.id, "term.bin", 64).await;
     owner_up.check_created();
     let owner_id = owner_up.header("fvoci-upload-id");
-    tus_patch(&ts.client, TEST_WORKSPACE_ID, &owner_id, 0, b"1234", None)
-        .await
-        .check_no_content();
-    tus_terminate(&ts.client, TEST_WORKSPACE_ID, &owner_id)
-        .await
-        .check_no_content();
-    assert_eq!(
-        tus_head(&ts.client, TEST_WORKSPACE_ID, &owner_id)
-            .await
-            .status,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        dir_files(&ts.app.config().tmp_dir().join("tus-tails")),
-        Vec::<String>::new()
-    );
+    let begun = tus_patch(&ts.client, TEST_WORKSPACE_ID, &owner_id, 0, b"1234", None).await;
+    begun.check_no_content();
+    let ended = tus_terminate(&ts.client, TEST_WORKSPACE_ID, &owner_id).await;
+    ended.check_no_content();
+    assert_eq!(head_status(&ts.client, &owner_id).await, gone);
+    let tails = dir_files(&ts.app.config().tmp_dir().join("tus-tails"));
+    assert_eq!(tails, Vec::<String>::new());
 
     // Expired upload is reaped by housekeeping.
     let exp_up = tus_create_file(&ts.client, TEST_WORKSPACE_ID, &board.id, "exp.bin", 32).await;
     exp_up.check_created();
     let exp_id = exp_up.header("fvoci-upload-id");
     let past = now_millis() - 10_000;
-    ts.app
-        .store()
-        .system()
-        .execute_unchecked(&format!("UPDATE uploads SET expires_at = to_timestamp({past}::double precision / 1000.0) WHERE id = '{exp_id}'"))
-        .await
-        .expect("backdate upload");
-    ts.app
-        .clean_up_uploads(now_millis())
-        .await
-        .expect("cleanup");
-    assert_eq!(
-        tus_head(&ts.client, TEST_WORKSPACE_ID, &exp_id)
-            .await
-            .status,
-        StatusCode::NOT_FOUND
+    let backdate = format!(
+        "UPDATE uploads SET expires_at = to_timestamp({past}::double precision / 1000.0) \
+         WHERE id = '{exp_id}'"
     );
+    let backdated = ts.app.store().system().execute_unchecked(&backdate).await;
+    backdated.expect("backdate upload");
+    let cleaned = ts.app.clean_up_uploads(now_millis()).await;
+    cleaned.expect("cleanup");
+    assert_eq!(head_status(&ts.client, &exp_id).await, gone);
     ts.teardown().await;
 }
 
 #[tokio::test]
 async fn tus_enforces_413_ceiling_507_storage_full_and_429_pending_cap() {
-    let ts = Setup::native()
-        .configure(|config| {
-            config.max_file_bytes = 500;
-            config.max_import_bytes = 500;
-            config.max_org_storage_bytes = 800;
-            config.max_pending_upload_bytes = 4_000;
-        })
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let setup = Setup::native().configure(|config| {
+        config.max_file_bytes = 500;
+        config.max_import_bytes = 500;
+        config.max_org_storage_bytes = 800;
+        config.max_pending_upload_bytes = 4_000;
+    });
+    let ts = setup.start().await.init_basic().await;
+    let board = open_board(&ts).await;
 
     // Declared Upload-Length > max_file_bytes -> 413 file_too_large before reading body.
     let too_big = tus_create_file(&ts.client, TEST_WORKSPACE_ID, &board.id, "big.bin", 501).await;
@@ -667,32 +491,20 @@ async fn tus_enforces_413_ceiling_507_storage_full_and_429_pending_cap() {
     assert_eq!(full.error_reason(), "storage_full");
 
     // Terminating first frees the reservation so 301 now succeeds.
-    tus_terminate(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &first.header("fvoci-upload-id"),
-    )
-    .await
-    .check_no_content();
-    tus_create_file(&ts.client, TEST_WORKSPACE_ID, &board.id, "b.bin", 301)
-        .await
-        .check_created();
+    let first = first.header("fvoci-upload-id");
+    let freed = tus_terminate(&ts.client, TEST_WORKSPACE_ID, &first).await;
+    freed.check_no_content();
+    let again = tus_create_file(&ts.client, TEST_WORKSPACE_ID, &board.id, "b.bin", 301).await;
+    again.check_created();
     ts.teardown().await;
 }
 
 #[tokio::test]
 async fn tus_s3_completion_performs_zero_get_reads_and_downloads_zero_head() {
     let s3 = crate::fake_s3::FakeS3::start().await;
-    let ts = Setup::native()
-        .metrics_at("127.0.0.1:0")
-        .s3(s3.config())
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let setup = Setup::native().metrics_at("127.0.0.1:0").s3(s3.config());
+    let ts = setup.start().await.init_basic().await;
+    let board = open_board(&ts).await;
     let org_id = crate::oidc::org_of(&ts).await;
     let org_store = ts.app.store().for_org(&org_id).unwrap();
 
@@ -706,16 +518,10 @@ async fn tus_s3_completion_performs_zero_get_reads_and_downloads_zero_head() {
             let (file_id, _) =
                 tus_upload_file(client, TEST_WORKSPACE_ID, &board_id, name, &bytes).await;
             let after = s3.counts();
-            let record = org_store
-                .get_file_record(&board_id, &file_id)
-                .await
-                .unwrap();
-            assert_eq!(
-                after.gets - before.gets,
-                0,
-                "{name}: TUS completion must issue 0 S3 GETs"
-            );
-            record
+            let record = org_store.get_file_record(&board_id, &file_id).await;
+            let gets = after.gets - before.gets;
+            assert_eq!(gets, 0, "{name}: TUS completion must issue 0 S3 GETs");
+            record.unwrap()
         }
     };
 
@@ -753,31 +559,19 @@ async fn assert_s3_download_call_counts(
     let full = ts.client.get(&dl_url).await;
     full.check_ok();
     let etag = full.header("etag");
-    Client::send(
-        ts.client
-            .request(Method::GET, &dl_url)
-            .header("Range", "bytes=0-3"),
-    )
-    .await
-    .check_status(StatusCode::PARTIAL_CONTENT);
+    let ranged = ts.client.request(Method::GET, &dl_url);
+    let ranged = Client::send(ranged.header("Range", "bytes=0-3")).await;
+    ranged.check_status(StatusCode::PARTIAL_CONTENT);
     let after_206 = s3.counts();
     assert_eq!(after_206.heads, 0, "S3 downloads must issue 0 HEAD");
     assert_eq!(after_206.gets, before_dl.gets + 2, "200 + 206 = 2 GETs");
 
-    Client::send(
-        ts.client
-            .request(Method::GET, &dl_url)
-            .header("If-None-Match", &etag),
-    )
-    .await
-    .check_status(StatusCode::NOT_MODIFIED);
-    Client::send(
-        ts.client
-            .request(Method::GET, &dl_url)
-            .header("Range", "bytes=999999-1000000"),
-    )
-    .await
-    .check_status(StatusCode::RANGE_NOT_SATISFIABLE);
+    let same = ts.client.request(Method::GET, &dl_url);
+    let same = Client::send(same.header("If-None-Match", &etag)).await;
+    same.check_status(StatusCode::NOT_MODIFIED);
+    let past = ts.client.request(Method::GET, &dl_url);
+    let past = Client::send(past.header("Range", "bytes=999999-1000000")).await;
+    past.check_status(StatusCode::RANGE_NOT_SATISFIABLE);
     let head = Client::send(ts.client.request(Method::HEAD, &dl_url)).await;
     head.check_ok();
     assert_eq!(
@@ -808,46 +602,23 @@ async fn assert_s3_download_call_counts(
 #[ignore = "needs an S3-compatible server: set FVOCI_S3_TEST_ENDPOINT and FVOCI_S3_TEST_BUCKET"]
 async fn with_s3_tus_multipart_round_trip_and_termination() {
     let ts = s3_server().await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let board = open_board(&ts).await;
     let data = pattern_bytes(BLOB_PART_BYTES + 256 * 1024);
-    let (file_id, _) =
-        tus_upload_file(&ts.client, TEST_WORKSPACE_ID, &board.id, "s3.bin", &data).await;
-    let got = ts
-        .client
-        .get(&format!(
-            "{TEST_WS}/containers/{}/files/{file_id}",
-            board.id
-        ))
-        .await;
+    let (client, size) = (&ts.client, data.len());
+    let (file_id, _) = tus_upload_file(client, TEST_WORKSPACE_ID, &board.id, "s3.bin", &data).await;
+    let got = served(client, &board.id, &file_id).await;
     got.check_ok();
     assert_eq!(Sha256::digest(&got.body), Sha256::digest(&data));
 
     // Open > 10 MiB, flush 10 MiB part, then terminate -> aborts multipart in S3.
-    let created = tus_create_file(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &board.id,
-        "abort.bin",
-        data.len(),
-    )
-    .await;
+    let created = tus_create_file(client, TEST_WORKSPACE_ID, &board.id, "abort.bin", size).await;
     created.check_created();
     let uid = created.header("fvoci-upload-id");
-    tus_patch(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &uid,
-        0,
-        &data[..BLOB_PART_BYTES],
-        None,
-    )
-    .await
-    .check_no_content();
-    tus_terminate(&ts.client, TEST_WORKSPACE_ID, &uid)
-        .await
-        .check_no_content();
+    let part = &data[..BLOB_PART_BYTES];
+    let flushed = tus_patch(client, TEST_WORKSPACE_ID, &uid, 0, part, None).await;
+    flushed.check_no_content();
+    let ended = tus_terminate(client, TEST_WORKSPACE_ID, &uid).await;
+    ended.check_no_content();
     ts.teardown().await;
 }
 
@@ -864,12 +635,14 @@ fn spawn_tus_patch(
     let body = reqwest::Body::wrap_stream(futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|item| (item, rx))
     }));
-    let req = client
-        .request(Method::PATCH, &format!("{TEST_WS}/uploads/{upload_id}"))
-        .header("Tus-Resumable", "1.0.0")
-        .header("Upload-Offset", offset.to_string())
-        .header("Content-Type", "application/offset+octet-stream")
-        .body(body);
+    let req = tus(
+        client,
+        Method::PATCH,
+        &format!("{TEST_WS}/uploads/{upload_id}"),
+    );
+    let req = req.header("Upload-Offset", offset.to_string());
+    let req = req.header("Content-Type", "application/offset+octet-stream");
+    let req = req.body(body);
     (tx, tokio::spawn(async move { Client::send(req).await }))
 }
 
@@ -877,33 +650,25 @@ fn spawn_tus_patch(
 /// `bytes_b`, and A finishes first (getting fenced with 409) before B commits (204).
 async fn run_stale_lease_race(ts: &TestServer, uid: &str, bytes_a: &[u8], bytes_b: &[u8]) {
     let (tx_a, task_a) = spawn_tus_patch(&ts.client, uid, 0);
-    tx_a.send(Ok(bytes::Bytes::copy_from_slice(bytes_a)))
-        .await
-        .expect("send A");
+    let sent = tx_a.send(Ok(bytes::Bytes::copy_from_slice(bytes_a))).await;
+    sent.expect("send A");
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    ts.app
-        .store()
-        .system()
-        .execute_unchecked(&format!(
-            "UPDATE uploads SET patching_since = patching_since - interval '10 minutes' \
-             WHERE id = '{uid}' AND patching"
-        ))
-        .await
-        .expect("age patch lease");
+    let age = format!(
+        "UPDATE uploads SET patching_since = patching_since - interval '10 minutes' \
+         WHERE id = '{uid}' AND patching"
+    );
+    let aged = ts.app.store().system().execute_unchecked(&age).await;
+    aged.expect("age patch lease");
     let (tx_b, task_b) = spawn_tus_patch(&ts.client, uid, 0);
-    tx_b.send(Ok(bytes::Bytes::copy_from_slice(bytes_b)))
-        .await
-        .expect("send B");
+    let sent = tx_b.send(Ok(bytes::Bytes::copy_from_slice(bytes_b))).await;
+    sent.expect("send B");
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     drop(tx_a);
     let a = task_a.await.expect("A joins");
     drop(tx_b);
     let b = task_b.await.expect("B joins");
-    assert_eq!(
-        a.status,
-        StatusCode::CONFLICT,
-        "stale lease A must be fenced"
-    );
+    let fenced = StatusCode::CONFLICT;
+    assert_eq!(a.status, fenced, "stale lease A must be fenced");
     b.check_no_content();
 }
 
@@ -911,46 +676,28 @@ async fn run_stale_lease_race(ts: &TestServer, uid: &str, bytes_a: &[u8], bytes_
 #[tokio::test]
 async fn stale_lease_loser_cannot_clobber_tail_or_poison_dedup() {
     let ts = Setup::native().start().await.init_basic().await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let board = open_board(&ts).await;
     let n = 64 * 1024;
-    let victim: Vec<u8> = (0..n)
-        .map(|i| u8::try_from(i % 251).expect("byte"))
-        .collect();
+    let victim = (0..n).map(|i| u8::try_from(i % 251).expect("byte"));
+    let victim: Vec<u8> = victim.collect();
     let mut evil = victim.clone();
     evil[..n - 1].fill(b'E');
     let created = tus_create_file(&ts.client, TEST_WORKSPACE_ID, &board.id, "a.bin", n).await;
     created.check_created();
     let uid = created.header("fvoci-upload-id");
     run_stale_lease_race(&ts, &uid, &victim[..n - 1], &evil[..n - 1]).await;
-    let last = tus_patch(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &uid,
-        n - 1,
-        &victim[n - 1..],
-        None,
-    )
-    .await;
+    let rest = &victim[n - 1..];
+    let last = tus_patch(&ts.client, TEST_WORKSPACE_ID, &uid, n - 1, rest, None).await;
     last.check_no_content();
     let fid = last.header("fvoci-file-id");
-    let got = ts
-        .client
-        .get(&format!("{TEST_WS}/containers/{}/files/{fid}", board.id))
-        .await;
+    let got = served(&ts.client, &board.id, &fid).await;
     got.check_ok();
     assert_eq!(got.body, evil, "winning lease B bytes are stored");
-    let other = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let other = open_board(&ts).await;
     let up = crate::files::upload(&ts.client, &other.id, "victim.bin", &victim).await;
     up.check_created();
     let vid = crate::files::uploaded_id(&up);
-    let served = ts
-        .client
-        .get(&format!("{TEST_WS}/containers/{}/files/{vid}", other.id))
-        .await;
+    let served = served(&ts.client, &other.id, &vid).await;
     served.check_ok();
     assert_eq!(
         served.body, victim,
@@ -963,20 +710,11 @@ async fn stale_lease_loser_cannot_clobber_tail_or_poison_dedup() {
 #[tokio::test]
 async fn stale_lease_loser_with_different_length_does_not_wedge_upload() {
     let ts = Setup::native().start().await.init_basic().await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
-    let data: Vec<u8> = (0..4096)
-        .map(|i| u8::try_from(i % 241).expect("byte"))
-        .collect();
-    let created = tus_create_file(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &board.id,
-        "w.bin",
-        data.len(),
-    )
-    .await;
+    let board = open_board(&ts).await;
+    let data = (0..4096).map(|i| u8::try_from(i % 241).expect("byte"));
+    let data: Vec<u8> = data.collect();
+    let size = data.len();
+    let created = tus_create_file(&ts.client, TEST_WORKSPACE_ID, &board.id, "w.bin", size).await;
     created.check_created();
     let uid = created.header("fvoci-upload-id");
     run_stale_lease_race(&ts, &uid, &data[..1000], &data[..500]).await;
@@ -986,10 +724,7 @@ async fn stale_lease_loser_with_different_length_does_not_wedge_upload() {
     let next = tus_patch(&ts.client, TEST_WORKSPACE_ID, &uid, 500, &data[500..], None).await;
     next.check_no_content();
     let fid = next.header("fvoci-file-id");
-    let got = ts
-        .client
-        .get(&format!("{TEST_WS}/containers/{}/files/{fid}", board.id))
-        .await;
+    let got = served(&ts.client, &board.id, &fid).await;
     got.check_ok();
     assert_eq!(got.body, data, "resumed upload produces intact file");
     ts.teardown().await;
@@ -1000,12 +735,8 @@ async fn stale_lease_loser_with_different_length_does_not_wedge_upload() {
 async fn orphan_sweep_skips_in_flight_bufwriter_write_and_young_multiparts() {
     use tokio::io::AsyncWriteExt as _;
     let s3 = crate::fake_s3::FakeS3::start().await;
-    let ts = Setup::native()
-        .s3(s3.config())
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let setup = Setup::native().s3(s3.config());
+    let ts = setup.start().await.init_basic().await;
     let now = now_millis();
     s3.plant_multipart_at("blobs/young-unowned", "young-mp", now - 60 * 60 * 1000);
     let path = fvoci_model::BlobKey::for_id(&fvoci_model::new_id());
@@ -1022,19 +753,10 @@ async fn orphan_sweep_skips_in_flight_bufwriter_write_and_young_multiparts() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    assert_eq!(
-        ts.app
-            .clean_up_uploads(now)
-            .await
-            .expect("sweep")
-            .orphan_multiparts_aborted,
-        0
-    );
-    let future = ts
-        .app
-        .clean_up_uploads(now + 48 * 60 * 60 * 1000)
-        .await
-        .expect("future sweep");
+    let swept = ts.app.clean_up_uploads(now).await.expect("sweep");
+    assert_eq!(swept.orphan_multiparts_aborted, 0);
+    let later = now + 48 * 60 * 60 * 1000;
+    let future = ts.app.clean_up_uploads(later).await.expect("future sweep");
     assert_eq!(
         future.orphan_multiparts_aborted, 1,
         "only aged orphan aborted; active BufWriter kept"
@@ -1043,10 +765,8 @@ async fn orphan_sweep_skips_in_flight_bufwriter_write_and_young_multiparts() {
         writer.write_all(&chunk).await.expect("feed rest");
     }
     drop(writer);
-    assert_eq!(
-        task.await.expect("join").expect("write ok"),
-        25 * 1024 * 1024
-    );
+    let written = task.await.expect("join").expect("write ok");
+    assert_eq!(written, 25 * 1024 * 1024);
     ts.teardown().await;
 }
 
@@ -1054,27 +774,14 @@ async fn orphan_sweep_skips_in_flight_bufwriter_write_and_young_multiparts() {
 #[tokio::test]
 async fn concurrent_tus_creates_enforce_open_upload_cap() {
     let ts = Setup::native().start().await.init_basic().await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let board = open_board(&ts).await;
     let answers = futures_util::future::join_all((0..24).map(|i| {
         let (client, bid, name) = (&ts.client, board.id.clone(), format!("c{i}.bin"));
         async move { tus_create_file(client, TEST_WORKSPACE_ID, &bid, &name, 1024).await }
     }))
     .await;
-    assert_eq!(
-        answers
-            .iter()
-            .filter(|a| a.status == StatusCode::CREATED)
-            .count(),
-        8
-    );
-    assert_eq!(
-        answers
-            .iter()
-            .filter(|a| a.status == StatusCode::TOO_MANY_REQUESTS)
-            .count(),
-        16
-    );
+    let with = |status| answers.iter().filter(|a| a.status == status).count();
+    assert_eq!(with(StatusCode::CREATED), 8);
+    assert_eq!(with(StatusCode::TOO_MANY_REQUESTS), 16);
     ts.teardown().await;
 }

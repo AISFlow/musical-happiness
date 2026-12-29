@@ -243,16 +243,8 @@ async fn verify_if_amplification_cap_and_collection_if_match(
         use std::fmt::Write as _;
         let _ = write!(big_if, "<{base}/CacheWiki/N{i}.md> ([\"deadbeef\"]) ");
     }
-    check_hdr(
-        ts,
-        "GET",
-        &note,
-        tok,
-        &[("if", big_if.trim())],
-        &[],
-        StatusCode::BAD_REQUEST,
-    )
-    .await;
+    let with = [("if", big_if.trim())];
+    check_hdr(ts, "GET", &note, tok, &with, &[], StatusCode::BAD_REQUEST).await;
 
     // RFC 9110 §13.1.1: If-Match: * succeeds on existing collections and returns 412 on absent.
     let sub = format!("{base}/CacheWiki/ColStar");
@@ -287,16 +279,8 @@ async fn verify_if_amplification_cap_and_collection_if_match(
         StatusCode::PRECONDITION_FAILED,
     )
     .await;
-    check_hdr(
-        ts,
-        "DELETE",
-        &sub,
-        tok,
-        &[("if-match", "*")],
-        &[],
-        StatusCode::NO_CONTENT,
-    )
-    .await;
+    let with = [("if-match", "*")];
+    check_hdr(ts, "DELETE", &sub, tok, &with, &[], StatusCode::NO_CONTENT).await;
 }
 
 async fn verify_draft_tmp_container_rbac_and_root_mkcol(
@@ -322,44 +306,16 @@ async fn verify_draft_tmp_container_rbac_and_root_mkcol(
         StatusCode::FORBIDDEN,
     )
     .await;
-    check(
-        ts,
-        "LOCK",
-        &format!("{draft_root}/Note.md"),
-        bob,
-        LOCK_XML,
-        StatusCode::FORBIDDEN,
-    )
-    .await;
-    check(
-        ts,
-        "LOCK",
-        &format!("{draft_root}/.swap.tmp"),
-        bob,
-        LOCK_XML,
-        StatusCode::FORBIDDEN,
-    )
-    .await;
-    check(
-        ts,
-        "PUT",
-        &format!("{draft_root}/Note.md"),
-        bob,
-        b"blocked early",
-        StatusCode::FORBIDDEN,
-    )
-    .await;
+    let at = format!("{draft_root}/Note.md");
+    check(ts, "LOCK", &at, bob, LOCK_XML, StatusCode::FORBIDDEN).await;
+    let at = format!("{draft_root}/.swap.tmp");
+    check(ts, "LOCK", &at, bob, LOCK_XML, StatusCode::FORBIDDEN).await;
+    let at = format!("{draft_root}/Note.md");
+    check(ts, "PUT", &at, bob, b"blocked early", StatusCode::FORBIDDEN).await;
 
     // Root MKCOL with name whose sanitized projection differs (`A#B` -> `A_B`) fails 400.
-    check(
-        ts,
-        "MKCOL",
-        &format!("{base}/{}", enc("A#B")),
-        alice,
-        &[],
-        StatusCode::BAD_REQUEST,
-    )
-    .await;
+    let at = format!("{base}/{}", enc("A#B"));
+    check(ts, "MKCOL", &at, alice, &[], StatusCode::BAD_REQUEST).await;
 }
 
 async fn verify_scratch_recursive_transfer_and_cleanup(ts: &TestServer, base: &str, tok: &str) {
@@ -386,14 +342,8 @@ async fn verify_scratch_recursive_transfer_and_cleanup(ts: &TestServer, base: &s
         StatusCode::CREATED,
     )
     .await;
-    let copied = send(
-        ts,
-        "GET",
-        &format!("{copy_dst}/plugins/config.json"),
-        tok,
-        &[],
-    )
-    .await;
+    let at = format!("{copy_dst}/plugins/config.json");
+    let copied = send(ts, "GET", &at, tok, &[]).await;
     assert_eq!(
         copied.status,
         StatusCode::OK,

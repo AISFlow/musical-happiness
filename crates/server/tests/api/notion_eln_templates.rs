@@ -12,18 +12,25 @@
 use std::io::{Cursor, Write as _};
 
 use fvoci_model::{BLOB_PART_BYTES, OrgKind, UserWorkspace};
-use reqwest::{Method, StatusCode};
+use reqwest::Method;
 use serde_json::{Value, json};
+use zip::CompressionMethod::{Deflated, Stored};
 use zip::write::SimpleFileOptions;
 
-use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TestServer};
 use crate::fake_s3::FakeS3;
 use crate::files::{upload, uploaded_id};
 use crate::oidc::org_of;
-use crate::plans::{check_plan_limit, grant, on, operator};
+use crate::plans::{on, operator};
+use crate::steps::Steps;
+use crate::uploads::tus_upload_import;
 use crate::wiki_isolation::{put_on, wiki_of};
 
 const MIB: usize = 1024 * 1024;
+
+/// What a visitor sends to the form of the IRB board.
+const SUBMISSION: &str = r#"{"title": "P-2026-009", "values": {"{slot}": "{option}", "{adult}": "true"},
+    "consentAccepted": true, "consentDigest": "{digest}"}"#;
 
 fn build_stored_and_deflated_zip(entries: &[(&str, &[u8], zip::CompressionMethod)]) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -35,52 +42,43 @@ fn build_stored_and_deflated_zip(entries: &[(&str, &[u8], zip::CompressionMethod
     writer.finish().expect("finish zip").into_inner()
 }
 
-fn doc_paragraphs(lines: &[&str]) -> Value {
-    let content: Vec<Value> = lines
-        .iter()
-        .map(|line| json!({"type": "paragraph", "content": [{"type": "text", "text": line}]}))
-        .collect();
-    json!({"type": "doc", "content": content})
+fn doc_paragraphs(lines: &[&str]) -> String {
+    let paragraph =
+        |line: &&str| json!({"type": "paragraph", "content": [{"type": "text", "text": line}]});
+    let content: Vec<Value> = lines.iter().map(paragraph).collect();
+    json!({"type": "doc", "content": content}).to_string()
 }
 
-async fn make_wiki_page_with_revisions(client: &Client, wiki_id: &str) -> (String, i64, i64) {
-    let page: Value = client
-        .post(
-            &format!("{TEST_WS}/wikis/{wiki_id}/pages"),
-            &json!({"title": "Protocol 7"}),
-        )
-        .await
-        .created_json();
-    let page_id = page["id"].as_str().expect("page id").to_owned();
-    let at = format!("{TEST_WS}/wikis/{wiki_id}/pages/{page_id}");
-    let read0 = client.get(&at).await.value();
-    client
-        .patch(
-            &at,
-            &json!({
-                "readAt": read0["updatedAt"],
-                "body": doc_paragraphs(&["Step 1: Calibrate", "Step 2: Measure"])
-            }),
-        )
-        .await
-        .check_ok();
-    let read1 = client.get(&at).await.value();
-    client
-        .patch(
-            &at,
-            &json!({
-                "readAt": read1["updatedAt"],
-                "body": doc_paragraphs(&["Step 1: Calibrate", "Step 2: Measure at 25C", "Step 3: Record"])
-            }),
-        )
-        .await
-        .check_ok();
-    let versions: Vec<Value> = client.get(&format!("{at}/body-versions")).await.ok_json();
+/// Makes a page of the wiki `{wiki}` with the title: `{page}`, at `{at}`.
+async fn make_page(steps: &mut Steps, title: &str) {
+    steps.name("title", title);
+    let made = r#"POST {ws}/wikis/{wiki}/pages {"title": "{title}"} => 201 | page=/id"#;
+    steps.run(made).await;
+    steps.name("at", steps.filled("{ws}/wikis/{wiki}/pages/{page}"));
+}
+
+/// A page of the wiki `{wiki}` whose body was written twice: its oldest version and
+/// its newest.
+async fn make_wiki_page_with_revisions(steps: &mut Steps) -> (i64, i64) {
+    make_page(steps, "Protocol 7").await;
+    let first = ["Step 1: Calibrate", "Step 2: Measure"];
+    steps.name("first", doc_paragraphs(&first));
+    let second = [
+        "Step 1: Calibrate",
+        "Step 2: Measure at 25C",
+        "Step 3: Record",
+    ];
+    steps.name("second", doc_paragraphs(&second));
+    let asked = r#"
+GET {at} => 200 | read=/updatedAt
+PATCH {at} {"readAt": {read}, "body": {first}} => 200
+GET {at} => 200 | read=/updatedAt
+PATCH {at} {"readAt": {read}, "body": {second}} => 200
+GET {at}/body-versions => 200"#;
+    let versions: Vec<Value> = steps.run(asked).await.json();
     let newest = versions[0]["version"].as_i64().expect("newest version");
-    let oldest = versions.last().expect("at least two versions")["version"]
-        .as_i64()
-        .expect("oldest version");
-    (page_id, oldest, newest)
+    let oldest = versions.last().expect("at least two versions");
+    (oldest["version"].as_i64().expect("oldest version"), newest)
 }
 
 fn build_notion_obsidian_zip() -> Vec<u8> {
@@ -91,488 +89,248 @@ fn build_notion_obsidian_zip() -> Vec<u8> {
     let root_md = b"# Research Index\nSee [[Experiment Alpha|Alpha Run]] and [Direct](Experiment%20Alpha%2022222222222222222222222222222222.md).\n![[big_capture.bin]]\n![[big_capture_copy.bin]]\n";
     let child_md = b"# Experiment Alpha\nObservations verified.\n";
     let csv = "Name,완료,날짜,연락처\n세미나 1,예,2026년 5월 1일,pi@univ.ac.kr\n".as_bytes();
+    let root = "Research Index 11111111111111111111111111111111.md";
+    let child = "Research Index/Experiment Alpha 22222222222222222222222222222222.md";
+    let seminars = "Seminars 33333333333333333333333333333333.csv";
+    let capture = "Research Index/big_capture.bin";
+    let copy = "Research Index/big_capture_copy.bin";
     build_stored_and_deflated_zip(&[
-        (
-            "Research Index 11111111111111111111111111111111.md",
-            root_md,
-            zip::CompressionMethod::Deflated,
-        ),
-        (
-            "Research Index/Experiment Alpha 22222222222222222222222222222222.md",
-            child_md,
-            zip::CompressionMethod::Deflated,
-        ),
-        (
-            "Seminars 33333333333333333333333333333333.csv",
-            csv,
-            zip::CompressionMethod::Deflated,
-        ),
-        (
-            "Research Index/big_capture.bin",
-            &payload,
-            zip::CompressionMethod::Stored,
-        ),
-        (
-            "Research Index/big_capture_copy.bin",
-            &payload,
-            zip::CompressionMethod::Stored,
-        ),
+        (root, root_md, Deflated),
+        (child, child_md, Deflated),
+        (seminars, csv, Deflated),
+        (capture, &payload, Stored),
+        (copy, &payload, Stored),
     ])
 }
 
 #[tokio::test]
 async fn notion_streaming_importer_r2_10mib_multipart_obsidian_wikilinks_and_dedup() {
     let s3 = FakeS3::start().await;
-    let ts = Setup::native()
-        .s3(s3.config())
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let setup = Setup::native().s3(s3.config());
+    let ts = setup.start().await.init_basic().await;
     let org_id = org_of(&ts).await;
     let archive = build_notion_obsidian_zip();
 
-    let upload_id =
-        crate::uploads::tus_upload_import(&ts.client, TEST_WORKSPACE_ID, "notion.zip", &archive)
-            .await
-            .expect("tus import upload");
-    let imported: Value = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/archive/import"),
-            &json!({"uploadId": upload_id, "format": "notion"}),
-        )
-        .await
-        .ok_json();
-    assert_eq!(imported["imported"]["wikis"], json!(1), "{imported}");
-    assert_eq!(imported["imported"]["boards"], json!(1), "{imported}");
-    assert!(
-        imported["imported"]["pages"].as_u64().unwrap_or(0) >= 2,
-        "wiki hierarchy imported: {imported}"
-    );
-    assert_eq!(imported["imported"]["files"], json!(2), "{imported}");
+    let upload = tus_upload_import(&ts.client, TEST_WORKSPACE_ID, "notion.zip", &archive);
+    let mut steps = Steps::of(&ts);
+    steps.name("upload", upload.await.expect("tus import upload"));
+    let asked = r#"
+# The hierarchy of the wiki is imported.
+POST {ws}/archive/import {"uploadId": "{upload}", "format": "notion"} => 200
+    | /imported/wikis is 1 | /imported/boards is 1 | /imported/pages >= 2
+    | /imported/files is 2"#;
+    steps.run(asked).await;
 
     let counts = s3.counts();
-    assert_eq!(
-        counts.multipart_completes, 2,
-        "both 10.5 MiB entries streamed via R2 multipart: {counts:?}"
+    // Both 10.5 MiB entries streamed via R2 multipart.
+    assert_eq!(counts.multipart_completes, 2, "multipart: {counts:?}");
+    // The duplicate staging blob is deleted immediately upon SHA-256 dedup.
+    assert_eq!(counts.deletes, 1, "deduplicated: {counts:?}");
+    let blob_rows = format!(
+        "SELECT DISTINCT f.path || '|' || b.ref_count::text || '|' || b.size::text \
+         FROM blobs AS b JOIN files AS f ON f.org_id = b.org_id AND f.blob_id = b.blob_id \
+         WHERE b.org_id = '{org_id}'"
     );
-    assert_eq!(
-        counts.deletes, 1,
-        "duplicate staging blob deleted immediately upon SHA-256 dedup: {counts:?}"
-    );
-    let blob_rows = ts
-        .app
-        .store()
-        .system()
-        .texts_unchecked(&format!(
-            "SELECT DISTINCT f.path || '|' || b.ref_count::text || '|' || b.size::text \
-             FROM blobs AS b JOIN files AS f ON f.org_id = b.org_id AND f.blob_id = b.blob_id \
-             WHERE b.org_id = '{org_id}'"
-        ))
-        .await
-        .expect("query blobs");
-    assert_eq!(
-        blob_rows.len(),
-        1,
-        "two identical 10.5 MiB attachments deduplicate into 1 blobs row: {blob_rows:?}"
-    );
+    let system = ts.app.store().system();
+    let blob_rows = system.texts_unchecked(&blob_rows).await;
+    let blob_rows = blob_rows.expect("query blobs");
+    // Two identical 10.5 MiB attachments deduplicate into 1 blobs row.
+    assert_eq!(blob_rows.len(), 1, "one blobs row: {blob_rows:?}");
     let mut parts_iter = blob_rows[0].split('|');
     let blob_key = parts_iter.next().expect("blob storage path");
     assert_eq!(parts_iter.next(), Some("2"), "ref_count == 2");
-    assert_eq!(
-        parts_iter.next(),
-        Some((10 * MIB + 512 * 1024).to_string().as_str()),
-        "exact blob size"
-    );
-    let part_sizes = s3
-        .recorded_part_sizes(blob_key)
-        .expect("recorded part sizes for deduplicated 10.5 MiB blob");
-    assert_eq!(
-        part_sizes,
-        vec![BLOB_PART_BYTES, 512 * 1024],
-        "R2 strict 10 MiB equal non-trailing part invariant"
-    );
-    assert_eq!(
-        s3.open_multipart_count(),
-        0,
-        "no dangling S3 multipart uploads"
-    );
+    let size = (10 * MIB + 512 * 1024).to_string();
+    assert_eq!(parts_iter.next(), Some(size.as_str()), "exact blob size");
+    let part_sizes = s3.recorded_part_sizes(blob_key);
+    let part_sizes = part_sizes.expect("recorded part sizes for the deduplicated blob");
+    // R2 strict 10 MiB equal non-trailing part invariant.
+    let equal_parts = vec![BLOB_PART_BYTES, 512 * 1024];
+    assert_eq!(part_sizes, equal_parts, "equal non-trailing parts");
+    let open = s3.open_multipart_count();
+    assert_eq!(open, 0, "no dangling S3 multipart uploads");
 }
 
 #[tokio::test]
 async fn wiki_revision_line_diff_and_non_destructive_restore() {
     let ts = Setup::native().start().await.init_basic().await;
-    let (wiki_id, _) = wiki_of(&ts.client, "open").await;
-    let (page_id, v1, v2) = make_wiki_page_with_revisions(&ts.client, &wiki_id).await;
-    let base = format!("{TEST_WS}/wikis/{wiki_id}/pages/{page_id}/body-versions");
+    let mut steps = Steps::of(&ts);
+    steps.name("wiki", wiki_of(&ts.client, "open").await.0);
+    let (v1, v2) = make_wiki_page_with_revisions(&mut steps).await;
+    steps.name("v1", v1.to_string());
+    steps.name("v2", v2.to_string());
 
-    let diff: Value = ts
-        .client
-        .get(&format!("{base}/{v1}/diff/{v2}"))
-        .await
-        .ok_json();
-    assert_eq!(diff["fromVersion"], json!(v1), "{diff}");
-    assert_eq!(diff["toVersion"], json!(v2), "{diff}");
-    assert!(
-        diff["addedLines"].as_u64().unwrap_or(0) >= 2,
-        "expected added lines: {diff}"
-    );
-    assert!(
-        diff["removedLines"].as_u64().unwrap_or(0) >= 1,
-        "expected removed lines: {diff}"
-    );
+    let asked = "
+GET {at}/body-versions/{v1}/diff/{v2} => 200 | /fromVersion is {v1} | /toVersion is {v2}
+    | /addedLines >= 2 | /removedLines >= 1";
+    let diff = steps.run(asked).await.value();
     let hunks = diff["hunks"].as_array().expect("hunks array");
     assert!(!hunks.is_empty(), "diff must contain unified hunks");
 
-    let restored: Value = ts
-        .client
-        .post_empty(&format!("{base}/{v1}/restore"))
-        .await
-        .ok_json();
-    assert_eq!(restored["id"], json!(page_id), "restored same page");
-
-    let after: Vec<Value> = ts.client.get(&base).await.ok_json();
-    assert!(
-        after.len() >= 3,
-        "restore creates a new revision without rewriting history: {after:?}"
-    );
-    assert_eq!(
-        after[0]["cause"],
-        json!("restored"),
-        "latest cause restored"
-    );
-    assert!(
-        after.iter().any(|v| v["version"] == json!(v1))
-            && after.iter().any(|v| v["version"] == json!(v2)),
-        "prior revisions v1 and v2 preserved"
-    );
+    let asked = r#"
+# The same page is restored, and the prior revisions v1 and v2 are preserved.
+POST {at}/body-versions/{v1}/restore => 200 | /id is "{page}"
+GET {at}/body-versions => 200 | /0/cause is "restored" | some {"version": {v1}}
+    | some {"version": {v2}}"#;
+    let after: Vec<Value> = steps.run(asked).await.json();
+    // A restore creates a new revision without rewriting history.
+    assert!(after.len() >= 3, "a new revision: {after:?}");
 }
 
-async fn setup_eln_seal_fixture() -> (TestServer, Client, Client, String, String, String, i64) {
-    let ts = Setup::native()
-        .configure(on)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let org_id = org_of(&ts).await;
+/// A server with plans, and its steps: `op` is the first user as an operator, `pi` an
+/// editor of the wiki `{wiki}`, whose page has the seal of its oldest version at `{seal}`;
+/// `{org}` is the organization.
+async fn setup_eln_seal_fixture() -> (TestServer, Steps) {
+    let setup = Setup::native().configure(on);
+    let ts = setup.start().await.init_basic().await;
+    let mut steps = Steps::of(&ts);
+    steps.name("org", org_of(&ts).await);
     let pi = ts.add_user("pi_reviewer").await;
     let pi_me: Value = pi.get("/users/me").await.ok_json();
     let pi_id = pi_me["id"].as_str().expect("pi user id");
     let (wiki_id, _) = wiki_of(&ts.client, "open").await;
     put_on(&ts.client, &wiki_id, pi_id, "editor").await;
-    let (page_id, v1, _) = make_wiki_page_with_revisions(&ts.client, &wiki_id).await;
+    steps.name("wiki", wiki_id);
+    let (v1, _) = make_wiki_page_with_revisions(&mut steps).await;
     let op = operator(&ts, &ts.client).await;
-    (ts, op, pi, org_id, wiki_id, page_id, v1)
+    steps.person("op", &op).person("pi", &pi);
+    let seal = format!("{}/body-versions/{v1}/seal", steps.named("at"));
+    steps.name("seal", seal);
+    (ts, steps)
 }
 
 #[tokio::test]
 async fn eln_revision_seal_plan_gate_pi_signoff_receipt_and_downgrade_safety() {
-    let (_ts, op, pi, org_id, wiki_id, page_id, v1) = setup_eln_seal_fixture().await;
-    let seal_url = format!("{TEST_WS}/wikis/{wiki_id}/pages/{page_id}/body-versions/{v1}/seal");
-    let list_seals_url = format!("{TEST_WS}/wikis/{wiki_id}/pages/{page_id}/seals");
+    let (_ts, mut steps) = setup_eln_seal_fixture().await;
+    let limit = r#"{"reason": "plan_limit", "capability": "can_seal_revisions"}"#;
+    steps.name("limit", limit);
 
-    // Free org lacks can_seal_revisions -> 403 plan_limit.
-    check_plan_limit(
-        &op.post(&seal_url, &json!({"note": "Free attempt"})).await,
-        "can_seal_revisions",
-    );
-
-    // Grant EDU_PRO (can_seal_revisions = true).
-    grant(&op, &org_id, &json!({"tier": "edu_pro", "reason": "ELN"}))
-        .await
-        .check_ok();
-
-    let sealed: Value = op
-        .post(&seal_url, &json!({"note": "실험 1차 봉인"}))
-        .await
-        .created_json();
-    let digest = sealed["contentSha256"].as_str().expect("64-hex digest");
+    let asked = r#"
+# Free org lacks can_seal_revisions -> 403 plan_limit.
+op: POST {seal} {"note": "Free attempt"} => 403 | has {limit}
+# Grant EDU_PRO (can_seal_revisions = true).
+op: PUT /operator/orgs/{org}/entitlements {"tier": "edu_pro", "reason": "ELN"} => 200
+op: POST {seal} {"note": "실험 1차 봉인"} => 201 | digest=/contentSha256
+op: POST {seal} {"note": "dup"} => 409
+# Author cannot counter-sign own seal; distinct PI succeeds once.
+op: POST {seal}/sign-off {"note": "self"} => 403
+pi: POST {seal}/sign-off {"note": "점검자 확인 완료"} => 201 | /signOffs len 1
+pi: POST {seal}/sign-off {"note": "again"} => 409
+# Deterministic verification.
+op: GET {seal}/verify => 200 | /verified is true | /computedSha256 is "{digest}""#;
+    steps.run(asked).await;
+    let digest = steps.named("digest").to_owned();
     assert_eq!(digest.len(), 64, "SHA-256 hex digest length");
-    op.post(&seal_url, &json!({"note": "dup"}))
-        .await
-        .check_status(StatusCode::CONFLICT);
 
-    // Author cannot counter-sign own seal; distinct PI succeeds once.
-    op.post(&format!("{seal_url}/sign-off"), &json!({"note": "self"}))
-        .await
-        .check_forbidden();
-    let signed: Value = pi
-        .post(
-            &format!("{seal_url}/sign-off"),
-            &json!({"note": "점검자 확인 완료"}),
-        )
-        .await
-        .created_json();
-    assert_eq!(
-        signed["signOffs"].as_array().expect("signOffs").len(),
-        1,
-        "{signed}"
-    );
-    pi.post(&format!("{seal_url}/sign-off"), &json!({"note": "again"}))
-        .await
-        .check_status(StatusCode::CONFLICT);
-
-    // Deterministic verification and HTML receipt download (ko + RFC 6266/8187 header).
-    let verified: Value = op.get(&format!("{seal_url}/verify")).await.ok_json();
-    assert_eq!(verified["verified"], json!(true), "{verified}");
-    assert_eq!(verified["computedSha256"], json!(digest), "{verified}");
-
-    let receipt = Client::send(
-        op.request(Method::GET, &format!("{seal_url}/receipt"))
-            .header("Accept-Language", "ko"),
-    )
-    .await;
+    // HTML receipt download (ko + RFC 6266/8187 header).
+    let receipt = steps.filled("{seal}/receipt");
+    let receipt = steps.client("op").request(Method::GET, &receipt);
+    let receipt = Client::send(receipt.header("Accept-Language", "ko")).await;
     receipt.check_ok();
     let disp = receipt.header("content-disposition");
-    assert!(
-        disp.starts_with("attachment;") && disp.contains("eln-seal-v"),
-        "RFC 6266 attachment disposition: {disp}"
-    );
-    assert!(
-        receipt.text().contains(digest) && receipt.text().contains("점검자 확인 완료"),
-        "receipt renders canonical digest and PI counter-sign"
-    );
+    let attached = disp.starts_with("attachment;") && disp.contains("eln-seal-v");
+    assert!(attached, "RFC 6266 attachment disposition: {disp}");
+    // The receipt renders the canonical digest and the PI's counter-sign.
+    let text = receipt.text();
+    let renders = text.contains(&digest) && text.contains("점검자 확인 완료");
+    assert!(renders, "receipt renders the digest and the counter-sign");
 
-    // Downgrade back to Free: new seals/sign-offs blocked, existing audit reads/verify remain intact.
-    grant(
-        &op,
-        &org_id,
-        &json!({"tier": "free", "reason": "downgrade"}),
-    )
-    .await
-    .check_ok();
-    check_plan_limit(
-        &pi.post(&format!("{seal_url}/sign-off"), &json!({"note": "after"}))
-            .await,
-        "can_seal_revisions",
-    );
-    let listed: Vec<Value> = op.get(&list_seals_url).await.ok_json();
-    assert_eq!(
-        listed.len(),
-        1,
-        "existing seals remain readable after downgrade"
-    );
-    let after_verify: Value = op.get(&format!("{seal_url}/verify")).await.ok_json();
-    assert_eq!(
-        after_verify["verified"],
-        json!(true),
-        "still verified after downgrade"
-    );
-    op.get(&format!("{seal_url}/receipt")).await.check_ok();
+    let asked = r#"
+# Downgrade back to Free: new seals/sign-offs blocked, existing audit reads/verify remain intact.
+op: PUT /operator/orgs/{org}/entitlements {"tier": "free", "reason": "downgrade"} => 200
+pi: POST {seal}/sign-off {"note": "after"} => 403 | has {limit}
+# Existing seals remain readable after the downgrade, and still verified.
+op: GET {at}/seals => 200 | len 1
+op: GET {seal}/verify => 200 | /verified is true
+op: GET {seal}/receipt => 200"#;
+    steps.run(asked).await;
 }
 
 /// A seal keeps the file version it hashed: a later version of the attachment, with
 /// one version kept, neither prunes the sealed one nor breaks the seal's verification.
 #[tokio::test]
 async fn a_new_version_of_an_attachment_leaves_an_earlier_seal_verified() {
-    let ts = Setup::native()
-        .configure(|config| config.max_file_versions = 1)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let setup = Setup::native().configure(|config| config.max_file_versions = 1);
+    let ts = setup.start().await.init_basic().await;
     let (wiki_id, _) = wiki_of(&ts.client, "open").await;
     let stored = uploaded_id(&upload(&ts.client, &wiki_id, "run.csv", b"temp,25\n").await);
-    let page: Value = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/wikis/{wiki_id}/pages"),
-            &json!({"title": "Run 1"}),
-        )
-        .await
-        .created_json();
-    let at = format!(
-        "{TEST_WS}/wikis/{wiki_id}/pages/{}",
-        page["id"].as_str().expect("id")
-    );
-    let read = ts.client.get(&at).await.value();
-    let body = json!({"type": "doc", "content": [
-        {"type": "paragraph", "content": [{"type": "text", "text": "Raw data"}]},
-        {"type": "file", "attrs": {"fileId": stored}}]});
-    ts.client
-        .patch(&at, &json!({"readAt": read["updatedAt"], "body": body}))
-        .await
-        .check_ok();
-    let versions: Vec<Value> = ts
-        .client
-        .get(&format!("{at}/body-versions"))
-        .await
-        .ok_json();
-    let version = versions[0]["version"].as_i64().expect("a kept version");
-    let seal_url = format!("{at}/body-versions/{version}/seal");
-    let sealed: Value = ts.client.post(&seal_url, &json!({})).await.created_json();
-    assert_eq!(
-        (
-            &sealed["attachments"][0]["name"],
-            &sealed["attachments"][0]["fileVersion"]
-        ),
-        (&json!(stored), &json!(1)),
-        "the seal names the file version it hashed: {sealed}"
-    );
+    let mut steps = Steps::of(&ts);
+    steps.name("wiki", &wiki_id);
+    steps.name("stored", stored);
+    make_page(&mut steps, "Run 1").await;
+    let asked = r#"
+GET {at} => 200 | read=/updatedAt
+PATCH {at} {"readAt": {read}, "body": {"type": "doc", "content": [
+    {"type": "paragraph", "content": [{"type": "text", "text": "Raw data"}]},
+    {"type": "file", "attrs": {"fileId": "{stored}"}}]}} => 200
+GET {at}/body-versions => 200 | version=/0/version
+# The seal names the file version it hashed.
+POST {at}/body-versions/{version}/seal {} => 201 | /attachments/0/name is "{stored}"
+    | /attachments/0/fileVersion is 1"#;
+    steps.run(asked).await;
 
-    let next = uploaded_id(&upload(&ts.client, &wiki_id, "next.csv", b"temp,26\n").await);
-    let file_versions = format!("{TEST_WS}/containers/{wiki_id}/files/{stored}/versions");
-    ts.client
-        .post(&file_versions, &json!({"baseVersion": 1, "fileId": next}))
-        .await
-        .check_created();
-    let kept: Vec<Value> = ts.client.get(&file_versions).await.ok_json();
-    let numbers: Vec<&Value> = kept.iter().map(|kept| &kept["version"]).collect();
-    assert_eq!(numbers, [&json!(2), &json!(1)], "the sealed version stays");
-
-    let verified: Value = ts.client.get(&format!("{seal_url}/verify")).await.ok_json();
-    assert_eq!(verified["verified"], json!(true), "{verified}");
-    assert_eq!(verified["missingAttachments"], json!([]), "{verified}");
+    let next = upload(&ts.client, &wiki_id, "next.csv", b"temp,26\n").await;
+    steps.name("next", uploaded_id(&next));
+    let asked = r#"
+POST {ws}/containers/{wiki}/files/{stored}/versions {"baseVersion": 1, "fileId": "{next}"} => 201
+# The sealed version stays.
+GET {ws}/containers/{wiki}/files/{stored}/versions => 200 | /*/version is [2, 1]
+GET {at}/body-versions/{version}/seal/verify => 200 | /verified is true
+    | /missingAttachments is []"#;
+    steps.run(asked).await;
     ts.teardown().await;
 }
 
-async fn verify_irb_consent_and_conflict(ts: &TestServer, board_id: &str, form: &Value) {
-    let token = form["token"].as_str().expect("form token");
-    let form_id = form["id"].as_str().expect("form id");
-    let public_url = format!("/forms/{token}");
-    // Made off: its consent is boilerplate until the researcher turns it on.
-    assert_eq!(form["enabled"], json!(false), "the IRB form starts off");
-    ts.anonymous()
-        .get(&public_url)
-        .await
-        .check_status(StatusCode::NOT_FOUND);
-    ts.client
-        .patch(
-            &format!("{TEST_WS}/boards/{board_id}/forms/{form_id}"),
-            &json!({"enabled": true}),
-        )
-        .await
-        .check_ok();
-    let public: Value = ts.anonymous().get(&public_url).await.ok_json();
-    let digest = public["consentDigest"].as_str().expect("consentDigest");
-    let fields = public["fields"].as_array().expect("form fields");
-    let slot_prop = fields[0]["propertyId"].as_str().expect("slot prop");
-    let slot_opt = fields[0]["options"][0]["id"].as_str().expect("slot opt");
-    let adult_prop = fields[1]["propertyId"].as_str().expect("adult prop");
-
-    let submission = json!({
-        "title": "P-2026-009",
-        "values": { (slot_prop): slot_opt, (adult_prop): "true" },
-        "consentAccepted": true,
-        "consentDigest": digest
-    });
-    ts.anonymous()
-        .post(&format!("{public_url}/submit"), &submission)
-        .await
-        .check_ok();
-
-    let cards: Vec<Value> = ts
-        .client
-        .get(&format!("{TEST_WS}/boards/{board_id}/cards"))
-        .await
-        .ok_json();
-    let submitted_card = cards
-        .iter()
-        .find(|c| c["title"] == json!("P-2026-009"))
-        .expect("submitted participant card");
-    let card_id = submitted_card["id"].as_str().expect("card id");
-    let consent: Value = ts
-        .client
-        .get(&format!(
-            "{TEST_WS}/boards/{board_id}/cards/{card_id}/form-consent"
-        ))
-        .await
-        .ok_json();
-    assert_eq!(
-        consent["consentDigest"],
-        json!(digest),
-        "immutable consent snapshot"
-    );
-
-    // Mutate consent wording -> stale digest MUST return 409 consent_changed.
-    ts.client
-        .patch(
-            &format!("{TEST_WS}/boards/{board_id}/forms/{form_id}"),
-            &json!({"consentText": "Updated IRB Protocol v2 consent terms."}),
-        )
-        .await
-        .check_ok();
-    let stale = ts
-        .anonymous()
-        .post(&format!("{public_url}/submit"), &submission)
-        .await;
-    stale.check_status(StatusCode::CONFLICT);
-    assert_eq!(
-        stale.error_reason(),
-        "consent_changed",
-        "409 consent_changed guard"
-    );
+/// The form of the IRB board `{board}`, `{form}`, is at `/forms/{token}`.
+async fn verify_irb_consent_and_conflict(steps: &mut Steps) {
+    let asked = r#"
+# Made off: its consent is boilerplate until the researcher turns it on.
+nobody: GET /forms/{token} => 404
+PATCH {ws}/boards/{board}/forms/{form} {"enabled": true} => 200
+nobody: GET /forms/{token} => 200 | digest=/consentDigest | slot=/fields/0/propertyId
+    | option=/fields/0/options/0/id | adult=/fields/1/propertyId"#;
+    steps.run(asked).await;
+    steps.name("sent", steps.filled(SUBMISSION));
+    let asked = "
+nobody: POST /forms/{token}/submit {sent} => 200
+GET {ws}/boards/{board}/cards => 200";
+    let cards: Vec<Value> = steps.run(asked).await.json();
+    let submitted = cards.iter().find(|c| c["title"] == json!("P-2026-009"));
+    let submitted = submitted.expect("submitted participant card");
+    steps.name("card", submitted["id"].as_str().expect("card id"));
+    let asked = r#"
+# An immutable consent snapshot.
+GET {ws}/boards/{board}/cards/{card}/form-consent => 200 | /consentDigest is "{digest}"
+# Mutate consent wording -> stale digest MUST return 409 consent_changed.
+PATCH {ws}/boards/{board}/forms/{form}
+    {"consentText": "Updated IRB Protocol v2 consent terms."} => 200
+nobody: POST /forms/{token}/submit {sent} => 409 | because consent_changed"#;
+    steps.run(asked).await;
 }
 
 #[tokio::test]
 async fn starter_templates_edu_irb_consent_team_and_personal_space_refusal() {
     let ts = Setup::local_mode().start().await.init_basic().await;
+    let mut steps = Steps::of(&ts);
 
-    let edu: Value = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/starter-templates"),
-            &json!({"preset": "edu_lab_seminar", "visibility": "open"}),
-        )
-        .await
-        .created_json();
-    assert_eq!(edu["preset"], json!("edu_lab_seminar"), "{edu}");
-    assert_eq!(
-        edu["containers"].as_array().expect("containers").len(),
-        2,
-        "{edu}"
-    );
-    assert!(edu["form"].is_null(), "EDU has no intake form");
-
-    let team: Value = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/starter-templates"),
-            &json!({"preset": "team_project"}),
-        )
-        .await
-        .created_json();
-    assert_eq!(
-        team["containers"].as_array().expect("containers").len(),
-        2,
-        "{team}"
-    );
-
-    let irb: Value = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/starter-templates"),
-            &json!({"preset": "irb_recruitment", "visibility": "open"}),
-        )
-        .await
-        .created_json();
-    let irb_containers = irb["containers"].as_array().expect("IRB containers");
-    assert_eq!(irb_containers.len(), 2, "IRB board + wiki");
-    let irb_board_id = irb_containers[0]["id"].as_str().expect("IRB board id");
-    let form = &irb["form"];
-    assert_eq!(form["consentRequired"], json!(true), "{form}");
-    verify_irb_consent_and_conflict(&ts, irb_board_id, form).await;
+    let asked = r#"
+# EDU has no intake form.
+POST {ws}/starter-templates {"preset": "edu_lab_seminar", "visibility": "open"} => 201
+    | /preset is "edu_lab_seminar" | /containers len 2 | /form is null
+POST {ws}/starter-templates {"preset": "team_project"} => 201 | /containers len 2
+# IRB board + wiki; the IRB form starts off.
+POST {ws}/starter-templates {"preset": "irb_recruitment", "visibility": "open"} => 201
+    | /containers len 2 | board=/containers/0/id | /form/consentRequired is true
+    | token=/form/token | form=/form/id | /form/enabled is false"#;
+    steps.run(asked).await;
+    verify_irb_consent_and_conflict(&mut steps).await;
 
     // Personal space MUST refuse irb_recruitment (403) while permitting edu_lab_seminar.
-    let workspaces: Vec<UserWorkspace> = ts.client.get("/users/me/workspaces").await.ok_json();
-    let personal_ws = workspaces
-        .iter()
-        .find(|w| w.kind == OrgKind::Personal)
-        .expect("personal workspace");
-    ts.client
-        .post(
-            &format!("/w/{}/starter-templates", personal_ws.id),
-            &json!({"preset": "irb_recruitment"}),
-        )
-        .await
-        .check_forbidden();
-    ts.client
-        .post(
-            &format!("/w/{}/starter-templates", personal_ws.id),
-            &json!({"preset": "edu_lab_seminar"}),
-        )
-        .await
-        .check_created();
+    let workspaces = steps.run("GET /users/me/workspaces => 200").await;
+    let workspaces: Vec<UserWorkspace> = workspaces.json();
+    let personal_ws = workspaces.iter().find(|w| w.kind == OrgKind::Personal);
+    steps.name("own", &personal_ws.expect("personal workspace").id);
+    let asked = r#"
+POST /w/{own}/starter-templates {"preset": "irb_recruitment"} => 403
+POST /w/{own}/starter-templates {"preset": "edu_lab_seminar"} => 201"#;
+    steps.run(asked).await;
 }

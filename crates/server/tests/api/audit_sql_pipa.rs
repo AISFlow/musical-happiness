@@ -26,6 +26,7 @@ use crate::files::upload_in;
 use crate::oidc::{org_of, server_for, set_provider};
 use crate::own_space::own_workspace;
 use crate::sso::{Passwords, admin_through_provider, require_sso};
+use crate::steps::Steps;
 use crate::websocket::{PATIENCE, Socket};
 
 async fn confirm_password(ts: &TestServer, client: &Client) -> Client {
@@ -37,55 +38,40 @@ async fn confirm_password(ts: &TestServer, client: &Client) -> Client {
     ts.client_with_token(&cookie)
 }
 
+/// Runs `statement` as the system.
+async fn run_sql(ts: &TestServer, statement: &str) {
+    let system = ts.app.store().system();
+    let ran = system.execute_unchecked(statement).await;
+    ran.expect("the statement runs");
+}
+
+/// The texts that `query` answers, read as the system.
+async fn texts(ts: &TestServer, query: &str) -> Vec<String> {
+    let system = ts.app.store().system();
+    let texts = system.texts_unchecked(query).await;
+    texts.expect("the texts are read")
+}
+
 async fn seed_personal_shared_board(
     ts: &TestServer,
     user_id: &str,
     own: &UserWorkspace,
 ) -> (String, String, String) {
-    let board: Container = ts
-        .client2
-        .create_board(&new_board(
-            &own.id,
-            ContainerVisibility::Private,
-            "Own Public",
-        ))
-        .await
-        .created_json();
-    let card: Value = ts
-        .client2
-        .post(
-            &format!("/w/{}/boards/{}/cards", own.id, board.id),
-            &json!({"title": "Personal Shared Card"}),
-        )
-        .await
-        .created_json();
+    let board = new_board(&own.id, ContainerVisibility::Private, "Own Public");
+    let board: Container = ts.client2.create_board(&board).await.created_json();
+    let card = json!({"title": "Personal Shared Card"});
+    let cards = format!("/w/{}/boards/{}/cards", own.id, board.id);
+    let card: Value = ts.client2.post(&cards, &card).await.created_json();
     let card_id = card["id"].as_str().expect("card id").to_owned();
 
     // Seed an active public link on the personal space board to test the defense-in-depth
     // OWNER_IN_USE query and operator_set_suspension WS reader eviction path.
-    ts.app
-        .store()
-        .system()
-        .execute_unchecked(&format!(
-            "UPDATE organizations SET public_links = true WHERE id = '{}'",
-            own.org_id
-        ))
-        .await
-        .expect("enable public_links on personal space for defense-in-depth test");
-    let read_token = ts
-        .app
-        .store()
-        .for_org(&own.org_id)
-        .expect("own org handle")
-        .set_public_link(
-            &board.id,
-            PublicLinkChange::On,
-            &fvoci_model::new_id(),
-            user_id,
-        )
-        .await
-        .expect("share own board")
-        .token;
+    let linked = "UPDATE organizations SET public_links = true WHERE id";
+    run_sql(ts, &format!("{linked} = '{}'", own.org_id)).await;
+    let own_org = ts.app.store().for_org(&own.org_id).expect("own org handle");
+    let link_id = new_id();
+    let link = own_org.set_public_link(&board.id, PublicLinkChange::On, &link_id, user_id);
+    let read_token = link.await.expect("share own board").token;
     (board.id, card_id, read_token)
 }
 
@@ -97,72 +83,46 @@ async fn processing_suspension_closes_personal_space_public_links_and_ws_readers
     let user2 = ts.client2.me().await;
     let own = own_workspace(&ts.client2).await;
     let (board_id, card_id, read_token) = seed_personal_shared_board(&ts, &user2.id, &own).await;
-    let shared_url = format!("/shared/{board_id}?readToken={read_token}");
+    let mut steps = Steps::of(&ts);
+    let shared = format!("/shared/{board_id}?readToken={read_token}");
+    steps.name_redacted("shared", shared);
+    steps.name("user", &user2.id);
 
     // Baseline: anonymous HTTP GET works, cached Audience::shared_board is true, and WS subscribes.
-    ts.anonymous().get(&shared_url).await.check_ok();
-    let own_audience = fvoci_server::app::Audience::new(
-        ts.app.store().for_org(&own.org_id).expect("own org handle"),
-    );
-    assert!(
-        own_audience
-            .shared_board(&board_id, &read_token)
-            .await
-            .expect("baseline shared_board")
-    );
+    steps.run("nobody: GET {shared} => 200").await;
+    let own_org = ts.app.store().for_org(&own.org_id).expect("own org handle");
+    let own_audience = fvoci_server::app::Audience::new(own_org);
+    let shared = async || own_audience.shared_board(&board_id, &read_token).await;
+    assert!(shared().await.expect("baseline shared_board"));
     let mut reader = Socket::connect(&ts).await;
-    reader
-        .send(json!({
-            "type": "subscribeBlocks",
-            "workspaceId": own.id,
-            "blockIds": [card_id],
-            "readToken": read_token,
-        }))
-        .await;
-    let ack = reader
-        .next_json(PATIENCE)
-        .await
-        .expect("blocksSubscribed ack");
+    let subscribe = json!({
+        "type": "subscribeBlocks", "workspaceId": own.id, "blockIds": [card_id],
+        "readToken": read_token,
+    });
+    reader.send(subscribe).await;
+    let ack = reader.next_json(PATIENCE).await;
+    let ack = ack.expect("blocksSubscribed ack");
     assert_eq!(ack["type"], json!("blocksSubscribed"));
 
     // Operator suspends user2's processing: WS reader is evicted and public link returns 404.
     let operator = confirm_password(&ts, &ts.client).await;
-    operator
-        .post(
-            &format!("/operator/users/{}/suspension", user2.id),
-            &json!({"suspended": true, "reason": "PIPA Art. 37 subject request"}),
-        )
-        .await
-        .check_ok();
+    steps.person("operator", &operator);
+    let suspended = r#"operator: POST /operator/users/{user}/suspension
+    {"suspended": true, "reason": "PIPA Art. 37 subject request"} => 200"#;
+    steps.run(suspended).await;
 
     let evicted = reader.unsubscribed_message(PATIENCE).await;
-    assert!(
-        evicted.is_some(),
-        "live WS reader of suspended user's personal space must be evicted"
-    );
-    ts.anonymous().get(&shared_url).await.check_not_found();
-    assert!(
-        !own_audience
-            .shared_board(&board_id, &read_token)
-            .await
-            .expect("suspended shared_board")
-    );
+    let evicted = evicted.is_some();
+    assert!(evicted, "a live WS reader of the suspended is evicted");
+    steps.run("nobody: GET {shared} => 404").await;
+    assert!(!shared().await.expect("suspended shared_board"));
 
     // Resuming processing invalidates the cached false and restores public link access.
-    operator
-        .post(
-            &format!("/operator/users/{}/suspension", user2.id),
-            &json!({"suspended": false, "reason": "PIPA Art. 37 resumed"}),
-        )
-        .await
-        .check_ok();
-    assert!(
-        own_audience
-            .shared_board(&board_id, &read_token)
-            .await
-            .expect("resumed shared_board")
-    );
-    ts.anonymous().get(&shared_url).await.check_ok();
+    let resumed = r#"operator: POST /operator/users/{user}/suspension
+    {"suspended": false, "reason": "PIPA Art. 37 resumed"} => 200"#;
+    steps.run(resumed).await;
+    assert!(shared().await.expect("resumed shared_board"));
+    steps.run("nobody: GET {shared} => 200").await;
     ts.teardown().await;
 }
 
@@ -172,30 +132,18 @@ async fn processing_suspension_closes_personal_space_public_links_and_ws_readers
 async fn calendar_feed_revoked_on_password_change_and_stale_session_rejected() {
     let ts = Setup::native().start().await.init_basic().await;
     let old_digest = fvoci_server::auth::secret::token_digest(&ts.client2.token);
-    let old_session = ts
-        .app
-        .store()
-        .get_session(&old_digest, fvoci_server::auth::now_millis(), 0)
-        .await
-        .expect("live session");
+    let now = fvoci_server::auth::now_millis();
+    let old_session = ts.app.store().get_session(&old_digest, now, 0).await;
+    let old_session = old_session.expect("live session");
 
-    let issued: IssuedCalendarFeed = ts
-        .client2
-        .post("/users/me/calendar-feed", &json!({}))
-        .await
-        .created_json();
-    let feed_path = issued
-        .https_url
-        .find("/api/v1/calendar/")
-        .map(|i| &issued.https_url[i..])
-        .expect("calendar feed path");
+    let issued = ts.client2.post("/users/me/calendar-feed", &json!({})).await;
+    let issued: IssuedCalendarFeed = issued.created_json();
+    let at = issued.https_url.find("/api/v1/calendar/");
+    let feed_path = &issued.https_url[at.expect("calendar feed path")..];
+    let feed = format!("{}{feed_path}", ts.base_url);
 
     let http = reqwest::Client::new();
-    let ok = http
-        .get(format!("{}{feed_path}", ts.base_url))
-        .send()
-        .await
-        .expect("fetch feed");
+    let ok = http.get(feed.as_str()).send().await.expect("fetch feed");
     assert_eq!(ok.status(), StatusCode::OK);
 
     // Password change revokes the calendar feed token immediately.
@@ -206,19 +154,13 @@ async fn calendar_feed_revoked_on_password_change_and_stale_session_rejected() {
         )
         .await
         .check_no_content();
-    let gone = http
-        .get(format!("{}{feed_path}", ts.base_url))
-        .send()
-        .await
-        .expect("fetch revoked feed");
+    let gone = http.get(feed.as_str()).send().await;
+    let gone = gone.expect("fetch revoked feed");
     assert_eq!(gone.status(), StatusCode::NOT_FOUND);
 
     // Re-issuing with the stale pre-rotation session digest returns 401.
-    let err = ts
-        .app
-        .create_calendar_feed(&old_session, &old_digest)
-        .await
-        .expect_err("stale session must be refused");
+    let err = ts.app.create_calendar_feed(&old_session, &old_digest).await;
+    let err = err.expect_err("stale session must be refused");
     assert_eq!(err.status(), 401, "expected 401, got {err:?}");
     ts.teardown().await;
 }
@@ -238,100 +180,53 @@ async fn dav_tokens_enforce_sso_origin_window_idp_revocation_and_live_plan_limit
     let ts = server_for(&fake).await;
     let org_id = org_of(&ts).await;
     set_provider(&ts, &org_id, &fake).await;
-
-    ts.app
-        .store()
-        .system()
-        .execute_unchecked(&format!(
-            "UPDATE organizations SET allow_api_tokens = true WHERE id = '{org_id}'"
-        ))
-        .await
-        .expect("allow_api_tokens");
+    let allowed = "UPDATE organizations SET allow_api_tokens = true WHERE id";
+    run_sql(&ts, &format!("{allowed} = '{org_id}'")).await;
+    let named = |name: &str| json!({"name": name, "workspaceId": ROOT_WORKSPACE_ID});
+    let ws_dav = format!("/dav/w/{ROOT_WORKSPACE_ID}/");
+    let options = async |token: &str| dav_options(&ts.base_url, &ws_dav, token).await;
 
     // 1. Issue a password-origin DAV token before SSO enforcement.
-    let pw_tok = issue_dav_token(
-        &ts.client,
-        json!({"name": "Pre-SSO PW", "workspaceId": ROOT_WORKSPACE_ID}),
-    )
-    .await;
-    let ws_dav = format!("/dav/w/{ROOT_WORKSPACE_ID}/");
-    assert_eq!(
-        dav_options(&ts.base_url, &ws_dav, &pw_tok.token).await,
-        StatusCode::OK
-    );
+    let pw_tok = issue_dav_token(&ts.client, named("Pre-SSO PW")).await;
+    assert_eq!(options(&pw_tok.token).await, StatusCode::OK);
 
     // 2. Enforce SSO: password-origin DAV token is now refused with 401.
     let sso_client = admin_through_provider(&ts, &fake, &org_id).await;
-    require_sso(&sso_client, &org_id, &fake, Passwords::Refused)
-        .await
-        .check_ok();
-    assert_eq!(
-        dav_options(&ts.base_url, &ws_dav, &pw_tok.token).await,
-        StatusCode::UNAUTHORIZED
-    );
+    let required = require_sso(&sso_client, &org_id, &fake, Passwords::Refused).await;
+    required.check_ok();
+    assert_eq!(options(&pw_tok.token).await, StatusCode::UNAUTHORIZED);
 
     // 3. SSO-origin DAV token with omitted or >90d expiry is capped to 90 days (SSO_TOKEN_MAX_DAYS).
-    let sso_tok = issue_dav_token(
-        &sso_client,
-        json!({"name": "SSO Unbounded", "workspaceId": ROOT_WORKSPACE_ID}),
-    )
-    .await;
-    let sso_long = issue_dav_token(
-        &sso_client,
-        json!({"name": "SSO 365d", "workspaceId": ROOT_WORKSPACE_ID, "expiresInDays": 365}),
-    )
-    .await;
+    let sso_tok = issue_dav_token(&sso_client, named("SSO Unbounded")).await;
+    let long = json!({"name": "SSO 365d", "workspaceId": ROOT_WORKSPACE_ID, "expiresInDays": 365});
+    let sso_long = issue_dav_token(&sso_client, long).await;
     let ninety_days_ms = 90_i64 * 24 * 60 * 60 * 1_000;
     for tok in [&sso_tok.dav_token, &sso_long.dav_token] {
         let exp = tok.expires_at.expect("SSO DAV token must expire");
-        assert!(
-            exp <= tok.created_at + ninety_days_ms + 1_000,
-            "SSO DAV token expiry must be capped to 90 days"
-        );
+        let capped = exp <= tok.created_at + ninety_days_ms + 1_000;
+        assert!(capped, "SSO DAV token expiry must be capped to 90 days");
     }
-    assert_eq!(
-        dav_options(&ts.base_url, &ws_dav, &sso_tok.token).await,
-        StatusCode::OK
-    );
+    assert_eq!(options(&sso_tok.token).await, StatusCode::OK);
 
     // 4. Backdating created_at past 90 days fails runtime SSO window check with 401.
-    ts.app
-        .store()
-        .system()
-        .execute_unchecked(&format!(
-            "UPDATE dav_tokens SET created_at = now() - interval '91 days', \
-             expires_at = now() + interval '30 days' WHERE id = '{}'",
-            sso_tok.dav_token.id
-        ))
-        .await
-        .expect("backdate created_at");
-    assert_eq!(
-        dav_options(&ts.base_url, &ws_dav, &sso_tok.token).await,
-        StatusCode::UNAUTHORIZED
+    let backdated = format!(
+        "UPDATE dav_tokens SET created_at = now() - interval '91 days', \
+         expires_at = now() + interval '30 days' WHERE id = '{}'",
+        sso_tok.dav_token.id
     );
+    run_sql(&ts, &backdated).await;
+    assert_eq!(options(&sso_tok.token).await, StatusCode::UNAUTHORIZED);
 
     // 5. B1-3: Under EntitlementMode::On, `max_api_tokens_per_member = 0` returns 403 plan_limit.
     ts.app.store().set_entitlement_mode(EntitlementMode::On);
-    ts.app
-        .store()
-        .system()
-        .execute_unchecked(&format!(
-            "UPDATE org_entitlements SET max_api_tokens_per_member = 0 WHERE org_id = '{org_id}'"
-        ))
-        .await
-        .expect("set cap 0");
-    let blocked = sso_client
-        .post(
-            "/users/me/dav-tokens",
-            &json!({"name": "Plan Blocked", "workspaceId": ROOT_WORKSPACE_ID}),
-        )
-        .await;
+    let capped = "UPDATE org_entitlements SET max_api_tokens_per_member = 0 WHERE org_id";
+    run_sql(&ts, &format!("{capped} = '{org_id}'")).await;
+    let asked = named("Plan Blocked");
+    let blocked = sso_client.post("/users/me/dav-tokens", &asked).await;
     blocked.check_forbidden();
     assert_eq!(blocked.error_reason(), "plan_limit", "{}", blocked.text());
-    assert_eq!(
-        blocked.value()["capability"],
-        json!("max_api_tokens_per_member")
-    );
+    let capability = &blocked.value()["capability"];
+    assert_eq!(*capability, json!("max_api_tokens_per_member"));
 
     ts.teardown().await;
     fake.stop();
@@ -341,86 +236,44 @@ async fn dav_tokens_enforce_sso_origin_window_idp_revocation_and_live_plan_limit
 /// clears `loose_objects` without waiting for the housekeeping sweep.
 #[tokio::test]
 async fn operator_org_purge_immediately_deletes_physical_blobs_and_loose_objects() {
-    let ts = Setup::native()
-        .configure(|config| {
-            "open".clone_into(&mut config.org_creation);
-        })
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let made: UserWorkspace = ts
-        .client2
-        .post("/org", &json!({"name": "Immediate Purge Org"}))
-        .await
-        .created_json();
-    let org_id = made.org_id;
-    let ws_id = made.id;
-    let board: Container = ts
-        .client2
-        .create_board(&new_board(&ws_id, ContainerVisibility::Open, "Files"))
-        .await
-        .created_json();
-    upload_in(
-        &ts.client2,
-        &ws_id,
-        &board.id,
-        "secret.txt",
-        b"must be gone immediately",
-    )
-    .await
-    .check_created();
+    let setup = Setup::native().configure(|config| "open".clone_into(&mut config.org_creation));
+    let ts = setup.start().await.init_basic().await;
+    let mut steps = Steps::of(&ts);
+    let made = r#"member: POST /org {"name": "Immediate Purge Org"} => 201"#;
+    let made: UserWorkspace = steps.run(made).await.json();
+    let (org_id, ws_id) = (made.org_id, made.id);
+    let board = new_board(&ws_id, ContainerVisibility::Open, "Files");
+    let board: Container = ts.client2.create_board(&board).await.created_json();
+    let secret = b"must be gone immediately";
+    let uploaded = upload_in(&ts.client2, &ws_id, &board.id, "secret.txt", secret).await;
+    uploaded.check_created();
 
-    let blob_ids = ts
-        .app
-        .store()
-        .system()
-        .texts_unchecked(&format!(
-            "SELECT blob_id::text FROM blobs WHERE org_id = '{org_id}'"
-        ))
-        .await
-        .expect("read blob ids");
+    let blobs = format!("SELECT blob_id::text FROM blobs WHERE org_id = '{org_id}'");
+    let blob_ids = texts(&ts, &blobs).await;
     assert_eq!(blob_ids.len(), 1);
     let blob_path = BlobKey::for_id(&blob_ids[0]);
-    assert!(
-        ts.app.files().open(&blob_path, None).await.is_ok(),
-        "blob must exist on disk before purge"
-    );
+    let existed = ts.app.files().open(&blob_path, None).await.is_ok();
+    assert!(existed, "blob must exist on disk before purge");
 
     // Schedule org deletion as org admin, then purge immediately as instance operator.
     let org_admin = confirm_password(&ts, &ts.client2).await;
-    org_admin
-        .post(
-            &format!("/org/{org_id}/deletion"),
-            &json!({"organizationName": "Immediate Purge Org"}),
-        )
-        .await
-        .check_ok();
+    steps.person("admin", &org_admin).name("org", &org_id);
+    let doomed = r#"admin: POST /org/{org}/deletion
+    {"organizationName": "Immediate Purge Org"} => 200"#;
+    steps.run(doomed).await;
     let operator = confirm_password(&ts, &ts.client).await;
-    operator
-        .post(
-            &format!("/operator/organizations/{org_id}/purge"),
-            &json!({"reason": "PIPA immediate purge"}),
-        )
-        .await
-        .check_no_content();
+    steps.person("operator", &operator);
+    let purged = r#"operator: POST /operator/organizations/{org}/purge
+    {"reason": "PIPA immediate purge"} => 204"#;
+    steps.run(purged).await;
 
     // Immediately after purge (without running remove_doomed_objects):
-    let loose = ts
-        .app
-        .store()
-        .system()
-        .texts_unchecked(&format!(
-            "SELECT count(*)::text FROM loose_objects WHERE org_id = '{org_id}'"
-        ))
-        .await
-        .expect("count loose");
+    let loose = format!("SELECT count(*)::text FROM loose_objects WHERE org_id = '{org_id}'");
+    let loose = texts(&ts, &loose).await;
     assert_eq!(loose, ["0"], "loose_objects must be cleared immediately");
+    let gone = ts.app.files().open(&blob_path, None).await;
     assert!(
-        matches!(
-            ts.app.files().open(&blob_path, None).await,
-            Err(StorageError::NotFound(_))
-        ),
+        matches!(gone, Err(StorageError::NotFound(_))),
         "physical blob must be deleted immediately on operator purge"
     );
     ts.teardown().await;
@@ -434,49 +287,34 @@ async fn crash_resumed_web_operator_erasure_preserves_personal_space_true_in_reg
     let ts = Setup::native().start().await.init_basic().await;
     let admin_id = ts.client.me().await.id;
     let user2_id = ts.client2.me().await.id;
-    let own_org_id = ts
-        .app
-        .store()
-        .user_personal_org_id(&user2_id)
-        .await
-        .expect("lookup")
-        .expect("personal space");
+    let own_org_id = ts.app.store().user_personal_org_id(&user2_id).await;
+    let own_org_id = own_org_id.expect("lookup").expect("personal space");
     let now = fvoci_server::auth::now_millis();
 
     let initiator = ErasureInitiator::operator_web(&admin_id);
-    ts.app
-        .store()
-        .system()
-        .begin_account_erasure_with_initiator(&user2_id, now, Erasing::AtOnce, &initiator)
-        .await
-        .expect("begin erasure");
+    let (system, at_once) = (ts.app.store().system(), Erasing::AtOnce);
+    let begun = system.begin_account_erasure_with_initiator(&user2_id, now, at_once, &initiator);
+    begun.await.expect("begin erasure");
     // Destroy ONLY the personal space, then simulate a process crash before remaining orgs/finish.
-    let left = ts
-        .app
-        .store()
-        .for_org(&own_org_id)
-        .expect("own org handle")
-        .erase_account_from_organization(&user2_id, Erasing::AtOnce)
-        .await
-        .expect("erase personal space");
-    assert!(left.removed_own_space);
+    let own_org = ts.app.store().for_org(&own_org_id).expect("own org handle");
+    let left = own_org.erase_account_from_organization(&user2_id, Erasing::AtOnce);
+    assert!(left.await.expect("erase personal space").removed_own_space);
 
     // Crash recovery via housekeeping: personal space is already gone, yet register must say true.
     ts.app.erase_due_accounts().await;
 
     let operator = confirm_password(&ts, &ts.client).await;
-    let destructions: Value = operator
-        .get("/operator/registers/destructions")
-        .await
-        .ok_json();
+    let register = "/operator/registers/destructions";
+    let destructions: Value = operator.get(register).await.ok_json();
     let entries = destructions["entries"].as_array().expect("entries");
+    let erased = |e: &Value| {
+        e["kind"] == "account_erased_operator"
+            && e["actorChannel"] == "web_admin"
+            && e["actorUserId"] == json!(admin_id)
+            && e["destroyedItems"]["personalSpace"] == json!(true)
+    };
     assert!(
-        entries.iter().any(|e| {
-            e["kind"] == "account_erased_operator"
-                && e["actorChannel"] == "web_admin"
-                && e["actorUserId"] == json!(admin_id)
-                && e["destroyedItems"]["personalSpace"] == json!(true)
-        }),
+        entries.iter().any(erased),
         "crash recovery must preserve personalSpace: true in register: {destructions}"
     );
     ts.teardown().await;
@@ -484,80 +322,48 @@ async fn crash_resumed_web_operator_erasure_preserves_personal_space_true_in_reg
 
 async fn settle_webhook_test_event(ts: &TestServer, event_id: &str) {
     let now = fvoci_server::auth::now_millis();
-    let claimed = ts
-        .app
-        .store()
-        .system()
-        .claim_webhook_deliveries(
-            now + 60_000,
-            now + 120_000,
-            ClaimLimits {
-                rows: 10,
-                per_endpoint: 5,
-                per_org: 5,
-            },
-        )
-        .await
-        .expect("claim");
-    let row = claimed
-        .iter()
-        .find(|d| d.event.id == event_id)
-        .expect("claimed test event");
-    let settled = ts
-        .app
-        .store()
-        .system()
-        .settle_webhook_delivery(
-            row,
-            Attempt {
-                at: now + 60_050,
-                latency_ms: 5,
-                status: Some(200),
-                error: None,
-            },
-            now + 120_000,
-            DeliveryLimits {
-                max_attempts: 5,
-                disable_after: 5,
-            },
-        )
-        .await
-        .expect("settle");
-    assert_eq!(
-        settled,
-        Settled::Done,
-        "seeded webhook delivery must settle cleanly before downgrade"
-    );
+    let system = ts.app.store().system();
+    let limits = ClaimLimits {
+        rows: 10,
+        per_endpoint: 5,
+        per_org: 5,
+    };
+    let claimed = system.claim_webhook_deliveries(now + 60_000, now + 120_000, limits);
+    let claimed = claimed.await.expect("claim");
+    let row = claimed.iter().find(|d| d.event.id == event_id);
+    let attempt = Attempt {
+        at: now + 60_050,
+        latency_ms: 5,
+        status: Some(200),
+        error: None,
+    };
+    let limits = DeliveryLimits {
+        max_attempts: 5,
+        disable_after: 5,
+    };
+    let row = row.expect("claimed test event");
+    let settled = system.settle_webhook_delivery(row, attempt, now + 120_000, limits);
+    let settled = settled.await.expect("settle");
+    assert_eq!(settled, Settled::Done, "the seeded delivery settles");
 }
 
 async fn setup_enterprise_webhook_org(
     name: &str,
 ) -> (crate::webhook_sink::WebhookSink, TestServer, String, Client) {
     let sink = crate::webhook_sink::WebhookSink::start().await;
-    let ts = Setup::native()
-        .configure(|config| {
-            "open".clone_into(&mut config.org_creation);
-            "on".clone_into(&mut config.entitlements);
-            crate::webhook_sink::with_webhooks(config);
-        })
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let made: UserWorkspace = ts
-        .client
-        .post("/org", &json!({"name": name}))
-        .await
-        .created_json();
+    let setup = Setup::native().configure(|config| {
+        "open".clone_into(&mut config.org_creation);
+        "on".clone_into(&mut config.entitlements);
+        crate::webhook_sink::with_webhooks(config);
+    });
+    let ts = setup.start().await.init_basic().await;
+    let made = ts.client.post("/org", &json!({"name": name})).await;
+    let made: UserWorkspace = made.created_json();
     let org_id = made.org_id;
     let operator = confirm_password(&ts, &ts.client).await;
-    crate::plans::grant(
-        &operator,
-        &org_id,
-        &json!({"tier": "enterprise", "reason": "enable webhooks and enterprise policy"}),
-    )
-    .await
-    .check_ok();
+    let plan = json!({"tier": "enterprise", "reason": "enable webhooks and enterprise policy"});
+    let granted = crate::plans::grant(&operator, &org_id, &plan).await;
+    granted.check_ok();
     (sink, ts, org_id, operator)
 }
 
@@ -567,77 +373,34 @@ async fn setup_enterprise_webhook_org(
 #[tokio::test]
 async fn downgraded_org_blocks_webhook_redelivery_and_allows_unchanged_delivery_edit() {
     let (sink, ts, org_id, operator) = setup_enterprise_webhook_org("Webhook Downgrade Org").await;
-    let base = format!("/org/{org_id}/webhooks");
-    let created: Value = operator
-        .post(
-            &base,
-            &json!({
-                "url": sink.url,
-                "description": "initial",
-                "events": ["card.created", "card.updated"],
-                "payloadFormat": "fvoci",
-            }),
-        )
-        .await
-        .created_json();
-    let wid = created["endpoint"]["id"].as_str().expect("wid").to_owned();
-    let test_resp = operator
-        .post(&format!("{base}/{wid}/test"), &json!({}))
-        .await;
-    test_resp.check_status(StatusCode::ACCEPTED);
-    let event_id = test_resp.value()["id"]
-        .as_str()
-        .expect("event id")
-        .to_owned();
-    settle_webhook_test_event(&ts, &event_id).await;
+    let mut steps = Steps::of(&ts);
+    steps.person("operator", &operator).name("org", &org_id);
+    steps.name("sink", &sink.url);
+    let created = r#"
+operator: POST /org/{org}/webhooks {"url": "{sink}", "description": "initial",
+    "events": ["card.created", "card.updated"], "payloadFormat": "fvoci"}
+    => 201 | hook=/endpoint/id
+operator: POST /org/{org}/webhooks/{hook}/test {} => 202 | event=/id"#;
+    steps.run(created).await;
+    settle_webhook_test_event(&ts, steps.named("event")).await;
 
-    crate::plans::grant(
-        &operator,
-        &org_id,
-        &json!({
-            "tier": "enterprise",
-            "overrides": {"maxOrgWebhooks": 0},
-            "reason": "downgrade to zero webhooks",
-        }),
-    )
-    .await
-    .check_ok();
+    let zero = json!({
+        "tier": "enterprise", "overrides": {"maxOrgWebhooks": 0},
+        "reason": "downgrade to zero webhooks",
+    });
+    let granted = crate::plans::grant(&operator, &org_id, &zero).await;
+    granted.check_ok();
 
-    let redel = operator
-        .post(
-            &format!("{base}/{wid}/deliveries/{event_id}/redeliver"),
-            &json!({}),
-        )
-        .await;
-    redel.check_forbidden();
-    assert_eq!(redel.error_reason(), "plan_limit", "{}", redel.text());
-    assert_eq!(redel.value()["capability"], json!("max_org_webhooks"));
-
-    let updated: Value = operator
-        .patch(
-            &format!("{base}/{wid}"),
-            &json!({
-                "url": sink.url,
-                "description": "description updated after downgrade",
-                "events": ["card.updated", "card.created"],
-                "payloadFormat": "fvoci",
-            }),
-        )
-        .await
-        .ok_json();
-    assert_eq!(
-        updated["description"],
-        json!("description updated after downgrade")
-    );
-
-    let refused_events = operator
-        .patch(
-            &format!("{base}/{wid}"),
-            &json!({"events": ["card.deleted"]}),
-        )
-        .await;
-    refused_events.check_forbidden();
-    assert_eq!(refused_events.error_reason(), "plan_limit");
+    let downgraded = r#"
+operator: POST /org/{org}/webhooks/{hook}/deliveries/{event}/redeliver {}
+    => 403 | because plan_limit | /capability is "max_org_webhooks"
+operator: PATCH /org/{org}/webhooks/{hook} {"url": "{sink}",
+    "description": "description updated after downgrade",
+    "events": ["card.updated", "card.created"], "payloadFormat": "fvoci"}
+    => 200 | /description is "description updated after downgrade"
+operator: PATCH /org/{org}/webhooks/{hook} {"events": ["card.deleted"]}
+    => 403 | because plan_limit"#;
+    steps.run(downgraded).await;
     ts.teardown().await;
 }
 
@@ -648,12 +411,9 @@ async fn downgraded_org_blocks_webhook_redelivery_and_allows_unchanged_delivery_
 async fn webhook_mutation_rechecks_passkey_policy_after_url_validation() {
     let (sink, ts, org_id, operator) = setup_enterprise_webhook_org("Passkey Flip Org").await;
     let pw_digest = fvoci_server::auth::secret::token_digest(&operator.token);
-    let pw_session = ts
-        .app
-        .store()
-        .get_session(&pw_digest, fvoci_server::auth::now_millis(), 0)
-        .await
-        .expect("pw session");
+    let now = fvoci_server::auth::now_millis();
+    let pw_session = ts.app.store().get_session(&pw_digest, now, 0).await;
+    let pw_session = pw_session.expect("pw session");
     let org_app = ts.app.scoped(Tenant::org(&org_id).expect("org tenant"));
 
     let new_ep = |description: &str| NewWebhookEndpoint {
@@ -663,52 +423,37 @@ async fn webhook_mutation_rechecks_passkey_policy_after_url_validation() {
         payload_format: WebhookPayloadFormat::Fvoci,
         workspace_id: None,
     };
-    let created = org_app
-        .create_webhook_endpoint(&org_id, &pw_session, &new_ep("before policy"))
-        .await
-        .expect("allowed when require_passkey is off");
-    let wid = created.endpoint.id.clone();
+    let before = new_ep("before policy");
+    let created = org_app.create_webhook_endpoint(&org_id, &pw_session, &before);
+    let created = created.await.expect("allowed when require_passkey is off");
+    let wid = created.endpoint.id;
 
-    ts.app
-        .store()
-        .system()
-        .execute_unchecked(&format!(
-            "UPDATE organizations SET require_passkey = true, require_passkey_at = now() \
-             WHERE id = '{org_id}'"
-        ))
-        .await
-        .expect("flip require_passkey");
+    let required = format!(
+        "UPDATE organizations SET require_passkey = true, require_passkey_at = now() \
+         WHERE id = '{org_id}'"
+    );
+    run_sql(&ts, &required).await;
 
-    let create_err = org_app
-        .create_webhook_endpoint(&org_id, &pw_session, &new_ep("must fail"))
-        .await
-        .expect_err("un-stepped create refused");
+    let after = new_ep("must fail");
+    let create_err = org_app.create_webhook_endpoint(&org_id, &pw_session, &after);
+    let create_err = create_err.await.expect_err("un-stepped create refused");
     assert_eq!(create_err.status(), 403, "{create_err:?}");
 
-    let patch_err = org_app
-        .change_webhook_endpoint(
-            &wid,
-            &pw_session,
-            &WebhookEndpointPatch {
-                url: Some(sink.url.clone()),
-                description: Some("should not commit".to_owned()),
-                ..WebhookEndpointPatch::default()
-            },
-        )
-        .await
-        .expect_err("un-stepped patch refused");
+    let change = WebhookEndpointPatch {
+        url: Some(sink.url.clone()),
+        description: Some("should not commit".to_owned()),
+        ..WebhookEndpointPatch::default()
+    };
+    let patch_err = org_app.change_webhook_endpoint(&wid, &pw_session, &change);
+    let patch_err = patch_err.await.expect_err("un-stepped patch refused");
     assert_eq!(patch_err.status(), 403, "{patch_err:?}");
 
-    let rot_err = org_app
-        .rotate_webhook_secret(&org_id, &wid, &pw_session)
-        .await
-        .expect_err("un-stepped rotate-secret refused");
+    let rot_err = org_app.rotate_webhook_secret(&org_id, &wid, &pw_session);
+    let rot_err = rot_err.await.expect_err("un-stepped rotate-secret refused");
     assert_eq!(rot_err.status(), 403, "{rot_err:?}");
 
-    let del_err = org_app
-        .delete_webhook_endpoint(&wid, &pw_session)
-        .await
-        .expect_err("un-stepped delete refused");
+    let del_err = org_app.delete_webhook_endpoint(&wid, &pw_session).await;
+    let del_err = del_err.expect_err("un-stepped delete refused");
     assert_eq!(del_err.status(), 403, "{del_err:?}");
 
     let endpoints = org_app.webhook_endpoints().await.expect("list");
@@ -724,15 +469,8 @@ async fn personal_space_erasure_immediately_deletes_non_blob_files() {
     let ts = Setup::native().start().await.init_basic().await;
     let user2 = ts.client2.me().await;
     let own = own_workspace(&ts.client2).await;
-    let board: Container = ts
-        .client2
-        .create_board(&new_board(
-            &own.id,
-            ContainerVisibility::Private,
-            "Legacy File",
-        ))
-        .await
-        .created_json();
+    let board = new_board(&own.id, ContainerVisibility::Private, "Legacy File");
+    let board: Container = ts.client2.create_board(&board).await.created_json();
 
     let file_id = new_id();
     let stored_name = format!("{file_id}.txt");
@@ -742,61 +480,41 @@ async fn personal_space_erasure_immediately_deletes_non_blob_files() {
         secret: &stored_name,
     }
     .to_string();
-    ts.app
-        .files()
-        .put_bytes(&path, Bytes::from_static(b"personal legacy file"))
-        .await
-        .expect("write non-blob file");
+    let legacy = Bytes::from_static(b"personal legacy file");
+    let put = ts.app.files().put_bytes(&path, legacy).await;
+    put.expect("write non-blob file");
     let now = fvoci_server::auth::now_millis();
-    ts.app
-        .store()
-        .for_org(&own.org_id)
-        .expect("own org handle")
-        .save_file_record(&FileRecord {
-            id: file_id,
-            container_id: board.id,
-            stored_name,
-            name: "legacy.txt".to_owned(),
-            extension: ".txt".to_owned(),
-            path: path.clone(),
-            size: 20,
-            blob_id: None,
-            created_by: user2.id.clone(),
-            search_text_extracted: true,
-            created_at: now,
-            ..FileRecord::default()
-        })
-        .await
-        .expect("save non-blob file record");
-    assert!(
-        ts.app.files().open(&path, None).await.is_ok(),
-        "non-blob file must exist before erasure"
-    );
+    let record = FileRecord {
+        id: file_id,
+        container_id: board.id,
+        stored_name,
+        name: "legacy.txt".to_owned(),
+        extension: ".txt".to_owned(),
+        path: path.clone(),
+        size: 20,
+        blob_id: None,
+        created_by: user2.id.clone(),
+        search_text_extracted: true,
+        created_at: now,
+        ..FileRecord::default()
+    };
+    let own_org = ts.app.store().for_org(&own.org_id).expect("own org handle");
+    let saved = own_org.save_file_record(&record).await;
+    saved.expect("save non-blob file record");
+    let existed = ts.app.files().open(&path, None).await.is_ok();
+    assert!(existed, "non-blob file must exist before erasure");
 
     let operator = confirm_password(&ts, &ts.client).await;
-    operator
-        .post(
-            &format!("/operator/users/{}/erase", user2.id),
-            &json!({"reason": "PIPA immediate erasure"}),
-        )
-        .await
-        .check_no_content();
+    let erased = json!({"reason": "PIPA immediate erasure"});
+    let erase = format!("/operator/users/{}/erase", user2.id);
+    operator.post(&erase, &erased).await.check_no_content();
 
-    let loose = ts
-        .app
-        .store()
-        .system()
-        .texts_unchecked(&format!(
-            "SELECT count(*)::text FROM loose_objects WHERE path = '{path}'"
-        ))
-        .await
-        .expect("count loose");
+    let loose = format!("SELECT count(*)::text FROM loose_objects WHERE path = '{path}'");
+    let loose = texts(&ts, &loose).await;
     assert_eq!(loose, ["0"], "loose_objects must be cleared immediately");
+    let gone = ts.app.files().open(&path, None).await;
     assert!(
-        matches!(
-            ts.app.files().open(&path, None).await,
-            Err(StorageError::NotFound(_))
-        ),
+        matches!(gone, Err(StorageError::NotFound(_))),
         "non-blob physical file in personal space must be deleted immediately on erasure"
     );
     ts.teardown().await;

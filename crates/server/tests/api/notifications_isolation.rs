@@ -8,7 +8,9 @@
 
 use std::collections::HashMap;
 
-use fvoci_model::{Block, BlockPatch, BodyChange, Container, ContainerVisibility, Notification};
+use fvoci_model::{
+    Block, BlockPatch, BodyChange, Container, ContainerVisibility, Notification, Page,
+};
 use fvoci_server::app::tend_notifications;
 use fvoci_store::{Making, NotificationReader, Paging, Store};
 use serde_json::{Value, json};
@@ -24,6 +26,7 @@ use crate::notifications::{
 };
 use crate::own_space::own_workspace;
 use crate::search_pages::{new_page, new_wiki, stored_wiki};
+use crate::steps::Steps;
 use crate::workspaces::another_organization;
 use fvoci_store::testing::time_sql;
 
@@ -38,34 +41,24 @@ async fn held_by(th: &TestServer, user_id: &str) -> usize {
         user_id,
         making: Making::with_password(),
     };
-    th.app
-        .store()
-        .notifications_of_user(reader, all)
-        .await
-        .expect("the notifications are read")
-        .len()
+    let held = th.app.store().notifications_of_user(reader, all).await;
+    held.expect("the notifications are read").len()
 }
 
 /// How many rows the list of whom to tell has, of every organization.
 async fn waiting(th: &TestServer) -> i64 {
-    th.app
-        .housekeeping()
-        .store()
-        .waiting_notification_events()
-        .await
-        .expect("counted")
+    let housekeeping = th.app.housekeeping();
+    let waiting = housekeeping.store().waiting_notification_events().await;
+    waiting.expect("counted")
 }
 
 /// Erases the account at once, as the housekeeping does one whose wait ran out.
 async fn erase(th: &TestServer, user_id: &str) {
-    th.app
-        .store()
-        .execute_unchecked(&format!(
-            "UPDATE users SET deleted_at = {at}, delete_after = {at} WHERE id = '{user_id}'",
-            at = time_sql(1)
-        ))
-        .await
-        .expect("the account waits to be deleted");
+    let at = time_sql(1);
+    let due =
+        format!("UPDATE users SET deleted_at = {at}, delete_after = {at} WHERE id = '{user_id}'");
+    let waits = th.app.store().execute_unchecked(&due).await;
+    waits.expect("the account waits to be deleted");
     th.app.erase_due_accounts().await;
 }
 
@@ -80,50 +73,42 @@ pub(crate) async fn open_page_mentioning(
     users: &[&str],
 ) {
     let (_, page_id) = stored_wiki(store, workspace_id, ContainerVisibility::Open, author).await;
+    let body = fvoci_model::Body::parse(mentioning(users)).expect("a document");
     let patch = BlockPatch {
-        body: BodyChange::Set(
-            fvoci_model::Body::parse(mentioning(users))
-                .expect("a document")
-                .expect("a body"),
-        ),
+        body: BodyChange::Set(body.expect("a body")),
         ..BlockPatch::default()
     };
-    store
-        .patch_block(&page_id, &patch, author)
-        .await
-        .expect("the page names them");
+    let patched = store.patch_block(&page_id, &patch, author).await;
+    patched.expect("the page names them");
+}
+
+/// Writes `body` to a page of a wiki of the test workspace.
+async fn write_page(th: &TestServer, wiki: &str, page: &Page, body: &Value) {
+    let at = format!("{TEST_WS}/wikis/{wiki}/pages/{}", page.id);
+    let written = json!({"body": body, "readAt": page.updated_at});
+    th.client.patch(&at, &written).await.check_ok();
 }
 
 /// A page with `body` in a new wiki of the test workspace that is open to whoever
 /// works there, made by the first client's user. Its identifier.
 async fn open_wiki_page(th: &TestServer, body: &Value) -> String {
-    let wiki = th
-        .client
-        .post(&format!("{TEST_WS}/wikis"), &json!({"visibility": "open"}))
-        .await
-        .value()["id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
+    let wikis = format!("{TEST_WS}/wikis");
+    let wiki = th.client.post(&wikis, &json!({"visibility": "open"})).await;
+    let wiki = wiki.value()["id"].as_str().expect("an id").to_owned();
     let page = new_page(&th.client, &wiki, "", "An open page", "text").await;
-    th.client
-        .patch(
-            &format!("{TEST_WS}/wikis/{wiki}/pages/{}", page.id),
-            &json!({"body": body, "readAt": page.updated_at}),
-        )
-        .await
-        .check_ok();
+    write_page(th, &wiki, &page, body).await;
     page.id
 }
 
 /// A user who never signs in and works in the workspace.
 async fn stored_member(th: &TestServer, workspace_id: &str, username: &str) -> String {
     let user_id = crate::boards::stored_user(th, username).await;
-    th.app
+    let role = fvoci_model::WorkspaceRole::Member;
+    let added = th
+        .app
         .store()
-        .add_workspace_member(workspace_id, &user_id, fvoci_model::WorkspaceRole::Member)
-        .await
-        .expect("the user works in the workspace");
+        .add_workspace_member(workspace_id, &user_id, role);
+    added.await.expect("the user works in the workspace");
     user_id
 }
 
@@ -153,9 +138,8 @@ async fn only_who_reads_a_card_is_told_of_being_named_on_it() {
     give(&th, &other_board.id, &other_guest, "editor").await;
     let former = th.add_user("former").await.me().await.id;
     give(&th, &board.id, &former, "editor").await;
-    delete_member(&th.client, &board.id, &former)
-        .await
-        .check_no_content();
+    let left = delete_member(&th.client, &board.id, &former).await;
+    left.check_no_content();
     // Somebody of the workspace with no role on the board. The board is shared by its
     // link, which lets in whoever has it and makes nobody a reader by name.
     let no_role = th.add_user("norole").await.me().await.id;
@@ -165,11 +149,8 @@ async fn only_who_reads_a_card_is_told_of_being_named_on_it() {
     // the user of its own who made it.
     let another = {
         let (theirs, their_workspace, their_board) = another_organization(&th).await;
-        let owner = theirs
-            .get_container(&their_board)
-            .await
-            .expect("their board")
-            .created_by;
+        let owner = theirs.get_container(&their_board).await;
+        let owner = owner.expect("their board").created_by;
         Some((theirs, their_workspace, owner))
     };
     let of_another_org = another
@@ -200,14 +181,10 @@ async fn only_who_reads_a_card_is_told_of_being_named_on_it() {
     // last one at a time, a person property holding one.
     let card = card_with(&th.client, &board.id, &mentioning(&named)).await;
     comment_on(&th.client, &card, &mentioning(&named)).await;
+    let at = format!("{TEST_WS}/cards/{}", card.id);
     for user in &named {
-        th.client
-            .patch(
-                &format!("{TEST_WS}/cards/{}", card.id),
-                &json!({"updatedProperties": {OWNER: user}}),
-            )
-            .await
-            .check_ok();
+        let given = json!({"updatedProperties": {OWNER: user}});
+        th.client.patch(&at, &given).await.check_ok();
     }
     tend_notifications(&th.app).await;
     assert_eq!(waiting(&th).await, 0, "every row was worked off");
@@ -253,34 +230,20 @@ async fn only_who_reads_a_card_is_told_of_being_named_on_it() {
     assert!(waiting(&th).await > 0, "they were noted, to be asked about");
     tend_notifications(&th.app).await;
     assert_eq!(waiting(&th).await, 0);
-    assert_eq!(
-        held_by(&th, &there).await,
-        1,
-        "who works there, and nowhere else"
-    );
-    assert_eq!(
-        held_by(&th, &viewer).await,
-        2,
-        "nothing from where they are not"
-    );
+    let held = held_by(&th, &there).await;
+    assert_eq!(held, 1, "who works there, and nowhere else");
+    let held = held_by(&th, &viewer).await;
+    assert_eq!(held, 2, "nothing from where they are not");
     assert_eq!(held_by(&th, &a.id).await, 0);
 
     // One's own space is one's own: whoever is named there is told nothing, and
     // nothing is so much as noted.
     let space = own_workspace(&th.client).await;
-    let own: Container = th
-        .client
-        .create_board(&new_board(&space.id, ContainerVisibility::Private, "Diary"))
-        .await
-        .created_json();
-    let entry: Value = th
-        .client
-        .post(
-            &format!("/w/{}/boards/{}/cards", space.id, own.id),
-            &json!({"title": "Today", "body": mentioning(&[&viewer])}),
-        )
-        .await
-        .created_json();
+    let own = new_board(&space.id, ContainerVisibility::Private, "Diary");
+    let own: Container = th.client.create_board(&own).await.created_json();
+    let cards = format!("/w/{}/boards/{}/cards", space.id, own.id);
+    let entry = json!({"title": "Today", "body": mentioning(&[&viewer])});
+    let entry: Value = th.client.post(&cards, &entry).await.created_json();
     assert!(entry["id"].is_string(), "{entry}");
     assert_eq!(waiting(&th).await, 0, "nothing is noted in one's own space");
     tend_notifications(&th.app).await;
@@ -288,11 +251,8 @@ async fn only_who_reads_a_card_is_told_of_being_named_on_it() {
 
     // The account of somebody who was told goes: so does what they were told.
     erase(&th, &invited_guest).await;
-    assert_eq!(
-        held_by(&th, &invited_guest).await,
-        0,
-        "gone with the account"
-    );
+    let held = held_by(&th, &invited_guest).await;
+    assert_eq!(held, 0, "gone with the account");
     th.teardown().await;
 }
 
@@ -302,10 +262,6 @@ async fn only_who_reads_a_card_is_told_of_being_named_on_it() {
 /// card, which is still read, without it. What its
 /// writer's account going leaves is the notification, by nobody.
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "every way a card stops being read, side by side"
-)]
 async fn what_its_reader_reads_no_more_says_nothing_of_itself() {
     let th = Setup::native().start().await.init_basic().await;
     let b = th.client2.me().await;
@@ -325,13 +281,7 @@ async fn what_its_reader_reads_no_more_says_nothing_of_itself() {
     let wiki = new_wiki(&th.client).await;
     give_in(&th, TEST_WORKSPACE_ID, &wiki, &b.id, "viewer").await;
     let page = new_page(&th.client, &wiki, "", "A page", "text").await;
-    th.client
-        .patch(
-            &format!("{TEST_WS}/wikis/{wiki}/pages/{}", page.id),
-            &json!({"body": body, "readAt": page.updated_at}),
-        )
-        .await
-        .check_ok();
+    write_page(&th, &wiki, &page, &body).await;
 
     // A page of a wiki open to the workspace, which B reads for working there alone.
     let open_page = open_wiki_page(&th, &body).await;
@@ -348,11 +298,8 @@ async fn what_its_reader_reads_no_more_says_nothing_of_itself() {
         .collect();
     let seen = |told: &[Notification], block_id: &str| {
         let id = &of[block_id];
-        told.iter()
-            .find(|told| told.id == *id)
-            .expect("still listed")
-            .subject
-            .clone()
+        let listed = told.iter().find(|told| told.id == *id);
+        listed.expect("still listed").subject.clone()
     };
     let block = |id: &str| Block {
         id: id.to_owned(),
@@ -362,19 +309,12 @@ async fn what_its_reader_reads_no_more_says_nothing_of_itself() {
 
     delete(&th.client, &block(&trashed.id)).await;
     delete(&th.client, &block(&purged.id)).await;
-    th.app
-        .store()
-        .execute_unchecked(&format!(
-            "DELETE FROM deleted_blocks WHERE id = '{}'",
-            purged.id
-        ))
-        .await
-        .expect("the card is gone for good");
+    let gone = format!("DELETE FROM deleted_blocks WHERE id = '{}'", purged.id);
+    let purge = th.app.store().execute_unchecked(&gone).await;
+    purge.expect("the card is gone for good");
     delete(&th.client, &comment).await;
-    th.client
-        .delete(&format!("{TEST_WS}/containers/{wiki}"))
-        .await
-        .check_no_content();
+    let trash = format!("{TEST_WS}/containers/{wiki}");
+    th.client.delete(&trash).await.check_no_content();
     erase(&th, &c_id).await;
 
     let now = told(&th, &th.client2).await;
@@ -389,14 +329,11 @@ async fn what_its_reader_reads_no_more_says_nothing_of_itself() {
     // A comment that went takes nothing of its card, which B reads: the card is
     // told of, and the comment no more.
     let of_commented = seen(&now, &commented.id).expect("the card is read");
-    assert_eq!(
-        (
-            of_commented.block_id.as_str(),
-            of_commented.comment_id.as_str()
-        ),
-        (commented.id.as_str(), ""),
-        "whose comment went"
+    let left = (
+        of_commented.block_id.as_str(),
+        of_commented.comment_id.as_str(),
     );
+    assert_eq!(left, (commented.id.as_str(), ""), "whose comment went");
     assert!(seen(&now, &kept.id).is_some(), "the one that stays");
     assert!(seen(&now, &open_page).is_some(), "and the open page");
     let orphaned = seen(&now, &by_ghost.id).expect("the card is read as before");
@@ -407,21 +344,18 @@ async fn what_its_reader_reads_no_more_says_nothing_of_itself() {
     assert_eq!(unread(&th.client2).await, 7);
 
     // Back from the trash: read again.
-    crate::blocks::restore_card(&th.client, &board.id, &trashed.id)
-        .await
-        .check_ok();
+    let restored = crate::blocks::restore_card(&th.client, &board.id, &trashed.id).await;
+    restored.check_ok();
     let back = told(&th, &th.client2).await;
-    assert!(
-        seen(&back, &trashed.id).is_some(),
-        "the card that came back"
-    );
+    let back = seen(&back, &trashed.id);
+    assert!(back.is_some(), "the card that came back");
 
     // B leaves the workspace: nothing of it says anything any more.
-    th.app
+    let out = th
+        .app
         .store()
-        .remove_workspace_member(TEST_WORKSPACE_ID, &b.id, "")
-        .await
-        .expect("B is taken out of the workspace");
+        .remove_workspace_member(TEST_WORKSPACE_ID, &b.id, "");
+    out.await.expect("B is taken out of the workspace");
     let left = told(&th, &th.client2).await;
     assert_eq!(
         kinds(&left),
@@ -443,69 +377,39 @@ async fn a_session_its_organization_does_not_take_reaches_nothing_it_was_told_th
     use crate::sso::{Passwords, admin_through_provider, require_sso, through_provider, tie};
 
     let fake = FakeProvider::start().await;
-    let th = Setup::local_mode()
-        .trusting_oidc_provider(&fake.certificate_der)
-        .configure(with_key_and_private_addresses)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let setup = Setup::local_mode().trusting_oidc_provider(&fake.certificate_der);
+    let setup = setup.configure(with_key_and_private_addresses);
+    let th = setup.start().await.init_basic().await;
     let org_id = org_of(&th).await;
     set_provider(&th, &org_id, &fake).await;
     let b = th.client2.me().await.id;
     tie(&th, &th.client2, &fake, "subject-of-user2").await;
-    let board: Container = th
-        .client
-        .create_board(&new_board(
-            ROOT_WORKSPACE_ID,
-            ContainerVisibility::Private,
-            "Walled",
-        ))
-        .await
-        .created_json();
+    let board = new_board(ROOT_WORKSPACE_ID, ContainerVisibility::Private, "Walled");
+    let board: Container = th.client.create_board(&board).await.created_json();
     give_in(&th, ROOT_WORKSPACE_ID, &board.id, &b, "viewer").await;
-    th.client
-        .post(
-            &format!("/w/{ROOT_WORKSPACE_ID}/boards/{}/cards", board.id),
-            &json!({"title": "Behind the provider", "body": mentioning(&[&b])}),
-        )
-        .await
-        .check_created();
+    let cards = format!("/w/{ROOT_WORKSPACE_ID}/boards/{}/cards", board.id);
+    let card = json!({"title": "Behind the provider", "body": mentioning(&[&b])});
+    th.client.post(&cards, &card).await.check_created();
     let open = told(&th, &th.client2).await;
     assert_eq!(kinds(&open), (vec!["mention"], 0), "{open:?}");
 
     let admin = admin_through_provider(&th, &fake, &org_id).await;
-    require_sso(&admin, &org_id, &fake, Passwords::Refused)
-        .await
-        .check_ok();
+    let walled = require_sso(&admin, &org_id, &fake, Passwords::Refused).await;
+    walled.check_ok();
     assert_eq!(told(&th, &th.client2).await, [], "none is listed");
     assert_eq!(unread(&th.client2).await, 0, "and none is counted");
-    th.client2
-        .post(&format!("/notifications/{}/read", open[0].id), &Value::Null)
-        .await
-        .check_error(reqwest::StatusCode::NOT_FOUND, "notification not found");
-    th.client2
-        .post("/notifications/read", &Value::Null)
-        .await
-        .check_no_content();
-    for path in ["unread", "archive"] {
-        th.client2
-            .post(
-                &format!("/notifications/{}/{path}", open[0].id),
-                &Value::Null,
-            )
-            .await
-            .check_error(reqwest::StatusCode::NOT_FOUND, "notification not found");
-    }
-    th.client2
-        .delete(&format!("/notifications/{}/archive", open[0].id))
-        .await
-        .check_error(reqwest::StatusCode::NOT_FOUND, "notification not found");
-    let archived: Vec<Notification> = th
-        .client2
-        .get("/notifications?archived=true")
-        .await
-        .ok_json();
+    let mut steps = Steps::of(&th);
+    steps.name("told", &open[0].id);
+    let walled = r"
+member: POST /notifications/{told}/read null => GONE
+member: POST /notifications/read null => 204
+member: POST /notifications/{told}/unread null => GONE
+member: POST /notifications/{told}/archive null => GONE
+member: DELETE /notifications/{told}/archive => GONE
+";
+    steps.run(&walled.replace("GONE", NOT_TOLD)).await;
+    let archived = th.client2.get("/notifications?archived=true").await;
+    let archived: Vec<Notification> = archived.ok_json();
     assert_eq!(archived, [], "nothing is in the archive either");
 
     // Through the provider it is there, and not read: the password session marked
@@ -516,22 +420,18 @@ async fn a_session_its_organization_does_not_take_reaches_nothing_it_was_told_th
     assert_eq!(theirs[0].read_at, 0, "as it was");
     assert_eq!(unread(&through).await, 1);
     // Read through the provider, it is put away by no other session.
-    through
-        .post(
-            &format!("/notifications/{}/read", theirs[0].id),
-            &Value::Null,
-        )
-        .await
-        .check_no_content();
-    th.client2
-        .post("/notifications/archive", &Value::Null)
-        .await
-        .check_no_content();
+    let read = format!("/notifications/{}/read", theirs[0].id);
+    through.post(&read, &Value::Null).await.check_no_content();
+    let archive = th.client2.post("/notifications/archive", &Value::Null);
+    archive.await.check_no_content();
     let still = told(&th, &through).await;
     assert_eq!((still.len(), still[0].archived_at), (1, 0), "{still:?}");
     th.teardown().await;
     fake.stop();
 }
+
+/// What a notification its reader does not reach is answered with.
+const NOT_TOLD: &str = r#"404 | /detail is "notification not found""#;
 
 /// Asserts that `client` receives 404 and the store returns `None` for reading `ids`
 /// with a password session after SSO is enforced on the organization.
@@ -541,17 +441,14 @@ async fn assert_walled_reads_refused(th: &TestServer, user_id: &str, ids: &[&str
         making: Making::with_password(),
     };
     for &id in ids {
-        th.client2
-            .post(&format!("/notifications/{id}/read"), &Value::Null)
-            .await
-            .check_error(reqwest::StatusCode::NOT_FOUND, "notification not found");
+        let read = format!("/notifications/{id}/read");
+        let refused = th.client2.post(&read, &Value::Null).await;
+        refused.check_error(reqwest::StatusCode::NOT_FOUND, "notification not found");
+        let now = fvoci_server::auth::now_millis();
+        let read = th.app.store().read_notification(pw_reader, id, now).await;
+        let read = read.expect("store read_notification");
         assert_eq!(
-            th.app
-                .store()
-                .read_notification(pw_reader, id, fvoci_server::auth::now_millis())
-                .await
-                .expect("store read_notification"),
-            None,
+            read, None,
             "notification {id} in SSO-walled org must return None"
         );
     }
@@ -568,37 +465,26 @@ async fn read_notification_refuses_newly_sso_walled_org_and_stays_idempotent_whe
     use crate::sso::{Passwords, admin_through_provider, require_sso, through_provider, tie};
 
     let fake = FakeProvider::start().await;
-    let th = Setup::local_mode()
-        .trusting_oidc_provider(&fake.certificate_der)
-        .configure(with_key_and_private_addresses)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let setup = Setup::local_mode().trusting_oidc_provider(&fake.certificate_der);
+    let setup = setup.configure(with_key_and_private_addresses);
+    let th = setup.start().await.init_basic().await;
     let org_id = org_of(&th).await;
     set_provider(&th, &org_id, &fake).await;
     let b = th.client2.me().await.id;
     tie(&th, &th.client2, &fake, "subject-of-user2").await;
 
-    let board: Container = th
-        .client
-        .create_board(&new_board(
-            ROOT_WORKSPACE_ID,
-            ContainerVisibility::Private,
-            "Read Guarded",
-        ))
-        .await
-        .created_json();
+    let board = new_board(
+        ROOT_WORKSPACE_ID,
+        ContainerVisibility::Private,
+        "Read Guarded",
+    );
+    let board: Container = th.client.create_board(&board).await.created_json();
     give_in(&th, ROOT_WORKSPACE_ID, &board.id, &b, "viewer").await;
 
+    let cards = format!("/w/{ROOT_WORKSPACE_ID}/boards/{}/cards", board.id);
     for title in ["First Mention", "Second Mention"] {
-        th.client
-            .post(
-                &format!("/w/{ROOT_WORKSPACE_ID}/boards/{}/cards", board.id),
-                &json!({"title": title, "body": mentioning(&[&b])}),
-            )
-            .await
-            .check_created();
+        let card = json!({"title": title, "body": mentioning(&[&b])});
+        th.client.post(&cards, &card).await.check_created();
     }
     let items = told(&th, &th.client2).await;
     assert_eq!(items.len(), 2, "{items:?}");
@@ -606,27 +492,16 @@ async fn read_notification_refuses_newly_sso_walled_org_and_stays_idempotent_whe
     let unread_id = items[1].id.clone();
 
     // Open org: marking read succeeds and repeated reads stay idempotent (keeping read_at).
-    th.client2
-        .post(&format!("/notifications/{read_id}/read"), &Value::Null)
-        .await
-        .check_no_content();
-    let first_read_at = told(&th, &th.client2)
-        .await
-        .into_iter()
-        .find(|n| n.id == read_id)
-        .expect("read item")
-        .read_at;
+    let read = format!("/notifications/{read_id}/read");
+    let marked = th.client2.post(&read, &Value::Null).await;
+    marked.check_no_content();
+    let mut items = told(&th, &th.client2).await.into_iter();
+    let first_read_at = items.find(|n| n.id == read_id).expect("read item").read_at;
     assert!(first_read_at > 0);
-    th.client2
-        .post(&format!("/notifications/{read_id}/read"), &Value::Null)
-        .await
-        .check_no_content();
-    let second_read_at = told(&th, &th.client2)
-        .await
-        .into_iter()
-        .find(|n| n.id == read_id)
-        .expect("read item")
-        .read_at;
+    let marked = th.client2.post(&read, &Value::Null).await;
+    marked.check_no_content();
+    let mut items = told(&th, &th.client2).await.into_iter();
+    let second_read_at = items.find(|n| n.id == read_id).expect("read item").read_at;
     assert_eq!(
         second_read_at, first_read_at,
         "idempotent read keeps timestamp"
@@ -634,26 +509,21 @@ async fn read_notification_refuses_newly_sso_walled_org_and_stays_idempotent_whe
 
     // Org turns on SSO: password session gets 404 (and store returns None) for BOTH rows.
     let admin = admin_through_provider(&th, &fake, &org_id).await;
-    require_sso(&admin, &org_id, &fake, Passwords::Refused)
-        .await
-        .check_ok();
+    let walled = require_sso(&admin, &org_id, &fake, Passwords::Refused).await;
+    walled.check_ok();
     assert_walled_reads_refused(&th, &b, &[&unread_id, &read_id]).await;
 
     // Through the provider, the unread notification is still unread and can be marked read.
     let through = through_provider(&th, &fake, &org_id, "subject-of-user2").await;
     let visible = told(&th, &through).await;
-    let still_unread = visible
-        .iter()
-        .find(|n| n.id == unread_id)
-        .expect("unread notification visible through provider");
+    let still_unread = visible.iter().find(|n| n.id == unread_id);
+    let still_unread = still_unread.expect("unread notification visible through provider");
     assert_eq!(
         still_unread.read_at, 0,
         "password session did not mark it read"
     );
-    through
-        .post(&format!("/notifications/{unread_id}/read"), &Value::Null)
-        .await
-        .check_no_content();
+    let read = format!("/notifications/{unread_id}/read");
+    through.post(&read, &Value::Null).await.check_no_content();
     assert_eq!(unread(&through).await, 0);
 
     th.teardown().await;
@@ -693,10 +563,8 @@ async fn only_what_the_organization_behind_its_provider_told_is_kept_back() {
         email: "author.of.theirs@sample.com".to_owned(),
         ..fvoci_model::User::default()
     };
-    their_store
-        .create_user(&mut author)
-        .await
-        .expect("their user is stored");
+    let stored = their_store.create_user(&mut author).await;
+    stored.expect("their user is stored");
     open_page_mentioning(&their_store, &their_workspace, &author.id, &[&user1]).await;
     let where_told = |told: &[Notification]| -> Vec<String> {
         let mut places: Vec<String> = told
@@ -716,19 +584,16 @@ async fn only_what_the_organization_behind_its_provider_told_is_kept_back() {
     tie(&th, &th.client, &fake, ADMIN_SUBJECT).await;
     let through_ours = through_provider(&th, &fake, &ours, ADMIN_SUBJECT).await;
     let through_theirs = through_provider(&th, &fake, &theirs, ADMIN_SUBJECT).await;
-    require_sso(&through_ours, &ours, &fake, Passwords::Refused)
-        .await
-        .check_ok();
+    let walled = require_sso(&through_ours, &ours, &fake, Passwords::Refused).await;
+    walled.check_ok();
 
     // A password: theirs alone, which is marked as read; ours is as it was.
     let with_password = told(&th, &th.client).await;
     let theirs_alone = std::slice::from_ref(&their_workspace);
     assert_eq!(where_told(&with_password), theirs_alone);
     assert_eq!(unread(&th.client).await, 1);
-    th.client
-        .post("/notifications/read", &Value::Null)
-        .await
-        .check_no_content();
+    let read = th.client.post("/notifications/read", &Value::Null).await;
+    read.check_no_content();
     assert_eq!(unread(&th.client).await, 0);
     // Their provider: theirs alone too, though it is a provider's session.
     assert_eq!(

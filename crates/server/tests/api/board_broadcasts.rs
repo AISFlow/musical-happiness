@@ -41,12 +41,7 @@ impl WorkspaceSocket {
     ) -> Self {
         let stream = client.connect_websocket().await;
         let mut socket = Self { stream };
-        socket
-            .send(json!({"type": "subscribeWorkspace", "workspaceId": workspace_id}))
-            .await;
-        socket
-            .expect("workspaceSubscribed", "/workspaceId", workspace_id)
-            .await;
+        socket.resubscribe(workspace_id).await;
         socket
     }
 
@@ -59,10 +54,8 @@ impl WorkspaceSocket {
     }
 
     async fn send(&mut self, command: Value) {
-        self.stream
-            .send(Message::Text(command.to_string().into()))
-            .await
-            .expect("the command is sent");
+        let text = Message::Text(command.to_string().into());
+        self.stream.send(text).await.expect("the command is sent");
     }
 
     /// The next JSON message, if one arrives in time.
@@ -106,14 +99,29 @@ impl WorkspaceSocket {
             skipped.len()
         );
     }
+
+    /// The next `containerChanged` about the container `id`.
+    async fn changed(&mut self, id: &str) -> Value {
+        self.expect("containerChanged", "/container/id", id).await
+    }
+
+    /// The next `containerMemberChanged` about the user `user_id`.
+    async fn member_changed(&mut self, user_id: &str) -> Value {
+        let path = "/member/userId";
+        self.expect("containerMemberChanged", path, user_id).await
+    }
+
+    /// The next `containerMemberRemoved` about the user `user_id`.
+    async fn member_removed(&mut self, user_id: &str) -> Value {
+        let path = "/member/userId";
+        self.expect("containerMemberRemoved", path, user_id).await
+    }
 }
 
 /// The messages with the given action among `messages`.
 fn with_action<'m>(messages: &'m [Value], action: &str) -> Vec<&'m Value> {
-    messages
-        .iter()
-        .filter(|message| message["type"] == json!(action))
-        .collect()
+    let of_action = |message: &&Value| message["type"] == json!(action);
+    messages.iter().filter(of_action).collect()
 }
 
 /// Creating a board tells its creator about the board and the membership; patching and
@@ -128,23 +136,10 @@ async fn board_changes_are_broadcast_to_the_members() {
     let mut socket2 =
         WorkspaceSocket::subscribe(&th, &th.client2, TEST_WORKSPACE_ID, &user2.id).await;
 
-    let board: Container = th
-        .client
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Private,
-            "Roadmap",
-        ))
-        .await
-        .created_json();
-    let message = socket1
-        .expect("containerChanged", "/container/id", &board.id)
-        .await;
-    assert_eq!(
-        message["workspaceId"],
-        json!(TEST_WORKSPACE_ID),
-        "{message}"
-    );
+    let board = new_board(TEST_WORKSPACE_ID, ContainerVisibility::Private, "Roadmap");
+    let board: Container = th.client.create_board(&board).await.created_json();
+    let message = socket1.changed(&board.id).await;
+    assert_eq!(message["workspaceId"], TEST_WORKSPACE_ID, "{message}");
     assert_eq!(message["container"]["title"], json!("Roadmap"), "{message}");
     let message = socket1
         .expect("containerMemberChanged", "/member/containerId", &board.id)
@@ -152,39 +147,21 @@ async fn board_changes_are_broadcast_to_the_members() {
     assert_eq!(message["member"]["userId"], json!(user1.id), "{message}");
     assert_eq!(message["member"]["role"], json!("admin"), "{message}");
 
-    patch_board(&th.client, &board.id, &title_patch("Roadmap 2"))
-        .await
-        .check_ok();
-    let message = socket1
-        .expect("containerChanged", "/container/id", &board.id)
-        .await;
-    assert_eq!(
-        message["container"]["title"],
-        json!("Roadmap 2"),
-        "{message}"
-    );
+    let renamed = patch_board(&th.client, &board.id, &title_patch("Roadmap 2")).await;
+    renamed.check_ok();
+    let message = socket1.changed(&board.id).await;
+    assert_eq!(message["container"]["title"], "Roadmap 2", "{message}");
 
-    th.client
-        .delete(&format!("{TEST_WS}/containers/{}", board.id))
-        .await
-        .check_no_content();
-    let message = socket1
-        .expect("containerChanged", "/container/id", &board.id)
-        .await;
-    assert!(
-        message["container"]["deletedAt"].as_i64() > Some(0),
-        "a deletion: {message}"
-    );
+    let at = format!("{TEST_WS}/containers/{}", board.id);
+    th.client.delete(&at).await.check_no_content();
+    let message = socket1.changed(&board.id).await;
+    let deleted = message["container"]["deletedAt"].as_i64() > Some(0);
+    assert!(deleted, "a deletion: {message}");
 
     undelete_board(&th.client, &board.id).await.check_ok();
-    let message = socket1
-        .expect("containerChanged", "/container/id", &board.id)
-        .await;
-    assert_eq!(
-        message["container"].get("deletedAt"),
-        None,
-        "restored: {message}"
-    );
+    let message = socket1.changed(&board.id).await;
+    let deleted = message["container"].get("deletedAt");
+    assert_eq!(deleted, None, "restored: {message}");
 
     let heard_by_outsider = socket2.drain().await;
     assert_eq!(
@@ -202,61 +179,32 @@ async fn member_changes_are_broadcast() {
     let th = Setup::native().start().await.init_basic().await;
     let user1 = th.client.me().await;
     let user2 = th.client2.me().await;
-    let board = board_with_admin(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Private, "title"),
-        &user1.id,
-    )
-    .await;
+    let board = new_board(TEST_WORKSPACE_ID, ContainerVisibility::Private, "title");
+    let board = board_with_admin(&th, board, &user1.id).await;
     let mut socket1 =
         WorkspaceSocket::subscribe(&th, &th.client, TEST_WORKSPACE_ID, &user1.id).await;
     let mut socket2 =
         WorkspaceSocket::subscribe(&th, &th.client2, TEST_WORKSPACE_ID, &user2.id).await;
 
-    th.client
-        .add_member(&editor(&board.id, &user2.id))
-        .await
-        .check_ok();
+    let added = th.client.add_member(&editor(&board.id, &user2.id)).await;
+    added.check_ok();
     for socket in [&mut socket1, &mut socket2] {
-        let message = socket
-            .expect("containerMemberChanged", "/member/userId", &user2.id)
-            .await;
-        assert_eq!(
-            message["workspaceId"],
-            json!(TEST_WORKSPACE_ID),
-            "{message}"
-        );
-        assert_eq!(
-            message["member"]["containerId"],
-            json!(board.id),
-            "{message}"
-        );
+        let message = socket.member_changed(&user2.id).await;
+        assert_eq!(message["workspaceId"], TEST_WORKSPACE_ID, "{message}");
+        assert_eq!(message["member"]["containerId"], board.id, "{message}");
         assert_eq!(message["member"]["role"], json!("editor"), "{message}");
     }
 
-    update_member(
-        &th.client,
-        &member(&board.id, &user2.id, fvoci_model::ContainerRole::Viewer),
-    )
-    .await
-    .check_ok();
-    let message = socket2
-        .expect("containerMemberChanged", "/member/userId", &user2.id)
-        .await;
+    let viewer = member(&board.id, &user2.id, fvoci_model::ContainerRole::Viewer);
+    update_member(&th.client, &viewer).await.check_ok();
+    let message = socket2.member_changed(&user2.id).await;
     assert_eq!(message["member"]["role"], json!("viewer"), "{message}");
 
-    delete_member(&th.client, &board.id, &user2.id)
-        .await
-        .check_no_content();
+    let removed = delete_member(&th.client, &board.id, &user2.id).await;
+    removed.check_no_content();
     for socket in [&mut socket1, &mut socket2] {
-        let message = socket
-            .expect("containerMemberRemoved", "/member/userId", &user2.id)
-            .await;
-        assert_eq!(
-            message["member"]["containerId"],
-            json!(board.id),
-            "{message}"
-        );
+        let message = socket.member_removed(&user2.id).await;
+        assert_eq!(message["member"]["containerId"], board.id, "{message}");
     }
     th.teardown().await;
 }
@@ -268,15 +216,11 @@ async fn patch_container_type_of_a_template_is_broadcast_to_the_workspace_users(
     let th = Setup::native().start().await.init_basic().await;
     let user1 = th.client.me().await;
     let user2 = th.client2.me().await;
-    let template = board_with_admin(
-        &th,
-        Container {
-            is_template: true,
-            ..new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "a template")
-        },
-        &user1.id,
-    )
-    .await;
+    let template = Container {
+        is_template: true,
+        ..new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "a template")
+    };
+    let template = board_with_admin(&th, template, &user1.id).await;
     let mut socket1 =
         WorkspaceSocket::subscribe(&th, &th.client, TEST_WORKSPACE_ID, &user1.id).await;
     let mut socket2 =
@@ -284,23 +228,13 @@ async fn patch_container_type_of_a_template_is_broadcast_to_the_workspace_users(
 
     // Private: every user who is not a member is told that their access ended. The
     // message goes to the members and to that user.
-    patch_board(&th.client, &template.id, &json!({"visibility": "private"}))
-        .await
-        .check_ok();
+    let private = json!({"visibility": "private"});
+    let closed = patch_board(&th.client, &template.id, &private).await;
+    closed.check_ok();
     for socket in [&mut socket1, &mut socket2] {
-        let message = socket
-            .expect("containerMemberRemoved", "/member/userId", &user2.id)
-            .await;
-        assert_eq!(
-            message["workspaceId"],
-            json!(TEST_WORKSPACE_ID),
-            "{message}"
-        );
-        assert_eq!(
-            message["member"]["containerId"],
-            json!(template.id),
-            "{message}"
-        );
+        let message = socket.member_removed(&user2.id).await;
+        assert_eq!(message["workspaceId"], TEST_WORKSPACE_ID, "{message}");
+        assert_eq!(message["member"]["containerId"], template.id, "{message}");
     }
     let rest = socket1.drain().await;
     assert_eq!(
@@ -310,12 +244,10 @@ async fn patch_container_type_of_a_template_is_broadcast_to_the_workspace_users(
     );
 
     // Open: the members are told about a viewer membership of every other user.
-    patch_board(&th.client, &template.id, &json!({"visibility": "open"}))
-        .await
-        .check_ok();
-    let message = socket1
-        .expect("containerMemberChanged", "/member/userId", &user2.id)
-        .await;
+    let open = json!({"visibility": "open"});
+    let opened = patch_board(&th.client, &template.id, &open).await;
+    opened.check_ok();
+    let message = socket1.member_changed(&user2.id).await;
     assert_eq!(
         message["member"],
         json!({
@@ -337,31 +269,23 @@ async fn patch_container_type_of_a_template_is_broadcast_to_the_workspace_users(
     // A board that is not a template: no synthetic member messages are sent; making it
     // private tells unjoined workspace workers that it is gone for them (`deletedAt > 0`),
     // just like an open wiki or course.
-    let board = board_with_admin(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "a board"),
-        &user1.id,
-    )
-    .await;
+    let board = new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "a board");
+    let board = board_with_admin(&th, board, &user1.id).await;
     socket1.drain().await;
     socket2.drain().await;
-    patch_board(&th.client, &board.id, &json!({"visibility": "private"}))
-        .await
-        .check_ok();
-    socket1
-        .expect("containerChanged", "/container/id", &board.id)
-        .await;
+    let closed = patch_board(&th.client, &board.id, &private).await;
+    closed.check_ok();
+    socket1.changed(&board.id).await;
     let rest = socket1.drain().await;
     assert_eq!(
         with_action(&rest, "containerMemberRemoved"),
         Vec::<&Value>::new(),
         "no member messages for a board: {rest:?}"
     );
-    let closed_msg = socket2
-        .expect("containerChanged", "/container/id", &board.id)
-        .await;
+    let closed_msg = socket2.changed(&board.id).await;
+    let deleted = closed_msg["container"]["deletedAt"].as_i64() > Some(0);
     assert!(
-        closed_msg["container"]["deletedAt"].as_i64() > Some(0),
+        deleted,
         "unjoined workspace worker hears closed board as deleted: {closed_msg}"
     );
     assert_eq!(
@@ -379,27 +303,19 @@ async fn patch_container_type_of_a_template_is_broadcast_to_the_workspace_users(
 async fn duplicate_container_is_broadcast() {
     let th = Setup::native().start().await.init_basic().await;
     let user1 = th.client.me().await;
-    let board = board_with_admin(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "Source"),
-        &user1.id,
-    )
-    .await;
+    let board = new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "Source");
+    let board = board_with_admin(&th, board, &user1.id).await;
     insert_block(&th, view_block(&board.id), &user1.id).await;
     let mut socket =
         WorkspaceSocket::subscribe(&th, &th.client, TEST_WORKSPACE_ID, &user1.id).await;
 
-    let copy: ContainersAndBlocks = duplicate_board(&th.client, &board.id, "")
-        .await
-        .created_json();
+    let copy = duplicate_board(&th.client, &board.id, "").await;
+    let copy: ContainersAndBlocks = copy.created_json();
 
     let copy_id = &copy.containers[0].id;
-    socket
-        .expect("containerChanged", "/container/id", copy_id)
-        .await;
-    socket
-        .expect("blockChanged", "/block/id", &copy.blocks[0].id)
-        .await;
+    socket.changed(copy_id).await;
+    let block_id = &copy.blocks[0].id;
+    socket.expect("blockChanged", "/block/id", block_id).await;
     let message = socket
         .expect("containerMemberChanged", "/member/containerId", copy_id)
         .await;
@@ -412,20 +328,13 @@ async fn demote_to_guest_and_resubscribe(
     user_id: &str,
     socket: &mut WorkspaceSocket,
 ) {
-    admin
-        .put(
-            &format!("{ROOT_WS}/members/{user_id}"),
-            &json!({"role": "guest"}),
-        )
-        .await
-        .check_ok();
-    let role_ev = socket
-        .expect("workspaceRoleChanged", "/userId", user_id)
-        .await;
+    let at = format!("{ROOT_WS}/members/{user_id}");
+    admin.put(&at, &json!({"role": "guest"})).await.check_ok();
+    let role_ev = socket.expect("workspaceRoleChanged", "/userId", user_id);
+    let role_ev = role_ev.await;
     assert_eq!(role_ev["role"], json!("guest"), "{role_ev}");
-    socket
-        .expect("workspaceUnsubscribed", "/workspaceId", ROOT_WORKSPACE_ID)
-        .await;
+    let left = socket.expect("workspaceUnsubscribed", "/workspaceId", ROOT_WORKSPACE_ID);
+    left.await;
     socket.resubscribe(ROOT_WORKSPACE_ID).await;
 }
 
@@ -461,33 +370,21 @@ async fn assert_synthetic_guest_redaction_race(
     let ws = th.app.ws().clone();
     let bid = board_id.to_owned();
     let send_task = tokio::spawn(async move {
-        ws.broadcast_member_change(ROOT_WORKSPACE_ID, &bid, &synthetic_member)
-            .await;
+        let sent = ws.broadcast_member_change(ROOT_WORKSPACE_ID, &bid, &synthetic_member);
+        sent.await;
     });
-    tokio::time::timeout(PATIENCE, pause.reached())
-        .await
-        .expect("synthetic dispatch reaches pause");
+    let reached = tokio::time::timeout(PATIENCE, pause.reached()).await;
+    reached.expect("synthetic dispatch reaches pause");
     demote_to_guest_and_resubscribe(&th.client, demoted_id, demoted_ws).await;
     pause.resume();
     send_task.await.expect("broadcast task completes");
 
-    let synthetic_ev = demoted_ws
-        .expect("containerMemberChanged", "/member/userId", team_only_id)
-        .await;
+    let synthetic_ev = demoted_ws.member_changed(team_only_id).await;
     assert_redacted_guest_member_event(&synthetic_ev, "editor");
-    let admin_syn_ev = admin_ws
-        .expect("containerMemberChanged", "/member/userId", team_only_id)
-        .await;
-    assert_eq!(
-        admin_syn_ev["member"]["synthetic"],
-        json!(true),
-        "{admin_syn_ev}"
-    );
-    assert_eq!(
-        admin_syn_ev["member"]["inheritedRole"],
-        json!("editor"),
-        "{admin_syn_ev}"
-    );
+    let admin_syn_ev = admin_ws.member_changed(team_only_id).await;
+    let told = &admin_syn_ev["member"];
+    assert_eq!(told["synthetic"], json!(true), "{admin_syn_ev}");
+    assert_eq!(told["inheritedRole"], json!("editor"), "{admin_syn_ev}");
 
     // Also cover `synthetic: true` with `inherited_role: None` (matching open-template
     // synthetic viewer broadcasts) so `!member.synthetic` in delivery.rs is exercised.
@@ -498,34 +395,29 @@ async fn assert_synthetic_guest_redaction_race(
         inherited_role: None,
         synthetic: true,
     };
-    th.app
-        .ws()
-        .broadcast_member_change(ROOT_WORKSPACE_ID, board_id, &synthetic_viewer)
-        .await;
-    let viewer_guest_ev = demoted_ws
-        .expect("containerMemberChanged", "/member/userId", team_only_id)
-        .await;
+    let ws = th.app.ws();
+    let sent = ws.broadcast_member_change(ROOT_WORKSPACE_ID, board_id, &synthetic_viewer);
+    sent.await;
+    let viewer_guest_ev = demoted_ws.member_changed(team_only_id).await;
     assert_redacted_guest_member_event(&viewer_guest_ev, "viewer");
-    let viewer_admin_ev = admin_ws
-        .expect("containerMemberChanged", "/member/userId", team_only_id)
-        .await;
+    let viewer_admin_ev = admin_ws.member_changed(team_only_id).await;
+    let told = &viewer_admin_ev["member"];
+    let viewer = json!("viewer");
     assert_eq!(
-        viewer_admin_ev["member"]["role"],
-        json!("viewer"),
+        told["role"], viewer,
         "worker receives synthetic viewer role"
     );
     assert_eq!(
-        viewer_admin_ev["member"]["effectiveRole"],
-        json!("viewer"),
+        told["effectiveRole"], viewer,
         "worker receives synthetic viewer effectiveRole"
     );
     assert_eq!(
-        viewer_admin_ev["member"]["synthetic"],
+        told["synthetic"],
         json!(true),
         "worker receives synthetic flag"
     );
     assert!(
-        viewer_admin_ev["member"].get("inheritedRole").is_none(),
+        told.get("inheritedRole").is_none(),
         "synthetic viewer event has no inheritedRole"
     );
 }
@@ -544,44 +436,26 @@ async fn demoted_guest_resubscribing_mid_dispatch_receives_redacted_member_chang
     let boosted_id = th.add_user("race-boosted").await.me().await.id;
     let team_only_id = th.add_user("race-team-only").await.me().await.id;
 
-    let board = board_with_admin(
-        &th,
-        new_board(
-            ROOT_WORKSPACE_ID,
-            ContainerVisibility::Private,
-            "Race Board",
-        ),
-        &admin_id,
-    )
-    .await;
+    let board = new_board(
+        ROOT_WORKSPACE_ID,
+        ContainerVisibility::Private,
+        "Race Board",
+    );
+    let board = board_with_admin(&th, board, &admin_id).await;
     for uid in [&reader_id, &second_id, &boosted_id] {
-        admin
-            .add_member_in(
-                ROOT_WORKSPACE_ID,
-                &member(&board.id, uid, ContainerRole::Viewer),
-            )
-            .await
-            .check_ok();
+        let viewer = member(&board.id, uid, ContainerRole::Viewer);
+        let added = admin.add_member_in(ROOT_WORKSPACE_ID, &viewer).await;
+        added.check_ok();
     }
-    let team: Value = admin
-        .post(&format!("{ROOT_WS}/teams"), &json!({"name": "Editors"}))
-        .await
-        .ok_json();
+    let teams = format!("{ROOT_WS}/teams");
+    let team = admin.post(&teams, &json!({"name": "Editors"})).await;
+    let team: Value = team.ok_json();
     let team_id = team["id"].as_str().expect("team id");
-    admin
-        .put(
-            &format!("{ROOT_WS}/teams/{team_id}/members/{boosted_id}"),
-            &json!({}),
-        )
-        .await
-        .check_no_content();
-    admin
-        .put(
-            &format!("{ROOT_WS}/containers/{}/teams/{team_id}", board.id),
-            &json!({"role": "editor"}),
-        )
-        .await
-        .check_no_content();
+    let joined = format!("{teams}/{team_id}/members/{boosted_id}");
+    admin.put(&joined, &json!({})).await.check_no_content();
+    let shared = format!("{ROOT_WS}/containers/{}/teams/{team_id}", board.id);
+    let shared = admin.put(&shared, &json!({"role": "editor"})).await;
+    shared.check_no_content();
 
     let mut admin_ws = WorkspaceSocket::subscribe(&th, admin, ROOT_WORKSPACE_ID, &admin_id).await;
     let mut reader_ws =
@@ -598,37 +472,21 @@ async fn demoted_guest_resubscribing_mid_dispatch_receives_redacted_member_chang
 
     // 1. Real `updateMember` carrying `inheritedRole`: demote `reader` while dispatch is paused.
     let pause = th.app.ws().pause_next_dispatch();
-    admin
-        .put(
-            &format!("{ROOT_WS}/containers/{}/members/{boosted_id}", board.id),
-            &json!({"role": "commenter"}),
-        )
-        .await
-        .check_ok();
-    tokio::time::timeout(PATIENCE, pause.reached())
-        .await
-        .expect("updateMember dispatch reaches pause");
+    let boosted = format!("{ROOT_WS}/containers/{}/members/{boosted_id}", board.id);
+    let lowered = admin.put(&boosted, &json!({"role": "commenter"})).await;
+    lowered.check_ok();
+    let reached = tokio::time::timeout(PATIENCE, pause.reached()).await;
+    reached.expect("updateMember dispatch reaches pause");
     demote_to_guest_and_resubscribe(admin, &reader_id, &mut reader_ws).await;
     pause.resume();
 
-    let guest_ev = reader_ws
-        .expect("containerMemberChanged", "/member/userId", &boosted_id)
-        .await;
+    let guest_ev = reader_ws.member_changed(&boosted_id).await;
     assert_redacted_guest_member_event(&guest_ev, "editor");
-    let admin_ev = admin_ws
-        .expect("containerMemberChanged", "/member/userId", &boosted_id)
-        .await;
-    assert_eq!(admin_ev["member"]["role"], json!("commenter"), "{admin_ev}");
-    assert_eq!(
-        admin_ev["member"]["inheritedRole"],
-        json!("editor"),
-        "{admin_ev}"
-    );
-    assert_eq!(
-        admin_ev["member"]["effectiveRole"],
-        json!("editor"),
-        "{admin_ev}"
-    );
+    let admin_ev = admin_ws.member_changed(&boosted_id).await;
+    let told = &admin_ev["member"];
+    assert_eq!(told["role"], json!("commenter"), "{admin_ev}");
+    assert_eq!(told["inheritedRole"], json!("editor"), "{admin_ev}");
+    assert_eq!(told["effectiveRole"], json!("editor"), "{admin_ev}");
 
     // 2. Synthetic member change (`synthetic: true` + `inheritedRole`): demote `second_reader`.
     assert_synthetic_guest_redaction_race(

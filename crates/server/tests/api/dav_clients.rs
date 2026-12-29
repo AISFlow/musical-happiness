@@ -12,7 +12,7 @@ use serde_json::json;
 use sha2::{Digest as _, Sha256};
 
 use crate::common::{Setup, TestServer};
-use crate::dav_basic::{DavResp, dav_send, issue_dav_token};
+use crate::dav_basic::{DavResp, issue_dav_token, sent};
 use crate::fake_s3::FakeS3;
 use crate::uploads::tus_checksum;
 
@@ -60,17 +60,10 @@ async fn send_abs(
 async fn zotero_10_0_10_verify_and_sync_replay() {
     let ts = Setup::native().start().await.init_basic().await;
     let tok = issue_dav_token(&ts.client, json!({"name": "Zotero Desktop"})).await;
+    let dav = (&ts, tok.token.as_str());
 
     // 1. OPTIONS on unmapped /zotero/ collection (Zotero 10.0.10 verifyServer step 1).
-    let opts = dav_send(
-        &ts.base_url,
-        "OPTIONS",
-        "/dav/personal/zotero/",
-        Some(&tok.token),
-        &[],
-        vec![],
-    )
-    .await;
+    let opts = sent(dav, "OPTIONS", "/dav/personal/zotero/", &[], b"").await;
     assert_eq!(opts.status, StatusCode::OK, "OPTIONS /zotero/");
     let allow = opts.header("allow").expect("Allow header");
     for m in ["MKCOL", "PUT", "GET", "DELETE", "PROPFIND"] {
@@ -78,77 +71,29 @@ async fn zotero_10_0_10_verify_and_sync_replay() {
     }
 
     // 2. PROPFIND Depth: 0 on missing /zotero/ -> 404, then MKCOL -> 201.
-    let pf_missing = dav_send(
-        &ts.base_url,
-        "PROPFIND",
-        "/dav/personal/zotero/",
-        Some(&tok.token),
-        &[("depth", "0")],
-        vec![],
-    )
-    .await;
+    let with = [("depth", "0")];
+    let pf_missing = sent(dav, "PROPFIND", "/dav/personal/zotero/", &with, b"").await;
     assert_eq!(pf_missing.status, StatusCode::NOT_FOUND, "missing zotero/");
-    let mk = dav_send(
-        &ts.base_url,
-        "MKCOL",
-        "/dav/personal/zotero/",
-        Some(&tok.token),
-        &[],
-        vec![],
-    )
-    .await;
+    let mk = sent(dav, "MKCOL", "/dav/personal/zotero/", &[], b"").await;
     assert_eq!(mk.status, StatusCode::CREATED, "MKCOL /zotero/");
 
     // 3. Zotero verifyServer probe: GET 404 -> PUT zotero-test-file.prop -> GET -> DELETE.
     let prop_path = "/dav/personal/zotero/zotero-test-file.prop";
     assert_eq!(
-        dav_send(
-            &ts.base_url,
-            "GET",
-            prop_path,
-            Some(&tok.token),
-            &[],
-            vec![]
-        )
-        .await
-        .status,
+        sent(dav, "GET", prop_path, &[], b"").await.status,
         StatusCode::NOT_FOUND,
         "probe missing"
     );
     let probe_xml =
         b"<properties version=\"1\"><mtime>1700000000000</mtime><hash>abc</hash></properties>";
-    let put_probe = dav_send(
-        &ts.base_url,
-        "PUT",
-        prop_path,
-        Some(&tok.token),
-        &[("content-type", "application/octet-stream")],
-        probe_xml.to_vec(),
-    )
-    .await;
+    let with = [("content-type", "application/octet-stream")];
+    let put_probe = sent(dav, "PUT", prop_path, &with, probe_xml).await;
     assert_eq!(put_probe.status, StatusCode::CREATED, "PUT probe");
-    let got_probe = dav_send(
-        &ts.base_url,
-        "GET",
-        prop_path,
-        Some(&tok.token),
-        &[],
-        vec![],
-    )
-    .await;
+    let got_probe = sent(dav, "GET", prop_path, &[], b"").await;
     assert_eq!(got_probe.status, StatusCode::OK, "GET probe");
     assert_eq!(got_probe.body, probe_xml, "probe exact bytes");
     assert_eq!(
-        dav_send(
-            &ts.base_url,
-            "DELETE",
-            prop_path,
-            Some(&tok.token),
-            &[],
-            vec![]
-        )
-        .await
-        .status,
+        sent(dav, "DELETE", prop_path, &[], b"").await.status,
         StatusCode::NO_CONTENT,
         "DELETE probe"
     );
@@ -158,18 +103,18 @@ async fn zotero_10_0_10_verify_and_sync_replay() {
 }
 
 async fn verify_zotero_attachment_sync(ts: &TestServer, token: &str) {
+    let dav = (ts, token);
     // 4. Attachment sync: upload <KEY>.zip and <KEY>.prop, list, read back.
     let zip_bytes = b"PK\x03\x04fake-zotero-attachment-zip-payload";
     let meta_bytes =
         b"<properties version=\"1\"><mtime>1700000001000</mtime><hash>deadbeef</hash></properties>";
     assert_eq!(
-        dav_send(
-            &ts.base_url,
+        sent(
+            dav,
             "PUT",
             "/dav/personal/zotero/ABCDEF12.zip",
-            Some(token),
             &[],
-            zip_bytes.to_vec()
+            zip_bytes
         )
         .await
         .status,
@@ -177,28 +122,20 @@ async fn verify_zotero_attachment_sync(ts: &TestServer, token: &str) {
         "PUT zip"
     );
     assert_eq!(
-        dav_send(
-            &ts.base_url,
+        sent(
+            dav,
             "PUT",
             "/dav/personal/zotero/ABCDEF12.prop",
-            Some(token),
             &[],
-            meta_bytes.to_vec()
+            meta_bytes
         )
         .await
         .status,
         StatusCode::CREATED,
         "PUT prop"
     );
-    let list = dav_send(
-        &ts.base_url,
-        "PROPFIND",
-        "/dav/personal/zotero/",
-        Some(token),
-        &[("depth", "1")],
-        vec![],
-    )
-    .await;
+    let with = [("depth", "1")];
+    let list = sent(dav, "PROPFIND", "/dav/personal/zotero/", &with, b"").await;
     assert_eq!(list.status, StatusCode::MULTI_STATUS, "PROPFIND zotero/");
     let xml = list.text();
     assert!(
@@ -206,16 +143,9 @@ async fn verify_zotero_attachment_sync(ts: &TestServer, token: &str) {
         "{xml}"
     );
     assert_eq!(
-        dav_send(
-            &ts.base_url,
-            "GET",
-            "/dav/personal/zotero/ABCDEF12.zip",
-            Some(token),
-            &[],
-            vec![]
-        )
-        .await
-        .body,
+        sent(dav, "GET", "/dav/personal/zotero/ABCDEF12.zip", &[], b"")
+            .await
+            .body,
         zip_bytes,
         "zip readback exact"
     );
@@ -236,17 +166,10 @@ async fn rclone_ocis_tus_upload_200mb_strict_10mib_s3_parts_and_errors() {
         .init_basic()
         .await;
     let tok = issue_dav_token(&ts.client, json!({"name": "rclone oCIS"})).await;
+    let dav = (&ts, tok.token.as_str());
 
     // 1. OPTIONS discovery advertises TUS v1.0.0 extensions & Tus-Max-Size.
-    let opts = dav_send(
-        &ts.base_url,
-        "OPTIONS",
-        "/dav/personal/",
-        Some(&tok.token),
-        &[],
-        vec![],
-    )
-    .await;
+    let opts = sent(dav, "OPTIONS", "/dav/personal/", &[], b"").await;
     assert_eq!(opts.status, StatusCode::OK, "OPTIONS");
     assert_eq!(opts.header("tus-resumable"), Some("1.0.0"), "Tus-Resumable");
     assert_eq!(opts.header("tus-version"), Some("1.0.0"), "Tus-Version");
@@ -279,17 +202,16 @@ async fn rclone_ocis_tus_upload_200mb_strict_10mib_s3_parts_and_errors() {
         ("mtime", "1700000000"),
         ("filetype", "text/plain"),
     ]);
-    let zero_post = dav_send(
-        &ts.base_url,
+    let zero_post = sent(
+        dav,
         "POST",
         "/dav/personal/",
-        Some(&tok.token),
         &[
             ("tus-resumable", "1.0.0"),
             ("upload-length", "0"),
             ("upload-metadata", &empty_meta),
         ],
-        vec![],
+        b"",
     )
     .await;
     assert_eq!(zero_post.status, StatusCode::CREATED, "0-byte TUS POST 201");
@@ -303,15 +225,7 @@ async fn rclone_ocis_tus_upload_200mb_strict_10mib_s3_parts_and_errors() {
         0,
         "0-byte TUS writes zero S3 objects"
     );
-    let zero_get = dav_send(
-        &ts.base_url,
-        "GET",
-        "/dav/personal/empty.txt",
-        Some(&tok.token),
-        &[],
-        vec![],
-    )
-    .await;
+    let zero_get = sent(dav, "GET", "/dav/personal/empty.txt", &[], b"").await;
     assert_eq!(zero_get.status, StatusCode::OK, "0-byte GET 200");
     assert!(zero_get.body.is_empty(), "0-byte body empty");
 
@@ -338,17 +252,16 @@ async fn verify_200mb_tus_and_r2_parts(ts: &TestServer, fake_s3: &FakeS3, token:
         ("mtime", "1712345678"),
         ("filetype", "application/octet-stream"),
     ]);
-    let create = dav_send(
-        &ts.base_url,
+    let create = sent(
+        (ts, token),
         "POST",
         "/dav/personal/",
-        Some(token),
         &[
             ("tus-resumable", "1.0.0"),
             ("upload-length", &total_bytes.to_string()),
             ("upload-metadata", &meta),
         ],
-        vec![],
+        b"",
     )
     .await;
     assert_eq!(create.status, StatusCode::CREATED, "200 MiB TUS POST 201");
@@ -455,17 +368,16 @@ async fn verify_200mb_readback_and_r2_parts(
 
 async fn verify_tus_errors_and_locks(ts: &TestServer, token: &str) {
     let meta = encode_tus_meta(&[("filename", "err-case.bin")]);
-    let create = dav_send(
-        &ts.base_url,
+    let create = sent(
+        (ts, token),
         "POST",
         "/dav/personal/",
-        Some(token),
         &[
             ("tus-resumable", "1.0.0"),
             ("upload-length", "16"),
             ("upload-metadata", &meta),
         ],
-        vec![],
+        b"",
     )
     .await;
     assert_eq!(create.status, StatusCode::CREATED, "open err-case");
@@ -517,19 +429,19 @@ async fn verify_tus_errors_and_locks(ts: &TestServer, token: &str) {
 }
 
 async fn verify_tus_expiry_and_locks(ts: &TestServer, token: &str) {
+    let dav = (ts, token);
     // Stale DAV TUS upload session is swept after expiry (and releases its quota).
     let stale_meta = encode_tus_meta(&[("filename", "stale-dav.bin")]);
-    let stale = dav_send(
-        &ts.base_url,
+    let stale = sent(
+        dav,
         "POST",
         "/dav/personal/",
-        Some(token),
         &[
             ("tus-resumable", "1.0.0"),
             ("upload-length", "32"),
             ("upload-metadata", &stale_meta),
         ],
-        vec![],
+        b"",
     )
     .await;
     assert_eq!(stale.status, StatusCode::CREATED, "open stale DAV TUS");
@@ -554,43 +466,28 @@ async fn verify_tus_expiry_and_locks(ts: &TestServer, token: &str) {
 
     // Locked target refuses TUS POST with 423 Locked.
     assert_eq!(
-        dav_send(
-            &ts.base_url,
-            "PUT",
-            "/dav/personal/locked-tus.bin",
-            Some(token),
-            &[],
-            b"v1".to_vec()
-        )
-        .await
-        .status,
+        sent(dav, "PUT", "/dav/personal/locked-tus.bin", &[], b"v1")
+            .await
+            .status,
         StatusCode::CREATED,
         "seed locked target"
     );
     let lock_xml = br#"<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>"#;
-    let locked = dav_send(
-        &ts.base_url,
-        "LOCK",
-        "/dav/personal/locked-tus.bin",
-        Some(token),
-        &[("depth", "0")],
-        lock_xml.to_vec(),
-    )
-    .await;
+    let with = [("depth", "0")];
+    let locked = sent(dav, "LOCK", "/dav/personal/locked-tus.bin", &with, lock_xml).await;
     assert_eq!(locked.status, StatusCode::OK, "lock target");
 
     let locked_meta = encode_tus_meta(&[("filename", "locked-tus.bin")]);
-    let refused = dav_send(
-        &ts.base_url,
+    let refused = sent(
+        dav,
         "POST",
         "/dav/personal/",
-        Some(token),
         &[
             ("tus-resumable", "1.0.0"),
             ("upload-length", "8"),
             ("upload-metadata", &locked_meta),
         ],
-        vec![],
+        b"",
     )
     .await;
     assert_eq!(refused.status, StatusCode::LOCKED, "locked TUS POST 423");
@@ -600,28 +497,20 @@ async fn verify_tus_expiry_and_locks(ts: &TestServer, token: &str) {
 async fn finder_appledouble_metadata_quarantined_from_library_items() {
     let ts = Setup::native().start().await.init_basic().await;
     let tok = issue_dav_token(&ts.client, json!({"name": "Finder Quarantine"})).await;
+    let dav = (&ts, tok.token.as_str());
 
     for name in ["paper.pdf", "._paper.pdf", ".DS_Store", ".__appledouble"] {
-        let put = dav_send(
-            &ts.base_url,
+        let put = sent(
+            dav,
             "PUT",
             &format!("/dav/personal/{name}"),
-            Some(&tok.token),
             &[],
-            b"finder-meta".to_vec(),
+            b"finder-meta",
         )
         .await;
         assert_eq!(put.status, StatusCode::CREATED, "PUT {name}");
     }
-    let pf = dav_send(
-        &ts.base_url,
-        "PROPFIND",
-        "/dav/personal/",
-        Some(&tok.token),
-        &[("depth", "1")],
-        vec![],
-    )
-    .await;
+    let pf = sent(dav, "PROPFIND", "/dav/personal/", &[("depth", "1")], b"").await;
     assert_eq!(pf.status, StatusCode::MULTI_STATUS, "PROPFIND sees junk");
     assert!(pf.text().contains("._paper.pdf"), "Finder sees ._paper.pdf");
     assert!(pf.text().contains(".DS_Store"), "Finder sees .DS_Store");
@@ -691,7 +580,7 @@ async fn finder_appledouble_metadata_quarantined_from_library_items() {
 async fn tus_keeps_a_client_mtime_only_while_it_is_a_date() {
     let ts = Setup::native().start().await.init_basic().await;
     let tok = issue_dav_token(&ts.client, json!({"name": "mtimes"})).await;
-    let base = &ts.base_url;
+    let dav = (&ts, tok.token.as_str());
     for (name, mtime, kept) in [
         ("in.bin", "253402128000000", true),
         ("past.bin", "253402214400000", false),
@@ -702,18 +591,11 @@ async fn tus_keeps_a_client_mtime_only_while_it_is_a_date() {
             ("upload-length", "0"),
             ("upload-metadata", meta.as_str()),
         ];
-        let made = dav_send(
-            base,
-            "POST",
-            "/dav/personal/",
-            Some(&tok.token),
-            &headers,
-            vec![],
-        );
+        let made = sent(dav, "POST", "/dav/personal/", &headers, b"");
         assert_eq!(made.await.status, StatusCode::CREATED, "{name}");
         let path = format!("/dav/personal/{name}");
         let depth = [("depth", "0")];
-        let props = dav_send(base, "PROPFIND", &path, Some(&tok.token), &depth, vec![]).await;
+        let props = sent(dav, "PROPFIND", &path, &depth, b"").await;
         assert_eq!(props.status, StatusCode::MULTI_STATUS, "{name}");
         let dated = props.text().contains("Thu, 30 Dec 9999 00:00:00 GMT");
         assert_eq!(dated, kept, "{name}: {}", props.text());
