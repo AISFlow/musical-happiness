@@ -1,7 +1,7 @@
 //! Measures one Rust source: the lines of the file and of every function in it.
 
 use anyhow::{Context as _, Result};
-use proc_macro2::{TokenStream, TokenTree};
+use proc_macro2::{Spacing, TokenStream, TokenTree};
 use quote::ToTokens as _;
 use syn::ext::IdentExt as _;
 use syn::spanned::Spanned as _;
@@ -427,23 +427,24 @@ fn is_measured(target: &str, kept_in: &str) -> bool {
 const INCLUDE: &str = "include";
 
 /// Whether `tokens`, which a macro was called or defined with, call `include!`
-/// themselves, at any depth: the name and the `!` after it.
+/// themselves, at any depth: the name, the `!` after it and what the macro is given. A
+/// value of that name that is compared (`include != 0`) is no call: its `!` is the
+/// first half of another mark.
 fn calls_include(tokens: TokenStream) -> bool {
-    let mut trees = tokens.into_iter().peekable();
-    while let Some(tree) = trees.next() {
-        let found = match tree {
-            TokenTree::Ident(name) => {
-                name.unraw() == INCLUDE
-                    && matches!(trees.peek(), Some(TokenTree::Punct(mark)) if mark.as_char() == '!')
-            }
-            TokenTree::Group(group) => calls_include(group.stream()),
-            TokenTree::Punct(_) | TokenTree::Literal(_) => false,
-        };
-        if found {
-            return true;
+    let trees: Vec<TokenTree> = tokens.into_iter().collect();
+    trees.iter().enumerate().any(|(at, tree)| match tree {
+        TokenTree::Ident(name) => {
+            name.unraw() == INCLUDE
+                && matches!(
+                    trees.get(at + 1),
+                    Some(TokenTree::Punct(mark))
+                        if mark.as_char() == '!' && mark.spacing() == Spacing::Alone
+                )
+                && matches!(trees.get(at + 2), Some(TokenTree::Group(_)))
         }
-    }
-    false
+        TokenTree::Group(group) => calls_include(group.stream()),
+        TokenTree::Punct(_) | TokenTree::Literal(_) => false,
+    })
 }
 
 /// Every name among `tokens`, at any depth, in the order they are written.

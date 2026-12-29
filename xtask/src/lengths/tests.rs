@@ -228,6 +228,10 @@ fn include_is_refused_by_whatever_path_and_name_it_is_called() {
             "a function of the name, and the name in a text",
         ),
         ("use std::include;", "the macro imported by its own name"),
+        (
+            "fn f(include: u8) { assert!(include != 0, \"{}\", !include); }",
+            "a value of the name compared or negated inside a macro",
+        ),
     ] {
         assert_eq!(refused(CODE, source), Vec::<String>::new(), "{what}");
     }
