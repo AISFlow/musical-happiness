@@ -115,3 +115,10 @@
     max-width: 52rem;
   }
 }
+
+/* All chips asked for, or a low screen: they scroll in their part, and the entries keep theirs. */
+.journal-facets {
+  max-height: max(5rem, 30svh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

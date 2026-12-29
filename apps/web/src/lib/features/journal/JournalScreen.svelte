@@ -8,7 +8,7 @@
   import ListIcon from '@lucide/svelte/icons/list';
   import PlusIcon from '@lucide/svelte/icons/plus';
   import XIcon from '@lucide/svelte/icons/x';
-  import { tick, type Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { focusRevealed } from '$lib/focus.ts';
@@ -18,14 +18,20 @@
   import { clampWidth, paneWidths, roomMax, TREE_WIDTH } from '$lib/layout/pane-widths.svelte.ts';
   import PaneResizer from '$lib/layout/PaneResizer.svelte';
   import { pane } from '$lib/layout/room.svelte.ts';
+  import type { JournalTemplate } from '$lib/logic/journal-templates.ts';
   import { whileHere } from '$lib/state/here.ts';
   import type { JournalEntryStore } from '$lib/state/journal-entry.svelte.ts';
   import type { JournalEntryPatch } from '$lib/state/journal-types.ts';
   import type { JournalStore } from '$lib/state/journal.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import { templateContent } from './journal-template-words.ts';
+  import { JournalView } from './journal-view.svelte.ts';
+  import JournalDossierExport from './JournalDossierExport.svelte';
   import JournalEntryView from './JournalEntryView.svelte';
+  import JournalFilterBar from './JournalFilterBar.svelte';
   import JournalLoadingSkeleton from './JournalLoadingSkeleton.svelte';
+  import JournalTemplatePicker from './JournalTemplatePicker.svelte';
   import JournalTimeline from './JournalTimeline.svelte';
   import './journal-wide.css';
 
@@ -63,6 +69,14 @@
   const drawerOut = $derived(narrow && drawer);
   coverPane(() => drawerOut);
 
+  const view = $derived(new JournalView(journal));
+  // What the texts name is read only while the filters that show it are on the screen.
+  const isReading = $derived((!narrow || drawer) && view.bodies.reading);
+  $effect(() => {
+    const { bodies } = view;
+    return isReading ? untrack(() => bodies.follow()) : undefined;
+  });
+
   let panel = $state<HTMLElement>();
   let opener = $state<HTMLElement | null>(null);
   let creating = $state(false);
@@ -96,12 +110,13 @@
     onOpenEntry(entryId);
   }
 
-  async function createEntry(): Promise<void> {
+  async function createEntry(template?: JournalTemplate): Promise<void> {
     if (creating) return;
     creating = true;
     const current = journal;
+    const draft = template && { body: { type: 'doc', content: templateContent(template) } };
     try {
-      const made = await whileHere(current.workspace, () => current.createEntry());
+      const made = await whileHere(current.workspace, () => current.createEntry(draft));
       if (!made || journal !== current) return;
       if (drawerOut) drawer = false;
       createdEntryId = made.id;
@@ -147,9 +162,27 @@
 
 <svelte:window {onkeydown} />
 
+{#snippet templates()}
+  <JournalTemplatePicker
+    label={m.journal_template_new()}
+    hint={m.journal_template_new_hint()}
+    variant="outline"
+    disabled={creating}
+    onPick={(template: JournalTemplate) => void createEntry(template)}
+  />
+{/snippet}
+
+{#snippet filters()}
+  <JournalFilterBar {view} />
+{/snippet}
+
+{#snippet dossier()}
+  <JournalDossierExport {view} />
+{/snippet}
+
 {#snippet rail()}
   <JournalTimeline
-    entries={journal.entries}
+    entries={view.shown}
     tags={journal.tags}
     activeEntryId={entry?.entryId}
     status={journal.entriesStatus}
@@ -175,6 +208,10 @@
       journal.clearFilters();
     }}
     onLoadMore={() => void journal.loadMore()}
+    beside={narrow ? undefined : templates}
+    {filters}
+    narrowed={view.active > 0}
+    footer={dossier}
   />
 {/snippet}
 
@@ -222,16 +259,19 @@
           {m.journal_open_timeline()}
         </Button>
         {#if journal.canEdit}
-          <Button
-            size="sm"
-            class="roomy:min-h-touch"
-            disabled={creating}
-            data-testid="journal-new-entry-mobile"
-            onclick={() => void createEntry()}
-          >
-            <PlusIcon class="size-4" aria-hidden="true" />
-            {m.journal_new_entry()}
-          </Button>
+          <div class="flex items-center gap-1.5">
+            {@render templates()}
+            <Button
+              size="sm"
+              class="roomy:min-h-touch"
+              disabled={creating}
+              data-testid="journal-new-entry-mobile"
+              onclick={() => void createEntry()}
+            >
+              <PlusIcon class="size-4" aria-hidden="true" />
+              {m.journal_new_entry()}
+            </Button>
+          </div>
         {/if}
       </div>
     {/if}
@@ -281,15 +321,18 @@
             <h2 class="text-lg font-medium">{m.journal_empty_title()}</h2>
             <p class="text-sm text-muted-foreground">{m.journal_empty_hint()}</p>
             {#if journal.canEdit}
-              <Button
-                class="roomy:min-h-touch"
-                disabled={creating}
-                data-testid="journal-empty-create"
-                onclick={() => void createEntry()}
-              >
-                <PlusIcon class="size-4" aria-hidden="true" />
-                {m.journal_new_entry()}
-              </Button>
+              <div class="flex items-center gap-1.5">
+                <Button
+                  class="roomy:min-h-touch"
+                  disabled={creating}
+                  data-testid="journal-empty-create"
+                  onclick={() => void createEntry()}
+                >
+                  <PlusIcon class="size-4" aria-hidden="true" />
+                  {m.journal_new_entry()}
+                </Button>
+                {@render templates()}
+              </div>
             {/if}
           </div>
         </div>

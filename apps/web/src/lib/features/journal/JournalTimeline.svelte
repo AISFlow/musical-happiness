@@ -7,6 +7,7 @@
   import PlusIcon from '@lucide/svelte/icons/plus';
   import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
   import XIcon from '@lucide/svelte/icons/x';
+  import type { Snippet } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { displayDayWithYear } from '$lib/logic/format.ts';
@@ -36,6 +37,13 @@
     onMonthFilter: (month: string) => void;
     onClearFilters: () => void;
     onLoadMore: () => void;
+    /** Another way to make an entry, beside the button that makes one. */
+    beside?: Snippet | undefined;
+    /** The page's own filters, in place of the chips of tags and the button that clears. */
+    filters?: Snippet | undefined;
+    /** Those filters are on: no entry shown says that none matches, not that there is none. */
+    narrowed?: boolean;
+    footer?: Snippet | undefined;
   }
 
   let {
@@ -59,6 +67,10 @@
     onMonthFilter,
     onClearFilters,
     onLoadMore,
+    beside,
+    filters,
+    narrowed = false,
+    footer,
   }: Props = $props();
 
   const uid = $props.id();
@@ -75,18 +87,21 @@
 </script>
 
 <div class="flex h-full min-h-0 flex-col" data-testid="journal-timeline">
-  <div class="grid shrink-0 gap-2 border-b p-3">
+  <div class="grid shrink-0 grid-cols-1 gap-2 border-b p-3">
     {#if canEdit && onCreate}
-      <Button
-        size="sm"
-        class="w-full justify-center roomy:min-h-touch"
-        disabled={creating}
-        data-testid="journal-new-entry"
-        onclick={onCreate}
-      >
-        <PlusIcon class="size-4" aria-hidden="true" />
-        {m.journal_new_entry()}
-      </Button>
+      <div class="flex items-center gap-1.5">
+        <Button
+          size="sm"
+          class="min-w-0 flex-1 justify-center roomy:min-h-touch"
+          disabled={creating}
+          data-testid="journal-new-entry"
+          onclick={onCreate}
+        >
+          <PlusIcon class="size-4" aria-hidden="true" />
+          {m.journal_new_entry()}
+        </Button>
+        {@render beside?.()}
+      </div>
     {/if}
     <div class="flex items-center gap-1.5">
       <label for="{uid}-month" class="sr-only">{m.journal_filter_month()}</label>
@@ -101,7 +116,7 @@
           onMonthFilter(event.currentTarget.value);
         }}
       />
-      {#if filtered}
+      {#if filtered && !filters}
         <Button
           variant="ghost"
           size="sm"
@@ -114,7 +129,9 @@
         </Button>
       {/if}
     </div>
-    {#if tags.length > 0}
+    {#if filters}
+      {@render filters()}
+    {:else if tags.length > 0}
       <div class="flex flex-wrap gap-1" data-testid="journal-tag-filters">
         <button
           type="button"
@@ -171,11 +188,13 @@
         class="grid gap-1 p-3 text-sm text-muted-foreground"
         data-testid="journal-timeline-empty"
       >
-        <p class="font-medium text-foreground">{m.journal_empty_title()}</p>
-        <p class="text-xs">{m.journal_empty_hint()}</p>
+        <p class="font-medium text-foreground">
+          {narrowed ? m.journal_filter_none() : m.journal_empty_title()}
+        </p>
+        <p class="text-xs">{narrowed ? m.journal_filter_none_hint() : m.journal_empty_hint()}</p>
       </div>
     {:else}
-      <div class="grid gap-3">
+      <div class="grid grid-cols-1 gap-3">
         {#each groups as group (group.date)}
           <section
             aria-label={displayDayWithYear(group.date, locale)}
@@ -184,7 +203,7 @@
             <h2 class="px-2 py-1 text-xs font-medium text-muted-foreground">
               {displayDayWithYear(group.date, locale)}
             </h2>
-            <ol class="grid gap-1">
+            <ol class="grid grid-cols-1 gap-1">
               {#each group.entries as entry (entry.id)}
                 {@const active = entry.id === activeEntryId}
                 <li>
@@ -194,7 +213,7 @@
                     data-testid="journal-timeline-item"
                     data-entry-id={entry.id}
                     class={[
-                      'grid gap-1 rounded-md px-2.5 py-2 text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring roomy:min-h-touch',
+                      'grid grid-cols-1 gap-1 rounded-md px-2.5 py-2 text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring roomy:min-h-touch',
                       active && 'bg-muted',
                     ]}
                     onclick={(event) => {
@@ -250,21 +269,21 @@
           </section>
         {/each}
       </div>
-
-      {#if hasMore}
-        <div class="p-2 pt-3">
-          <Button
-            variant="outline"
-            size="sm"
-            class="w-full roomy:min-h-touch"
-            disabled={loadingMore}
-            data-testid="journal-load-more"
-            onclick={onLoadMore}
-          >
-            {loadingMore ? m.app_loading() : m.journal_load_more()}
-          </Button>
-        </div>
-      {/if}
+    {/if}
+    {#if hasMore && (groups.length > 0 || narrowed)}
+      <div class="p-2 pt-3">
+        <Button
+          variant="outline"
+          size="sm"
+          class="w-full roomy:min-h-touch"
+          disabled={loadingMore}
+          data-testid="journal-load-more"
+          onclick={onLoadMore}
+        >
+          {loadingMore ? m.app_loading() : m.journal_load_more()}
+        </Button>
+      </div>
     {/if}
   </div>
+  {@render footer?.()}
 </div>

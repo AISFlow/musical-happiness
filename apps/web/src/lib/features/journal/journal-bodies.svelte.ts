@@ -1,0 +1,99 @@
+/**
+ * What the texts of a journal's loaded entries name (`#tags`, `[[references]]`), read in the
+ * background a few at a time: the timeline's rows carry the start of a text, not all of it.
+ * Only what an entry names is kept, and it is read again once the entry has changed.
+ */
+import { tick } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
+
+import { mentionsIn, type Mentions } from '$lib/logic/journal-index.ts';
+import type { JournalEntrySummary } from '$lib/state/journal-types.ts';
+import type { JournalStore } from '$lib/state/journal.svelte.ts';
+import { isBackendError } from '$lib/state/problems.ts';
+
+/** How many texts are asked for at once, beside what else the page reads. */
+export const TEXTS_AT_ONCE = 5;
+
+interface Read {
+  readonly mentions: Mentions | undefined;
+  /** The state of the entry it was read in. */
+  readonly updatedAt: number;
+}
+
+/** An entry taken away while it was read: its row goes too, and it is no failure. */
+const isGone = (error: unknown): boolean =>
+  isBackendError(error) && (error.status === 404 || error.status === 403);
+
+export class JournalBodies {
+  readonly #journal: JournalStore;
+  readonly #read = new SvelteMap<string, Read>();
+  /** A text could not be read; nothing more is until `retry`. */
+  failed = $state(false);
+
+  /** The open entry's text, which its own store keeps fresh. */
+  readonly #open = $derived.by(() => {
+    const open = this.#journal.openEntry;
+    if (open?.status !== 'ready' || open.missing) return undefined;
+    return { id: open.entryId, mentions: mentionsIn(open.body?.content ?? []) };
+  });
+
+  readonly #waiting = $derived.by(() =>
+    this.#journal.entries.filter(
+      ({ id, hasBody, updatedAt }) =>
+        hasBody &&
+        id !== this.#journal.openEntry?.entryId &&
+        (this.#read.get(id)?.updatedAt ?? -1) < updatedAt,
+    ),
+  );
+  readonly reading = $derived(this.#waiting.length > 0 && !this.failed);
+
+  constructor(journal: JournalStore) {
+    this.#journal = journal;
+  }
+
+  /** What an entry's text names, as it was last read; nothing until it has been. */
+  of({ id, hasBody }: JournalEntrySummary): Mentions | undefined {
+    if (this.#open?.id === id) return this.#open.mentions;
+    return hasBody ? this.#read.get(id)?.mentions : undefined;
+  }
+
+  retry(): void {
+    this.failed = false;
+  }
+
+  /** Reads the texts that wait, until none does, one fails or the answer is called. */
+  follow(): () => void {
+    let over = false;
+    void this.#readWaiting(() => over);
+    return () => {
+      over = true;
+    };
+  }
+
+  async #readWaiting(isOver: () => boolean): Promise<void> {
+    while (!isOver() && this.reading) {
+      const asked = this.#waiting.slice(0, TEXTS_AT_ONCE);
+      const answers = await Promise.allSettled(asked.map((entry) => this.#readOne(entry)));
+      if (isOver()) return;
+      const read = answers.flatMap((answer) =>
+        answer.status === 'fulfilled' ? [answer.value] : [],
+      );
+      for (const [id, one] of read) this.#read.set(id, one);
+      if (read.length < asked.length) this.failed = true;
+      // Who follows has heard by then that nothing waits, and asks anew for what changes later.
+      await tick();
+    }
+  }
+
+  async #readOne({ id, updatedAt }: JournalEntrySummary): Promise<[string, Read]> {
+    try {
+      const api = await this.#journal.api();
+      const detail = await api.getEntry(this.#journal.journalId, id);
+      const mentions = mentionsIn(detail.body?.content ?? []);
+      return [id, { mentions, updatedAt: Math.max(updatedAt, detail.updatedAt) }];
+    } catch (error) {
+      if (isGone(error)) return [id, { mentions: undefined, updatedAt }];
+      throw error;
+    }
+  }
+}
