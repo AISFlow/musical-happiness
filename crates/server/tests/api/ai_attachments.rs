@@ -299,8 +299,7 @@ async fn course_unit_quiz_uses_unit_and_attachments_while_non_units_are_refused(
     assert!(folds, "{system}");
     let has = |text: &str| msg.contains(text);
     assert!(has("단원 핵심 정리"), "{msg}");
-    let lecture = has("[1강_강의안.hwpx]
-") && has("UNIT_HWPX_TOKEN");
+    let lecture = has("[1강_강의안.hwpx]\n") && has("UNIT_HWPX_TOKEN");
     assert!(lecture, "{msg}");
     assert!(has("[보충자료.docx]\n") && has("UNIT_DOCX_TOKEN"), "{msg}");
 
