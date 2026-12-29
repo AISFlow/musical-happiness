@@ -54,6 +54,11 @@
   const course = $derived(
     courses.length > 1 && courses.some((one) => one.courseId === picked) ? picked : undefined,
   );
+  // Once a refresh or the last unit ticked off leaves it nothing to show alone, it is let go
+  // of: a unit it is given later does not hide the other courses again.
+  $effect(() => {
+    if (picked !== undefined && course === undefined) picked = undefined;
+  });
   const ofCourse = (item: LearningTodayItem): boolean =>
     course === undefined || item.courseId === course;
   const overdueUnits = $derived(store.overdueUnits.filter(ofCourse));
@@ -87,9 +92,6 @@
     const title = item.title || m.course_unit_untitled();
     const ok = await store.completeUnit(item, workspaceId);
     if (!ok) return;
-    // The last unit of the course picked: the others are shown, and it is not picked again
-    // by a unit it is given later.
-    if (course === undefined) picked = undefined;
     onChanged?.();
     announcement = `${title}: ${m.course_unit_completed()}`;
     await tick();

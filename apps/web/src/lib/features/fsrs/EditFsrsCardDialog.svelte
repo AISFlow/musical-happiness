@@ -3,11 +3,11 @@
   alone. Its schedule, its lapses and its source stay as they are.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { FsrsStore } from '$lib/state/fsrs.svelte.ts';
-  import type { FsrsCardView, PatchFsrsCardRequest } from '$lib/state/fsrs-types.ts';
+  import type { FsrsCardView } from '$lib/state/fsrs-types.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
 
@@ -24,45 +24,46 @@
 
   let { open = $bindable(false), workspaceId, store, card }: Props = $props();
 
-  /** The card as it was when the dialog opened, and its tags as they were written out. */
-  let before = $state.raw<{ card: FsrsCardView; tags: string }>();
+  /** The card as it was when the dialog opened. */
+  let before = $state.raw<FsrsCardView>();
   let front = $state('');
   let back = $state('');
-  let tags = $state('');
+  /** The tags of the card not taken off, and those typed to add to them. */
+  let kept = $state.raw<readonly string[]>([]);
+  let added = $state('');
   let showPreview = $state(false);
   let saving = $state(false);
   let problem = $state('');
+
+  const distinct = (tags: readonly string[]): string[] => [...new Set(tags)];
 
   $effect(() => {
     if (!open) return;
     untrack(() => {
       if (!card) return;
-      before = { card, tags: card.tags.join(', ') };
+      before = card;
       ({ front, back } = card);
-      tags = before.tags;
+      kept = distinct(card.tags);
+      added = '';
       showPreview = false;
+      // A save under way is of the card open before this one.
+      saving = false;
       problem = '';
     });
   });
 
-  /** What was changed of the card, or why it cannot be saved so. */
-  function changes(from: { card: FsrsCardView; tags: string }): PatchFsrsCardRequest | string {
-    const { cardKind, clozeIndex } = from.card;
-    // What was not touched is the card's own: an imported text may end in a space, and a tag
-    // may hold a comma, where typed ones are trimmed and parted.
-    const draft = {
-      cardKind,
-      clozeIndex,
-      front: front === from.card.front ? front : front.trim(),
-      back: back === from.card.back ? back : back.trim(),
-      tags: tags === from.tags ? from.card.tags : readTags(tags),
-    };
-    const refused = draftProblem(draft);
-    if (refused !== undefined) return refused;
+  /**
+   * What was changed of `from`. What was not touched is the card's own and is not sent: an
+   * imported text may end in a space, where a typed one is trimmed.
+   */
+  function changes(from: FsrsCardView): { front?: string; back?: string; tags?: string[] } {
+    const tags = distinct([...kept, ...readTags(added)]);
+    const had = distinct(from.tags);
+    const sameTags = tags.length === had.length && tags.every((tag) => had.includes(tag));
     return {
-      ...(draft.front !== from.card.front && { front: draft.front }),
-      ...(draft.back !== from.card.back && { back: draft.back }),
-      ...(tags !== from.tags && { tags: draft.tags }),
+      ...(front !== from.front && front.trim() !== from.front && { front: front.trim() }),
+      ...(back !== from.back && back.trim() !== from.back && { back: back.trim() }),
+      ...(!sameTags && { tags }),
     };
   }
 
@@ -70,20 +71,28 @@
     event.preventDefault();
     const from = before;
     if (!from || saving) return;
+    const { cardKind, clozeIndex } = from;
     const patch = changes(from);
-    problem = typeof patch === 'string' ? patch : '';
-    if (typeof patch === 'string') return;
+    problem = draftProblem({ cardKind, clozeIndex, ...patch }) ?? '';
+    if (problem !== '') return;
     if (Object.keys(patch).length === 0) {
       open = false;
       return;
     }
+    const focused = document.activeElement;
     saving = true;
-    const saved = await store.patch(workspaceId, from.card.id, patch);
-    saving = false;
-    // Opened anew meanwhile: the answer is not that of what is shown now.
+    const saved = await store.patch(workspaceId, from.id, patch);
+    // Opened anew meanwhile: neither the answer nor the end of the save is of what is shown.
     if (before !== from) return;
-    if (saved) open = false;
-    else problem = store.planBlocked ? m.fsrs_plan_readonly() : m.fsrs_edit_failed();
+    saving = false;
+    if (saved) {
+      open = false;
+      return;
+    }
+    problem = store.planBlocked ? m.fsrs_plan_readonly() : m.fsrs_edit_failed();
+    // What has the focus loses it while it is disabled.
+    await tick();
+    if (open && focused instanceof HTMLElement) focused.focus();
   }
 </script>
 
@@ -112,9 +121,11 @@
         <FsrsCardFields
           bind:front
           bind:back
-          bind:tags
-          cardKind={before.card.cardKind}
-          clozeIndex={before.card.clozeIndex}
+          bind:tags={added}
+          bind:kept
+          disabled={saving}
+          cardKind={before.cardKind}
+          clozeIndex={before.clozeIndex}
           {showPreview}
           onEdited={() => {
             problem = '';

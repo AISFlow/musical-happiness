@@ -25,22 +25,13 @@ interface Card {
   source?: { kind: 'wiki'; containerId: string; targetId: string };
 }
 
+type Make = (...args: unknown[]) => Promise<{ id: string }>;
 interface Dev {
   backend: {
     accountToday(): Promise<{ today: string }>;
-    fsrs(): Promise<{
-      createCard(workspaceId: string, card: Card): Promise<{ id: string }>;
-      reviewCard(workspaceId: string, cardId: string, rating: string): Promise<unknown>;
-    }>;
-    wiki: {
-      createWiki(workspaceId: string, draft: object): Promise<{ id: string }>;
-      createPage(wikiId: string, draft: object): Promise<{ id: string }>;
-    };
-    course: {
-      createCourse(workspaceId: string, draft: object): Promise<{ id: string }>;
-      createUnit(courseId: string, draft: object): Promise<{ id: string }>;
-      putUnitSchedule(courseId: string, unitId: string, update: object): Promise<unknown>;
-    };
+    fsrs(): Promise<Record<'createCard' | 'reviewCard', Make>>;
+    wiki: Record<'createWiki' | 'createPage', Make>;
+    course: Record<'createCourse' | 'createUnit' | 'putUnitSchedule', Make>;
   };
 }
 
@@ -100,22 +91,38 @@ async function tellsTheDaysAhead(page: Page): Promise<void> {
   const detail = page.getByTestId('fsrs-forecast-detail');
   await expect(detail).toHaveText('Wednesday, December 2 (today and overdue): 4 due');
   await page.keyboard.press('Tab');
-  await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('ArrowRight');
-  await expect(page.locator('[data-day="2"]')).toBeFocused();
-  await expect(page.locator('[data-day="2"]')).toHaveAttribute('aria-pressed', 'true');
-  await expect(detail).toHaveText('Friday, December 4: 1 due');
-  await page.keyboard.press('End');
-  await expect(page.locator('[data-day="30"]')).toBeInViewport();
-  await expect(detail).toHaveText('Friday, January 1: 0 due');
+  for (const [key, at, told] of [
+    ['ArrowRight', 1, 'Thursday, December 3: 0 due'],
+    ['ArrowRight', 2, 'Friday, December 4: 1 due'],
+    ['End', 30, 'Friday, January 1: 0 due'],
+    ['ArrowRight', 30, 'Friday, January 1: 0 due'],
+    ['Home', 0, 'Wednesday, December 2 (today and overdue): 4 due'],
+    ['ArrowLeft', 0, 'Wednesday, December 2 (today and overdue): 4 due'],
+  ] as const) {
+    await page.keyboard.press(key);
+    const day = page.locator(`[data-day="${String(at)}"]`);
+    await expect(day).toBeFocused();
+    await expect(day).toBeInViewport();
+    await expect(day).toHaveAccessibleName(told);
+    await expect(detail).toHaveText(told);
+    // One of the days is picked, and is the one stop for Tab.
+    for (const only of ['[aria-pressed="true"]', '[tabindex="0"]']) {
+      await expect(page.locator(`[data-day]${only}`)).toHaveAttribute('data-day', String(at));
+    }
+  }
+  await expect(detail).toHaveAttribute('aria-live', 'polite');
 
   const mature = page.locator('[data-day="21"]');
   await mature.click();
   await expect(detail).toHaveText('Wednesday, December 23: 1 due');
   const box = await mature.boundingBox();
   expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(23.5);
-  await expect(page.getByTestId('fsrs-forecast-stage-mature')).toContainText('1');
-  await expect(page.getByTestId('fsrs-forecast-stage-leeches')).toContainText('2');
+  await expect(page.getByTestId('fsrs-forecast-stage-mature')).toHaveText(
+    'Mature (21 days or more) 1',
+  );
+  await expect(page.getByTestId('fsrs-forecast-stage-leeches')).toHaveText(
+    'Leeches (counted above too) 2',
+  );
   await fitsAcross(page);
 }
 
@@ -130,16 +137,14 @@ async function rewordsAndDrillsLeeches(page: Page): Promise<void> {
   const edit = leech.getByTestId('fsrs-leech-edit');
   await edit.click();
   const dialog = page.getByTestId('fsrs-edit-dialog');
-  await dialog.getByTestId('fsrs-front-input').fill('The Seine runs through a capital.');
-  await dialog.getByTestId('fsrs-edit-submit').click();
-  await expect(dialog.getByTestId('fsrs-edit-error')).toContainText('{{c1::…}}');
   await dialog.getByTestId('fsrs-front-input').fill('Paris lies on the {{c1::Seine}}.');
-  await dialog.getByTestId('fsrs-tags-input').fill('geo, rivers');
+  await expect(dialog.getByTestId('fsrs-kept-tags')).toHaveText('#geo');
+  await dialog.getByTestId('fsrs-tags-input').fill('rivers');
   await dialog.getByTestId('fsrs-edit-submit').click();
   await expect(dialog).toBeHidden();
   await expect(edit).toBeFocused();
   await expect(leech.getByTestId('fsrs-leech-front')).toHaveText(/Paris lies on the\s+Seine/);
-  await expect(leech).toContainText('#rivers');
+  await expect(leech).toContainText(/#geo\s*#rivers/);
   await fitsAcross(page);
 
   await page.getByTestId('fsrs-leech-drill').click();
@@ -169,9 +174,17 @@ async function savesSheets(page: Page): Promise<void> {
     return text(await download.createReadStream());
   };
   const all = await saved('study');
-  await page.locator('[data-tag="geo"]').click();
+  const geo = page.locator('[data-tag="geo"]');
+  await expect(geo).toHaveText(/#geo\s*3/);
+  await geo.click();
+  await expect(geo).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('fsrs-shown-count')).toHaveText('3 of 6 cards');
-  const quiz = await saved('quiz');
+  await page.getByTestId('fsrs-search-input').fill('ri');
+  const [found, quiz] = [await saved('study'), await saved('quiz')];
+  await expect(page.getByTestId('fsrs-export-notice')).toContainText('quiz sheet 2026-12-02.html');
+  await page.getByTestId('fsrs-search-input').fill('');
+  await geo.click();
+  await expect(page.getByTestId('fsrs-card-front')).toHaveCount(6);
 
   const sheet = await page.context().newPage();
   const asked: string[] = [];
@@ -182,7 +195,15 @@ async function savesSheets(page: Page): Promise<void> {
   await expect(sheet.getByText('<b onclick="x()">4</b>')).toBeVisible();
   await expect(sheet.locator('script, [onclick], img, link')).toHaveCount(0);
 
+  await sheet.setContent(found);
+  await expect(sheet.locator('header p')).toHaveText(
+    'Cards: 3 · Filter: All · Tags: geo · Search: ri · Exported: 2026-12-02',
+  );
+  // A quiz does not tell what its cards were found by: that may be an answer.
   await sheet.setContent(quiz);
+  await expect(sheet.locator('header')).toHaveText(
+    /^\s*FVOCI quiz sheet\s+Cards: 3 · Filter: All · Exported: 2026-12-02\s*$/,
+  );
   await sheet.emulateMedia({ media: 'print' });
   const questions = sheet.locator('main > ol');
   await expect(questions.locator('li')).toHaveCount(3);

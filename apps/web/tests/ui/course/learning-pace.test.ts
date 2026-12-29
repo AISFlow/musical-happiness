@@ -66,11 +66,6 @@ describe('the courses of today’s learning', () => {
     const { workspace } = setup();
     const store = new LearningTodayStore(workspace);
     Object.assign(store, { status: 'ready', overdueUnits: overdue, todayUnits: today });
-    vi.spyOn(store, 'completeUnit').mockImplementation(({ unitId }) => {
-      store.overdueUnits = store.overdueUnits.filter((one) => one.unitId !== unitId);
-      store.todayUnits = store.todayUnits.filter((one) => one.unitId !== unitId);
-      return Promise.resolve(true);
-    });
     render(LearningTodayView, {
       props: {
         store,
@@ -90,9 +85,6 @@ describe('the courses of today’s learning', () => {
     const found = chips().find((one) => one.dataset.course === id);
     if (!found) throw new Error(`no course ${id}`);
     return found;
-  };
-  const complete = async (title: string) => {
-    await fireEvent.click(screen.getByRole('button', { name: `Mark ${title} complete` }));
   };
   const amounts = () => screen.queryByTestId('learning-pace-amounts')?.textContent.trim();
 
@@ -122,28 +114,20 @@ describe('the courses of today’s learning', () => {
     expect(titles()).toEqual(['Traits', 'Channels', 'Macros']);
   });
 
-  it('keeps the course and the focus as units are ticked off, and shows all after its last', async () => {
-    const store = shown(
-      [unit('Go', 'Channels'), unit('Rust', 'Traits')],
-      [unit('Rust', 'Macros'), unit('C', 'Pointers')],
-    );
+  it('lets go of a course that a refresh leaves without units, before one gives it some again', async () => {
+    const [go, rust] = [unit('Go', 'Channels'), unit('Rust', 'Traits')];
+    const store = shown([], [go, rust, unit('C', 'Pointers')]);
     await fireEvent.click(chip('rust'));
-    await complete('Traits');
-    await waitFor(() => {
-      expect(titles()).toEqual(['Macros']);
-    });
-    expect(screen.getByTestId('learning-item-complete')).toHaveFocus();
-    await complete('Macros');
-    await waitFor(() => {
-      expect(titles()).toEqual(['Channels', 'Pointers']);
-    });
+    for (const today of [
+      [go, unit('C', 'Pointers')],
+      [go, rust],
+    ]) {
+      store.todayUnits = today;
+      await waitFor(() => {
+        expect(titles()).toEqual(today.map(({ title }) => title));
+      });
+    }
     expect(chip('all')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getAllByTestId('learning-item-complete')[0]).toHaveFocus();
-    // A unit the course is given later does not hide the others again.
-    store.todayUnits = [...store.todayUnits, unit('Rust', 'Unsafe')];
-    await waitFor(() => {
-      expect(titles()).toEqual(['Channels', 'Pointers', 'Unsafe']);
-    });
   });
 
   it('offers no choice of one course, and no amounts where none was given', () => {

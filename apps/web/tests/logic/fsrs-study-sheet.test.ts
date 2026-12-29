@@ -65,7 +65,7 @@ describe('a quiz sheet', () => {
     };
     const { asked, key } = sheet('quiz', [
       cloze(CAPITAL, notes),
-      cloze(CAPITAL, { clozeIndex: 2 }),
+      cloze(CAPITAL.replace('c2', 'C02'), { clozeIndex: 2 }),
       cloze('{{one}} and {{c1::$\\frac{1}{2}$}} make'),
       card(),
     ]);
@@ -76,6 +76,27 @@ describe('a quiz sheet', () => {
       'River through Vienna?',
     ]);
     expect(key).toEqual(['FranceNotesSince 987', 'Spain', 'one / $\\frac{1}{2}$', 'The Danube']);
+  });
+
+  it('asks the cards of one text as one question, which hides what any of them hides', () => {
+    const three = `${CAPITAL} {{c3::Lyon}} neither.`;
+    const { asked, key, doc } = sheet('quiz', [
+      cloze(three, { clozeIndex: 2, back: 'Madrid is' }),
+      card(),
+      cloze(three, { back: 'Since 987' }),
+      cloze(three, { back: 'Since 987' }),
+    ]);
+    expect(asked).toEqual([
+      'Paris is the capital of [country], not of _____. Lyon neither.',
+      'River through Vienna?',
+    ]);
+    expect(key).toEqual(['France / SpainNotesMadrid is\nSince 987', 'The Danube']);
+    // A hint may be longer than a line of the paper; a rule is not broken over two.
+    expect(doc.querySelector('.hint')?.textContent).toBe('[country]');
+    expect(doc.querySelector('style')?.textContent).toMatch(
+      /^\.blank \{ white-space: nowrap; \}$/m,
+    );
+    expect(sheet('study', [cloze(three), cloze(three, { clozeIndex: 2 })]).asked).toHaveLength(2);
   });
 
   it('hides every deletion of a card whose own its text does not have', () => {

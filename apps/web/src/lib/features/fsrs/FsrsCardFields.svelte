@@ -1,9 +1,11 @@
 <!--
   What a flashcard says, as it is written: its front, with the selection made a blank of a
-  cloze card, its back, a preview of both, and its tags. The dialogs that make a card and
-  edit one share it.
+  cloze card, its back, a preview of both, and its tags: those it has, each to take off, and
+  those typed to add. The dialogs that make a card and edit one share it.
 -->
 <script lang="ts">
+  import XIcon from '@lucide/svelte/icons/x';
+
   import { FSRS } from '$lib/api/contract-bounds.ts';
   import MathText from '$lib/components/math/MathText.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -15,8 +17,15 @@
   interface Props {
     front: string;
     back: string;
-    /** The tags as they are typed. */
+    /** The tags to add, as they are typed. */
     tags: string;
+    /**
+     * The tags the card has, whole: an imported one may hold a comma or start with `#`, and
+     * would come back as another once it was read from the field.
+     */
+    kept?: readonly string[];
+    /** What is typed now would not be sent. */
+    disabled?: boolean;
     cardKind: FsrsCardKind;
     /** The deletion a cloze card asks for: the one a selection is made, and the preview hides. */
     clozeIndex?: number;
@@ -28,6 +37,8 @@
     front = $bindable(),
     back = $bindable(),
     tags = $bindable(),
+    kept = $bindable([]),
+    disabled = false,
     cardKind,
     clozeIndex = 1,
     showPreview,
@@ -36,6 +47,7 @@
 
   const uid = $props.id();
   let frontInput = $state<HTMLTextAreaElement | undefined>(undefined);
+  let tagsInput = $state<HTMLInputElement>();
 
   function wrapCloze(): void {
     const start = frontInput?.selectionStart ?? front.length;
@@ -58,6 +70,7 @@
     {#if cardKind === 'cloze'}
       <button
         type="button"
+        {disabled}
         data-testid="fsrs-wrap-cloze"
         class="rounded border border-border bg-muted/50 px-2 py-0.5 text-xs text-foreground hover:bg-muted"
         onclick={wrapCloze}
@@ -70,6 +83,7 @@
     id="{uid}-front"
     bind:this={frontInput}
     bind:value={front}
+    {disabled}
     rows="3"
     maxlength={FSRS.cardTextMaxChars}
     placeholder={cardKind === 'cloze'
@@ -87,6 +101,7 @@
   <textarea
     id="{uid}-back"
     bind:value={back}
+    {disabled}
     rows="2"
     maxlength={FSRS.cardTextMaxChars}
     placeholder={m.fsrs_create_back_placeholder()}
@@ -109,13 +124,41 @@
   </div>
 {/if}
 
-<label class="flex flex-col gap-1 text-xs font-medium text-foreground">
-  <span>{m.fsrs_create_tags()}</span>
+<div class="flex flex-col gap-1">
+  <label for="{uid}-tags" class="text-xs font-medium text-foreground">{m.fsrs_create_tags()}</label>
+  {#if kept.length > 0}
+    <ul class="flex flex-wrap items-center gap-1.5" data-testid="fsrs-kept-tags">
+      {#each kept as tag (tag)}
+        <li
+          class="inline-flex min-w-0 items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground"
+        >
+          <span class="min-w-0 wrap-anywhere">#{tag}</span>
+          <button
+            type="button"
+            {disabled}
+            data-testid="fsrs-tag-remove"
+            data-tag={tag}
+            class="inline-flex items-center justify-center rounded-full p-0.5 hover:bg-muted roomy:min-h-touch roomy:min-w-touch"
+            aria-label={m.fsrs_edit_tag_remove({ tag })}
+            onclick={() => {
+              kept = kept.filter((one) => one !== tag);
+              tagsInput?.focus();
+            }}
+          >
+            <XIcon class="size-3" aria-hidden="true" />
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
   <input
+    id="{uid}-tags"
+    bind:this={tagsInput}
     type="text"
     bind:value={tags}
+    {disabled}
     placeholder={m.fsrs_create_tags_placeholder()}
     data-testid="fsrs-tags-input"
     class="min-h-9 rounded-md border border-input-border bg-background px-3 text-base font-normal text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm roomy:min-h-touch"
   />
-</label>
+</div>

@@ -7,9 +7,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import FsrsDeckPanel from '$lib/features/fsrs/FsrsDeckPanel.svelte';
 import { BackendError } from '$lib/state/backend.ts';
-import type { FsrsCardView } from '$lib/state/fsrs-types.ts';
+import type { FsrsCardView, FsrsSourceJump } from '$lib/state/fsrs-types.ts';
 
-import { setup } from '../../state/support.ts';
+import { settle, setup } from '../../state/support.ts';
+import { held, holdNext } from '../../support/held.ts';
 
 afterEach(() => {
   cleanup();
@@ -28,7 +29,8 @@ const DECK: readonly Partial<FsrsCardView>[] = [
     front: 'Capital of {{c2::France}}, not {{c1::Spain}}',
     clozeIndex: 2,
     back: 'Imported ',
-    tags: ['geo', 'a,b'],
+    // As an import may leave them: with a comma, a `#`, and one twice.
+    tags: ['geo', 'a,b', '#exam', 'geo'],
     lapses: 4,
     dueAt: Date.now() + DAY * 40,
     source: { kind: 'file', targetId: 'f', containerId: 'c', pageNumber: 3 },
@@ -38,18 +40,19 @@ const DECK: readonly Partial<FsrsCardView>[] = [
   { ...NEVER, front: 'With it', dueAt: Date.now() + DAY * 2, tags: ['rust'] },
 ];
 
-async function studio({ total = DECK.length, canUseFsrs = true } = {}) {
+async function studio(over: { deck?: typeof DECK; total?: number; canUseFsrs?: boolean } = {}) {
+  const { deck = DECK, total = deck.length, canUseFsrs = true } = over;
   const { workspace, world } = setup();
   const workspaceId = world.workspace.id;
   const api = await workspace.backend.fsrs?.();
   if (!api) throw new Error('expected a deck');
   const base = await api.createCard(workspaceId, { cardKind: 'qa', front: 'Base', back: 'Answer' });
-  let cards = DECK.map((over, at): FsrsCardView => ({
+  let cards = deck.map((over, at): FsrsCardView => ({
     ...base,
     id: `card-${String(at)}`,
     ...over,
   }));
-  vi.spyOn(api, 'listCards').mockImplementation((_, query) => {
+  const list = vi.spyOn(api, 'listCards').mockImplementation((_, query) => {
     const due = cards.filter((card) => card.dueAt <= Date.now());
     const listed = query?.dueOnly ? due : cards;
     return Promise.resolve({ cards: listed, dueCount: due.length, totalCount: total, canUseFsrs });
@@ -65,7 +68,7 @@ async function studio({ total = DECK.length, canUseFsrs = true } = {}) {
   const onJumpSource = vi.fn();
   const { rerender } = render(FsrsDeckPanel, { props: { workspace, workspaceId, onJumpSource } });
   await screen.findByTestId('fsrs-card-list');
-  return { api, onJumpSource, patch, rerender, workspaceId };
+  return { api, list, onJumpSource, patch, rerender, workspaceId };
 }
 
 /** The first of the parts named `id` that `is` it. */
@@ -86,9 +89,6 @@ async function readAll(): Promise<void> {
 }
 
 describe('the days ahead', () => {
-  const day = (at: number) => part('fsrs-forecast-day', (one) => one.dataset.day === String(at));
-  const detail = () => screen.getByTestId('fsrs-forecast-detail').textContent.trim();
-
   it('counts nothing ahead from the due cards alone, and reads the deck where it is asked to', async () => {
     await studio();
     expect(screen.queryByTestId('fsrs-forecast-body')).toBeNull();
@@ -118,41 +118,20 @@ describe('the days ahead', () => {
     expect(screen.getByTestId('fsrs-forecast-recall-note')).toHaveTextContent('local estimate');
   });
 
-  it('tells the day picked, by a press and by the arrows, with one stop for Tab', async () => {
-    await studio();
-    await readAll();
+  it('are of a clock read only while it is open, and of the cards that were read', async () => {
+    const [set, clear] = [vi.spyOn(window, 'setInterval'), vi.spyOn(window, 'clearInterval')];
+    const ticks = () => set.mock.results.filter((_, at) => set.mock.calls[at]?.[1] === 60_000);
+    await studio({ deck: [...DECK.slice(0, 1), ...DECK.slice(-1)], total: 900 });
+    await press('fsrs-filter-all');
+    expect(ticks()).toEqual([]);
     await press('fsrs-forecast-toggle');
-    expect(day(0)).toHaveAttribute('aria-pressed', 'true');
-    expect(detail()).toContain('today and overdue): 2 due');
-    expect(screen.getByTestId('fsrs-forecast-detail')).toHaveAttribute('aria-live', 'polite');
-
-    await fireEvent.click(day(1));
-    expect(detail()).toContain(': 0 due');
-    day(1).focus();
-    for (const [key, at] of [
-      ['ArrowRight', 2],
-      ['End', 30],
-      ['ArrowRight', 30],
-      ['Home', 0],
-      ['ArrowLeft', 0],
-    ] as const) {
-      await fireEvent.keyDown(document.activeElement as HTMLElement, { key });
-      await waitFor(() => {
-        expect(day(at)).toHaveFocus();
-      });
-      const stops = screen
-        .getAllByTestId('fsrs-forecast-day')
-        .filter((one) => one.getAttribute('aria-pressed') === 'true' && one.tabIndex === 0);
-      expect(stops).toEqual([day(at)]);
-      expect(day(at)).toHaveAccessibleName(detail());
-    }
-  });
-
-  it('says that later days may have more where not every card was read', async () => {
-    await studio({ total: 900 });
-    await readAll();
+    expect(await screen.findByTestId('fsrs-forecast-average')).toHaveTextContent(/^< 0\.1$/);
+    expect(screen.getByRole('heading', { name: 'Deck by maturity', level: 3 })).toBeVisible();
+    expect(screen.getByTestId('fsrs-forecast-scope')).toHaveTextContent('2 of 900');
+    const [tick] = ticks();
     await press('fsrs-forecast-toggle');
-    expect(screen.getByTestId('fsrs-forecast-scope')).toHaveTextContent('5 of 900');
+    expect(ticks()).toHaveLength(1);
+    expect(clear).toHaveBeenCalledWith(tick?.value);
   });
 });
 
@@ -195,6 +174,42 @@ describe('the leeches', () => {
     expect(screen.getByTestId('fsrs-review-front')).toHaveTextContent('Due now');
   });
 
+  it('are not drilled while another filter is read, nor left for a source asked for before', async () => {
+    const { api, list, onJumpSource } = await studio();
+    await readAll();
+    holdNext(list);
+    await press('fsrs-filter-due');
+    expect(screen.getByTestId('fsrs-leech-drill')).toBeDisabled();
+    await readAll();
+    await waitFor(() => {
+      expect(screen.getByTestId('fsrs-leech-drill')).toBeEnabled();
+    });
+    await press('fsrs-leech-toggle');
+    const jump = held<FsrsSourceJump>();
+    vi.spyOn(api, 'resolveSource').mockReturnValue(jump.promise);
+    await press('fsrs-leech-jump');
+    await press('fsrs-leech-drill');
+    jump.answer({ available: true } as FsrsSourceJump);
+    await settle();
+    expect(onJumpSource).not.toHaveBeenCalled();
+    expect(screen.getByTestId('fsrs-review-session')).toBeVisible();
+  });
+
+  it('are shown twenty at a time, and said to be of a part where the deck was cut', async () => {
+    const deck = Array.from({ length: 45 }, () => ({ ...NEVER, lapses: 2 }));
+    await studio({ deck, total: 900 });
+    await press('fsrs-leech-toggle');
+    expect(screen.queryByTestId('fsrs-leech-cut')).toBeNull();
+    await press('fsrs-filter-all');
+    expect(await screen.findByTestId('fsrs-leech-cut')).toHaveTextContent('45 of 900');
+    for (const most of [20, 40]) {
+      expect(screen.getAllByTestId('fsrs-leech-item')).toHaveLength(most);
+      await press('fsrs-leech-more');
+    }
+    expect(screen.getAllByTestId('fsrs-leech-item')).toHaveLength(45);
+    expect(screen.queryByTestId('fsrs-leech-more')).toBeNull();
+  });
+
   it('and the deck are read and exported, not changed, on a plan without FSRS', async () => {
     await studio({ canUseFsrs: false });
     await press('fsrs-leech-toggle');
@@ -226,7 +241,6 @@ describe('the rewording of a card', () => {
 
   it('sends what was changed alone, and nothing where nothing was', async () => {
     const { patch, workspaceId } = await editing(1);
-    expect(screen.getByTestId('fsrs-tags-input')).toHaveValue('geo, a,b');
     await press('fsrs-edit-submit');
     await closed();
     expect(patch).not.toHaveBeenCalled();
@@ -243,34 +257,73 @@ describe('the rewording of a card', () => {
     expect(fronts()[1]).toBe('Paris is in {{c2::France}}');
   });
 
-  it('refuses what the server would, before it is asked', async () => {
+  it('adds a tag to those there are and takes one off, each of them whole', async () => {
     const { patch } = await editing(1);
-    const refused = async (words: string) => {
+    await type('fsrs-tags-input', 'rivers');
+    await press('fsrs-edit-submit');
+    await closed();
+    expect(patch.mock.lastCall?.[2]).toEqual({ tags: ['geo', 'a,b', '#exam', 'rivers'] });
+
+    await press('fsrs-leech-toggle');
+    await fireEvent.click(part('fsrs-leech-edit'));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Remove tag a,b' }));
+    expect(screen.getByTestId('fsrs-tags-input')).toHaveFocus();
+    await press('fsrs-edit-submit');
+    await closed();
+    expect(patch.mock.lastCall?.[2]).toEqual({ tags: ['geo', '#exam', 'rivers'] });
+  });
+
+  it('is locked while its card is saved, and not let go of by the save of another', async () => {
+    const { patch } = await editing(0);
+    const save = async (words: string) => {
+      expect(screen.getByTestId('fsrs-back-input')).toBeEnabled();
+      await type('fsrs-back-input', words);
+      const answer = holdNext(patch);
       await press('fsrs-edit-submit');
-      expect(screen.getByTestId('fsrs-edit-error')).toHaveTextContent(words);
+      for (const id of ['front-input', 'back-input', 'tags-input', 'edit-submit']) {
+        expect(screen.getByTestId(`fsrs-${id}`)).toBeDisabled();
+      }
+      return answer;
     };
-    await type('fsrs-front-input', '  ');
-    await refused('Enter the front');
+    const first = await save('One');
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await closed();
+    await fireEvent.click(part('fsrs-card-edit', (one) => !one.hasAttribute('disabled')));
+    const second = await save('Two');
+    first.refuse(new Error('offline'));
+    await settle();
+    expect(screen.getByTestId('fsrs-back-input')).toBeDisabled();
+    expect(screen.queryByTestId('fsrs-edit-error')).toBeNull();
+    second.refuse(new Error('offline'));
+    expect(await screen.findByTestId('fsrs-edit-error')).toBeVisible();
+    expect(screen.getByTestId('fsrs-back-input')).toBeEnabled();
+  });
+
+  it('and the making of one refuse what the server would, before it is asked', async () => {
+    const { patch } = await editing(1);
     await type('fsrs-front-input', 'Not {{c1::Spain}}');
-    await refused('at least one {{c2::…}}');
-    await type('fsrs-front-input', '{{c2::France}}');
-    await type(
-      'fsrs-tags-input',
-      Array.from({ length: 21 }, (_, at) => `t${String(at)}`).join(' '),
-    );
-    await refused('at most 20 tags');
+    await press('fsrs-edit-submit');
+    expect(screen.getByTestId('fsrs-edit-error')).toHaveTextContent('at least one {{c2::…}}');
     expect(patch).not.toHaveBeenCalled();
+    await type('fsrs-front-input', '{{c2::France}}');
     await type('fsrs-tags-input', '#geo, #geo  europe');
     await press('fsrs-edit-submit');
     await closed();
-    expect(patch.mock.calls[0]?.[2]).toEqual({ front: '{{c2::France}}', tags: ['geo', 'europe'] });
+    const tags = ['geo', 'a,b', '#exam', 'europe'];
+    expect(patch.mock.calls[0]?.[2]).toEqual({ front: '{{c2::France}}', tags });
+
+    await press('fsrs-open-create');
+    await type('fsrs-front-input', 'Of {{c2::France}}');
+    await press('fsrs-create-submit');
+    expect(screen.getByTestId('fsrs-create-error')).toHaveTextContent('at least one {{c1::…}}');
+    await type('fsrs-front-input', 'Of {{c1::France}}');
+    await type('fsrs-tags-input', 'x'.repeat(65));
+    await press('fsrs-create-submit');
+    expect(screen.getByTestId('fsrs-create-error')).toHaveTextContent('64 characters each');
   });
 
   it('keeps what was typed where it was not saved, and says why', async () => {
     const { patch } = await editing(0);
-    await type('fsrs-back-input', '');
-    await press('fsrs-edit-submit');
-    expect(screen.getByTestId('fsrs-edit-error')).toHaveTextContent('require a back');
     await type('fsrs-back-input', 'Better');
     patch.mockRejectedValueOnce(new Error('offline'));
     await press('fsrs-edit-submit');
@@ -303,43 +356,4 @@ it('leaves the tag and the editor of one workspace behind on the way to another'
   for (const chip of screen.getAllByTestId('fsrs-tag-chip')) {
     expect(chip).toHaveAttribute('aria-pressed', 'false');
   }
-});
-
-it('shows and saves the cards of one tag, as a sheet with the answers and a quiz without', async () => {
-  const saved: { name: string; blob: Blob }[] = [];
-  let made = new Blob();
-  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
-    if (blob instanceof Blob) made = blob;
-    return 'blob:sheet';
-  });
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
-    this: HTMLAnchorElement,
-  ) {
-    saved.push({ name: this.download, blob: made });
-  });
-  await studio();
-  await readAll();
-  const chip = (tag: string) => part('fsrs-tag-chip', (one) => one.dataset.tag === tag);
-  expect(chip('geo')).toHaveTextContent(/#geo\s*2/);
-  await fireEvent.click(chip('geo'));
-  expect(chip('geo')).toHaveAttribute('aria-pressed', 'true');
-  expect(fronts()).toEqual(['Due now', 'Capital of {{c2::France}}, not {{c1::Spain}}']);
-
-  await press('fsrs-export-sheet-study');
-  await press('fsrs-export-sheet-quiz');
-  expect(saved.map(({ name }) => name)).toEqual([
-    expect.stringMatching(/^FVOCI study sheet \d{4}-\d\d-\d\d\.html$/),
-    expect.stringMatching(/^FVOCI quiz sheet \d{4}-\d\d-\d\d\.html$/),
-  ]);
-  const [study, quiz] = await Promise.all(
-    saved.map(async ({ blob }) => new DOMParser().parseFromString(await blob.text(), 'text/html')),
-  );
-  expect(study?.querySelector('header')?.textContent).toContain('Tags: geo');
-  expect(study?.querySelector('mark')?.textContent).toBe('France');
-  expect(quiz?.querySelector('main > ol')?.textContent).toContain('Capital of _____, not Spain');
-  expect(quiz?.querySelectorAll('main > ol > li')).toHaveLength(2);
-  expect(screen.getByTestId('fsrs-export-notice')).toHaveTextContent(saved[1]?.name ?? 'none');
-
-  await fireEvent.click(chip('geo'));
-  expect(fronts()).toHaveLength(DECK.length);
 });

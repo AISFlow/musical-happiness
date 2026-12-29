@@ -19,8 +19,13 @@
     open: boolean;
     /** The leeches of the cards read, the most forgotten first. */
     leeches: readonly FsrsCardView[];
+    /** How many cards were read, and how many there are to read (those due, or all). */
+    loaded: number;
+    total: number;
     /** Only the due cards were read. */
     dueOnly: boolean;
+    /** Whether the cards are those asked for last, and not still those of the filter before. */
+    ready: boolean;
     /** Whether the plan lets cards be changed and reviewed. */
     canEdit: boolean;
     busyIds: ReadonlySet<string>;
@@ -35,7 +40,10 @@
   let {
     open = $bindable(),
     leeches,
+    loaded,
+    total,
     dueOnly,
+    ready,
     canEdit,
     busyIds,
     unavailableId,
@@ -87,7 +95,7 @@
       type="button"
       variant="outline"
       size="sm"
-      disabled={!canEdit}
+      disabled={!canEdit || !ready}
       class="gap-1.5 roomy:min-h-touch"
       data-testid="fsrs-leech-drill"
       onclick={onDrill}
@@ -103,6 +111,11 @@
       {#if dueOnly}
         <p class="text-xs text-muted-foreground" data-testid="fsrs-leech-due-only">
           {m.fsrs_leech_due_only()}
+        </p>
+      {/if}
+      {#if ready && loaded < total}
+        <p class="text-xs text-muted-foreground" data-testid="fsrs-leech-cut">
+          {m.fsrs_leech_cut({ loaded, total })}
         </p>
       {/if}
       <ul class="flex flex-col gap-2">
@@ -123,7 +136,7 @@
             </div>
             <div class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
               <span class="tabular-nums" data-testid="fsrs-leech-standing">{standing(card)}</span>
-              {#each card.tags as tag (tag)}
+              {#each new Set(card.tags) as tag (tag)}
                 <span class="rounded-full bg-muted px-2 py-0.5 break-words">#{tag}</span>
               {/each}
             </div>

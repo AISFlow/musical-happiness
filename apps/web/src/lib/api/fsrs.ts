@@ -117,17 +117,20 @@ export class ServerFsrs implements FsrsApi {
     );
   }
 
-  patchCard(
+  /** Changes a card, in the deck kept for when the connection drops too. */
+  async patchCard(
     workspaceId: string,
     cardId: string,
     request: PatchFsrsCardRequest,
   ): Promise<FsrsCardView> {
     const json: Schemas['PatchFsrsCard'] = request;
-    return this.#ask<Schemas['FsrsCardView']>(
+    const updated = await this.#ask<Schemas['FsrsCardView']>(
       '/learning/fsrs/cards/{fsrsCardId}',
       { workspaceId, fsrsCardId: cardId },
       { method: 'PATCH', json },
     );
+    this.#offline.keepCard(updated);
+    return updated;
   }
 
   async deleteCard(workspaceId: string, cardId: string): Promise<void> {

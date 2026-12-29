@@ -59,13 +59,12 @@ export interface DeckForecast {
 }
 
 /**
- * The chance that a card of `stability` is recalled `elapsedDays` after its last review, on
- * the forgetting curve `R(t, S) = 1 / (1 + t / 9S)`: 1 at the review, 0.9 after `stability`
- * days. An estimate for the reader to look at. The server schedules by a curve of its own
- * (FSRS-5's), which agrees at both of those points and falls more slowly after the second.
+ * The chance that a card of `stability` is recalled `elapsedDays` after its last review: 1 at
+ * the review, 0.9 after `stability` days. FSRS-5's forgetting curve, by which the server
+ * schedules (`retrievability` in `crates/model/src/fsrs/engine.rs`).
  */
 export function retrievability(elapsedDays: number, stability: number): number {
-  return 1 / (1 + Math.max(0, elapsedDays) / (9 * stability));
+  return (1 + ((19 / 81) * Math.max(0, elapsedDays)) / stability) ** -0.5;
 }
 
 function stageOf(card: ForecastCard): keyof DeckForecast['stages'] {

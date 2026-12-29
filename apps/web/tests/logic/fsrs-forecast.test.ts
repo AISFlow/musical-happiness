@@ -45,8 +45,11 @@ describe('the days of a forecast', () => {
   it('counts whole days over the day the clocks change', () => {
     // Midnight to midnight in New York, 25 hours on 1 November 2026.
     const eve = Date.UTC(2026, 10, 1, 4, 30);
-    const next = [card({ dueAt: eve + 24.75 * 3_600_000 })];
-    expect(busy(forecastDeck(next, eve, 'America/New_York'))).toEqual([[1, '2026-11-02', 1]]);
+    const next = [24.25, 24.75].map((hours) => card({ dueAt: eve + hours * 3_600_000 }));
+    expect(busy(forecastDeck(next, eve, 'America/New_York'))).toEqual([
+      [0, '2026-11-01', 1],
+      [1, '2026-11-02', 1],
+    ]);
   });
 
   it('takes the first of the busiest days after today, and the average of those days alone', () => {
@@ -78,7 +81,8 @@ describe('the stages and the recall of a deck', () => {
   it('forgets a tenth in as many days as a card is stable, and nothing before its review', () => {
     expect(retrievability(0, 5)).toBe(1);
     expect(retrievability(5, 5)).toBeCloseTo(0.9);
-    expect(retrievability(45, 5)).toBeCloseTo(0.5);
+    // As the server's curve has it, `(1 + 19/81 * 9) ^ -0.5`.
+    expect(retrievability(45, 5)).toBeCloseTo(0.567, 3);
     expect(retrievability(-3, 5)).toBe(1);
   });
 
@@ -90,7 +94,7 @@ describe('the stages and the recall of a deck', () => {
       card({ state: 'new', stability: 0 }),
     ];
     const forecast = forecastDeck(cards, NOW, 'UTC');
-    expect(forecast.recall).toBeCloseTo(0.75);
+    expect(forecast.recall).toBeCloseTo(0.783, 3);
     expect(forecast.reviewed).toBe(2);
     expect(forecastDeck([card()], NOW, 'UTC')).toMatchObject({ recall: null, reviewed: 0 });
     expect(forecastDeck([], NOW, 'UTC')).toMatchObject({ backlog: 0, dailyAverage: 0 });

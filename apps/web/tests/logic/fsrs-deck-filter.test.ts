@@ -28,6 +28,7 @@ describe('the tags of a deck', () => {
     expect(tags.map(({ tag }) => tag)).toEqual(['geo', 'rust', 'b', 'c', 'd', 'e', 'f', 'g']);
     expect(topTags(cards, 'zeta').at(-1)).toEqual({ tag: 'zeta', count: 1 });
     expect(topTags([], 'gone')).toEqual([{ tag: 'gone', count: 0 }]);
+    expect(topTags([card('a', ['twice', 'twice'])])).toEqual([{ tag: 'twice', count: 1 }]);
   });
 
   it('leaves the cards of the tag itself, not of one like it, and still searches them', () => {

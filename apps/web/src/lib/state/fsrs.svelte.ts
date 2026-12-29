@@ -199,7 +199,7 @@ export class FsrsStore {
     request: PatchFsrsCardRequest,
   ): Promise<FsrsCardView | undefined> {
     const [wsGen, queryGen] = [this.#workspaceGen, this.#queryGen];
-    const superseded = this.#supersedeInFlightLoad();
+    let superseded = this.#supersedeInFlightLoad();
     let committed = false;
     this.#setBusy(cardId, true);
     try {
@@ -208,6 +208,8 @@ export class FsrsStore {
       const updated = await api.patchCard(workspaceId, cardId, request);
       if (!this.#matchesWorkspace(wsGen, workspaceId)) return undefined;
       committed = true;
+      // A list asked for since may have been read before the change was: it is read again.
+      if (this.#supersedeInFlightLoad()) superseded = true;
       this.cards = this.cards.map((card) => (card.id === cardId ? updated : card));
       if (queryGen === this.#queryGen && this.status === 'loading') this.status = 'ready';
       return updated;

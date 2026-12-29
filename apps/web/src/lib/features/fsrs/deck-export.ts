@@ -35,14 +35,22 @@ const exportedCard = (card: FsrsCardView): ExportedCard => ({
   ]),
 });
 
-const deckDetails = ({ cards, filter, search, tag, day }: ShownCards): Detail[] =>
-  held([
-    [m.fsrs_md_cards(), String(cards.length)],
-    [m.fsrs_md_filter(), deckFilterLabel(filter)],
+/**
+ * What the cards are of a deck. A quiz leaves out the tag and the words they were found by:
+ * the answer of one may be among them.
+ */
+function deckDetails({ cards, filter, search, tag, day }: ShownCards, mode?: SheetMode): Detail[] {
+  const foundBy: Detail[] = [
     [m.fsrs_md_tags(), tag ?? ''],
     [m.fsrs_md_search(), search.trim()],
+  ];
+  return held([
+    [m.fsrs_md_cards(), String(cards.length)],
+    [m.fsrs_md_filter(), deckFilterLabel(filter)],
+    ...(mode === 'quiz' ? [] : foundBy),
     [m.fsrs_md_exported(), day],
   ]);
+}
 
 export function shownCardsMarkdown(shown: ShownCards): string {
   return deckMarkdown({
@@ -66,7 +74,7 @@ export function shownCardsSheet(shown: ShownCards, mode: SheetMode): string {
     mode,
     title: sheetTitle(mode),
     lang: getLocale(),
-    details: deckDetails(shown),
+    details: deckDetails(shown, mode),
     cards: shown.cards.map(exportedCard),
     words: {
       answer: m.fsrs_md_answer(),

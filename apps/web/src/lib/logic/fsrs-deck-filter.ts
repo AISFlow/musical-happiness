@@ -48,7 +48,9 @@ export interface TagCount {
  */
 export function topTags(cards: readonly Pick<FilteredCard, 'tags'>[], picked?: string): TagCount[] {
   const counts = new Map<string, number>(picked === undefined ? [] : [[picked, 0]]);
-  for (const tag of cards.flatMap((card) => card.tags)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  // A card imported with a tag twice is one card of it.
+  const tags = cards.flatMap((card) => [...new Set(card.tags)]);
+  for (const tag of tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
   const all = Array.from(counts, ([tag, count]) => ({ tag, count })).sort(
     (a, b) => b.count - a.count || a.tag.localeCompare(b.tag),
   );

@@ -142,6 +142,13 @@
     handleJump(jump, targetWs);
   }
 
+  /** Starts a review. A source still being looked up for the list does not open over it. */
+  function review(cards: 'due' | 'leeches'): void {
+    jumpGen += 1;
+    unavailable = undefined;
+    reviewing = cards;
+  }
+
   function editCard(card: FsrsCardView): void {
     edited = card;
     editOpen = true;
@@ -194,7 +201,7 @@
           class="gap-1.5 roomy:min-h-touch"
           data-testid="fsrs-start-review"
           onclick={() => {
-            reviewing = 'due';
+            review('due');
           }}
         >
           <PlayIcon class="size-3.5" aria-hidden="true" />
@@ -288,7 +295,10 @@
       <FsrsLeechPanel
         bind:open={leechesOpen}
         {leeches}
+        loaded={store.cards.length}
+        total={dueOnly ? store.dueCount : store.totalCount}
         {dueOnly}
+        ready={store.status === 'ready'}
         canEdit={store.canUseFsrs}
         busyIds={store.busyIds}
         unavailableId={unavailable?.from === 'leeches' ? unavailable.cardId : undefined}
@@ -296,7 +306,7 @@
         onJump={(card: FsrsCardView) => void jumpFromCard(card, 'leeches')}
         onEdit={editCard}
         onDrill={() => {
-          reviewing = 'leeches';
+          review('leeches');
         }}
       />
     {/if}

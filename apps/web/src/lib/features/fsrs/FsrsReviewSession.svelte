@@ -267,7 +267,7 @@
           <span class="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
             {cardStateLabel(current.state)}
           </span>
-          {#each current.tags as tag (tag)}
+          {#each new Set(current.tags) as tag (tag)}
             <span class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
               #{tag}
             </span>

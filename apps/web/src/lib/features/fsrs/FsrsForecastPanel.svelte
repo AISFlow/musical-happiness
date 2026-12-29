@@ -57,6 +57,8 @@
 
   // A page left open past midnight moves on to the new day.
   $effect(() => {
+    if (!open) return;
+    now = Date.now();
     const timer = setInterval(() => {
       now = Date.now();
     }, 60_000);
@@ -84,7 +86,7 @@
       {
         id: 'average',
         name: m.fsrs_forecast_average(),
-        value: count.format(forecast.dailyAverage),
+        value: averageOf(forecast.dailyAverage),
       },
       {
         id: 'peak',
@@ -117,6 +119,11 @@
       { id: 'leeches', name: m.fsrs_forecast_leeches(), cards: forecast.leeches },
     ],
   );
+
+  /** To a tenth; less than half of one is not told as nothing. */
+  function averageOf(cards: number): string {
+    return cards > 0 && cards < 0.05 ? `< ${count.format(0.1)}` : count.format(cards);
+  }
 
   function dayLine({ dayOffset, date, count: due }: ForecastDay): string {
     const words = { day: displayDayLong(date, locale), count: count.format(due) };
@@ -249,9 +256,9 @@
             : m.fsrs_forecast_recall_note({ count: forecast.reviewed })}
         </p>
 
-        <h4 id="{uid}-stages" class="text-xs font-medium text-foreground">
+        <h3 id="{uid}-stages" class="text-xs font-medium text-foreground">
           {m.fsrs_forecast_stages()}
-        </h4>
+        </h3>
         <ul
           class="stages text-xs text-muted-foreground tabular-nums"
           aria-labelledby="{uid}-stages"
