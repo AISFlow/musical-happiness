@@ -1,6 +1,7 @@
 <!--
   A button that offers the templates of an entry, each with the sections it has. What is
-  picked is told once the dialog is gone, so that the focus can go to what was made of it.
+  picked is told as the dialog goes and holds the focus no more: it goes back to the button,
+  and on from there to what is made of the template.
 -->
 <script lang="ts">
   import LayoutTemplateIcon from '@lucide/svelte/icons/layout-template';
@@ -46,12 +47,10 @@
 <Dialog.Root bind:open>
   <Dialog.Content
     data-testid="journal-template-dialog"
-    onCloseAutoFocus={(event: Event) => {
+    onCloseAutoFocus={() => {
       const template = picked;
       picked = undefined;
-      if (!template) return;
-      event.preventDefault();
-      onPick(template);
+      if (template) onPick(template);
     }}
   >
     <Dialog.Header>
