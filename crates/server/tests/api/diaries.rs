@@ -259,7 +259,7 @@ GET {D}/runs => 200 | /1 has {"from": "2024-02-28", "to": "2024-03-01", "days": 
 async fn the_body_and_the_notes_are_written_together_or_not_at_all() {
     let (th, mut steps) = with_a_diary().await;
     let asked = r#"
-POST {D}/entries {"date": "2024-03-01"} => 201 | e=/id | made=/updatedAt
+POST {D}/entries {"date": "2024-03-01"} => 201 | e=/id | /updatedAt number | made=/updatedAt
 PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 함께}, "mood": "good", "weather": "비"} => 200
   | has {"body": {says 함께}, "mood": "good", "weather": "비"}
 PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 늦게}, "mood": "awful", "place": "집"} => 409
@@ -288,8 +288,8 @@ PATCH {D}/entries/{e} {"fields": {"date": "2024-03-01"}} => 400
 PATCH {D}/entries/{e} {"mood": "ecstatic"} => 400
 PATCH {D}/entries/{e} {"weather": "{long}"} => 400
 PATCH {D}/entries/{e} {"body": {says without having read it}} => 400
-GET {D}/entries/{e} => 200 | /date is "2024-02-29" | read=/updatedAt
-PATCH {D}/entries/{e} {"readAt": {read}, "body": {says 첫 줄}} => 200 | /body is {says 첫 줄} | first=/updatedAt
+GET {D}/entries/{e} => 200 | /date is "2024-02-29" | /updatedAt number | read=/updatedAt
+PATCH {D}/entries/{e} {"readAt": {read}, "body": {says 첫 줄}} => 200 | /body is {says 첫 줄} | /updatedAt number | first=/updatedAt
 PATCH {D}/entries/{e} {"readAt": {read}, "body": {says 늦은 줄}} => 409
 PATCH {D}/entries/{e} {"readAt": {first}, "body": {says 둘째 줄}} => 200
 GET {D}/entries/{e}/body-versions => 200"#;
@@ -329,7 +329,7 @@ DELETE {elsewhere} => 404"#;
 async fn an_entry_in_the_trash_holds_no_day_and_comes_back_to_a_free_one() {
     let (th, mut steps) = with_a_diary().await;
     let asked = r#"
-POST {D}/entries {"date": "2024-02-29", "mood": "bad"} => 201 | e=/id | made=/updatedAt
+POST {D}/entries {"date": "2024-02-29", "mood": "bad"} => 201 | e=/id | /updatedAt number | made=/updatedAt
 PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 남겨 둔 글}} => 200
 DELETE {D}/entries/{e} => 204
 GET {D}/entries/{e} => 404
@@ -351,7 +351,7 @@ POST {D}/entries/{unknown}/restore {} => 404"#;
 async fn an_archived_diary(steps: &mut Steps) -> Vec<u8> {
     steps.name("d", last_of(steps.named("D")).to_owned());
     let asked = r#"
-POST {D}/entries {"date": "2024-02-29", "mood": "good"} => 201 | e=/id | made=/updatedAt
+POST {D}/entries {"date": "2024-02-29", "mood": "good"} => 201 | e=/id | /updatedAt number | made=/updatedAt
 PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 보름달을 봤다}} => 200
 POST {D}/entries {"date": "2024-03-01", "place": "강릉"} => 201
 POST {D}/entries {"date": "2024-03-02", "mood": "okay"} => 201 | gone=/id
@@ -577,7 +577,7 @@ async fn an_entry_is_searched_and_a_diary_is_counted_in_its_space() {
     let (th, mut steps) = with_a_diary().await;
     steps.name("d", last_of(steps.named("D")).to_owned());
     let asked = r#"
-POST {D}/entries {"date": "2024-02-29"} => 201 | e=/id | made=/updatedAt
+POST {D}/entries {"date": "2024-02-29"} => 201 | e=/id | /updatedAt number | made=/updatedAt
 PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 보름달을 봤다}} => 200"#;
     steps.run(asked).await;
     let told = th.app.finish_background(std::time::Duration::from_secs(5));
@@ -619,15 +619,15 @@ async fn metadata_patches_do_not_conflict_with_conditional_body_writes() {
     // Notes advance `updatedAt` without advancing the time of the body, so that what was
     // read before them still writes it, but not what was read before the body changed.
     let asked = r#"
-POST {D}/entries {"date": "2024-05-01"} => 201 | e=/id | made=/updatedAt
+POST {D}/entries {"date": "2024-05-01"} => 201 | e=/id | /updatedAt number | made=/updatedAt
 PATCH {D}/entries/{e} {"mood": "good"} => 200
 PATCH {D}/entries/{e} {"weather": "맑음"} => 200
 PATCH {D}/entries/{e} {"place": "서울"} => 200
-GET {D}/entries/{e} => 200 | noted=/updatedAt
-PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 본문 첫 저장}} => 200 | first=/updatedAt
+GET {D}/entries/{e} => 200 | /updatedAt number | noted=/updatedAt
+PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 본문 첫 저장}} => 200 | /updatedAt number | first=/updatedAt
   | has {"mood": "good", "weather": "맑음", "place": "서울"}
-PATCH {D}/entries/{e} {"mood": "great"} => 200 | noted again=/updatedAt
-PATCH {D}/entries/{e} {"readAt": {first}, "body": {says 본문 둘째}} => 200 | second=/updatedAt
+PATCH {D}/entries/{e} {"mood": "great"} => 200 | /updatedAt number | noted again=/updatedAt
+PATCH {D}/entries/{e} {"readAt": {first}, "body": {says 본문 둘째}} => 200 | /updatedAt number | second=/updatedAt
 PATCH {D}/entries/{e} {"readAt": {first}, "body": {says stale}} => 409"#;
     steps.run(asked).await;
     assert!(plus(&steps, "noted", 0) > plus(&steps, "made", 0));
@@ -687,7 +687,7 @@ async fn append_body_appends_atomically_coordinates_with_room_and_enforces_limit
 POST {D}/entries {"date": "2024-06-01"} => 201 | e=/id
 PATCH {D}/entries/{e} {"appendBody": {says 첫 문단}, "weather": "비"} => 200
   | has {"body": {says 첫 문단}, "weather": "비"}
-PATCH {D}/entries/{e} {"appendBody": {says 둘째 문단}} => 200 | /body is {two} | second=/updatedAt
+PATCH {D}/entries/{e} {"appendBody": {says 둘째 문단}} => 200 | /body is {two} | /updatedAt number | second=/updatedAt
 PATCH {D}/entries/{e} {"appendBody": null, "mood": "okay"} => 200
 GET {D}/entries/{e} => 200 | /body is {two}
 PATCH {D}/entries/{e} {"readAt": {second}, "body": {says a}, "appendBody": {says b}} => 400 | at /appendBody"#;
@@ -717,8 +717,8 @@ POST {D}/entries {"date": "2024-07-01"} => 201 | e=/id
 DELETE {D}/entries/{e} => 204
 GET {D}/trash/entries => 200 | is []
 POST {D}/entries/{e}/restore {} => 404
-POST {D}/entries {"date": "2024-07-02"} => 201 | e=/id | made=/updatedAt
-PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 지울 글}} => 200 | read=/updatedAt
+POST {D}/entries {"date": "2024-07-02"} => 201 | e=/id | /updatedAt number | made=/updatedAt
+PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 지울 글}} => 200 | /updatedAt number | read=/updatedAt
 PATCH {D}/entries/{e} {"readAt": {read}, "body": null} => 200
 DELETE {D}/entries/{e} => 204
 GET {D}/trash/entries => 200 | is []"#;
@@ -734,7 +734,7 @@ GET {D}/trash/entries => 200 | is []"#;
     ] {
         steps
             .run(&format!(
-                r#"POST {{D}}/entries {{"date": "{day}"{note}}} => 201 | e=/id | made=/updatedAt"#
+                r#"POST {{D}}/entries {{"date": "{day}"{note}}} => 201 | e=/id | /updatedAt number | made=/updatedAt"#
             ))
             .await;
         if body != "null" {

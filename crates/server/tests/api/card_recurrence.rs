@@ -191,7 +191,7 @@ async fn advancing_card(steps: &mut Steps) -> Card {
 POST {cards} {"title": "monthly closing", "recurrence": {advancing},
   "properties": {"status": "todo", "due": {"from": "2099-01-31"}}, "body": {"type": "doc", "content": [
   {"type": "taskList", "content": [{"type": "taskItem", "attrs": {"checked": true}, "content": [
-  {"type": "paragraph", "content": [{"type": "text", "text": "reconcile"}]}]}]}]}} => 201 | c=/id | read-at=/updatedAt"#;
+  {"type": "paragraph", "content": [{"type": "text", "text": "reconcile"}]}]}]}]}} => 201 | c=/id | /updatedAt number | read-at=/updatedAt"#;
     steps.run(asked).await.created_json()
 }
 
@@ -451,15 +451,15 @@ async fn undoing_the_completion_of_the_last_occurrence_gives_the_rule_back() {
     let asked = r#"
 POST {cards} {"title": "closing", "properties": {"status": "todo", "due": {"from": "2099-01-31"}},
   "recurrence": {"every": 1, "unit": "month", "anchor": "due", "until": "2099-03-15", "mode": "advance_due"}} => 201
-  | c=/id | read-at=/updatedAt
+  | c=/id | /updatedAt number | read-at=/updatedAt
 PATCH {ws}/cards/{c} {"updatedProperties": {"status": "done"}, "readAt": {read-at}} => 200
-  | /properties/due is {"from": "2099-02-28"} | /recurrence/from is "2099-01-31" | rule=/recurrence | read-at=/updatedAt
+  | /properties/due is {"from": "2099-02-28"} | /recurrence/from is "2099-01-31" | rule=/recurrence | /updatedAt number | read-at=/updatedAt
 PATCH {ws}/cards/{c} {"updatedProperties": {"status": "done"}, "readAt": {read-at}} => 200 | /recurrence is null
 POST {cards}/batch-revert {"cards": [{"cardId": "{c}", "recurrence": {rule},
   "takeBackNext": {"nextId": "{c}", "recurrence": {rule}}}]} => 400
 POST {cards}/batch-revert {"cards": [{"cardId": "{c}", "updatedProperties": {"status": "todo"},
   "recurrence": {rule}}]} => 200 | /cards/0/recurrence is {rule}
-GET {ws}/cards/{c} => 200 | /properties/status is "todo" | /properties/due is {"from": "2099-02-28"} | read-at=/updatedAt
+GET {ws}/cards/{c} => 200 | /properties/status is "todo" | /properties/due is {"from": "2099-02-28"} | /updatedAt number | read-at=/updatedAt
 PATCH {ws}/cards/{c} {"updatedProperties": {"status": "done"}, "readAt": {read-at}} => 200
   | /properties/status is "done" | /recurrence is null"#;
     steps.run(asked).await;

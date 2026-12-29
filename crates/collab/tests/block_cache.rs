@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use fvoci_collab::testing::{Editor, to_body};
 use fvoci_collab::{
-    BodyDoc, BodyTakeError, FIELD, TakeError, UpdateLimits, from_state, new_doc, state_counts,
-    state_of, take_update,
+    BodyDoc, BodyTakeError, FIELD, TakeError, TakenInPlace, UpdateLimits, from_state, new_doc,
+    state_counts, state_of, take_update,
 };
 use fvoci_model::{
     BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES, Body, BodyError, TABLE_MAX_COLUMNS,
@@ -139,6 +139,73 @@ fn assert_step_equivalent(
         (got, expected) => {
             panic!("{context}: outcome mismatch: got {got:?}, expected {expected:?}");
         }
+    }
+}
+
+/// A held document, with its incremental cache, beside the state and the count of
+/// changes that a scratch reference starts from.
+struct Held {
+    doc: BodyDoc,
+    state: Vec<u8>,
+    changes: u64,
+}
+
+impl Held {
+    /// `doc` at the state it encodes.
+    fn of(doc: BodyDoc) -> Self {
+        let state = doc.state();
+        Self::at(doc, state)
+    }
+
+    /// `doc`, which holds `state`.
+    fn at(doc: BodyDoc, state: Vec<u8>) -> Self {
+        let changes = state_counts(&state).expect("counts").changes;
+        Self {
+            doc,
+            state,
+            changes,
+        }
+    }
+
+    /// What a state opened to, at the state it was opened with.
+    fn opened(opened: TakenInPlace) -> Self {
+        Self {
+            state: opened.state.expect("from_state encodes"),
+            changes: opened.changes,
+            doc: opened.doc,
+        }
+    }
+
+    /// The document `state` opens to, at that state.
+    fn open(state: Vec<u8>) -> Self {
+        let doc = BodyDoc::from_state(&state, &ROOMY).expect("open").doc;
+        Self::at(doc, state)
+    }
+
+    /// What a scratch reference at the held state makes of `update`.
+    fn scratch_take(&self, update: &[u8]) -> Result<fvoci_collab::Taken, TakeError> {
+        let reference = from_state(&self.state, &ROOMY).expect("ref").doc;
+        take_update(&reference, update, &ROOMY)
+    }
+
+    /// [`assert_step_equivalent`] of what is held, which is then what came of it.
+    fn step(&mut self, update: &[u8], limits: &UpdateLimits, context: &str) {
+        let doc = std::mem::replace(&mut self.doc, BodyDoc::new());
+        self.doc = assert_step_equivalent(
+            doc,
+            &mut self.state,
+            &mut self.changes,
+            update,
+            limits,
+            context,
+        );
+    }
+
+    /// Settles what is held, as at a fold or a close, and holds what came of it.
+    fn settle(&mut self, what: &str) {
+        let doc = std::mem::replace(&mut self.doc, BodyDoc::new());
+        let settled = doc.settle(self.state.clone(), &ROOMY).expect(what);
+        (self.doc, self.state, self.changes) = (settled.doc, settled.state, settled.changes);
     }
 }
 
@@ -358,44 +425,39 @@ fn incremental_block_cache_matches_full_projection_across_rich_edit_sequences() 
         let mut rng = Random::new(seed * 97 + 13);
         let initial = body_of(&random::document(&mut rng));
         // Alternate cold-open via `from_body` vs cached-open via `from_state`.
-        let mut held = if seed.is_multiple_of(2) {
+        let mut held = Held::of(if seed.is_multiple_of(2) {
             let base_state = BodyDoc::from_body(Some(&initial)).state();
             BodyDoc::from_state(&base_state, &ROOMY)
                 .expect("from_state")
                 .doc
         } else {
             BodyDoc::from_body(Some(&initial))
-        };
-        let mut state = held.state();
-        let mut changes = state_counts(&state).expect("counts").changes;
+        });
 
         for step in 0..25_usize {
             let ctx = format!("seed {seed} step {step}");
             // Every 5th step, merge two concurrent client updates into one.
             let update = if step % 5 == 4 {
-                let u1 = peer_edit(&state, 100 + seed, |txn, root| {
+                let u1 = peer_edit(&held.state, 100 + seed, |txn, root| {
                     mutate_existing_block(txn, root, &mut rng, step * 2);
                 });
-                let u2 = peer_edit(&state, 200 + seed, |txn, root| {
+                let u2 = peer_edit(&held.state, 200 + seed, |txn, root| {
                     mutate_existing_block(txn, root, &mut rng, step * 2 + 1);
                 });
                 yrs::merge_updates_v1([&u1, &u2]).expect("merge")
             } else {
-                peer_edit(&state, 300 + seed, |txn, root| {
+                peer_edit(&held.state, 300 + seed, |txn, root| {
                     mutate_existing_block(txn, root, &mut rng, step);
                 })
             };
 
-            held = assert_step_equivalent(held, &mut state, &mut changes, &update, &ROOMY, &ctx);
+            held.step(&update, &ROOMY, &ctx);
 
             // Periodically exercise refusals (Untouched and Dirty) and `settle`.
             match step % 8 {
                 2 => {
                     // Pre-apply Untouched refusal: invalid bytes leave cache untouched.
-                    held = assert_step_equivalent(
-                        held,
-                        &mut state,
-                        &mut changes,
+                    held.step(
                         &[0xff, 0x01, 0x02],
                         &ROOMY,
                         &format!("{ctx} untouched-junk"),
@@ -403,28 +465,16 @@ fn incremental_block_cache_matches_full_projection_across_rich_edit_sequences() 
                 }
                 4 => {
                     // Post-apply Dirty refusal: tight body_bytes must report exact size.
-                    let grow = Editor::join(500 + seed, &state)
+                    let grow = Editor::join(500 + seed, &held.state)
                         .append_paragraph("exceeds tight body_bytes limit");
                     let tight = UpdateLimits {
                         body_bytes: 5,
                         ..ROOMY
                     };
-                    held = assert_step_equivalent(
-                        held,
-                        &mut state,
-                        &mut changes,
-                        &grow,
-                        &tight,
-                        &format!("{ctx} dirty-body-too-large"),
-                    );
+                    held.step(&grow, &tight, &format!("{ctx} dirty-body-too-large"));
                 }
-                6 => {
-                    // Settle at fold/close and continue editing incrementally afterward.
-                    let settled = held.settle(state.clone(), &ROOMY).expect("settle");
-                    state = settled.state;
-                    changes = settled.changes;
-                    held = settled.doc;
-                }
+                // Settle at fold/close and continue editing incrementally afterward.
+                6 => held.settle("settle"),
                 _ => {}
             }
         }
@@ -450,28 +500,24 @@ fn clean_table_with_empty_row_text_matches_full_repair_when_another_block_fails(
         let p2 = root.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
         p2.push_back(&mut txn, XmlTextPrelim::new("second"));
     }
-    let mut state = state_of(&doc);
-    let mut changes = state_counts(&state).expect("counts").changes;
+    let state = state_of(&doc);
     let opened = BodyDoc::from_state(&state, &ROOMY).expect("valid initial state");
     assert_eq!(opened.repair.deleted, 0, "empty row text passes to_body");
-    let mut held = opened.doc;
+    let mut held = Held::at(opened.doc, state);
 
     // 1. Ordinary edit to another paragraph leaves the clean table untouched.
-    let edit1 = peer_edit(&state, 10, |txn, root| {
+    let edit1 = peer_edit(&held.state, 10, |txn, root| {
         let p = root.push_back(txn, XmlElementPrelim::empty("paragraph"));
         p.push_back(txn, XmlTextPrelim::new("ordinary"));
     });
-    held = assert_step_equivalent(held, &mut state, &mut changes, &edit1, &ROOMY, "ordinary");
+    held.step(&edit1, &ROOMY, "ordinary");
 
     // 2. Adding an invalid block at the end triggers repair: full `Survey::row` deletes
     //    the empty `XmlText` in the untouched table AND deletes the unknown block!
-    let edit2 = peer_edit(&state, 11, |txn, root| {
+    let edit2 = peer_edit(&held.state, 11, |txn, root| {
         root.push_back(txn, XmlElementPrelim::empty("nothing-a-body-has"));
     });
-    let _held = assert_step_equivalent(
-        held,
-        &mut state,
-        &mut changes,
+    held.step(
         &edit2,
         &ROOMY,
         "repair deletes both unknown block and clean table empty row text",
@@ -483,22 +529,17 @@ fn clean_table_with_empty_row_text_matches_full_repair_when_another_block_fails(
 /// document transitions (0 blocks, 1 empty paragraph with `body_bytes: 1`, 2 empty paragraphs).
 #[test]
 fn file_ids_document_order_and_empty_document_transitions_match_full_projection() {
-    let mut held = BodyDoc::new();
-    let mut state = held.state();
-    let mut changes = state_counts(&state).expect("counts").changes;
+    let mut held = Held::of(BodyDoc::new());
 
     // 1. Insert 1 empty paragraph with body_bytes=1: empty doc (`None`) must still pass!
-    let empty_para = peer_edit(&state, 10, |txn, root| {
+    let empty_para = peer_edit(&held.state, 10, |txn, root| {
         root.push_back(txn, XmlElementPrelim::empty("paragraph"));
     });
     let tiny = UpdateLimits {
         body_bytes: 1,
         ..ROOMY
     };
-    held = assert_step_equivalent(
-        held,
-        &mut state,
-        &mut changes,
+    held.step(
         &empty_para,
         &tiny,
         "one empty paragraph is None even with body_bytes=1",
@@ -506,13 +547,10 @@ fn file_ids_document_order_and_empty_document_transitions_match_full_projection(
 
     // 2. A second empty paragraph makes a non-empty 68-byte body: fails body_bytes=67,
     //    passes body_bytes=68.
-    let second_empty = peer_edit(&state, 11, |txn, root| {
+    let second_empty = peer_edit(&held.state, 11, |txn, root| {
         root.push_back(txn, XmlElementPrelim::empty("paragraph"));
     });
-    held = assert_step_equivalent(
-        held,
-        &mut state,
-        &mut changes,
+    held.step(
         &second_empty,
         &UpdateLimits {
             body_bytes: 67,
@@ -520,10 +558,7 @@ fn file_ids_document_order_and_empty_document_transitions_match_full_projection(
         },
         "two empty paragraphs refused at 67 bytes",
     );
-    held = assert_step_equivalent(
-        held,
-        &mut state,
-        &mut changes,
+    held.step(
         &second_empty,
         &UpdateLimits {
             body_bytes: 68,
@@ -534,48 +569,34 @@ fn file_ids_document_order_and_empty_document_transitions_match_full_projection(
 
     // 3. Insert images/files out of client-ID order (higher client ID at index 0!) to
     //    prove `file_ids` follows document order, not `BTreeMap<ID, _>` key order.
-    let add_b = peer_edit(&state, 5, |txn, root| {
+    let add_b = peer_edit(&held.state, 5, |txn, root| {
         let img = root.push_back(txn, XmlElementPrelim::empty("image"));
         img.insert_attribute(txn, "fileId", "b.png");
     });
-    held = assert_step_equivalent(held, &mut state, &mut changes, &add_b, &ROOMY, "add b");
+    held.step(&add_b, &ROOMY, "add b");
 
-    let prepend_a = peer_edit(&state, 999, |txn, root| {
+    let prepend_a = peer_edit(&held.state, 999, |txn, root| {
         let f = root.push_front(txn, XmlElementPrelim::empty("file"));
         f.insert_attribute(txn, "fileId", "a.pdf");
     });
-    held = assert_step_equivalent(
-        held,
-        &mut state,
-        &mut changes,
-        &prepend_a,
-        &ROOMY,
-        "prepend a with higher client id",
-    );
-    assert_eq!(held.file_ids(), vec!["a.pdf", "b.png"]);
+    held.step(&prepend_a, &ROOMY, "prepend a with higher client id");
+    assert_eq!(held.doc.file_ids(), vec!["a.pdf", "b.png"]);
 
     // 4. Duplicate fileId in a third block + delete all blocks back to empty root.
-    let dup_a = peer_edit(&state, 20, |txn, root| {
+    let dup_a = peer_edit(&held.state, 20, |txn, root| {
         let img = root.push_back(txn, XmlElementPrelim::empty("image"));
         img.insert_attribute(txn, "fileId", "a.pdf");
     });
-    held = assert_step_equivalent(held, &mut state, &mut changes, &dup_a, &ROOMY, "dup a");
-    assert_eq!(held.file_ids(), vec!["a.pdf", "b.png"]);
+    held.step(&dup_a, &ROOMY, "dup a");
+    assert_eq!(held.doc.file_ids(), vec!["a.pdf", "b.png"]);
 
-    let clear_all = peer_edit(&state, 21, |txn, root| {
+    let clear_all = peer_edit(&held.state, 21, |txn, root| {
         let len = root.len(txn);
         root.remove_range(txn, 0, len);
     });
-    held = assert_step_equivalent(
-        held,
-        &mut state,
-        &mut changes,
-        &clear_all,
-        &tiny,
-        "clear back to empty root",
-    );
-    assert_eq!(held.file_ids(), Vec::<String>::new());
-    assert_eq!(held.body().expect("empty body"), None);
+    held.step(&clear_all, &tiny, "clear back to empty root");
+    assert_eq!(held.doc.file_ids(), Vec::<String>::new());
+    assert_eq!(held.doc.body().expect("empty body"), None);
 }
 
 /// Verifies exact error equivalence on node, depth, byte, and root-value limits, including
@@ -587,70 +608,48 @@ fn limit_boundaries_and_invalid_root_values_match_full_projection() {
         "type": "doc",
         "content": vec![json!({"type": "horizontalRule"}); BODY_MAX_NODES - 2],
     });
-    let base_doc = BodyDoc::from_body(Some(&body_of(&near_full)));
-    let mut state = base_doc.state();
-    let mut changes = state_counts(&state).expect("counts").changes;
-    let mut held = BodyDoc::from_state(&state, &ROOMY).expect("open").doc;
+    let mut held = Held::open(BodyDoc::from_body(Some(&body_of(&near_full))).state());
 
     // Adding 2 valid horizontalRules exceeds BODY_MAX_NODES (100,001 > 100,000) -> TooManyNodes.
-    let over_nodes = peer_edit(&state, 10, |txn, root| {
+    let over_nodes = peer_edit(&held.state, 10, |txn, root| {
         root.push_back(txn, XmlElementPrelim::empty("horizontalRule"));
         root.push_back(txn, XmlElementPrelim::empty("horizontalRule"));
     });
-    held = assert_step_equivalent(
-        held,
-        &mut state,
-        &mut changes,
-        &over_nodes,
-        &ROOMY,
-        "over BODY_MAX_NODES",
-    );
+    held.step(&over_nodes, &ROOMY, "over BODY_MAX_NODES");
 
     // Adding 1 valid horizontalRule + 2 invalid nodes (50,002 raw nodes, 50,000 after repair)
     // must repair and succeed identically to `take_update`!
-    let repairable_over = peer_edit(&state, 11, |txn, root| {
+    let repairable_over = peer_edit(&held.state, 11, |txn, root| {
         root.push_back(txn, XmlElementPrelim::empty("horizontalRule"));
         root.push_back(txn, XmlElementPrelim::empty("unknown-a"));
         root.push_back(txn, XmlElementPrelim::empty("unknown-b"));
     });
-    held = assert_step_equivalent(
-        held,
-        &mut state,
-        &mut changes,
+    held.step(
         &repairable_over,
         &ROOMY,
         "repair deletes invalid blocks to stay within BODY_MAX_NODES",
     );
 
     // TooDeep (depth 61) -> exact BodyError::TooDeep match.
-    let deep = peer_edit(&state, 12, |txn, root| {
+    let deep = peer_edit(&held.state, 12, |txn, root| {
         let mut parent = root.push_back(txn, XmlElementPrelim::empty("blockquote"));
         for _ in 2..BODY_MAX_DEPTH {
             parent = parent.push_back(txn, XmlElementPrelim::empty("blockquote"));
         }
         parent.push_back(txn, XmlElementPrelim::empty("paragraph"));
     });
-    held = assert_step_equivalent(held, &mut state, &mut changes, &deep, &ROOMY, "too deep");
+    held.step(&deep, &ROOMY, "too deep");
 
     // Raw value inserted directly into root -> unrepairable InvalidNode match.
-    let bad_root_val = peer_edit(&state, 13, |txn, root| {
+    let bad_root_val = peer_edit(&held.state, 13, |txn, root| {
         let arr: &ArrayRef = root.as_ref();
         arr.push_back(txn, 42);
     });
-    let _held = assert_step_equivalent(
-        held,
-        &mut state,
-        &mut changes,
-        &bad_root_val,
-        &ROOMY,
-        "raw value in root",
-    );
+    held.step(&bad_root_val, &ROOMY, "raw value in root");
 
     // BODY_MAX_BYTES boundary check.
-    let doc_small = BodyDoc::new();
-    let mut small_state = doc_small.state();
-    let mut small_changes = state_counts(&small_state).expect("counts").changes;
-    let huge = peer_edit(&small_state, 14, |txn, root| {
+    let mut small = Held::of(BodyDoc::new());
+    let huge = peer_edit(&small.state, 14, |txn, root| {
         let p = root.push_back(txn, XmlElementPrelim::empty("paragraph"));
         p.push_back(txn, XmlTextPrelim::new("x".repeat(BODY_MAX_BYTES + 10)));
     });
@@ -662,14 +661,7 @@ fn limit_boundaries_and_invalid_root_values_match_full_projection() {
     };
     let ref_err = take_update(&new_doc(), &huge, &roomy_state).expect_err("over BODY_MAX_BYTES");
     assert_eq!(ref_err, TakeError::Body(BodyError::TooLarge));
-    let _ = assert_step_equivalent(
-        doc_small,
-        &mut small_state,
-        &mut small_changes,
-        &huge,
-        &roomy_state,
-        "over BODY_MAX_BYTES",
-    );
+    small.step(&huge, &roomy_state, "over BODY_MAX_BYTES");
 }
 
 fn random_adversarial_update(
@@ -685,61 +677,27 @@ fn random_adversarial_update(
             .state_vector()
             .get(&yrs::ClientID::new(client)),
     );
+    let under_body = |content: Content| {
+        Update::of(client, clock, vec![Change::under(Parent::body(), content)]).bytes()
+    };
     match rng.below(10) {
-        0 => Update::of(
-            client,
-            clock,
-            vec![Change::under(
-                Parent::body(),
-                Content::element(if rng.chance(2) {
-                    "paragraph"
-                } else {
-                    "bogus-node"
-                }),
-            )],
-        )
-        .bytes(),
-        1 => Update::of(
-            client,
-            clock,
-            vec![Change::under(Parent::body(), Content::xml_text())],
-        )
-        .bytes(),
-        2 => Update::of(
-            client,
-            clock,
-            vec![Change::under(
-                Parent::body(),
-                Content::values(vec![value::whole(7)]),
-            )],
-        )
-        .bytes(),
-        3 => Update::of(
-            client,
-            clock,
-            vec![Change::under(
-                Parent::body(),
-                Content::Format(b"bold".to_vec(), b"true".to_vec()),
-            )],
-        )
-        .bytes(),
-        4 => {
-            let content = match rng.below(3) {
-                0 => Content::Binary(vec![1, 2, 3]),
-                1 => Content::Embed(b"{}".to_vec()),
-                _ => Content::Text(b"stray".to_vec()),
+        0 => {
+            let tag = if rng.chance(2) {
+                "paragraph"
+            } else {
+                "bogus-node"
             };
-            Update::of(client, clock, vec![Change::under(Parent::body(), content)]).bytes()
+            under_body(Content::element(tag))
         }
-        5 => {
-            let kind = *rng.pick(&[0_u8, 1, 2, 4]);
-            Update::of(
-                client,
-                clock,
-                vec![Change::under(Parent::body(), Content::Type(kind, None))],
-            )
-            .bytes()
-        }
+        1 => under_body(Content::xml_text()),
+        2 => under_body(Content::values(vec![value::whole(7)])),
+        3 => under_body(Content::Format(b"bold".to_vec(), b"true".to_vec())),
+        4 => under_body(match rng.below(3) {
+            0 => Content::Binary(vec![1, 2, 3]),
+            1 => Content::Embed(b"{}".to_vec()),
+            _ => Content::Text(b"stray".to_vec()),
+        }),
+        5 => under_body(Content::Type(*rng.pick(&[0_u8, 1, 2, 4]), None)),
         6 => {
             let sv = doc_now.transact().state_vector();
             let entries: Vec<(u64, u32)> = sv.iter().map(|(c, k)| (c.get(), *k)).collect();
@@ -777,17 +735,12 @@ fn adversarial_wire_updates_agree_between_incremental_and_scratch_take() {
     for seed in 1..=80_u64 {
         let mut rng = Random::new(seed * 1_000_003 + 7);
         let init = body_of(&random::document(&mut rng));
-        let mut state = BodyDoc::from_body(Some(&init)).state();
-        let mut changes = state_counts(&state).expect("counts").changes;
-        let mut held = BodyDoc::from_state(&state, &ROOMY).expect("open").doc;
+        let mut held = Held::open(BodyDoc::from_body(Some(&init)).state());
 
         for step in 0..12_usize {
-            let doc_now: Doc = from_state(&state, &ROOMY).expect("ref").doc;
-            let update = random_adversarial_update(&state, &doc_now, &mut rng, step);
-            held = assert_step_equivalent(
-                held,
-                &mut state,
-                &mut changes,
+            let doc_now: Doc = from_state(&held.state, &ROOMY).expect("ref").doc;
+            let update = random_adversarial_update(&held.state, &doc_now, &mut rng, step);
+            held.step(
                 &update,
                 &ROOMY,
                 &format!("adversarial seed {seed} step {step}"),
@@ -810,44 +763,22 @@ fn format_item_at_root_prepend_and_append_cannot_bypass_cache() {
         vec![Change::under(Parent::body(), Content::element("paragraph"))],
     )
     .bytes();
-    let mut state_a = BodyDoc::from_state(&base_a, &ROOMY)
+    let state_a = BodyDoc::from_state(&base_a, &ROOMY)
         .expect("open a")
         .state
         .expect("from_state encodes");
-    let mut changes_a = state_counts(&state_a).expect("counts").changes;
-    let held_a = BodyDoc::from_state(&state_a, &ROOMY).expect("open a").doc;
+    let mut held_a = Held::open(state_a);
     let prepend_fmt = Update::of(1, 0, vec![Change::under(Parent::body(), format_bold())]).bytes();
     assert!(
-        take_update(
-            &from_state(&state_a, &ROOMY).expect("ref").doc,
-            &prepend_fmt,
-            &ROOMY
-        )
-        .is_err(),
+        held_a.scratch_take(&prepend_fmt).is_err(),
         "(a) scratch take_update refuses leading Format at root"
     );
-    let _ = assert_step_equivalent(
-        held_a,
-        &mut state_a,
-        &mut changes_a,
-        &prepend_fmt,
-        &ROOMY,
-        "(a) prepend Format before block",
-    );
+    held_a.step(&prepend_fmt, &ROOMY, "(a) prepend Format before block");
 
     // (b) Empty root + Format (valid: root.len() == 0), then append valid block after it.
-    let mut held_b = BodyDoc::new();
-    let mut state_b = held_b.state();
-    let mut changes_b = state_counts(&state_b).expect("counts").changes;
+    let mut held_b = Held::of(BodyDoc::new());
     let fmt_only = Update::of(1, 0, vec![Change::under(Parent::body(), format_bold())]).bytes();
-    held_b = assert_step_equivalent(
-        held_b,
-        &mut state_b,
-        &mut changes_b,
-        &fmt_only,
-        &ROOMY,
-        "(b1) Format alone in empty root",
-    );
+    held_b.step(&fmt_only, &ROOMY, "(b1) Format alone in empty root");
     let after_fmt = Update::of(
         10,
         0,
@@ -855,18 +786,10 @@ fn format_item_at_root_prepend_and_append_cannot_bypass_cache() {
     )
     .bytes();
     assert!(
-        take_update(
-            &from_state(&state_b, &ROOMY).expect("ref").doc,
-            &after_fmt,
-            &ROOMY
-        )
-        .is_err(),
+        held_b.scratch_take(&after_fmt).is_err(),
         "(b2) scratch take_update refuses block after leading Format"
     );
-    let _ = assert_step_equivalent(
-        held_b,
-        &mut state_b,
-        &mut changes_b,
+    held_b.step(
         &after_fmt,
         &ROOMY,
         "(b2) append block after Format in empty root",
@@ -893,27 +816,17 @@ fn format_item_at_root_exposed_by_delete_or_repair_cannot_bypass_cache() {
     )
     .bytes();
     let opened_c = BodyDoc::from_state(&base_c, &ROOMY).expect("(c) valid initial doc");
-    let mut state_c = opened_c.state.expect("from_state encodes");
-    let mut changes_c = opened_c.changes;
-    let held_c = opened_c.doc;
+    let mut held_c = Held::opened(opened_c);
     let del_first = Update {
         runs: Vec::new(),
         deleted: vec![(10, vec![(0, 1)])],
     }
     .bytes();
     assert!(
-        take_update(
-            &from_state(&state_c, &ROOMY).expect("ref").doc,
-            &del_first,
-            &ROOMY
-        )
-        .is_err(),
+        held_c.scratch_take(&del_first).is_err(),
         "(c) scratch take_update refuses deleting Block1 to expose Format"
     );
-    let _ = assert_step_equivalent(
-        held_c,
-        &mut state_c,
-        &mut changes_c,
+    held_c.step(
         &del_first,
         &ROOMY,
         "(c) delete Block1 exposing Format at root.start",
@@ -936,13 +849,8 @@ fn format_item_at_root_exposed_by_delete_or_repair_cannot_bypass_cache() {
     let got_open_d = BodyDoc::from_state(&raw_d, &ROOMY).expect_err("(d) BodyDoc refuses");
     assert_eq!(got_open_d, ref_open_d, "(d) from_state error matches");
 
-    let held_d = BodyDoc::new();
-    let mut state_d = held_d.state();
-    let mut changes_d = state_counts(&state_d).expect("counts").changes;
-    let _ = assert_step_equivalent(
-        held_d,
-        &mut state_d,
-        &mut changes_d,
+    let mut held_d = Held::of(BodyDoc::new());
+    held_d.step(
         &raw_d,
         &ROOMY,
         "(d) take_in_place repair exposing Format at root.start",
@@ -955,32 +863,20 @@ fn format_item_at_root_exposed_by_delete_or_repair_cannot_bypass_cache() {
 #[test]
 fn settle_unchanged_converged_and_failed_preserve_exact_equivalence() {
     // 1. Canonical (unchanged pass 1) settle with file blocks, then more edits.
-    let mut held = BodyDoc::new();
-    let mut state = held.state();
-    let mut changes = state_counts(&state).expect("counts").changes;
-    let add_img = peer_edit(&state, 10, |txn, root| {
+    let mut held = Held::of(BodyDoc::new());
+    let add_img = peer_edit(&held.state, 10, |txn, root| {
         let img = root.push_back(txn, XmlElementPrelim::empty("image"));
         img.insert_attribute(txn, "fileId", "settled-a.png");
     });
-    held = assert_step_equivalent(held, &mut state, &mut changes, &add_img, &ROOMY, "add img");
-    let settled = held.settle(state.clone(), &ROOMY).expect("pass-1 settle");
-    assert_eq!(settled.doc.file_ids(), vec!["settled-a.png"]);
-    state = settled.state;
-    changes = settled.changes;
-    held = settled.doc;
-    let prepend_file = peer_edit(&state, 20, |txn, root| {
+    held.step(&add_img, &ROOMY, "add img");
+    held.settle("pass-1 settle");
+    assert_eq!(held.doc.file_ids(), vec!["settled-a.png"]);
+    let prepend_file = peer_edit(&held.state, 20, |txn, root| {
         let file = root.push_front(txn, XmlElementPrelim::empty("file"));
         file.insert_attribute(txn, "fileId", "settled-0.pdf");
     });
-    held = assert_step_equivalent(
-        held,
-        &mut state,
-        &mut changes,
-        &prepend_file,
-        &ROOMY,
-        "edit after unchanged settle",
-    );
-    assert_eq!(held.file_ids(), vec!["settled-0.pdf", "settled-a.png"]);
+    held.step(&prepend_file, &ROOMY, "edit after unchanged settle");
+    assert_eq!(held.doc.file_ids(), vec!["settled-0.pdf", "settled-a.png"]);
 
     // 2. Failed settle returns intact `BodyDoc` with intact cache and `file_ids`.
     let tight = UpdateLimits {
@@ -988,7 +884,8 @@ fn settle_unchanged_converged_and_failed_preserve_exact_equivalence() {
         ..ROOMY
     };
     let err = held
-        .settle(state.clone(), &tight)
+        .doc
+        .settle(held.state.clone(), &tight)
         .expect_err("tight settle fails");
     assert_eq!(err.doc.file_ids(), vec!["settled-0.pdf", "settled-a.png"]);
 
@@ -1008,18 +905,10 @@ fn settle_unchanged_converged_and_failed_preserve_exact_equivalence() {
         ],
     )
     .bytes();
-    let held_nc = BodyDoc::new();
-    let mut state_nc = held_nc.state();
-    let mut changes_nc = state_counts(&state_nc).expect("counts").changes;
-    let held_nc = assert_step_equivalent(
-        held_nc,
-        &mut state_nc,
-        &mut changes_nc,
-        &non_canonical,
-        &ROOMY,
-        "non-canonical initial take",
-    );
+    let mut held_nc = Held::of(BodyDoc::new());
+    held_nc.step(&non_canonical, &ROOMY, "non-canonical initial take");
     let converged = held_nc
+        .doc
         .settle(non_canonical.clone(), &ROOMY)
         .expect("pass-2 converge settle");
     assert!(
@@ -1027,21 +916,17 @@ fn settle_unchanged_converged_and_failed_preserve_exact_equivalence() {
         "non-canonical state must squash on reload (exercising SettlePass::Converged)"
     );
     assert_eq!(converged.doc.file_ids(), Vec::<String>::new());
-    state_nc = converged.state;
-    changes_nc = converged.changes;
-    let follow_up = peer_edit(&state_nc, 99, |txn, root| {
+    let mut held_nc = Held {
+        doc: converged.doc,
+        state: converged.state,
+        changes: converged.changes,
+    };
+    let follow_up = peer_edit(&held_nc.state, 99, |txn, root| {
         let img = root.push_back(txn, XmlElementPrelim::empty("image"));
         img.insert_attribute(txn, "fileId", "after-converge.png");
     });
-    let held_nc = assert_step_equivalent(
-        converged.doc,
-        &mut state_nc,
-        &mut changes_nc,
-        &follow_up,
-        &ROOMY,
-        "edit after pass-2 converged settle",
-    );
-    assert_eq!(held_nc.file_ids(), vec!["after-converge.png"]);
+    held_nc.step(&follow_up, &ROOMY, "edit after pass-2 converged settle");
+    assert_eq!(held_nc.doc.file_ids(), vec!["after-converge.png"]);
 }
 
 /// Verifies an update is refused with `TakeError::Body(BodyError::TableTooLarge)` on both
@@ -1055,29 +940,20 @@ fn assert_table_too_large_and_recovers(
     let initial_body = body_of(initial);
     let initial_state = BodyDoc::from_body(Some(&initial_body)).state();
     let opened = BodyDoc::from_state(&initial_state, &ROOMY).expect("initial table opens");
-    let mut state = opened.state.unwrap_or_else(|| opened.doc.state());
-    let mut changes = opened.changes;
-    let update = bad_update(&state);
-    let ref_err = take_update(
-        &from_state(&state, &ROOMY).expect("ref").doc,
-        &update,
-        &ROOMY,
-    )
-    .expect_err(label);
+    let mut held = Held {
+        state: opened.state.unwrap_or_else(|| opened.doc.state()),
+        changes: opened.changes,
+        doc: opened.doc,
+    };
+    let update = bad_update(&held.state);
+    let ref_err = held.scratch_take(&update).expect_err(label);
     assert!(
         matches!(ref_err, TakeError::Body(BodyError::TableTooLarge { .. })),
         "expected TableTooLarge for {label}, got {ref_err:?}"
     );
-    let held = assert_step_equivalent(opened.doc, &mut state, &mut changes, &update, &ROOMY, label);
-    let valid_after = Editor::join(client_after, &state).append_paragraph("still clean");
-    let _held = assert_step_equivalent(
-        held,
-        &mut state,
-        &mut changes,
-        &valid_after,
-        &ROOMY,
-        &format!("valid edit after {label}"),
-    );
+    held.step(&update, &ROOMY, label);
+    let valid_after = Editor::join(client_after, &held.state).append_paragraph("still clean");
+    held.step(&valid_after, &ROOMY, &format!("valid edit after {label}"));
 }
 
 /// Oversized table updates (> `TABLE_MAX_ROWS` rows, > `TABLE_MAX_COLUMNS` columns, or
@@ -1160,9 +1036,7 @@ fn root_map_entry_injection_matches_scratch_take_and_never_leaks_files() {
     }));
     let opened = BodyDoc::from_state(&BodyDoc::from_body(Some(&initial)).state(), &ROOMY)
         .expect("initial opens");
-    let mut state = opened.state.expect("from_state encodes");
-    let mut changes = opened.changes;
-    let mut held = opened.doc;
+    let mut held = Held::opened(opened);
 
     // Scenario 1a: wire update injecting `XmlText("evil")` list child + valid `paragraph`
     // and `image`/`file` map entries (`key = Some(b"k")` / `Some(b"f")`) under `root`.
@@ -1182,19 +1056,16 @@ fn root_map_entry_injection_matches_scratch_take_and_never_leaks_files() {
         ],
     )
     .bytes();
-    held = assert_step_equivalent(
-        held,
-        &mut state,
-        &mut changes,
+    held.step(
         &scenario_1_wire,
         &ROOMY,
         "scenario 1a: XmlText(evil) + map-entry paragraph/image on root",
     );
-    assert_eq!(held.file_ids(), vec!["legit.png"]);
+    assert_eq!(held.doc.file_ids(), vec!["legit.png"]);
 
     // Scenario 1b: cross-parent `(left = root list block, right = image fileId attribute)`
     // attempting to smuggle `parent_sub = Some("fileId")` onto `root` via `yrs` neighbor copy.
-    let doc_ref = from_state(&state, &ROOMY).expect("ref").doc;
+    let doc_ref = from_state(&held.state, &ROOMY).expect("ref").doc;
     let client_id = doc_ref
         .transact()
         .state_vector()
@@ -1222,15 +1093,12 @@ fn root_map_entry_injection_matches_scratch_take_and_never_leaks_files() {
         ],
     )
     .bytes();
-    held = assert_step_equivalent(
-        held,
-        &mut state,
-        &mut changes,
+    held.step(
         &cross_parent,
         &ROOMY,
         "scenario 1b: cross-parent neighbor parent_sub copy onto root",
     );
-    assert_eq!(held.file_ids(), vec!["legit.png"]);
+    assert_eq!(held.doc.file_ids(), vec!["legit.png"]);
 }
 
 /// Scenario 2: standalone map-entry `XmlElement("paragraph")` on `root` matches cold
@@ -1246,9 +1114,7 @@ fn standalone_root_map_entry_matches_scratch_take_and_recovers() {
     }));
     let opened = BodyDoc::from_state(&BodyDoc::from_body(Some(&initial)).state(), &ROOMY)
         .expect("initial opens");
-    let mut state = opened.state.expect("from_state encodes");
-    let mut changes = opened.changes;
-    let mut held = opened.doc;
+    let mut held = Held::opened(opened);
 
     let scenario_2_wire = Update::of(
         42,
@@ -1260,24 +1126,14 @@ fn standalone_root_map_entry_matches_scratch_take_and_recovers() {
         )],
     )
     .bytes();
-    held = assert_step_equivalent(
-        held,
-        &mut state,
-        &mut changes,
+    held.step(
         &scenario_2_wire,
         &ROOMY,
         "scenario 2: standalone map-entry paragraph on root",
     );
-    assert_eq!(held.file_ids(), vec!["legit.png"]);
+    assert_eq!(held.doc.file_ids(), vec!["legit.png"]);
 
-    let clean = Editor::join(43, &state).append_paragraph("clean follow-up");
-    let held = assert_step_equivalent(
-        held,
-        &mut state,
-        &mut changes,
-        &clean,
-        &ROOMY,
-        "clean edit after map-entry attempts",
-    );
-    assert_eq!(held.file_ids(), vec!["legit.png"]);
+    let clean = Editor::join(43, &held.state).append_paragraph("clean follow-up");
+    held.step(&clean, &ROOMY, "clean edit after map-entry attempts");
+    assert_eq!(held.doc.file_ids(), vec!["legit.png"]);
 }

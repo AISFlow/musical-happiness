@@ -45,7 +45,7 @@ async fn embed(steps: &mut Steps, path: &str) {
 async fn write_body(steps: &mut Steps, path: &str, body: &str) {
     let asked = format!(
         r#"
-GET {path} => 200 | read=/updatedAt
+GET {path} => 200 | /updatedAt number | read=/updatedAt
 PATCH {path} {{"body": {body}, "readAt": {{read}}}} => 200"#
     );
     steps.run(&asked).await;
@@ -181,7 +181,7 @@ async fn diary_is_completely_excluded_from_synced_blocks_and_action_buttons() {
     steps.name("own", format!("/w/{}", own_workspace(&th.client).await.id));
     let asked = r#"
 POST {own}/diaries {"title": "My Diary"} => 201 | d=/id
-POST {own}/diaries/{d}/entries {"date": "2026-12-09"} => 201 | entry=/id | read=/updatedAt
+POST {own}/diaries/{d}/entries {"date": "2026-12-09"} => 201 | entry=/id | /updatedAt number | read=/updatedAt
 POST {own}/synced-blocks {"sourceContainerId": "{d}", "title": "Leak", "bodyJson": {says x}} => 404
 POST {own}/wikis {"title": "Personal Notes", "visibility": "private"} => 201 | notes=/id
 POST {own}/synced-blocks {"sourceContainerId": "{notes}", "title": "Ok", "bodyJson": {says ok}} => 201 | sb=/id
