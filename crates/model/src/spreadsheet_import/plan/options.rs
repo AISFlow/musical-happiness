@@ -1,17 +1,15 @@
-//! A cell as the value of its property: the labels a cell of choices names, the options
-//! an import adds for them, and the value read by the type the property has.
+//! The choices of a cell: the labels a cell of choices names, and the options an import
+//! adds for them.
 
 use std::collections::HashMap;
 
-use serde_json::Value;
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::super::cells::{choices_of, is_email_address, parse_checkbox, parse_day, parse_number};
+use super::super::cells::choices_of;
 use super::super::{
     SPREADSHEET_MAX_CHOICES_PER_CELL, SPREADSHEET_MAX_NEW_OPTIONS, SpreadsheetWarning,
     SpreadsheetWarningCode, SpreadsheetWarnings,
 };
-use crate::JsonMap;
 use crate::card_property::{CardPropertyDefinition, PropertyColor, PropertyOption, PropertyType};
 use crate::id::new_id;
 
@@ -88,7 +86,7 @@ pub(super) fn choice_warnings(
 }
 
 /// A label as options are matched by: in NFC, in lowercase, without white space around.
-fn option_key(label: &str) -> String {
+pub(super) fn option_key(label: &str) -> String {
     option_label(label).to_lowercase()
 }
 
@@ -148,55 +146,5 @@ impl Options {
 
     pub(super) fn keys(&self, index: usize) -> Option<&HashMap<String, String>> {
         self.by_key.get(&index)
-    }
-}
-
-/// The value a property of `definition` takes of a cell's text, or why it takes none.
-pub(super) fn value_of(
-    definition: &CardPropertyDefinition,
-    cell: &str,
-    options: Option<&HashMap<String, String>>,
-) -> Result<Value, SpreadsheetWarningCode> {
-    let dropped = SpreadsheetWarningCode::ValueMismatch;
-    let option_id = |label: &str| options.and_then(|keys| keys.get(&option_key(label)).cloned());
-    match definition.property_type {
-        PropertyType::Number => parse_number(cell).map(Value::String).ok_or(dropped),
-        PropertyType::Date => {
-            let day = parse_day(cell).ok_or(dropped)?;
-            let mut date = JsonMap::new();
-            date.insert("from".to_owned(), Value::String(day));
-            Ok(date.into())
-        }
-        PropertyType::Checkbox => parse_checkbox(cell)
-            .map(|checked| Value::String(checked.to_string()))
-            .ok_or(dropped),
-        PropertyType::Url => {
-            let address = cell.trim();
-            let fits = !address.chars().any(char::is_whitespace)
-                && address.chars().any(char::is_alphanumeric);
-            fits.then(|| Value::String(address.to_owned()))
-                .ok_or(dropped)
-        }
-        PropertyType::Email => is_email_address(cell)
-            .then(|| Value::String(cell.trim().to_owned()))
-            .ok_or(dropped),
-        PropertyType::Select => option_id(cell)
-            .map(Value::String)
-            .ok_or(SpreadsheetWarningCode::OptionLimit),
-        PropertyType::MultiSelect => {
-            let labels = labels_of(PropertyType::MultiSelect, cell);
-            let mut ids: Vec<Value> = Vec::with_capacity(labels.len());
-            for label in &labels {
-                let id = option_id(label).ok_or(SpreadsheetWarningCode::OptionLimit)?;
-                if !ids.iter().any(|seen| seen.as_str() == Some(id.as_str())) {
-                    ids.push(Value::String(id));
-                }
-            }
-            if ids.is_empty() {
-                return Err(dropped);
-            }
-            Ok(Value::Array(ids))
-        }
-        _ => Ok(Value::String(cell.to_owned())),
     }
 }
