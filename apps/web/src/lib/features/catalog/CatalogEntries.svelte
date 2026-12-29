@@ -30,6 +30,7 @@
   import type { CatalogHub, EveryEntry } from './catalog-hub.svelte.ts';
   import {
     filtering,
+    isIn,
     PAGE_SIZE,
     READ_MOST,
     SERVER_SORT,
@@ -89,11 +90,17 @@
     if (hub.moreFailed || drawn.count > hub.entries.length) void hub.loadMore();
   }
 
-  /** Every entry in the order chosen as it is asked, whatever is chosen while they are read. */
+  /** The region the map is narrowed to, and what is taken out with it: none in another view. */
+  let mapped = $derived({ view, region: '' });
+
+  /** Every entry in the order and the region chosen as it is asked, whatever is chosen meanwhile. */
   async function readAll(): Promise<EveryEntry> {
     const order = view === 'map' ? SERVER_SORT : sort;
+    const { region } = mapped;
     const all = await hub.readAll();
-    return typeof all === 'string' ? all : sortEntries(all, order, locale);
+    if (typeof all === 'string') return all;
+    const kept = all.filter((entry) => isIn(entry, region));
+    return sortEntries(kept, order, locale);
   }
 
   const coverOf = (entry: CatalogEntry) => hub.api.coverUrl(hub.workspaceId, entry);
@@ -145,7 +152,14 @@
   {#await mapPromise}
     <p class="note" aria-busy="true">{m.catalog_loading()}</p>
   {:then module}
-    <module.default {workspace} entries={hub.entries} {catalogName} {onOpen} />
+    <module.default
+      {workspace}
+      entries={hub.entries}
+      isPartial={hub.next !== null && hub.entriesStatus === 'ready'}
+      bind:region={() => mapped.region, (region: string) => (mapped = { ...mapped, region })}
+      {catalogName}
+      {onOpen}
+    />
   {:catch}
     <div class="note" role="alert">
       <p>{m.app_problem_load()}</p>

@@ -6,19 +6,19 @@
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { CSV_BOM, csvText } from '$lib/logic/csv.ts';
 import type { ExportCell } from '$lib/logic/properties.ts';
+import { markdownText } from '$lib/logic/view-markdown.ts';
 import type { CatalogEntry } from '$lib/state/catalog-types.ts';
 
 import { googleMapsUrl, placed, starsText } from './catalog.ts';
 
-/**
- * `text` on one line, with what Markdown would read as markup escaped. The backtick is written
- * by its code: `check-keys.ts` would read it as the start of a text and miss the keys after it.
- */
-const plain = (text: string): string =>
-  text
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/[\\\x60*_[\]<>~$]/g, (character) => `\\${character}`);
+/** `text` on one line, with what Markdown would read as markup escaped. */
+export const plain = (text: string): string => markdownText(text.replace(/\s+/g, ' '), ' ');
+
+/** `plain` where a line, an item or a heading begins: no mark of a list or a heading either. */
+export const plainStart = (text: string): string =>
+  plain(text)
+    .replace(/^(\d+)([.)])/, '$1\\$2')
+    .replace(/^[-+=#>]/, '\\$&');
 
 function placeMarkdown(entry: CatalogEntry): string {
   const name = plain(entry.placeName || entry.region);
@@ -44,7 +44,9 @@ function entryMarkdown(entry: CatalogEntry): string {
 
 /** The entries as a Markdown list under `title`, in the order given. */
 export function catalogMarkdown(title: string, entries: readonly CatalogEntry[]): string {
-  return `# ${plain(title)}\n\n${entries.map(entryMarkdown).join('\n')}\n`;
+  // `#` at the end of a heading closes it, and is not shown.
+  const heading = plainStart(title).replace(/(?<=\s)#+$/, '\\$&');
+  return `# ${heading}\n\n${entries.map(entryMarkdown).join('\n')}\n`;
 }
 
 /** How many rows of the file are one text. */

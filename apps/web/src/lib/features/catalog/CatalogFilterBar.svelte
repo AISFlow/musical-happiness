@@ -1,9 +1,9 @@
 <!--
   The filters of the catalog screen and the choice of its view (gallery, list,
   map), with their order where they are listed. The words are taken a moment
-  after the reader stops typing; the other filters at once, two of them by one
-  press: the best rated, and those with a place. A year narrows the recap as
-  well as the entries.
+  after the reader stops typing; the other filters at once, some of them by one
+  press: the best rated, those with a place, and the tags most of the entries
+  have. A year narrows the recap as well as the entries.
 -->
 <script lang="ts">
   import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
@@ -20,19 +20,28 @@
     NO_FILTERS,
     recentYears,
     starsNumber,
+    tagOf,
     TOP_RATED_HALF,
     type CatalogFilters,
     type CatalogSort,
     type CatalogView,
+    type TagCount,
   } from './catalog.ts';
 
   interface Props {
     filters: CatalogFilters;
     sort: CatalogSort;
     view: CatalogView;
+    /** The tags to narrow by with one press, the most used first. */
+    topTags?: readonly TagCount[];
   }
 
-  let { filters = $bindable(), sort = $bindable(), view = $bindable() }: Props = $props();
+  let {
+    filters = $bindable(),
+    sort = $bindable(),
+    view = $bindable(),
+    topTags = [],
+  }: Props = $props();
 
   const uid = $props.id();
   const years = recentYears(new Date());
@@ -49,7 +58,9 @@
     name: () => m.catalog_sort_name(),
   };
 
-  let words = $state(filters.q);
+  /** What is typed; the words searched for once they are set, here or by the recap. */
+  let words = $derived(filters.q);
+  const chosenTag = $derived(tagOf(filters));
   let typing: ReturnType<typeof setTimeout> | undefined;
 
   function typed(): void {
@@ -87,7 +98,7 @@
     <span class="sr-only">{m.catalog_min_rating()}</span>
     <select class="select" data-testid="catalog-min-rating" bind:value={filters.minRatingHalf}>
       <option value={0}>{m.catalog_any_rating()}</option>
-      {#each [10, 9, 8, 7, 6, 5, 4, 3, 2] as half (half)}
+      {#each [10, 9, 8, 7, 6, 5, 4, 3, 2, 1] as half (half)}
         <option value={half}>{m.catalog_rating_at_least({ stars: starsNumber(half) })}</option>
       {/each}
     </select>
@@ -154,6 +165,27 @@
       </button>
     {/each}
   </div>
+  {#if topTags.length > 0}
+    <div
+      class="tags"
+      role="group"
+      aria-label={m.catalog_top_tags()}
+      title={m.catalog_top_tags()}
+      data-testid="catalog-top-tags"
+    >
+      {#each topTags as { tag } (tag)}
+        <button
+          type="button"
+          class="chip"
+          data-testid="catalog-tag-chip"
+          aria-pressed={chosenTag === tag}
+          onclick={() => (filters.tag = chosenTag === tag ? '' : tag)}
+        >
+          <span class="word">#{tag}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -203,6 +235,7 @@
   }
   .select:focus-visible,
   .chip:has(:focus-visible),
+  .chip:focus-visible,
   .views button:focus-visible,
   .clear:focus-visible {
     outline: 2px solid var(--ring);
@@ -223,9 +256,25 @@
   .chip input {
     accent-color: var(--primary);
   }
-  .chip:has(:checked) {
+  .chip:has(:checked),
+  .chip[aria-pressed='true'] {
     border-color: var(--primary);
     background: var(--accent);
+  }
+  .tags {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    min-width: 0;
+  }
+  .tags .chip {
+    min-height: 2rem;
+    max-width: 100%;
+  }
+  .word {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .clear {
     border: 0;
@@ -292,6 +341,7 @@
       min-height: 2.75rem;
     }
     .chip,
+    .tags .chip,
     .clear {
       min-height: 2.75rem;
     }

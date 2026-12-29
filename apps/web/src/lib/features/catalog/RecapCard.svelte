@@ -2,7 +2,11 @@
   The recap of a year (or of all time) of the catalog chosen, or of every
   catalog: how many entries, the mean rating, how many are on the map and have a
   photo, the best rated, the places most gone to, and a bar for each month and
-  each rating. Folded on a phone until opened.
+  each rating. A bar of a rating narrows the entries to that rating and up, and
+  a region to those the search finds it in; pressed again, neither does. While
+  the recap of another catalog or year is on its way, neither is to be pressed:
+  they are of the one before. The recap itself can be taken out
+  (`RecapExport.svelte`). Folded on a phone until opened.
 -->
 <script lang="ts">
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -12,8 +16,16 @@
   import type { Catalog, CatalogEntry, CatalogRecap } from '$lib/state/catalog-types.ts';
 
   import type { Loading } from './catalog-hub.svelte.ts';
-  import { barShares, starsNumber, starsText } from './catalog.ts';
+  import {
+    barShares,
+    NO_FILTERS,
+    recapPlaces,
+    starsNumber,
+    starsText,
+    type CatalogFilters,
+  } from './catalog.ts';
   import CatalogCategoryIcon from './CatalogCategoryIcon.svelte';
+  import RecapExport from './RecapExport.svelte';
 
   interface Props {
     recap: CatalogRecap | undefined;
@@ -22,9 +34,19 @@
     catalog: Catalog | undefined;
     coverUrl: (entry: CatalogEntry) => string | undefined;
     onOpen: (entry: CatalogEntry) => void;
+    /** The filters of the entries, which the ratings and the regions set. */
+    filters?: CatalogFilters;
   }
 
-  let { recap, status, year, catalog, coverUrl, onOpen }: Props = $props();
+  let {
+    recap,
+    status,
+    year,
+    catalog,
+    coverUrl,
+    onOpen,
+    filters = $bindable({ ...NO_FILTERS }),
+  }: Props = $props();
 
   let open = $state(page.stage !== 'compact');
   const uid = $props.id();
@@ -34,12 +56,8 @@
   );
   const months = $derived(barShares(recap?.monthlyCounts ?? []));
   const ratings = $derived(barShares(recap?.ratingHistogram ?? []));
-  const places = $derived(
-    [
-      ...(recap?.topRegions ?? []).map((tally) => ({ kind: 'region' as const, ...tally })),
-      ...(recap?.topCountries ?? []).map((tally) => ({ kind: 'country' as const, ...tally })),
-    ].slice(0, 5),
-  );
+  const places = $derived(recap ? recapPlaces(recap) : []);
+  const searched = $derived(filters.q.trim());
 </script>
 
 <section class="recap" data-testid="catalog-recap" aria-labelledby={`${uid}-title`}>
@@ -107,11 +125,25 @@
           <figcaption>{m.catalog_recap_ratings()}</figcaption>
           <ol class="bars ratings">
             {#each ratings as share, index (index)}
-              <li
-                title={`${starsNumber(index + 1)} · ${String(recap.ratingHistogram[index] ?? 0)}`}
-              >
-                <span class="bar" style:--share={`${String(share)}%`}></span>
-                <span class="tick">{index % 2 === 1 ? String((index + 1) / 2) : ''}</span>
+              {@const half = index + 1}
+              {@const pressed = filters.minRatingHalf === half}
+              {@const says = m.catalog_recap_rating_filter({
+                stars: starsNumber(half),
+                count: String(recap.ratingHistogram[index] ?? 0),
+              })}
+              <li>
+                <button
+                  type="button"
+                  title={says}
+                  aria-label={says}
+                  aria-pressed={pressed}
+                  disabled={status !== 'ready'}
+                  data-testid="catalog-recap-rating"
+                  onclick={() => (filters.minRatingHalf = pressed ? 0 : half)}
+                >
+                  <span class="bar" style:--share={`${String(share)}%`}></span>
+                  <span class="tick">{index % 2 === 1 ? String(half / 2) : ''}</span>
+                </button>
               </li>
             {/each}
           </ol>
@@ -145,12 +177,33 @@
             <h3>{m.catalog_recap_regions()}</h3>
             <ol class="tally">
               {#each places as place (`${place.kind}:${place.name}`)}
-                <li><span class="name">{place.name}</span><span>{place.count}</span></li>
+                <li>
+                  {#if place.kind === 'region'}
+                    {@const pressed = searched === place.name.trim()}
+                    <button
+                      type="button"
+                      title={m.catalog_recap_region_filter({ region: place.name })}
+                      aria-pressed={pressed}
+                      disabled={status !== 'ready'}
+                      data-testid="catalog-recap-region"
+                      onclick={() => (filters.q = pressed ? '' : place.name)}
+                    >
+                      <span class="name">{place.name}</span>
+                      <span>{place.count}</span>
+                    </button>
+                  {:else}
+                    <span class="name">{place.name}</span>
+                    <span>{place.count}</span>
+                  {/if}
+                </li>
               {/each}
             </ol>
           </div>
         {/if}
       </div>
+      {#if recap.totalCount > 0}
+        <RecapExport {recap} title={catalog?.title} disabled={status !== 'ready'} />
+      {/if}
     {/if}
   </div>
 </section>
@@ -253,13 +306,36 @@
   .bars.ratings {
     grid-template-columns: repeat(10, minmax(0, 1fr));
   }
-  .bars li {
+  .bars:not(.ratings) li,
+  .bars button {
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
     align-items: center;
     height: 100%;
     gap: 0.25rem;
+  }
+  .bars.ratings li {
+    height: 100%;
+  }
+  .bars button {
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: none;
+    cursor: pointer;
+  }
+  .bars button:is(:hover, [aria-pressed='true']) {
+    background: var(--accent);
+  }
+  .bars button[aria-pressed='true'] .tick {
+    color: var(--foreground);
+    font-weight: 700;
+  }
+  .bars button[aria-pressed='true'],
+  .best button[aria-pressed='true'] {
+    box-shadow: 0 0 0 1px var(--primary);
   }
   .bar {
     width: 100%;
@@ -271,6 +347,8 @@
     background: var(--option-orange);
   }
   .tick {
+    /* A bar with no name stands on the line the others do. */
+    min-height: 1em;
     color: var(--muted-foreground);
     font-size: 0.625rem;
     line-height: 1;
@@ -297,9 +375,17 @@
     text-align: start;
     cursor: pointer;
   }
-  .best button:hover {
+  .best button:is(:hover, [aria-pressed='true']) {
     background: var(--accent);
   }
+  /* Only a long wait is seen to be one. */
+  .bars button:disabled,
+  .best button:disabled {
+    opacity: 0.6;
+    cursor: default;
+    transition: opacity 0.1s 0.3s;
+  }
+  .bars button:focus-visible,
   .best button:focus-visible {
     outline: 2px solid var(--ring);
   }
@@ -325,6 +411,22 @@
     display: flex;
     gap: 0.5rem;
     font-size: 0.875rem;
+  }
+  /* As far from the edge as the name in a button above or below it. */
+  .tally li > span:first-child {
+    padding-inline-start: 0.25rem;
+  }
+  .tally li > span:last-child:not(:first-child) {
+    padding-inline-end: 0.25rem;
+  }
+  /* Comfortable density / coarse pointer touch targets (`>= 44px`). */
+  :global([data-density='comfortable']) .best button {
+    min-height: 2.75rem;
+  }
+  @media (pointer: coarse) {
+    :global(html:not([data-density])) .best button {
+      min-height: 2.75rem;
+    }
   }
   @media (max-width: 40rem) {
     .figures {
