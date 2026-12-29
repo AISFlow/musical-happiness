@@ -32,6 +32,10 @@ pub use accepting::{Accepting, Admission};
 /// meanwhile.
 pub(super) const ATTEMPTS: usize = 3;
 
+/// The target of this module's log events. An event written in a module below names it,
+/// and so is logged under this module, as one written here is.
+const LOG_TARGET: &str = module_path!();
+
 /// What the maker of a link was found to be when their link was found to let somebody
 /// in: what the acceptance holds them to (`fvoci_store::Inviter`).
 #[derive(Debug)]

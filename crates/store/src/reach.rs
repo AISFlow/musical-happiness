@@ -10,8 +10,8 @@ use sqlx::postgres::Postgres;
 use super::db::Scope;
 use super::observe::Watch;
 use super::{
-    Access, ByAgent, Observer, Store, StoreError, Tenant, board_automations, body_versions, clock,
-    db, revisions, schema, visibility,
+    Access, ByAgent, LOG_TARGET, Observer, Store, StoreError, Tenant, board_automations,
+    body_versions, clock, db, revisions, schema, visibility,
 };
 
 /// How long the read of [`Store::check_ready`] may run on PostgreSQL: less than the two
@@ -326,7 +326,7 @@ async fn finish<T>(
             if let Err(rollback_error) = tx.rollback().await {
                 // The operation's own error says why it failed; the rollback's is
                 // logged with it, and leaves the write unsettled.
-                tracing::error!(error = %rollback_error, cause = %error, "transaction rollback failed");
+                tracing::error!(target: LOG_TARGET, error = %rollback_error, cause = %error, "transaction rollback failed");
                 return Err(error);
             }
             visibility.settled();

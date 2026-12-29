@@ -11,7 +11,7 @@ use super::super::auth::account_error;
 use super::super::language::Language;
 use super::super::signups::{Confirmation, SignupMarker};
 use super::super::{App, Asker, Device};
-use super::{ATTEMPTS, mailed_to};
+use super::{ATTEMPTS, LOG_TARGET, mailed_to};
 use crate::auth::now_millis;
 use crate::auth::secret::token_digest;
 use crate::collab::AccessScope;
@@ -106,6 +106,7 @@ impl App {
         };
         if let Some(pending) = waiting {
             tracing::info!(
+                target: LOG_TARGET,
                 signup_id = %pending.signup.id,
                 workspace_id = %accepted.workspace_id,
                 "an invitation was accepted by a registration that waits for its address"
@@ -140,6 +141,7 @@ impl App {
             .await;
         }
         tracing::info!(
+            target: LOG_TARGET,
             user_id = %accepted.user_id,
             workspace_id = %accepted.workspace_id,
             new_account = new_user.is_some(),
@@ -168,6 +170,7 @@ impl App {
             Err(error) if error.is_not_found() => None,
             Err(error) => {
                 tracing::warn!(
+                    target: LOG_TARGET,
                     %container_id,
                     %error,
                     "the kind of the board or wiki somebody was let onto was not read"
@@ -349,6 +352,7 @@ impl App {
                 self.broadcast_member_change_in_background(accepted.workspace_id.clone(), member);
             }
             Err(error) => tracing::warn!(
+                target: LOG_TARGET,
                 %error,
                 container_id,
                 "a guest who came in was not announced to the board"

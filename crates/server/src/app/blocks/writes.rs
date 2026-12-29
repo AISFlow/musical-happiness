@@ -5,7 +5,7 @@ use fvoci_store::ByAgent;
 
 use super::super::App;
 use super::super::changes::Changes;
-use super::{ChangeAction, ChangeNotification, log_notification};
+use super::{ChangeAction, ChangeNotification, LOG_TARGET, log_notification};
 use crate::collab::Deletion;
 use crate::error::AppError;
 
@@ -299,7 +299,7 @@ impl App {
                     // Deleted meanwhile: its next card, if it made one, is not told of.
                     Err(error) if error.is_not_found() => {}
                     Err(error) => {
-                        tracing::error!(%error, block_id, "cannot read a completed card to tell of its next");
+                        tracing::error!(target: LOG_TARGET, %error, block_id, "cannot read a completed card to tell of its next");
                         return;
                     }
                 }

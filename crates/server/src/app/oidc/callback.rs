@@ -12,7 +12,7 @@ use super::super::oidc_account::{FoundAccount, Newcomer, proved_address};
 use super::super::oidc_purpose::Purpose as _;
 use super::super::oidc_settings::secret_context;
 use super::{
-    BackTo, Callback, Ended, Ending, FinishedLogin, LoginFailure, Returned, logged,
+    BackTo, Callback, Ended, Ending, FinishedLogin, LOG_TARGET, LoginFailure, Returned, logged,
     provider_failure, refused,
 };
 use crate::auth::now_millis;
@@ -40,7 +40,7 @@ impl App {
         };
         let result = self.finish_flow(&flow, callback, user_agent).await;
         if let Err(failure) = &result {
-            tracing::info!(org_id = %flow.org_id, failure = %failure.name(), "a sign-in through a provider failed");
+            tracing::info!(target: LOG_TARGET, org_id = %flow.org_id, failure = %failure.name(), "a sign-in through a provider failed");
             if let Some(held_hash) = flow.purpose.held_hash() {
                 self.drop_held(&flow.org_id, held_hash).await;
             }
@@ -83,7 +83,7 @@ impl App {
             .await
             .map_err(|error| (None, logged(&error, "reading a sign-in")))?;
         if let Some(org_id) = &org_id {
-            tracing::info!(org_id = %org_id, "a sign-in came back to another browser than the one that started it");
+            tracing::info!(target: LOG_TARGET, org_id = %org_id, "a sign-in came back to another browser than the one that started it");
         }
         Err((org_id, invalid))
     }
@@ -121,13 +121,13 @@ impl App {
             None => !discovery.authorization_response_iss_parameter_supported,
         };
         if !answered_by_it {
-            tracing::info!(org_id = %flow.org_id, "a sign-in came back with another issuer than its provider's");
+            tracing::info!(target: LOG_TARGET, org_id = %flow.org_id, "a sign-in came back with another issuer than its provider's");
             return Err(Reason::OidcStateInvalid.into());
         }
         // A link that comes back without a session ends here, before the provider is
         // asked for anything: which session it is, is asked where the link is stored.
         if flow.purpose.needs_session() && callback.session_token.is_none() {
-            tracing::info!(org_id = %flow.org_id, "a sign-in to link came back without a session");
+            tracing::info!(target: LOG_TARGET, org_id = %flow.org_id, "a sign-in to link came back without a session");
             return Err(Reason::OidcStateInvalid.into());
         }
         let claims = self
@@ -179,7 +179,7 @@ impl App {
         if let Some(Ok(secret)) = opened {
             return Ok(Some(secret));
         }
-        tracing::error!(org_id = %stored.org_id, "the client secret of the provider does not open with the server's secret_key");
+        tracing::error!(target: LOG_TARGET, org_id = %stored.org_id, "the client secret of the provider does not open with the server's secret_key");
         Err(Reason::OidcUnavailable.into())
     }
 
@@ -266,7 +266,7 @@ impl App {
         // (`oidc_pending.rs`), and one of a deleted account not at all.
         if let Ending::Trial(end) = ending {
             if of_a_deleted_account {
-                tracing::info!(org_id = %stored.org_id, "a trial of pending settings signed in somebody whose account is deleted");
+                tracing::info!(target: LOG_TARGET, org_id = %stored.org_id, "a trial of pending settings signed in somebody whose account is deleted");
                 return Err(Reason::OidcTrialAccount.into());
             }
             return self
@@ -278,7 +278,7 @@ impl App {
                 });
         }
         if of_a_deleted_account {
-            tracing::info!(issuer = %claims.issuer, "a sign-in through a provider was for a deleted account");
+            tracing::info!(target: LOG_TARGET, issuer = %claims.issuer, "a sign-in through a provider was for a deleted account");
             return Err(Reason::OidcUnavailable.into());
         }
         if !stored.auto_join {
@@ -341,7 +341,7 @@ impl App {
             .map_err(|error| logged(&error, "storing a sign-in"))?
             .map_err(|refusal| refused(refusal, stored))?;
         if joined {
-            tracing::info!(user_id = %user.id, org_id = %stored.org_id, "an account joined the organization by signing in through its provider");
+            tracing::info!(target: LOG_TARGET, user_id = %user.id, org_id = %stored.org_id, "an account joined the organization by signing in through its provider");
         }
         Ok(Ended { applied, joined })
     }
@@ -393,13 +393,13 @@ fn came_back_with_a_code(flow: &LoginFlow, callback: &Callback) -> Result<(), Lo
     // Came back to the address of another organization than the one it was started
     // for: an answer of one organization's provider handed to another's.
     if callback.org_id != flow.org_id {
-        tracing::info!(org_id = %flow.org_id, "a sign-in came back to the address of another organization");
+        tracing::info!(target: LOG_TARGET, org_id = %flow.org_id, "a sign-in came back to the address of another organization");
         return Err(Reason::OidcStateInvalid.into());
     }
     if let Some(error) = &callback.error {
         // The provider's code of the error, short, for the log only.
         let error: String = error.chars().take(64).collect();
-        tracing::info!(org_id = %flow.org_id, error, "the provider did not let the person sign in");
+        tracing::info!(target: LOG_TARGET, org_id = %flow.org_id, error, "the provider did not let the person sign in");
         return Err(Reason::OidcDenied.into());
     }
     if callback.code.is_empty() {

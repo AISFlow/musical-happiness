@@ -37,6 +37,10 @@ pub const LOGIN_FLOW_LIFETIME_MILLIS: i64 = 10 * 60 * 1000;
 /// The scopes a sign-in asks for: the ID token, with the email address and the name.
 const SCOPES: &str = "openid email profile";
 
+/// The target of this module's log events. An event written in a module below names it,
+/// and so is logged under this module, as one written here is.
+const LOG_TARGET: &str = module_path!();
+
 /// Why a sign-in through a provider did not end in a session: what the login page is
 /// told, by the name of the problem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -9,7 +9,7 @@ use tokio::time::Instant;
 use super::super::senders::SenderOf;
 use super::super::worker::{Blame, CallError};
 use super::super::{Collab, DocChange, DocEvent, refusals, taken_from};
-use super::{DEATHS_REMEMBERED, FIRST_CLOSING, Held, LONGEST_CLOSING, Slot};
+use super::{DEATHS_REMEMBERED, FIRST_CLOSING, Held, LOG_TARGET, LONGEST_CLOSING, Slot};
 use crate::app::App;
 use crate::collab_worker::wire::{Answer, DocNumber, Refusal, Request};
 use crate::error::AppError;
@@ -93,8 +93,8 @@ impl Collab {
                 }
                 Err(CallError::Refused(refused)) if refused.refusal == Refusal::Closed => {
                     tracing::error!(
-                        card_id,
-                        reason = %refused.message,
+                        target: LOG_TARGET,
+                        card_id, reason = %refused.message,
                         "a collab worker closed a document after a failed rollback"
                     );
                     self.lost(slot);
@@ -118,13 +118,13 @@ impl Collab {
                     });
                 }
                 Err(CallError::Died(death)) => {
-                    tracing::warn!(%death, card_id, "a collab worker ended over a card's document");
+                    tracing::warn!(target: LOG_TARGET, %death, card_id, "a collab worker ended over a card's document");
                     self.lost(slot);
                     died_over(slot);
                     if let AskedFor::Sender(sender) = asked_for {
                         tracing::warn!(
-                            card_id,
-                            sender = sender.key,
+                            target: LOG_TARGET,
+                            card_id, sender = sender.key,
                             "the update ended the worker; its sender is held back"
                         );
                         self.inner.senders.ended_worker(
@@ -136,7 +136,7 @@ impl Collab {
                     return Err(Unanswered::Died(refusals::unavailable()));
                 }
                 Err(CallError::Unavailable(error)) => {
-                    tracing::error!(%error, card_id, "no collab worker for a card's document");
+                    tracing::error!(target: LOG_TARGET, %error, card_id, "no collab worker for a card's document");
                     return Err(refusals::unavailable().into());
                 }
             }

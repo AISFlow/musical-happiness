@@ -32,6 +32,10 @@ const LONGEST_CLOSING: Duration = Duration::from_mins(5);
 /// document closed that long is closed again at its next death.
 const DEATHS_REMEMBERED: Duration = Duration::from_mins(15);
 
+/// The target of this module's log events. An event written in a module below names it,
+/// and so is logged under this module, as one written here is.
+const LOG_TARGET: &str = module_path!();
+
 /// A slot, held by the one request that works on its document.
 pub(super) type Held = OwnedMutexGuard<Slot>;
 

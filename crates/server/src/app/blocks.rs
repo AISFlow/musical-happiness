@@ -13,6 +13,10 @@ pub(super) use writes::cards_made_after;
 mod patch;
 mod writes;
 
+/// The target of this module's log events. An event written in a module below names it,
+/// and so is logged under this module, as one written here is.
+const LOG_TARGET: &str = module_path!();
+
 /// Whether the people a change to a block newly names (those its body mentions, those
 /// a card is given to) are told of it. A client that writes again what was said before
 /// (a copy, a change taken back or made again, via `disableNotify`) suppresses it while

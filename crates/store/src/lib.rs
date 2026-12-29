@@ -298,6 +298,9 @@ pub use {
 use sqlx::types::Uuid;
 /// Default maximum number of connections a store keeps to its PostgreSQL server.
 pub const DEFAULT_MAX_CONNECTIONS: u32 = 20;
+/// The target of the log events of the crate's root. An event written in a module below
+/// names it, and so is logged under `fvoci_store`, as one written here is.
+const LOG_TARGET: &str = module_path!();
 /// Whose rows the operations of a [`Store`] handle reach.
 ///
 /// The rows of an organization are kept apart from the others' twice. The server
