@@ -1,6 +1,7 @@
 <!--
   Above the goals: the period they are of, the pills of the four lights with
-  how many goals each has, a search of their words, and a new goal.
+  how many goals each has, a search of their words, and a new goal. "All"
+  clears the light, and the pace chosen under the toolbar with it.
 -->
 <script lang="ts">
   import PlusIcon from '@lucide/svelte/icons/plus';
@@ -17,12 +18,16 @@
     periods: readonly string[];
     period: string | undefined;
     status: CheckinStatus | undefined;
+    /** Whether the goals are narrowed to one pace too (`GoalPaceStrip`). */
+    paced: boolean;
     includeArchived: boolean;
     counts: Readonly<Record<CheckinStatus, number>>;
     activeCount: number;
     activeLimit: number;
     onPeriod: (period: string | undefined) => void;
     onStatus: (status: CheckinStatus | undefined) => void;
+    /** Every light and every pace again. */
+    onAll: () => void;
     onIncludeArchived: (includeArchived: boolean) => void;
     onSearch: (words: string) => void;
     onNew: () => void;
@@ -32,12 +37,14 @@
     periods,
     period,
     status,
+    paced,
     includeArchived,
     counts,
     activeCount,
     activeLimit,
     onPeriod,
     onStatus,
+    onAll,
     onIncludeArchived,
     onSearch,
     onNew,
@@ -114,10 +121,9 @@
     <button
       type="button"
       class="pill"
-      aria-pressed={status === undefined}
-      onclick={() => {
-        onStatus(undefined);
-      }}
+      aria-pressed={status === undefined && !paced}
+      data-testid="goals-all"
+      onclick={onAll}
     >
       {m.goals_status_all()}
     </button>
