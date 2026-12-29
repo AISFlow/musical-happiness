@@ -1,7 +1,7 @@
 /**
  * The studio's panel and the migration wizard as the reader uses them: headings found by what is
- * typed, a goal for the length kept by document, the text saved as a file; the authors not
- * matched alone, what to check after an import, and the report of it.
+ * typed, a goal for the length kept by document, the text saved as a file; and the authors of an
+ * export not matched, alone. What follows an import is in `e2e/studio-migration-2.spec.ts`.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,8 +11,6 @@ import { StudioDocument } from '$lib/features/document-studio/studio-document.sv
 import { StudioGoal } from '$lib/features/document-studio/studio-goal.svelte.ts';
 import StudioInspectorDrawer from '$lib/features/document-studio/StudioInspectorDrawer.svelte';
 import MigrationPreviewStep from '$lib/features/migration-hub/MigrationPreviewStep.svelte';
-import SoftLandingLaunchpad from '$lib/features/migration-hub/SoftLandingLaunchpad.svelte';
-import type { CommitMigrationResponse } from '$lib/state/migration-types.ts';
 
 import { setup } from '../state/support.ts';
 
@@ -252,45 +250,5 @@ describe('the migration wizard', () => {
     expect(rows()).toHaveLength(3);
     await fireEvent.click(toggle);
     expect(rows()).toHaveLength(20);
-  });
-
-  it('lists what to check after an import, and saves the report as it is ticked', async () => {
-    const result: CommitMigrationResponse = {
-      detectedFormat: 'trello',
-      sourceProduct: 'Trello',
-      conceptBridgeKey: 'trello_jira_linear',
-      createdContainers: [{ id: 'b1', kind: 'board', title: 'Plan', path: '/w/w1/boards/b1' }],
-      summary: {
-        format: 'trello',
-        imported: { boards: 1, wikis: 0, cards: 2, pages: 0, comments: 0, files: 0 },
-        membersLeftOut: 0,
-        containerIds: ['b1'],
-        skipped: [],
-        warnings: [],
-        warningsOmitted: 2,
-      },
-    };
-    render(SoftLandingLaunchpad, {
-      workspaceId: 'w1',
-      workspaceName: 'Team: A',
-      result,
-      containerHref: ({ id }) => `/app/w/w1/boards/${id}`,
-      onOpenContainer: vi.fn(),
-      onImportAnother: vi.fn(),
-    });
-    const list = screen.getByTestId('launchpad-checklist');
-    expect(list).toHaveTextContent('compare it with the source (1)');
-    expect(list).toHaveTextContent('skipped or changed (2)');
-    await fireEvent.click(screen.getByTestId('launchpad-check-spaces'));
-    await fireEvent.click(screen.getByTestId('launchpad-report-md'));
-    await fireEvent.click(screen.getByTestId('launchpad-report-csv'));
-    expect(saved.map(({ name }) => name)).toEqual([
-      'FVOCI post-migration verification report Team_ A.md',
-      'FVOCI post-migration verification report Team_ A.csv',
-    ]);
-    const report = await saved[0]?.blob.text();
-    expect(report).toContain('- [x] Open each new space');
-    expect(report).toContain('- [ ] Read the notices');
-    expect(report).toContain(`| Plan | Board | ${location.origin}/app/w/w1/boards/b1 |`);
   });
 });

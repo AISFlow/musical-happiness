@@ -367,7 +367,7 @@ test('a property is added, named, changed to another kind after a warning, and d
   await expect.poll(async () => (await definitions()).length).toBe(count);
 });
 
-test('a name typed into the menu is kept when a kind is chosen after it', async ({ page }) => {
+test('a name typed into the menu is kept when a kind is chosen right after', async ({ page }) => {
   await openTaskCard(page);
   // Add an unused link property so changing its kind needs no confirmation.
   await chooseFromMenu(page, page.getByTestId('add-property'), 'url');

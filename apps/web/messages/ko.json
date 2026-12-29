@@ -6669,7 +6669,7 @@
   "migrate_check_authors": "작성자 확인하기: 매칭하지 않은 작성자는 항목 맨 위에 이름이 적혀 있습니다",
   "migrate_report_md": "보고서 내려받기 (MD)",
   "migrate_report_csv": "요약 내려받기 (CSV)",
-  "migrate_report_title": "FVOCI 이전 확인 보고서",
+  "migrate_report_title": "FVOCI 옮겨 온 자료 확인 보고서",
   "migrate_report_section": "구분",
   "migrate_report_source": "원본 서비스",
   "migrate_report_workspace": "워크스페이스",

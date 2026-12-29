@@ -3,9 +3,9 @@
  *
  * Its length on paper and to read is a guess from its figures (`statsOf`), said as one. The
  * goal is the reader's own, of characters or of words, and kept on this browser by reader and
- * file: under the studio's keys, so that signing out forgets it with the tabs
- * (app/last-workspace.ts `forgetUnscoped`), and never of a diary or the reader's own space,
- * which have no place to keep it (studio-drafts.ts `keeps`).
+ * file: under the studio's keys, so that it is forgotten with the tabs as the reader signs out
+ * or the session ends (app/last-workspace.ts `forgetUnscoped`), and never of a diary or the
+ * reader's own space, which have no place to keep it (studio-drafts.ts `keeps`).
  */
 import { readStoredJson, writeStored } from '$lib/device-storage.ts';
 import { STUDIO_KEYS } from '$lib/file-viewer/studio.ts';

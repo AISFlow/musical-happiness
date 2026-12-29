@@ -146,6 +146,7 @@ test('authors not matched are shown alone, and the import is reported in a file'
   const report = await savedBy(page, 'launchpad-report-md');
   expect(report.name).toMatch(/^FVOCI.post-migration.verification.report.*\.md$/);
   expect(report.text).toContain('- [x] Open each new space');
+  expect(report.text).toContain('- [ ] Read the notices');
   expect(report.text).toMatch(/\| Launch plan \| Board \| http:\S+\/boards\/\S+ \|/);
   const summary = await savedBy(page, 'launchpad-report-csv');
   expect(summary.text.startsWith('\uFEFF"Section"')).toBe(true);
