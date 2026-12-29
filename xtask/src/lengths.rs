@@ -16,7 +16,7 @@ use crate::files;
 use crate::steps;
 
 /// The most lines a file may have.
-pub(crate) const MAX_FILE_LINES: usize = 760;
+pub(crate) const MAX_FILE_LINES: usize = 700;
 
 /// The most lines a function may have, from the line of its `fn` to the line of its
 /// closing brace, comments and empty lines included. (clippy's `too_many_lines`, which
@@ -36,6 +36,9 @@ pub(crate) const MAX_TEST_FUNCTION_LINES: usize = 2 * MAX_FUNCTION_LINES;
 
 /// The name of the module that holds tests.
 pub(crate) const TEST_MODULE: &str = "tests";
+
+/// The directory of a crate's examples, next to its `src`.
+const EXAMPLES: &str = "examples";
 
 /// The directories whose `.rs` files are measured.
 pub(crate) const DIRECTORIES: &[&str] = &["crates", "xtask"];
@@ -60,21 +63,32 @@ pub(crate) enum Subject {
 /// Whether a file is one of tests: a file under the directory `tests` of a crate, next
 /// to its `src`, or the file `tests.rs` of a test module.
 pub(crate) fn is_test_file(file: &str) -> bool {
-    let mut parts = file.split('/');
-    let beside_src = parts
-        .by_ref()
+    is_beside_src(file, TEST_MODULE) || file.rsplit('/').next() == Some("tests.rs")
+}
+
+/// Whether a file is a program under the directory `examples` of a crate, next to its
+/// `src`: one that no release holds. The server's are the fakes its end-to-end tests
+/// run, and the fakes themselves are written in the test directory of the crate.
+pub(crate) fn is_example_file(file: &str) -> bool {
+    is_beside_src(file, EXAMPLES)
+}
+
+/// Whether `file` is under the directory `named` of a crate, next to its `src`.
+fn is_beside_src(file: &str, named: &str) -> bool {
+    file.split('/')
         .take_while(|part| *part != "src")
-        .any(|part| part == TEST_MODULE);
-    beside_src || file.rsplit('/').next() == Some("tests.rs")
+        .any(|part| part == named)
 }
 
 /// Whether a file has the limits of tests: a file of tests ([`is_test_file`]), or one that
 /// a test module keeps under its directory inside `src`, `src/app/tests/scenes.rs`. The
 /// file is read alone and says nothing of what is above it, but the module whose files
 /// that directory holds is named `tests`, and the step refuses one of that name that is
-/// not `#[cfg(test)]`, in the file that declares it. (A `#[path]` keeps a module where it
-/// likes: one from code into a directory `tests`, this one or a crate's, is not looked
-/// for.)
+/// not `#[cfg(test)]`, in the file that declares it. A `#[path]` keeps a module where it
+/// likes, so the step refuses one that keeps code under a directory `tests`, this one or
+/// a crate's, as well: only what is compiled for tests alone is kept there, or a module
+/// of the tests and the examples of a crate. As an example may keep its modules there,
+/// code is not kept by `#[path]` among the examples of a crate either.
 fn has_test_limits(file: &str) -> bool {
     let (directories, _) = file.rsplit_once('/').unwrap_or_default();
     is_test_file(file) || directories.split('/').any(|part| part == TEST_MODULE)

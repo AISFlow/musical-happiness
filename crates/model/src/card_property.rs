@@ -4,26 +4,28 @@
 
 mod error;
 mod one_value;
+mod options;
 mod pairing;
+mod people;
 mod property_type;
 mod text_checks;
 
 pub use error::CardPropertyError;
 pub(crate) use one_value::check_value_of;
+pub use options::{ParsePropertyColorError, PropertyColor, PropertyOption};
 pub(crate) use pairing::hide_cross_board_pairings;
+pub use people::{PersonProperties, assigned_users};
 pub(crate) use text_checks::is_email_entry;
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::str::FromStr;
+use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
-use thiserror::Error;
+use serde_json::Value;
 
 use one_value::check_value_kind;
 pub use property_type::{ParsePropertyTypeError, PropertyType};
 
-use crate::block::{BlockFields, CARD_VALUES_FIELD};
+use crate::block::CARD_VALUES_FIELD;
 use crate::computed::{ComputedPlan, MAX_COMPUTED_PROPERTIES, RollupSettings};
 use crate::date_value::check_date_value;
 use crate::json_types::PropertyValueRef;
@@ -36,126 +38,6 @@ use crate::{JsonMap, JsonMapMut, JsonMapRef};
 pub const DATE_PROPERTY_TYPE: &str = "date";
 /// Maximum characters of a board card property or imported column name.
 pub const PROPERTY_NAME_MAX_CHARS: usize = 200;
-
-/// Chip color shown for a [`PropertyOption`].
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, utoipa::ToSchema,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum PropertyColor {
-    /// Neutral chip color when none was chosen.
-    #[default]
-    Default,
-    /// Muted gray chip color.
-    Gray,
-    /// Warm brown chip color.
-    Brown,
-    /// Orange chip color.
-    Orange,
-    /// Yellow chip color.
-    Yellow,
-    /// Green chip color.
-    Green,
-    /// Blue chip color.
-    Blue,
-    /// Purple chip color.
-    Purple,
-    /// Pink chip color.
-    Pink,
-    /// Red chip color.
-    Red,
-}
-
-impl PropertyColor {
-    /// Every option color in canonical order.
-    pub const ALL: [Self; 10] = [
-        Self::Default,
-        Self::Gray,
-        Self::Brown,
-        Self::Orange,
-        Self::Yellow,
-        Self::Green,
-        Self::Blue,
-        Self::Purple,
-        Self::Pink,
-        Self::Red,
-    ];
-
-    /// The wire words in the order of [`Self::ALL`].
-    pub const WORDS: &[&str] = &[
-        "default", "gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red",
-    ];
-
-    /// Returns the wire and database form.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Default => "default",
-            Self::Gray => "gray",
-            Self::Brown => "brown",
-            Self::Orange => "orange",
-            Self::Yellow => "yellow",
-            Self::Green => "green",
-            Self::Blue => "blue",
-            Self::Purple => "purple",
-            Self::Pink => "pink",
-            Self::Red => "red",
-        }
-    }
-}
-
-impl std::fmt::Display for PropertyColor {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// Error returned when a string names no [`PropertyColor`].
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("the text names no property color")]
-pub struct ParsePropertyColorError;
-
-impl FromStr for PropertyColor {
-    type Err = ParsePropertyColorError;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Self::ALL
-            .into_iter()
-            .find(|color| color.as_str() == text)
-            .ok_or(ParsePropertyColorError)
-    }
-}
-
-/// A selectable option of a `select` or `multiSelect` [`CardPropertyDefinition`].
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PropertyOption {
-    /// The option's identifier within the property.
-    pub id: String,
-    /// The option's display text.
-    pub label: String,
-    /// The chip color shown for this option. Left out in a request, `default`.
-    #[serde(default)]
-    pub color: PropertyColor,
-}
-
-impl PropertyOption {
-    /// Constructs a [`PropertyOption`] with `id`, `label`, and `color`.
-    #[must_use]
-    pub fn new(id: impl Into<String>, label: impl Into<String>, color: PropertyColor) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-            color,
-        }
-    }
-
-    /// Whether any string of the option contains `U+0000`.
-    #[must_use]
-    pub(crate) fn holds_nul(&self) -> bool {
-        self.id.contains('\0') || self.label.contains('\0')
-    }
-}
 
 /// A property definition of a board's cards (`Container::card_properties`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
@@ -576,173 +458,6 @@ pub fn validate_card_property_shapes(
         }
     }
     Ok(())
-}
-
-/// The users that the values of a card name in the properties of its board that hold
-/// whom the card is given to (`person`, `multiPerson`), each once, in the order of the
-/// definitions. A value is a user, or a list of users; anything else names nobody, and
-/// so does a text that is no identifier ([`crate::is_id`]): a value of a person is
-/// checked to be a text alone, and what is read here is bound as an identifier.
-#[must_use]
-pub fn assigned_users<'v>(
-    JsonMapRef(values): JsonMapRef<'v>,
-    definitions: &[CardPropertyDefinition],
-) -> Vec<&'v str> {
-    let mut users: Vec<&str> = Vec::new();
-    for definition in definitions {
-        if definition.id.is_empty() || !definition.property_type.is_assigned_person() {
-            continue;
-        }
-        let named: Vec<&str> = match values.get(&definition.id) {
-            Some(Value::String(user)) => vec![user.as_str()],
-            Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).collect(),
-            _ => Vec::new(),
-        };
-        for user in named {
-            if crate::is_id(user) && !users.contains(&user) {
-                users.push(user);
-            }
-        }
-    }
-    users
-}
-
-/// The members of a view's `fields` that are lists of the groups (the options, or for a
-/// person property the users) the view shows, hides or folds.
-const VIEW_GROUP_LISTS: [&str; 3] = ["visibleGroups", "hiddenGroups", "collapsedGroups"];
-
-/// The member of a view's `fields` that is keyed by the groups the view shows.
-const VIEW_GROUP_KEYED: &str = "groupCalculations";
-
-/// The property of a view's filter that is the card's title, defined by no board.
-const TITLE: &str = "title";
-
-/// The properties of a board as whoever reads it by its read token alone may be told of
-/// them: which ones it defines, which of those name users, and the options of those a
-/// view may group by without naming anybody.
-///
-/// Such a reader is not told who the server's users are: the values of person properties go
-/// to them emptied, one empty string for each user, so that how many people a card has
-/// still shows.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PersonProperties {
-    defined: BTreeSet<String>,
-    people: BTreeSet<String>,
-    /// The identifiers of the options of each `select` property.
-    options: BTreeMap<String, BTreeSet<String>>,
-}
-
-impl PersonProperties {
-    /// The properties among a board's definitions.
-    #[must_use]
-    pub fn of(definitions: &[CardPropertyDefinition]) -> Self {
-        let mut properties = Self::default();
-        for definition in definitions {
-            if definition.id.is_empty() {
-                continue;
-            }
-            properties.defined.insert(definition.id.clone());
-            if definition.property_type.names_people() {
-                properties.people.insert(definition.id.clone());
-            }
-            if definition.property_type == PropertyType::Select {
-                let ids = definition.options.iter().filter(|opt| !opt.id.is_empty());
-                let ids = ids.map(|opt| opt.id.clone()).collect();
-                properties.options.insert(definition.id.clone(), ids);
-            }
-        }
-        properties
-    }
-
-    /// Empties the users that a card's property values name: a text becomes the empty
-    /// text, and each text of a list the empty text. A value of a property the board no
-    /// longer defines goes: a person property that was deleted leaves its users behind,
-    /// and nothing shows such a value.
-    pub fn hide_values(&self, JsonMapMut(values): JsonMapMut<'_>) {
-        values.retain(|id, _| self.defined.contains(id));
-        for (id, value) in values.iter_mut() {
-            if self.people.contains(id) {
-                hide_users(value);
-            }
-        }
-    }
-
-    /// Empties the users that a view's `fields` name. In the clauses of its filter
-    /// (`filter`, a group `{operation, filters}` whose filters are groups or clauses
-    /// `{propertyId, condition, values}`) the values compared with a person property
-    /// become empty strings. A view grouped by a person property (`groupBy`) keeps of
-    /// its lists of groups (`visibleGroups`, `hiddenGroups`, `collapsedGroups`)
-    /// and of `groupCalculations` only the group of the cards without a value, the
-    /// empty string: an emptied user would be taken for it.
-    ///
-    /// A property the board no longer defines may have been a person property, whose
-    /// users the view still names: it counts as one. The card's title (`title`), which
-    /// is no definition, names nobody. The lists of groups keep only the options of the
-    /// `select` property the view groups by, and the empty string: a view grouped by
-    /// anything else (or by nothing) is grouped by the app by a property of its choosing,
-    /// a person property among them, whose users the lists may hold.
-    pub fn hide_view_fields(&self, fields: &mut JsonMap) {
-        let shared = crate::view_fields::SHARED_VIEW_MEMBERS;
-        fields.0.retain(|name, _| shared.contains(&name.as_str()));
-        if let Some(filter) = fields.view_filter_mut() {
-            self.hide_filter_values(filter.0);
-        }
-        let options = fields
-            .get_str("groupBy")
-            .and_then(|id| self.options.get(id))
-            .cloned();
-        let shown = |group: &str| {
-            group.is_empty() || options.as_ref().is_some_and(|ids| ids.contains(group))
-        };
-        for list in VIEW_GROUP_LISTS {
-            if let Some(Value::Array(groups)) = fields.0.get_mut(list) {
-                groups.retain(|group| group.as_str().is_some_and(shown));
-            } else {
-                fields.remove(list);
-            }
-        }
-        if let Some(Value::Object(groups)) = fields.0.get_mut(VIEW_GROUP_KEYED) {
-            groups.retain(|group, _| shown(group));
-        } else {
-            fields.remove(VIEW_GROUP_KEYED);
-        }
-    }
-
-    /// Whether the values of the property may be users: it is a person property, or
-    /// one the board does not define (any more).
-    fn may_name_people(&self, id: &str) -> bool {
-        self.people.contains(id) || !self.defined.contains(id)
-    }
-
-    /// See [`Self::hide_view_fields`].
-    fn hide_filter_values(&self, filter: &mut Map<String, Value>) {
-        if let Some(filters) = filter.get_mut("filters").and_then(Value::as_array_mut) {
-            for child in filters.iter_mut().filter_map(Value::as_object_mut) {
-                self.hide_filter_values(child);
-            }
-            return;
-        }
-        let names_a_person = filter
-            .get("propertyId")
-            .and_then(Value::as_str)
-            .is_some_and(|id| id != TITLE && self.may_name_people(id));
-        if names_a_person && let Some(values) = filter.get_mut("values") {
-            hide_users(values);
-        }
-    }
-}
-
-/// Empties a text, or each text of a list; leaves anything else as it is.
-fn hide_users(value: &mut Value) {
-    if let Value::String(user) = value {
-        user.clear();
-    } else if let Value::Array(users) = value {
-        for user in users {
-            if let Value::String(user) = user {
-                user.clear();
-            }
-        }
-    }
 }
 
 #[cfg(test)]

@@ -23,13 +23,14 @@ use unicode_normalization::UnicodeNormalization as _;
 use zip::ZipArchive;
 
 use super::cfb::{CFB_SIGNATURE, Cfb};
-use super::document::{ExtractDocumentError, zip_entry_is_encrypted};
-use super::xml::{TagKind, TextMode, local_name};
-use super::xml_strict::{
-    StructuredXmlHandler, XmlAttr, XmlStrictError, attr_value, parse_xml_strict,
-};
+use super::document::zip_entry_is_encrypted;
+use super::xml_strict::{StructuredXmlHandler, XmlStrictError, parse_xml_strict};
 use super::zip_docs::{MAX_ZIP_ENTRIES, entry_names};
 use super::zip_guard::open_zip_slice;
+use parts::{
+    NumberKind, Relationship, RelationshipsHandler, SharedStrings, SharedStringsHandler,
+    StylesHandler, WorkbookHandler,
+};
 
 /// The most cell formats (`cellXfs`) read of a workbook's styles.
 const MAX_CELL_FORMATS: usize = 65_536;
@@ -418,264 +419,6 @@ fn resolve_part(source: &str, target: &str) -> String {
     segments.join("/")
 }
 
-/// One relationship of a part.
-#[derive(Debug, Clone, Default)]
-struct Relationship {
-    id: String,
-    kind: String,
-    target: String,
-}
-
-#[derive(Debug, Default)]
-struct RelationshipsHandler {
-    found: Vec<Relationship>,
-}
-
-impl StructuredXmlHandler for RelationshipsHandler {
-    fn on_start(
-        &mut self,
-        name: &str,
-        attrs: &[XmlAttr],
-        _kind: TagKind,
-    ) -> Result<(), ExtractDocumentError> {
-        if local_name(name) == "Relationship"
-            && attr_value(attrs, "TargetMode") != Some("External")
-            && self.found.len() < MAX_ZIP_ENTRIES
-        {
-            self.found.push(Relationship {
-                id: attr_value(attrs, "Id").unwrap_or_default().to_owned(),
-                kind: attr_value(attrs, "Type").unwrap_or_default().to_owned(),
-                target: attr_value(attrs, "Target").unwrap_or_default().to_owned(),
-            });
-        }
-        Ok(())
-    }
-
-    fn on_end(&mut self, _name: &str) -> Result<(), ExtractDocumentError> {
-        Ok(())
-    }
-
-    fn on_text(&mut self, _text: &str) -> Result<(), ExtractDocumentError> {
-        Ok(())
-    }
-
-    fn text_mode(&self) -> TextMode {
-        TextMode::Skip
-    }
-}
-
-/// A sheet as `xl/workbook.xml` lists it.
-#[derive(Debug, Clone)]
-struct ListedSheet {
-    name: String,
-    rel_id: String,
-    hidden: bool,
-}
-
-#[derive(Debug, Default)]
-struct WorkbookHandler {
-    sheets: Vec<ListedSheet>,
-    days: DateSystem,
-    failure: Option<ReadWorkbookError>,
-    /// Whether the part's first element was read: one that is no `<workbook>` (the main
-    /// part of a `.docx`) makes the file no workbook.
-    rooted: bool,
-}
-
-impl StructuredXmlHandler for WorkbookHandler {
-    fn on_start(
-        &mut self,
-        name: &str,
-        attrs: &[XmlAttr],
-        _kind: TagKind,
-    ) -> Result<(), ExtractDocumentError> {
-        if !self.rooted {
-            self.rooted = true;
-            if local_name(name) != "workbook" {
-                self.failure = Some(ReadWorkbookError::NotWorkbook);
-                return Err(ExtractDocumentError::LimitsExceeded);
-            }
-        }
-        match local_name(name) {
-            "workbookPr" => {
-                if matches!(attr_value(attrs, "date1904"), Some("1" | "true")) {
-                    self.days = DateSystem::From1904;
-                }
-            }
-            "sheet" => {
-                if self.sheets.len() >= SPREADSHEET_MAX_SHEETS {
-                    self.failure = Some(ReadWorkbookError::TooManySheets);
-                    return Err(ExtractDocumentError::LimitsExceeded);
-                }
-                self.sheets.push(ListedSheet {
-                    name: attr_value(attrs, "name").unwrap_or_default().to_owned(),
-                    rel_id: attr_value(attrs, "id").unwrap_or_default().to_owned(),
-                    hidden: matches!(attr_value(attrs, "state"), Some("hidden" | "veryHidden")),
-                });
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    fn on_end(&mut self, _name: &str) -> Result<(), ExtractDocumentError> {
-        Ok(())
-    }
-
-    fn on_text(&mut self, _text: &str) -> Result<(), ExtractDocumentError> {
-        Ok(())
-    }
-
-    fn text_mode(&self) -> TextMode {
-        TextMode::Skip
-    }
-}
-
-/// The shared strings of a workbook, one after the other in one text.
-#[derive(Debug, Default)]
-struct SharedStrings {
-    text: String,
-    ends: Vec<usize>,
-}
-
-impl SharedStrings {
-    fn get(&self, index: usize) -> Option<&str> {
-        let end = *self.ends.get(index)?;
-        let start = index.checked_sub(1).map_or(0, |before| self.ends[before]);
-        self.text.get(start..end)
-    }
-}
-
-#[derive(Debug, Default)]
-struct SharedStringsHandler {
-    strings: SharedStrings,
-    in_item: bool,
-    phonetic: usize,
-    capturing: bool,
-    failure: Option<ReadWorkbookError>,
-}
-
-impl StructuredXmlHandler for SharedStringsHandler {
-    fn on_start(
-        &mut self,
-        name: &str,
-        _attrs: &[XmlAttr],
-        kind: TagKind,
-    ) -> Result<(), ExtractDocumentError> {
-        match (local_name(name), kind) {
-            ("si", TagKind::Open) => self.in_item = true,
-            ("si", TagKind::SelfClosing) => self.close_item()?,
-            ("rPh", TagKind::Open) => self.phonetic += 1,
-            ("t", TagKind::Open) if self.in_item && self.phonetic == 0 => self.capturing = true,
-            _ => {}
-        }
-        Ok(())
-    }
-
-    fn on_end(&mut self, name: &str) -> Result<(), ExtractDocumentError> {
-        match local_name(name) {
-            "si" => {
-                self.in_item = false;
-                self.close_item()?;
-            }
-            "rPh" => self.phonetic = self.phonetic.saturating_sub(1),
-            "t" => self.capturing = false,
-            _ => {}
-        }
-        Ok(())
-    }
-
-    fn on_text(&mut self, text: &str) -> Result<(), ExtractDocumentError> {
-        self.strings.text.push_str(text);
-        Ok(())
-    }
-
-    fn text_mode(&self) -> TextMode {
-        if self.capturing {
-            TextMode::Emit
-        } else {
-            TextMode::Skip
-        }
-    }
-}
-
-impl SharedStringsHandler {
-    fn close_item(&mut self) -> Result<(), ExtractDocumentError> {
-        if self.strings.ends.len() >= MAX_SHARED_STRINGS {
-            self.failure = Some(ReadWorkbookError::Unpacked);
-            return Err(ExtractDocumentError::LimitsExceeded);
-        }
-        self.strings.ends.push(self.strings.text.len());
-        Ok(())
-    }
-}
-
-/// How a cell's number is shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NumberKind {
-    /// As a number.
-    Number,
-    /// As a day.
-    Date,
-    /// As a day and its time.
-    DateTime,
-    /// As a time of day.
-    Time,
-    /// As a span of time, whole days in its hours (`[h]:mm`, `[mm]:ss`).
-    Elapsed,
-}
-
-#[derive(Debug, Default)]
-struct StylesHandler {
-    custom: HashMap<u32, String>,
-    cell_formats: Vec<u32>,
-    in_cell_xfs: bool,
-}
-
-impl StructuredXmlHandler for StylesHandler {
-    fn on_start(
-        &mut self,
-        name: &str,
-        attrs: &[XmlAttr],
-        kind: TagKind,
-    ) -> Result<(), ExtractDocumentError> {
-        let format_id = || {
-            attr_value(attrs, "numFmtId")
-                .and_then(|id| id.trim().parse::<u32>().ok())
-                .unwrap_or(0)
-        };
-        match local_name(name) {
-            "numFmt" if self.custom.len() < MAX_CELL_FORMATS => {
-                let code = attr_value(attrs, "formatCode")
-                    .unwrap_or_default()
-                    .to_owned();
-                self.custom.insert(format_id(), code);
-            }
-            "cellXfs" if kind == TagKind::Open => self.in_cell_xfs = true,
-            "xf" if self.in_cell_xfs && self.cell_formats.len() < MAX_CELL_FORMATS => {
-                self.cell_formats.push(format_id());
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    fn on_end(&mut self, name: &str) -> Result<(), ExtractDocumentError> {
-        if local_name(name) == "cellXfs" {
-            self.in_cell_xfs = false;
-        }
-        Ok(())
-    }
-
-    fn on_text(&mut self, _text: &str) -> Result<(), ExtractDocumentError> {
-        Ok(())
-    }
-
-    fn text_mode(&self) -> TextMode {
-        TextMode::Skip
-    }
-}
-
 /// What the cells of a sheet are read with.
 #[derive(Debug, Clone, Copy)]
 struct CellContext<'a> {
@@ -695,6 +438,7 @@ enum DateSystem {
 }
 
 mod format;
+mod parts;
 mod sheet;
 
 #[cfg(test)]

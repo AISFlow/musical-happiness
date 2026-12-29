@@ -2,6 +2,8 @@ use super::measure::measure_source;
 use super::*;
 use crate::files::testing::{scratch, write};
 
+mod kept;
+
 const CODE: &str = "crates/a/src/lib.rs";
 
 fn file(name: &str, lines: usize) -> Length {
@@ -84,7 +86,7 @@ fn what_is_at_its_limit_is_within_it() {
 #[test]
 fn a_long_file_and_a_long_function_are_refused() {
     let measured = [
-        file(CODE, 761),
+        file(CODE, 701),
         file("crates/a/tests/api/main.rs", 1201),
         function("grown", 101, 7),
         function("tests::a_scene", 201, 900),
@@ -92,7 +94,7 @@ fn a_long_file_and_a_long_function_are_refused() {
     assert_eq!(
         judge(&measured),
         [
-            "crates/a/src/lib.rs:1: crates/a/src/lib.rs has 761 lines, the limit is 760",
+            "crates/a/src/lib.rs:1: crates/a/src/lib.rs has 701 lines, the limit is 700",
             "crates/a/tests/api/main.rs:1: crates/a/tests/api/main.rs has 1201 lines, the limit is 1200",
             "crates/a/src/lib.rs:7: crates/a/src/lib.rs: fn grown has 101 lines, the limit is 100",
             "crates/a/src/lib.rs:900: crates/a/src/lib.rs: fn tests::a_scene has 201 lines, the limit is 200",
@@ -138,7 +140,7 @@ fn what_a_test_module_keeps_under_its_directory_gets_the_limits_of_tests() {
         "a directory of another name is code: {over:?}"
     );
     assert!(
-        over[0].ends_with("the limit is 760") && over[1].ends_with("the limit is 100"),
+        over[0].ends_with("the limit is 700") && over[1].ends_with("the limit is 100"),
         "{over:?}"
     );
     // The file does not say that it is of tests: the module above it does, or is refused.
@@ -248,6 +250,11 @@ trait tests {}
         ),
         Vec::<String>::new(),
         "a test module, inline or in its file"
+    );
+    assert_eq!(
+        refused(CODE, "#[cfg(any(test, unix))] mod tests {}\nmod r#tests {}").len(),
+        2,
+        "nor by a condition that holds without `test`, nor as a raw name"
     );
     assert_eq!(
         refused("crates/a/tests/api/main.rs", "mod tests; fn tests() {}"),
@@ -381,7 +388,7 @@ fn planted_long_code_is_found_in_a_workspace() {
     assert_eq!(
         differences(&root),
         [
-            "crates/a/src/long.rs:1: crates/a/src/long.rs has 761 lines, the limit is 760",
+            "crates/a/src/long.rs:1: crates/a/src/long.rs has 701 lines, the limit is 700",
             "crates/a/src/lib.rs:1: crates/a/src/lib.rs: fn planted has 101 lines, the limit is 100",
         ],
         "a test file and a test of that length are within their limits, and only Rust is measured"

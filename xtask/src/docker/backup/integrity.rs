@@ -10,24 +10,18 @@
 //! `postgres`, and all `public` trigger functions keep their pinned `search_path` and
 //! owner-only `EXECUTE` privileges.
 
+mod security;
+
+pub(super) use security::verify_post_restore_security;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use serde_json::json;
 
-use super::super::checks::{as_the_server_role, database_role};
 use super::super::scenario::Client;
 use super::super::{Trial, hex, random};
-use crate::steps::say;
-
-/// The four PIPA immutable ledgers and their `BEFORE UPDATE OR DELETE` trigger names.
-const PIPA_TRIGGERS: [(&str, &str); 4] = [
-    ("operator_audit_log", "operator_audit_log_is_kept"),
-    ("admin_privilege_log", "admin_privilege_log_is_kept"),
-    ("privacy_destruction_log", "privacy_destruction_log_is_kept"),
-    ("user_consent_log", "user_consent_log_is_kept"),
-];
 
 /// PIPA ledgers whose exact row sets must remain unchanged across backup and restore.
 pub(super) const PIPA_EXACT_TABLES: [&str; 3] = [
@@ -38,10 +32,6 @@ pub(super) const PIPA_EXACT_TABLES: [&str; 3] = [
 
 /// Expected actions appended to `operator_audit_log` by `restore.sh` via the admin socket.
 const RESTORE_AUDIT_ACTIONS: [&str; 1] = ["reconcile_files"];
-
-/// Lower bound on `public` trigger functions in the baseline schema (currently 13); a
-/// smaller count after restore indicates trigger functions were dropped or skipped.
-const MIN_PUBLIC_FUNCTIONS: usize = 9;
 
 /// Unique ASCII token embedded in the synthetic `.docx` uploaded before `backup.sh`.
 pub(super) const ATTACHMENT_TOKEN: &str = "DOCX_RESTORE_W10E";
@@ -406,153 +396,6 @@ pub(super) fn verify_operator_audit_after_restore(
     Ok(())
 }
 
-/// Re-verifies the `fvoci` role and forced `org_wall` RLS, PIPA immutability triggers on
-/// all four ledgers, `_sqlx_migrations` read-only lock, `pg_stat_statements` isolation,
-/// and `public` trigger function privileges on the restored volume.
-///
-/// # Errors
-///
-/// Fails if any post-restore database role, RLS, trigger, privilege, extension, or
-/// function check fails.
-pub(super) fn verify_post_restore_security(trial: &Trial) -> Result<()> {
-    database_role(trial)?;
-    verify_pipa_triggers(trial)?;
-    verify_migrations_lock(trial)?;
-    verify_pg_stat_statements_and_functions(trial)?;
-    say(
-        "    fvoci role/RLS, all 4 PIPA triggers, _sqlx_migrations lock, pg_stat_statements and function ACLs survived restore",
-    );
-    Ok(())
-}
-
-fn verify_pipa_triggers(trial: &Trial) -> Result<()> {
-    for (table, trigger) in PIPA_TRIGGERS {
-        let query = format!(
-            "SELECT count(*) FROM pg_trigger t \
-             JOIN pg_class c ON c.oid = t.tgrelid \
-             JOIN pg_namespace n ON n.oid = c.relnamespace \
-             WHERE n.nspname = 'public' AND c.relname = '{table}' \
-               AND t.tgname = '{trigger}' AND t.tgenabled = 'O' AND NOT t.tgisinternal"
-        );
-        let enabled = psql_as_postgres(trial, "fvoci", &query)?;
-        ensure!(
-            enabled == "1",
-            "PIPA immutability trigger {trigger} on {table} is not enabled after restore ({enabled})"
-        );
-    }
-    for (label, statement) in [
-        (
-            "UPDATE operator_audit_log",
-            "UPDATE operator_audit_log SET reason = 'tampered'",
-        ),
-        (
-            "DELETE operator_audit_log",
-            "DELETE FROM operator_audit_log",
-        ),
-        (
-            "UPDATE admin_privilege_log",
-            "UPDATE admin_privilege_log SET reason = 'tampered'",
-        ),
-        (
-            "DELETE admin_privilege_log",
-            "DELETE FROM admin_privilege_log",
-        ),
-        (
-            "UPDATE privacy_destruction_log",
-            "UPDATE privacy_destruction_log SET reason = 'tampered'",
-        ),
-        (
-            "DELETE privacy_destruction_log",
-            "DELETE FROM privacy_destruction_log",
-        ),
-        (
-            "UPDATE user_consent_log",
-            "UPDATE user_consent_log SET source = 'reconsent'",
-        ),
-        ("DELETE user_consent_log", "DELETE FROM user_consent_log"),
-    ] {
-        let attempt = as_the_server_role(trial, statement)?;
-        ensure!(
-            !attempt.succeeded && attempt.error.contains("is not changed or removed"),
-            "{label} as role fvoci was not blocked after restore: {} {}",
-            attempt.output,
-            attempt.error
-        );
-    }
-    Ok(())
-}
-
-fn verify_migrations_lock(trial: &Trial) -> Result<()> {
-    let privs = psql_as_postgres(
-        trial,
-        "fvoci",
-        "SELECT has_table_privilege('fvoci', 'public._sqlx_migrations', 'SELECT') || '|' || \
-         has_table_privilege('fvoci', 'public._sqlx_migrations', 'INSERT') || '|' || \
-         has_table_privilege('fvoci', 'public._sqlx_migrations', 'UPDATE') || '|' || \
-         has_table_privilege('fvoci', 'public._sqlx_migrations', 'DELETE') || '|' || \
-         has_table_privilege('fvoci', 'public._sqlx_migrations', 'TRUNCATE')",
-    )?;
-    ensure!(
-        privs == "true|false|false|false|false",
-        "role fvoci has unexpected _sqlx_migrations privileges after restore: {privs}"
-    );
-    let delete_attempt = as_the_server_role(trial, "DELETE FROM _sqlx_migrations")?;
-    ensure!(
-        !delete_attempt.succeeded && delete_attempt.error.contains("permission denied"),
-        "role fvoci was allowed to delete from _sqlx_migrations after restore: {} {}",
-        delete_attempt.output,
-        delete_attempt.error
-    );
-    Ok(())
-}
-
-fn verify_pg_stat_statements_and_functions(trial: &Trial) -> Result<()> {
-    let in_postgres = psql_as_postgres(
-        trial,
-        "postgres",
-        "SELECT count(*) FROM pg_extension WHERE extname = 'pg_stat_statements'",
-    )?;
-    ensure!(
-        in_postgres == "1",
-        "pg_stat_statements extension missing in database postgres after restore"
-    );
-    let in_fvoci = psql_as_postgres(
-        trial,
-        "fvoci",
-        "SELECT count(*) FROM pg_extension WHERE extname = 'pg_stat_statements'",
-    )?;
-    ensure!(
-        in_fvoci == "0",
-        "pg_stat_statements unexpectedly installed in database fvoci after restore"
-    );
-    let func_count: usize = psql_as_postgres(
-        trial,
-        "fvoci",
-        "SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace",
-    )?
-    .parse()
-    .context("parsing public trigger function count")?;
-    ensure!(
-        func_count >= MIN_PUBLIC_FUNCTIONS,
-        "expected at least {MIN_PUBLIC_FUNCTIONS} public trigger functions after restore, found {func_count}"
-    );
-    let bad_funcs = psql_as_postgres(
-        trial,
-        "fvoci",
-        "SELECT p.proname FROM pg_proc AS p \
-         WHERE p.pronamespace = 'public'::regnamespace \
-           AND (p.prosecdef \
-                OR NOT ('search_path=public, pg_temp' = ANY(COALESCE(p.proconfig, ARRAY[]::text[]))) \
-                OR EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS a \
-                           WHERE a.grantee <> p.proowner AND a.privilege_type = 'EXECUTE'))",
-    )?;
-    ensure!(
-        bad_funcs.is_empty(),
-        "public trigger functions lost search_path or EXECUTE isolation after restore: {bad_funcs}"
-    );
-    Ok(())
-}
-
 /// Whether `param` inside `${...}` contains an unescaped single quote (which breaks
 /// `shellcheck` SC1011 inside double-quoted parameter-expansion messages).
 #[cfg(test)]
@@ -573,141 +416,4 @@ fn has_unescaped_apostrophe(param: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::path::Path;
-    use std::process::Command;
-
-    use super::*;
-
-    #[test]
-    fn parse_audit_rows_reads_id_action_pairs() {
-        let rows = parse_audit_rows("id-1|update_policies\nid-2|reconcile_files\n")
-            .expect("valid id|action lines");
-        assert_eq!(
-            rows,
-            vec![
-                ("id-1".to_owned(), "update_policies".to_owned()),
-                ("id-2".to_owned(), "reconcile_files".to_owned()),
-            ]
-        );
-        assert_eq!(
-            parse_audit_rows("").expect("empty"),
-            Vec::<(String, String)>::new()
-        );
-        for bad in ["malformed-line", "|action", "id|", "|", "  |  "] {
-            assert!(
-                parse_audit_rows(bad).is_err(),
-                "expected error for malformed row {bad:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn restore_audit_delta_accepts_preserved_rows_plus_reconcile() {
-        let before = vec![("id-1".to_owned(), "update_policies".to_owned())];
-        let after = vec![
-            ("id-1".to_owned(), "update_policies".to_owned()),
-            ("id-3".to_owned(), "reconcile_files".to_owned()),
-        ];
-        verify_operator_audit_after_restore(&before, &after)
-            .expect("pre-backup rows plus reconcile_files pass");
-    }
-
-    #[test]
-    fn restore_audit_delta_rejects_missing_modified_or_unexpected_rows() {
-        let before = vec![("id-1".to_owned(), "update_policies".to_owned())];
-        // Missing pre-backup row
-        let missing = vec![
-            ("id-2".to_owned(), "erase_user".to_owned()),
-            ("id-3".to_owned(), "reconcile_files".to_owned()),
-        ];
-        assert!(verify_operator_audit_after_restore(&before, &missing).is_err());
-
-        // Modified action on pre-backup row
-        let altered = vec![
-            ("id-1".to_owned(), "erase_user".to_owned()),
-            ("id-3".to_owned(), "reconcile_files".to_owned()),
-        ];
-        assert!(verify_operator_audit_after_restore(&before, &altered).is_err());
-
-        // Another action than the restore's
-        let other = vec![
-            ("id-1".to_owned(), "update_policies".to_owned()),
-            ("id-2".to_owned(), "erase_user".to_owned()),
-        ];
-        assert!(verify_operator_audit_after_restore(&before, &other).is_err());
-
-        // Duplicate pre-backup ID with extra rows violates exact post-restore count
-        let duplicated = vec![
-            ("id-1".to_owned(), "update_policies".to_owned()),
-            ("id-1".to_owned(), "update_policies".to_owned()),
-            ("id-3".to_owned(), "reconcile_files".to_owned()),
-        ];
-        assert!(verify_operator_audit_after_restore(&before, &duplicated).is_err());
-    }
-
-    #[test]
-    fn minimal_docx_is_a_valid_stored_zip_containing_document_xml() {
-        let bytes = build_minimal_docx(ATTACHMENT_TEXT);
-        assert_eq!(&bytes[..4], b"PK\x03\x04", "local file header magic");
-        let name = b"word/document.xml";
-        let name_len = usize::from(u16::from_le_bytes([bytes[26], bytes[27]]));
-        let data_len = usize::try_from(u32::from_le_bytes([
-            bytes[18], bytes[19], bytes[20], bytes[21],
-        ]))
-        .expect("u32 fits usize");
-        assert_eq!(&bytes[30..30 + name_len], name);
-        let payload = &bytes[30 + name_len..30 + name_len + data_len];
-        let stored_crc = u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]);
-        assert_eq!(stored_crc, crc32_ieee(payload));
-        let xml = std::str::from_utf8(payload).expect("valid UTF-8 XML");
-        assert!(xml.contains(ATTACHMENT_KOREAN));
-        assert!(xml.contains(ATTACHMENT_TOKEN));
-        assert_eq!(&bytes[bytes.len() - 22..bytes.len() - 18], b"PK\x05\x06");
-    }
-
-    #[test]
-    fn docker_shell_scripts_parse_cleanly_under_posix_sh_and_have_no_unquoted_apostrophe_in_param()
-    {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let scripts = [
-            "docker/backup.sh",
-            "docker/ops.sh",
-            "docker/restore.sh",
-            "docker/update.sh",
-            "docker/offsite.sh",
-            "docker/postgres/fvoci-role.sh",
-        ];
-        for rel in scripts {
-            let path = root.join(rel);
-            let output = Command::new("sh")
-                .arg("-n")
-                .arg(&path)
-                .output()
-                .expect("running sh -n");
-            assert!(
-                output.status.success(),
-                "{rel} failed sh -n: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let contents = std::fs::read_to_string(&path).expect("reading docker shell script");
-            for (line_no, line) in contents.lines().enumerate() {
-                let trimmed = line.trim_start();
-                if trimmed.starts_with('#') {
-                    continue;
-                }
-                for rest in trimmed.split("${").skip(1) {
-                    if let Some((param, _)) = rest.split_once('}') {
-                        assert!(
-                            !has_unescaped_apostrophe(param),
-                            "{rel}:{} has an unescaped apostrophe inside ${{{param}}} (breaks shellcheck SC1011)",
-                            line_no + 1
-                        );
-                    }
-                }
-            }
-        }
-        assert!(has_unescaped_apostrophe("VAR:?the user's password"));
-        assert!(!has_unescaped_apostrophe(r#"name#[\"\']"#));
-    }
-}
+mod tests;
