@@ -17,8 +17,8 @@ pub(in super::super) fn workspace_routes() -> impl Iterator<Item = &'static Rout
         let written = |table: &'static str| table.lines().filter_map(route);
         let mut routes: Vec<Route> = written(WORKSPACE_ROUTES_HEAD).collect();
         routes.extend(written(inventory_tail::WORKSPACE_ROUTES_TAIL));
-        routes.extend(inventory_blocks::BLOCK_ROUTES);
-        routes.extend(inventory_journals::JOURNAL_ROUTES);
+        routes.extend(written(inventory_blocks::BLOCK_ROUTES));
+        routes.extend(written(inventory_journals::JOURNAL_ROUTES));
         routes.extend(written(super::reach::LIBRARY_ROUTES));
         routes
     });
