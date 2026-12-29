@@ -103,7 +103,7 @@ reader: TOOL list_time_entries {{in}, "from": 30000, "to": 69999} => 200
 reader: TOOL list_time_entries {{in}, "blockId": "{unit}", "kind": "study", "page": 1, "perPage": 1} => 200
   | /entries/*/id is ["{on-unit}"]
 POST /users/me/time/start {"workspaceId": "{workspace}", "blockId": "{card}", "kind": "work"} => 201
-  | running=/entry/id | started=/entry/startedAt"#;
+  | running=/entry/id | /entry/startedAt number | started=/entry/startedAt"#;
     steps.run(asked).await;
     let started: i64 = steps.named("started").parse().expect("a time");
     steps.name("stopped", (started + 5_000).to_string());
@@ -287,10 +287,10 @@ POST /w/{own}/diaries {"title": "내 일기"} => 201 | diary=/id"#;
     }
     let asked = r#"
 POST {ws}/boards/{board}/cards {"title": "계약 검토", "body": {in-hwpx}} => 201 | card=/id
-POST {ws}/wikis/{wiki}/pages {"title": "위키 회의록", "parentId": ""} => 201 | page=/id | read=/updatedAt
+POST {ws}/wikis/{wiki}/pages {"title": "위키 회의록", "parentId": ""} => 201 | page=/id | /updatedAt number | read=/updatedAt
 PATCH {ws}/wikis/{wiki}/pages/{page} {"readAt": {read}, "body": {in-docx}} => 200
 member: POST {ws}/boards/{secret}/cards {"title": "비밀카드", "body": {in-private}} => 201
-POST /w/{own}/diaries/{diary}/entries {"date": "2026-12-01", "place": "집"} => 201 | entry=/id | read=/updatedAt
+POST /w/{own}/diaries/{diary}/entries {"date": "2026-12-01", "place": "집"} => 201 | entry=/id | /updatedAt number | read=/updatedAt
 PATCH /w/{own}/diaries/{diary}/entries/{entry} {"readAt": {read}, "body": {in-diary-file}} => 200"#;
     steps.run(asked).await;
 }

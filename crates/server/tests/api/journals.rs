@@ -72,7 +72,7 @@ async fn journal_multi_entry_timeline_pagination_tags_validation_and_append() {
     let asked = r##"
 POST {root}/journals {"title": "R&D Log"} => 201 | j=/id
 POST {root}/journals/{j}/entries {"title": "Sample prep", "recordedAt": 1765000000000,
-  "tags": ["#PCR", "pcr", "Bench 1"], "body": {says Prep buffer}} => 201 | e1=/id | read-at=/updatedAt
+  "tags": ["#PCR", "pcr", "Bench 1"], "body": {says Prep buffer}} => 201 | e1=/id | /updatedAt number | read-at=/updatedAt
 POST {root}/journals/{j}/entries {"title": "Amplification", "recordedAt": 1765003600000,
   "tags": ["pcr", "qc"], "body": {says 35 cycles}} => 201 | e2=/id
 POST {root}/journals/{j}/entries {"title": "Gel readout", "recordedAt": 1765007200000,
@@ -174,7 +174,7 @@ async fn journal_supports_ai_assist_and_eln_sha256_revision_sealing() {
     let asked = r#"
 POST {root}/journals {"title": "Wet Lab ELN", "visibility": "open"} => 201 | j=/id
 POST {root}/journals/{j}/entries {"title": "Assay Run #7", "tags": ["eln"],
-  "body": {says Reaction held at 37C for 45 minutes. Yield reached 94%.}} => 201 | e=/id | read-at=/updatedAt
+  "body": {says Reaction held at 37C for 45 minutes. Yield reached 94%.}} => 201 | e=/id | /updatedAt number | read-at=/updatedAt
 POST {root}/ai/assist {"containerId": "{j}", "blockId": "{e}", "action": "summarize"} => 200"#;
     steps.run(asked).await;
     // A personal diary entry remains strictly excluded from AI (404, 0 extra calls).
@@ -283,7 +283,7 @@ async fn agent_and_mcp_journal_writes_respect_active_collab_editors_and_record_a
     let mut steps = Steps::of(&ts);
     let asked = r#"
 POST {ws}/journals {"title": "Collab Lab Log", "visibility": "open"} => 201 | j=/id
-POST {ws}/journals/{j}/entries {"title": "Run 1", "body": {says Initial notes}} => 201 | e=/id | read-at=/updatedAt"#;
+POST {ws}/journals/{j}/entries {"title": "Run 1", "body": {says Initial notes}} => 201 | e=/id | /updatedAt number | read-at=/updatedAt"#;
     steps.run(asked).await;
     let mut human = Peer::connect(&ts.client, 1).await;
     human.joined(TEST_WORKSPACE_ID, steps.named("e")).await;
@@ -332,7 +332,7 @@ agent: PATCH {ws}/journals/{j}/entries/{e} {"readAt": {read-at}, "body": {says A
     let closed = ts.app.collab().close(&ts.app, steps.named("e")).await;
     closed.expect("closed");
     let asked = r#"
-GET {ws}/journals/{j}/entries/{e} => 200 | read-at=/updatedAt
+GET {ws}/journals/{j}/entries/{e} => 200 | /updatedAt number | read-at=/updatedAt
 agent: PATCH {ws}/journals/{j}/entries/{e} {"readAt": {read-at}, "body": {says Final agent body}} => 200
 GET {ws}/journals/{j}/entries/{e}/body-versions => 200 | some {"cause": "agent", "agentTokenName": "agent"}"#;
     steps.run(asked).await;
