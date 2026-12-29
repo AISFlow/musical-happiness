@@ -1,14 +1,15 @@
 /**
  * The words on the axis of a Gantt chart, and the days in the name of a
  * bar. None of them is a word of ours (but for what joins two days, which
- * the caller gives): `Intl` gives the names in the reader's language. A
- * calendar date is
+ * the caller gives, and a quarter, which `Intl` has no name for): `Intl` gives
+ * the names in the reader's language. A calendar date is
  * formatted as that date in UTC: it is a day, not a moment, and must not
  * move with anyone's time zone.
  */
+import { m } from '$lib/i18n/paraglide/messages.js';
 import type { CalendarDate } from '$lib/logic/dates.ts';
 import { displayDayNumber, displayMonth } from '$lib/logic/format.ts';
-import type { GanttZoom } from '$lib/logic/view-members.ts';
+import { quarterOf, type ChartZoom } from '$lib/logic/gantt.ts';
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
@@ -36,13 +37,15 @@ function format(date: CalendarDate, locale: string, shape: keyof typeof SHAPES):
   return formatter.format(day);
 }
 
-/** The upper row: `November 2026`, or `2026` where the lower row is months. */
-export function upperLabel(zoom: GanttZoom, date: CalendarDate, locale: string): string {
-  return zoom === 'month' ? format(date, locale, 'year') : displayMonth(date, locale);
+/** The upper row: `November 2026`, or `2026` where the lower row is months or quarters. */
+export function upperLabel(zoom: ChartZoom, date: CalendarDate, locale: string): string {
+  const far = zoom === 'month' || zoom === 'quarter';
+  return far ? format(date, locale, 'year') : displayMonth(date, locale);
 }
 
-/** The lower row: the number of a day (of the first day of a week), or `Nov`. */
-export function lowerLabel(zoom: GanttZoom, date: CalendarDate, locale: string): string {
+/** The lower row: the number of a day (of the first day of a week), `Nov`, or `Q4`. */
+export function lowerLabel(zoom: ChartZoom, date: CalendarDate, locale: string): string {
+  if (zoom === 'quarter') return m.gantt_quarter({ quarter: quarterOf(date) });
   return zoom === 'month' ? format(date, locale, 'month') : displayDayNumber(date, locale);
 }
 

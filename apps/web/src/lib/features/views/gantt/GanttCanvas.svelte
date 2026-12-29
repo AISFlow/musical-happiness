@@ -20,6 +20,7 @@
   import BarRow from './BarRow.svelte';
   import type { GanttChart } from './chart.svelte.ts';
   import GroupRow from './GroupRow.svelte';
+  import type { GanttPlan } from './plan.svelte.ts';
 
   interface DraggedBar {
     id: string;
@@ -33,6 +34,7 @@
   interface Props {
     board: BoardStore;
     chart: GanttChart;
+    plan: GanttPlan;
     axis: Axis;
     today: CalendarDate;
     todayX: number;
@@ -54,6 +56,7 @@
   let {
     board,
     chart,
+    plan,
     axis,
     today,
     todayX,
@@ -111,6 +114,7 @@
         width={axis.width}
         rows={chart.rows.length}
         activeKey={arrowEdit.activeKey}
+        critical={plan.critical ? plan.path.criticalEdges : undefined}
       />
       <div aria-hidden="true" class="pointer-events-none absolute inset-0">
         <div class="sticky left-0 h-full w-(--gantt-title) border-r bg-background"></div>
@@ -142,6 +146,8 @@
                   {ontoggle}
                   draggable={writable}
                   menu={board.canEdit ? rowMenu : undefined}
+                  critical={plan.isCritical(line.id)}
+                  ghost={plan.ghostOf(line.id)}
                   dragged={dragged?.id === line.id ? dragged : undefined}
                 />
               {/if}

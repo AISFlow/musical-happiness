@@ -20,8 +20,15 @@
   import { datesWritable } from '$lib/logic/calendar.ts';
   import type { CalendarDate } from '$lib/logic/dates.ts';
   import type { Days } from '$lib/logic/dependencies.ts';
-  import { barBox, DAY_WIDTH, xOfDay, zoomOf, type Axis } from '$lib/logic/gantt.ts';
-  import type { GanttZoom } from '$lib/logic/view-members.ts';
+  import { joined } from '$lib/logic/gantt-critical-path.ts';
+  import {
+    barBox,
+    DAY_WIDTH,
+    xOfDay,
+    zoomOf,
+    type Axis,
+    type ChartZoom,
+  } from '$lib/logic/gantt.ts';
   import { DeviceToday } from '$lib/state/device-today.svelte.ts';
   import { registerNewCard } from '$lib/state/new-card.ts';
 
@@ -41,7 +48,11 @@
   import GanttCanvas from './GanttCanvas.svelte';
   import { ganttCardMaker } from './making.ts';
   import { daysLabel } from './names.ts';
+  import { GanttPlan } from './plan.svelte.ts';
+  import PlanSummary from './PlanSummary.svelte';
+  import PlanTools from './PlanTools.svelte';
   import RelationEditor from './RelationEditor.svelte';
+  import { saveChart } from './save-chart.ts';
   import Toolbar from './Toolbar.svelte';
 
   let { board, view, cards, cardHref, onOpenCard }: ViewProps = $props();
@@ -50,9 +61,14 @@
   const deviceToday = new DeviceToday(() => board.workspace.regional.timeZone);
   /** Today, on the reader's calendar. */
   const today = $derived(deviceToday.date);
-  /** The zoom a reader who may not change the view chose: theirs until another view is shown. */
-  let ownZoom = $state<GanttZoom | undefined>(undefined);
-  const zoom = $derived((board.canEdit ? undefined : ownZoom) ?? zoomOf(view.fields.ganttZoom));
+  /**
+   * The zoom that is the reader's until another view is shown: any for one who may
+   * not change the view, and for one who may the quarters, which no view stores.
+   */
+  let ownZoom = $state<ChartZoom | undefined>(undefined);
+  const zoom = $derived<ChartZoom>(
+    (board.canEdit && ownZoom !== 'quarter' ? undefined : ownZoom) ?? zoomOf(view.fields.ganttZoom),
+  );
 
   /** The box the chart scrolls in, measured: the axis is at least as long as it is wide. */
   const box = new Room();
@@ -88,8 +104,13 @@
     today: () => today,
     zoom: () => zoom,
     minDays: () => minDays,
-    reach: (): Days | undefined => drag.reach,
+    reach: (): Days | undefined => joined(drag.reach, plan.reach),
+    notes: (cardId) => plan.notes(cardId),
   });
+
+  const plan: GanttPlan = untrack(
+    () => new GanttPlan({ board, viewId: view.id, chart: () => chart, today: () => today }),
+  );
 
   /** Bars can be dragged: by someone who may edit, where they are placed by a date to set. */
   const writable = $derived(board.canEdit && datesWritable(chart.template));
@@ -128,19 +149,36 @@
     return scroller ? scroller.clientWidth - titles() : 0;
   }
 
-  /** Scrolls the days so that the middle of `date` is `part` of the way into what is in sight. */
+  /** Where the box is scrolled to with the middle of `date` `part` of the way into what is in sight. */
+  function leftFor(date: CalendarDate, part: number): number {
+    const x = (xOfDay(axis, date) + axis.dayWidth / 2) * rem();
+    return Math.max(0, x - daysRoom() * part);
+  }
+
   function showDay(date: CalendarDate, part = 1 / 3): void {
     if (!scroller) return;
-    const x = (xOfDay(axis, date) + axis.dayWidth / 2) * rem();
-    scroller.scrollLeft = Math.max(0, x - daysRoom() * part);
+    scroller.scrollLeft = leftFor(date, part);
     hold.release();
   }
 
+  /** The same for "Today", gliding there; at once for a reader who asked for less motion (app.css). */
+  function glideToToday(): void {
+    if (!scroller) return;
+    const left = leftFor(today, 1 / 3);
+    hold.aim(today, left, scroller);
+    scroller.style.scrollBehavior = 'smooth';
+    scroller.scrollLeft = left;
+    scroller.style.scrollBehavior = '';
+  }
+
   /** Another zoom: the view's where the reader may change the view, theirs for the visit where not. */
-  function setZoom(next: GanttZoom): void {
+  function setZoom(next: ChartZoom): void {
     if (next === zoom) return;
-    if (board.canEdit) void board.setViewFields(view.id, { ganttZoom: next }, 'ganttZoom');
-    else ownZoom = next;
+    const storable = board.canEdit && next !== 'quarter';
+    ownZoom = storable ? undefined : next;
+    if (storable && next !== zoomOf(view.fields.ganttZoom)) {
+      void board.setViewFields(view.id, { ganttZoom: next }, 'ganttZoom');
+    }
   }
 
   /** The days in sight stay in sight when the zoom or the start of the axis changes. */
@@ -170,9 +208,11 @@
     element.addEventListener('focusin', left);
     const detach = drag.attach(element);
     const lookAway = sight.attach(element);
+    const letGo = hold.attach(element);
     return () => {
       detach();
       lookAway();
+      letGo();
       element.removeEventListener('focusin', left);
       scroller = undefined;
     };
@@ -294,9 +334,7 @@
     {dateChange.status}
   </p>
   <Toolbar
-    ontoday={() => {
-      showDay(today);
-    }}
+    ontoday={glideToToday}
     {today}
     shown={sight.days}
     {locale}
@@ -320,7 +358,18 @@
     undatedOpen={undated.open}
     bind:undatedButton={undated.button}
     onundated={() => void undated.toggle()}
-  />
+  >
+    {#snippet tools()}
+      <PlanTools
+        {plan}
+        cards={chart.cardLines.length}
+        onsave={(kind: 'svg' | 'csv') => {
+          saveChart(kind, { board, view, chart, plan, today });
+        }}
+      />
+    {/snippet}
+  </Toolbar>
+  <PlanSummary {plan} {locale} />
 
   <!-- Measured here, outside the scrollbars of the box inside: the width does not depend on them. -->
   <div class="relative flex min-h-0 flex-1 flex-col" {@attach box.attach}>
@@ -328,6 +377,7 @@
       <GanttCanvas
         {board}
         {chart}
+        {plan}
         {axis}
         {today}
         {todayX}

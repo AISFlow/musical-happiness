@@ -14,8 +14,13 @@
  * far zoom the whole chart may be in sight and the box not scrolled at all,
  * and zooming back in must come back to where the reader was, not to
  * whatever then lay in the middle.
+ *
+ * "Today" glides to its day. A zoom on the way there would find some day in
+ * between: the day it is going to is held until the box has come to it, or the
+ * reader scrolls elsewhere.
  */
 import { tick, untrack } from 'svelte';
+import { on } from 'svelte/events';
 
 import { calendarDate, daysBetween, type CalendarDate } from '$lib/logic/dates.ts';
 import type { Axis } from '$lib/logic/gantt.ts';
@@ -41,6 +46,8 @@ export class DaysHold {
   #drawn: Axis | undefined;
   /** The day held last, how far into the days in sight, and where the box was scrolled to for it. */
   #held: { day: number; at: number; left: number } | undefined;
+  /** The day the box is gliding to, where it will stop, and how far it still had to go. */
+  #aim: { day: number; at: number; left: number; far: number } | undefined;
 
   /** To be made while a component is: it follows the axis from then on. */
   constructor(source: HoldSource) {
@@ -54,8 +61,9 @@ export class DaysHold {
       if (before.first === next.first && before.dayWidth === next.dayWidth) return;
       const left = scroller.scrollLeft;
       const held = this.#held;
-      const hold =
-        held && Math.abs(held.left - left) < 1 ? held : untrack(() => this.#toHold(before, left));
+      const still = held && Math.abs(held.left - left) < 1 ? held : undefined;
+      const hold = this.#aim ?? still ?? untrack(() => this.#toHold(before, left));
+      this.#aim = undefined;
       void tick().then(() => {
         const rem = source.rem();
         const x = (hold.day - daysBetween(FROM, next.first)) * next.dayWidth * rem;
@@ -68,7 +76,37 @@ export class DaysHold {
   /** The reader asked for a day themselves ("Today"): no earlier one is held any more. */
   release(): void {
     this.#held = undefined;
+    this.#aim = undefined;
   }
+
+  /** The same, of a box that is about to glide to `date`, scrolled there to `to`. */
+  aim(date: CalendarDate, to: number, scroller: HTMLElement): void {
+    const axis = this.#source.axis();
+    const day = daysBetween(FROM, date) + 0.5;
+    const x = (day - daysBetween(FROM, axis.first)) * axis.dayWidth * this.#source.rem();
+    const left = Math.min(to, Math.max(0, scroller.scrollWidth - scroller.clientWidth));
+    this.#held = undefined;
+    this.#aim = { day, at: x - left, left, far: Math.abs(scroller.scrollLeft - left) };
+  }
+
+  /** Follows a glide to its end, or to where the reader takes the box elsewhere. */
+  readonly attach = (scroller: HTMLElement): (() => void) => {
+    const follow = (): void => {
+      if (!this.#aim) return;
+      const far = Math.abs(scroller.scrollLeft - this.#aim.left);
+      this.#aim = far >= 1 && far <= this.#aim.far ? { ...this.#aim, far } : undefined;
+    };
+    const stop = (): void => {
+      this.#aim = undefined;
+    };
+    const offs = [
+      on(scroller, 'scroll', follow, { passive: true }),
+      on(scroller, 'scrollend', stop, { passive: true }),
+    ];
+    return () => {
+      for (const off of offs) off();
+    };
+  };
 
   #toHold(before: Axis, left: number): { day: number; at: number } {
     const { room, rem, today } = this.#source;

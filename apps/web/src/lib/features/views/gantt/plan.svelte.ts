@@ -1,0 +1,208 @@
+/**
+ * What a reader lays over a Gantt chart to judge its plan: the critical path,
+ * and how far the cards have slipped from a baseline they took. Neither is the
+ * view's: nobody else sees them, and the server is told of neither.
+ *
+ * The baseline is remembered on the device for the reader, the workspace, the
+ * board and the view (lib/state/view-looks.ts), gone when they sign out. A
+ * reader without an account, a private window or a full storage keeps it for
+ * the visit, which the row above the chart says (`forVisit`).
+ */
+import { readStoredJson } from '$lib/device-storage.ts';
+import { m } from '$lib/i18n/paraglide/messages.js';
+import { spansOf } from '$lib/logic/calendar.ts';
+import type { CalendarDate } from '$lib/logic/dates.ts';
+import { relationEdges, type Days } from '$lib/logic/dependencies.ts';
+import {
+  movedReach,
+  parseBaseline,
+  slipsOf,
+  slipSummary,
+  storedBaseline,
+  takeBaseline,
+  type Baseline,
+  type Slip,
+  type SlipSummary,
+} from '$lib/logic/gantt-baseline.ts';
+import {
+  criticalPathOf,
+  dayCount,
+  reachOf,
+  type CriticalPath,
+  type PlannedBar,
+} from '$lib/logic/gantt-critical-path.ts';
+import { barBox, type BarBox } from '$lib/logic/gantt.ts';
+import type { BoardStore } from '$lib/state/board.svelte.ts';
+import { keepLook, lookKey } from '$lib/state/view-looks.ts';
+
+import type { GanttChart } from './chart.svelte.ts';
+
+export interface PlanSource {
+  board: BoardStore;
+  viewId: string;
+  chart: () => GanttChart;
+  /** Today on the reader's calendar. */
+  today: () => CalendarDate;
+}
+
+/** A baseline among a reader's ways of looking at a view. */
+const BASELINE_LOOK = 'gantt-baseline';
+
+/** The baselines the device did not keep, by their keys: they last for the visit. */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- read as a view is opened, never rendered
+const unkept = new Map<string, Baseline>();
+
+export class GanttPlan {
+  readonly #source: PlanSource;
+  readonly #reader: string | undefined;
+  /** What the baseline is of, and the key it is kept under. */
+  readonly #part: string;
+  readonly #key: string;
+  /** The reader asked for the critical path; for the visit. */
+  #asked = $state(false);
+  #taken = $state.raw<Baseline | undefined>(undefined);
+  /** The device did not keep the baseline. */
+  #lost = $state(false);
+
+  /** To be made once a view: the baseline of another is another. */
+  constructor(source: PlanSource) {
+    this.#source = source;
+    const { workspace, boardId } = source.board;
+    this.#reader = workspace.me?.id;
+    this.#part = `${workspace.info?.id ?? ''}:${boardId}:${source.viewId}`;
+    this.#key = lookKey(this.#reader ?? '', BASELINE_LOOK, this.#part);
+    const forVisit = unkept.get(this.#key);
+    this.#lost = forVisit !== undefined;
+    this.#taken = forVisit ?? (this.#reader ? parseBaseline(readStoredJson(this.#key)) : undefined);
+  }
+
+  // ------------------------------------------------------- critical path
+
+  /** The view reads dependencies: there is a path to look for. */
+  readonly related = $derived.by(() => this.#source.chart().dependency !== undefined);
+  readonly critical = $derived.by(() => this.#asked && this.related);
+
+  readonly setCritical = (next: boolean): void => {
+    this.#asked = next;
+  };
+
+  /** Worked out only once something asks for it. */
+  readonly path = $derived.by<CriticalPath>(() => {
+    const { dependency, scheduled, relations } = this.#source.chart();
+    const edges = dependency ? relationEdges(scheduled, dependency.id) : [];
+    return criticalPathOf(this.#bars(), edges, relations.loopCards);
+  });
+
+  /** The cards of the view that have days, those under a collapsed parent too. */
+  #bars(): PlannedBar[] {
+    const { scheduled, placed } = this.#source.chart();
+    return scheduled.flatMap((card) => placed.span(card.id) ?? []);
+  }
+
+  /** How many days the critical cards reach over, as the chart draws them. */
+  readonly criticalDays = $derived.by(() =>
+    dayCount(reachOf(this.path.criticalIds, (id) => this.#source.chart().placed.span(id))),
+  );
+
+  /** Whether a card is on the critical path; undefined while the path is not shown. */
+  isCritical(cardId: string): boolean | undefined {
+    return this.critical ? this.path.criticalIds.has(cardId) : undefined;
+  }
+
+  // ------------------------------------------------------------ baseline
+
+  /** The property the chart is placed by, as a baseline names it. */
+  readonly #property = $derived.by(() => this.#source.chart().template?.id ?? '');
+
+  /** The baseline of what the chart is placed by now; one of another property waits for it. */
+  readonly baseline = $derived.by<Baseline | undefined>(() =>
+    this.#taken?.property === this.#property ? this.#taken : undefined,
+  );
+
+  readonly forVisit = $derived.by(() => this.#lost && this.baseline !== undefined);
+
+  /** For each card of the baseline that still has days, how far it has slipped. */
+  readonly #slips = $derived.by<ReadonlyMap<string, Slip>>(() =>
+    slipsOf(this.baseline, this.baseline ? this.#bars() : []),
+  );
+
+  readonly slipped = $derived.by<SlipSummary>(() => slipSummary(this.#slips.values()));
+
+  /** The days the moved cards were on: the axis shows them. */
+  readonly reach = $derived.by<Days | undefined>(() => movedReach(this.#slips.values()));
+
+  /**
+   * The days of every card of the board are taken, those a filter hides now
+   * too: another filter is not another plan.
+   */
+  readonly take = (): void => {
+    const { board, today } = this.#source;
+    const { template } = this.#source.chart();
+    const { spans } = spansOf(board.realCards, template, board.workspace.regional.timeZone);
+    this.#keep(takeBaseline(spans, this.#property, today()));
+  };
+
+  readonly clear = (): void => {
+    this.#keep(undefined);
+  };
+
+  #keep(baseline: Baseline | undefined): void {
+    const text = baseline ? JSON.stringify(storedBaseline(baseline)) : null;
+    const kept = keepLook(this.#reader, BASELINE_LOOK, this.#part, text);
+    if (baseline && !kept) unkept.set(this.#key, baseline);
+    else unkept.delete(this.#key);
+    this.#taken = baseline;
+    this.#lost = baseline !== undefined && !kept;
+  }
+
+  slipOf(cardId: string): Slip | undefined {
+    return this.#slips.get(cardId);
+  }
+
+  /** Where a card that has moved lay in the baseline. */
+  ghostOf(cardId: string): BarBox | undefined {
+    const slip = this.#slips.get(cardId);
+    return slip?.moved ? barBox(this.#source.chart().axis, slip.was) : undefined;
+  }
+
+  // --------------------------------------------------------------- words
+
+  /** What the name of a bar says of the card's place in the plan. */
+  readonly notes = (cardId: string): string[] => {
+    const notes: string[] = [];
+    const float = this.critical ? this.path.floats.get(cardId) : undefined;
+    if (float) {
+      notes.push(
+        float.slack > 0 ? m.gantt_slack_note({ days: float.slack }) : m.gantt_critical_note(),
+      );
+    }
+    const slip = this.#slips.get(cardId);
+    if (slip && slip.days > 0) notes.push(m.gantt_slip_late({ days: slip.days }));
+    else if (slip && slip.days < 0) notes.push(m.gantt_slip_early({ days: -slip.days }));
+    else if (slip?.moved) notes.push(m.gantt_slip_start());
+    return notes;
+  };
+}
+
+/** What the plan says above the chart, a part each, in the reader's language. */
+export function planWords(plan: GanttPlan, dayName: (day: CalendarDate) => string): string[] {
+  const words: string[] = [];
+  if (plan.critical) {
+    const { criticalIds, cycleIds } = plan.path;
+    if (criticalIds.size === 0) words.push(m.gantt_critical_none());
+    else {
+      words.push(m.gantt_critical_count({ count: criticalIds.size }));
+      words.push(m.gantt_critical_span({ days: plan.criticalDays }));
+    }
+    if (cycleIds.size > 0) words.push(m.gantt_critical_loops({ count: cycleIds.size }));
+  }
+  if (plan.baseline) {
+    const { late, mostLate, early, mostEarly } = plan.slipped;
+    words.push(m.gantt_baseline_taken({ day: dayName(plan.baseline.takenOn) }));
+    if (late > 0) words.push(m.gantt_baseline_late({ count: late, days: mostLate }));
+    if (early > 0) words.push(m.gantt_baseline_early({ count: early, days: mostEarly }));
+    if (late + early === 0) words.push(m.gantt_baseline_same());
+    if (plan.forVisit) words.push(m.gantt_baseline_visit());
+  }
+  return words;
+}
