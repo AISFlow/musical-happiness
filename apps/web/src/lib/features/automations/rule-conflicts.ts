@@ -163,8 +163,8 @@ class Reader {
       if (!this.#holdsPeople(propertyId)) return false;
       if (trigger.propertyId && trigger.propertyId !== propertyId) return false;
       if (trigger.type === 'assigned') return puts.size > 0;
-      // One person in the place of another is said to be assigned, not the other to be gone.
-      return takes.size > 0 || (whole && (puts.size === 0 || this.#holdsSeveral(propertyId)));
+      // One person put in the place of another takes them away, as clearing does.
+      return takes.size > 0 || whole;
     });
     return met?.[0];
   }

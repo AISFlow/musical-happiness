@@ -97,8 +97,10 @@ describe('a rule that waits for what another writes', () => {
       expect(chained(add('owner', 'u1'), assigned)).toEqual(['chain A>B owner']);
       expect(chained(remove('owner', 'u1'), unassigned)).toEqual(['chain A>B owner']);
       expect(chained(clear('owner'), unassigned)).toEqual(['chain A>B owner']);
+      expect(chained(add('owner', 'u1'), unassigned)).toEqual(['chain A>B owner']);
       expect(chained(clear('owner'), assigned)).toEqual([]);
       expect(chained(clear('status'), unassigned)).toEqual([]);
+      expect(chained(add('team', 'u1'), unassigned)).toEqual([]);
     }
     expect(chained(add('team', 'u1'), { type: 'assigned', propertyId: 'owner' })).toEqual([]);
   });
