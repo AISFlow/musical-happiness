@@ -82,7 +82,9 @@ async function fits(page: Page, part: string): Promise<void> {
   expect(await overflowOf(page)).toBeLessThanOrEqual(0);
   const inside = page.getByTestId(part);
   expect(await inside.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
-  if ((await stageOf(page)) === 'compact') expect(await smallTargets(page, part)).toEqual([]);
+  if ((await stageOf(page)) !== 'compact') return;
+  // Asked again until it holds: a dialog that has yet to grow to its size has smaller ones.
+  await expect.poll(() => smallTargets(page, part)).toEqual([]);
 }
 
 async function textOf(download: Download): Promise<string> {
