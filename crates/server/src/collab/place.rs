@@ -19,14 +19,6 @@ use crate::error::AppError;
 
 pub(super) use asking::{AskedFor, Opening, Unanswered, died_over, still_at_epoch};
 
-/// How long a document that ended its worker twice, the second within
-/// [`DEATHS_REMEMBERED`] of the first, is closed the first time; it doubles with each
-/// further time.
-const FIRST_CLOSING: Duration = Duration::from_secs(10);
-
-/// The longest a document is closed for ending its worker.
-const LONGEST_CLOSING: Duration = Duration::from_mins(5);
-
 /// How long a death of the worker over a document is remembered: the deaths within it
 /// of the one before are counted together. Longer than the longest closing, so that a
 /// document closed that long is closed again at its next death.

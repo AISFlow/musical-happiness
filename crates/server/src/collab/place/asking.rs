@@ -2,6 +2,7 @@
 //! the epoch the store says, and what is made of a worker that ends over the request.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use fvoci_store::StoreError;
 use tokio::time::Instant;
@@ -9,10 +10,18 @@ use tokio::time::Instant;
 use super::super::senders::SenderOf;
 use super::super::worker::{Blame, CallError};
 use super::super::{Collab, DocChange, DocEvent, refusals, taken_from};
-use super::{DEATHS_REMEMBERED, FIRST_CLOSING, Held, LOG_TARGET, LONGEST_CLOSING, Slot};
+use super::{DEATHS_REMEMBERED, Held, LOG_TARGET, Slot};
 use crate::app::App;
 use crate::collab_worker::wire::{Answer, DocNumber, Refusal, Request};
 use crate::error::AppError;
+
+/// How long a document that ended its worker twice, the second within
+/// [`DEATHS_REMEMBERED`] of the first, is closed the first time; it doubles with each
+/// further time.
+const FIRST_CLOSING: Duration = Duration::from_secs(10);
+
+/// The longest a document is closed for ending its worker.
+const LONGEST_CLOSING: Duration = Duration::from_mins(5);
 
 impl Collab {
     /// Asks the worker that holds the document a request made for its number, opening
