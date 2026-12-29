@@ -49,7 +49,7 @@ export function showsEvery(cardIds: readonly string[], shown: readonly Card[]): 
 /**
  * How deep groups may nest in a view's filter, the outermost at 0: the
  * server refuses a view whose filter goes deeper (`MAX_FILTER_DEPTH` of
- * `crates/model/src/view_fields.rs`).
+ * `crates/model/src/view_fields/validation.rs`).
  */
 export const MAX_FILTER_DEPTH = 8;
 

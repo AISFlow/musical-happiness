@@ -9,7 +9,7 @@
  */
 import { on } from 'svelte/events';
 
-import { forgetStored, readStoredJson, writeStored } from '$lib/device-storage.ts';
+import { forgetStored, readStoredJson, storedKeys, writeStored } from '$lib/device-storage.ts';
 import { addDays, type CalendarDate } from '$lib/logic/dates.ts';
 import { keptPlan, readPlan, type TimeBlock } from '$lib/logic/today-time-blocks.ts';
 
@@ -39,9 +39,24 @@ export class DayPlan {
     this.startedPlanned = this.blocks.length > 0;
   }
 
+  /**
+   * The plan to change: the one the browser has, which another tab may have changed with the
+   * word of it (`storage`) still to come; this page's own where the browser cannot tell.
+   */
+  #latest(): readonly TimeBlock[] {
+    if (!this.kept) return this.blocks;
+    const stored = readStoredJson(this.#key);
+    if (stored !== undefined) return readPlan(stored);
+    // Nothing read. The key is there but not readable, or taking away what is not there
+    // fails as well: no storage to read. Else another tab took the last block off.
+    const unreadable = storedKeys().includes(this.#key) || !writeStored(this.#key, null);
+    return unreadable ? this.blocks : [];
+  }
+
   change(edit: (blocks: readonly TimeBlock[]) => readonly TimeBlock[]): void {
-    const next = edit(this.blocks);
-    if (next === this.blocks) return;
+    const latest = this.#latest();
+    const next = edit(latest);
+    if (next === latest) return;
     this.blocks = next;
     this.kept = writeStored(this.#key, next.length > 0 ? JSON.stringify(keptPlan(next)) : null);
   }
