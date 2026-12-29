@@ -6333,7 +6333,7 @@
   "goal_linked_reading": "Counting the cards…",
   "goal_linked_failed": "The cards could not be counted.",
   "goal_draft": "Draft check-in",
-  "goal_draft_full": "The progress has no room for a draft. Shorten it first.",
+  "goal_draft_full": "The draft is too long to go after what is written. Shorten that first.",
   "goal_draft_progress": "Progress: {percent}%",
   "goal_draft_gained": "Progress: {percent}% ({points}% since the last check-in)",
   "goal_draft_pace": "Pace: {state}, {elapsed}% of the time gone, days left: {days}",

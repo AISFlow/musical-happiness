@@ -6333,7 +6333,7 @@
   "goal_linked_reading": "카드를 세는 중…",
   "goal_linked_failed": "카드를 세지 못했습니다.",
   "goal_draft": "체크인 초안 쓰기",
-  "goal_draft_full": "이번 주 진척에 초안을 넣을 자리가 없습니다. 먼저 줄여 주세요.",
+  "goal_draft_full": "초안까지 넣으면 너무 깁니다. 이번 주 진척에 쓴 글을 먼저 줄여 주세요.",
   "goal_draft_progress": "진척: {percent}%",
   "goal_draft_gained": "진척: {percent}% (지난 체크인 뒤 {points}%p)",
   "goal_draft_pace": "진행 속도: {state}, 기간 {elapsed}% 지남, 남은 날 {days}일",

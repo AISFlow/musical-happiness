@@ -13,12 +13,16 @@ import { m } from '$lib/i18n/paraglide/messages.js';
 import type { CalendarDate } from '$lib/logic/dates.ts';
 import { displayCalendarDate } from '$lib/logic/format.ts';
 import type { Goal, GoalProgressPoint, GoalView, KeyResultView } from '$lib/logic/goal-wire.ts';
+import type { Container } from '$lib/logic/wire.ts';
 import { BackendError } from '$lib/state/backend.ts';
 import type { CreateGoalCheckinRequest, GoalDetail, GoalsApi } from '$lib/state/goal-types.ts';
 import type { GoalsStore } from '$lib/state/goals.svelte.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
+import GoalsPage from '../../../src/app/GoalsPage.svelte';
+import { Router } from '../../../src/app/router.svelte.ts';
 import { settle } from '../../state/support.ts';
+import { makeToday } from '../today/support.ts';
 
 afterEach(cleanup);
 
@@ -92,9 +96,8 @@ const HISTORY: GoalProgressPoint[] = [
   { postedAt: Date.UTC(2026, 11, 5, 3), progressPercent: 25, status: 'on_track' },
 ];
 
-function open(views: GoalView[], goalId?: string, cards = vi.fn(() => Promise.resolve(CARDS))) {
-  const [checkIn, report] = [vi.fn(), vi.fn()];
-  const api = {
+function apiOf(views: GoalView[], checkIn = vi.fn()): GoalsApi {
+  return {
     list: () =>
       Promise.resolve({ goals: views, periods: [], activeCount: views.length, activeLimit: 200 }),
     get: (_workspaceId: string, id: string) =>
@@ -106,6 +109,11 @@ function open(views: GoalView[], goalId?: string, cards = vi.fn(() => Promise.re
     checkins: () => Promise.resolve({ checkins: [], nextCursor: null }),
     checkIn,
   } as unknown as GoalsApi;
+}
+
+function open(views: GoalView[], goalId?: string, cards = vi.fn(() => Promise.resolve(CARDS))) {
+  const [checkIn, report] = [vi.fn(), vi.fn()];
+  const api = apiOf(views, checkIn);
   const workspace = {
     me: { id: 'u1', username: 'bob', displayName: 'Bob' },
     info: { id: 'w1', name: 'Product', role: 'member' },
@@ -251,6 +259,28 @@ describe('the boards of a goal', () => {
     await first;
     expect(linked.status).toBe('ready');
     expect(linked.boards).toMatchObject([{ total: 1, done: 0 }]);
+  });
+
+  it('are counted anew for another reader, who is shown nothing asked for before them', async () => {
+    const { workspace, workspaceId } = await makeToday();
+    const answers: ((cards: typeof CARDS) => void)[] = [];
+    Object.assign(workspace.backend, {
+      goals: () => Promise.resolve(apiOf([goal('one', 25, TEN, true)])),
+      container: () => Promise.resolve(BOARD),
+      cards: () => new Promise((resolve) => answers.push(resolve)),
+    });
+    workspace.containers = [BOARD as unknown as Container];
+    render(GoalsPage, { workspace, router: new Router(''), workspaceId, goalId: 'one' });
+    await waitFor(() => {
+      expect(answers).toHaveLength(1);
+    });
+    if (workspace.me) workspace.me = { ...workspace.me, id: 'somebody-else' };
+    await waitFor(() => {
+      expect(answers).toHaveLength(2);
+    });
+    answers[0]?.(CARDS);
+    await settle();
+    expect(screen.getByTestId('goal-linked')).toHaveTextContent(m.goal_linked_reading());
   });
 
   it('are left out where the reader may not read one, and asked for again where it failed', async () => {
