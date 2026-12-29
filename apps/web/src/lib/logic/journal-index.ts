@@ -101,7 +101,7 @@ export function mentionsInText(text: string): Pick<Mentions, 'tags' | 'titles'> 
     TITLE_OR_ADDRESS,
     (_, title: string | undefined) => title ?? GAP,
   );
-  // Brackets that name no title are no prose either: `[[#Results]]` is a heading of this text.
+  // Brackets that name no title are no prose either: they may hold a heading of this text.
   const prose = read.replace(TITLE_OR_ADDRESS, GAP);
   const tags = Array.from(prose.matchAll(HASHTAG), ([, tag = '']) => folded(tag)).filter(
     (tag) => LETTER.test(tag) && Array.from(tag).length <= JOURNAL.tagMaxChars,
