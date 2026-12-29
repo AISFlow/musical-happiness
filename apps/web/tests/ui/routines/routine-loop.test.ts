@@ -136,6 +136,21 @@ describe('a focus on a routine', () => {
   });
 });
 
+describe('what came of a press', () => {
+  it('takes no room before anything is said, and is said to nobody once the page is gone', async () => {
+    const { unmount } = await opened();
+    expect(screen.getByTestId('routine-said').childElementCount).toBe(0);
+    const wait = vi.spyOn(globalThis, 'setTimeout');
+    await fireEvent.click(planOf(TITLE));
+    const said = () => wait.mock.calls.filter(([, ms]) => ms === 8000).length;
+    expect(said()).toBe(1);
+    await fireEvent.click(cardOf(TITLE).getByTestId('routine-focus'));
+    unmount();
+    await settle();
+    expect(said()).toBe(1);
+  });
+});
+
 describe('a reader who may not have the space', () => {
   const locks = (workspace: Workspace) => {
     if (workspace.info) workspace.info = { ...workspace.info, passwordRequired: true };

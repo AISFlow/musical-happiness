@@ -58,6 +58,7 @@
   void store.load();
   onDestroy(() => {
     store.dispose();
+    gone = true;
     clearTimeout(silence);
   });
   nameWindow(() => [m.routine_title()]);
@@ -100,8 +101,11 @@
 
   let said = $state('');
   let silence: ReturnType<typeof setTimeout> | undefined;
+  let gone = false;
 
+  /** Says `text` for a while; what was waited for past the end of the screen is said to nobody. */
   function say(text: string): void {
+    if (gone) return;
     said = text;
     clearTimeout(silence);
     silence = setTimeout(() => {
@@ -267,7 +271,10 @@
         {/if}
       </div>
     {/if}
-    <p role="status" class={{ said }} data-testid="routine-said">{said}</p>
+  </div>
+  <!-- There before anything is said, for it to be read out, and no taller than what is. -->
+  <div role="status" class="status" data-testid="routine-said">
+    {#if said}<p>{said}</p>{/if}
   </div>
 </div>
 
@@ -334,11 +341,15 @@
     font-size: 0.875rem;
   }
 
-  .said {
+  .status {
     position: sticky;
     bottom: 0.5rem;
     z-index: 10;
-    justify-self: center;
+    display: grid;
+    justify-items: center;
+  }
+
+  .status p {
     padding: 0.25rem 0.625rem;
     border-radius: 0.375rem;
     background: var(--foreground);

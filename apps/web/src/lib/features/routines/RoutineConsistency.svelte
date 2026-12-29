@@ -2,8 +2,8 @@
   How steadily a routine was kept in the last 12 weeks: a cell for each week, shaded by how much
   of what the week asks for was done, and a bar for each day of the week, as tall as how often
   the day was kept. Beside the grass of the year, which shows each day, it says which weeks met
-  their target and which days of the week slip. Nothing here is pressed: a cell says its week to
-  a pointer, and the two rows say in words what they show.
+  their target and which days of the week slip. Nothing here is pressed: the weeks are a list
+  that says each of them in words, and the days of the week one picture that says them all.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -61,15 +61,20 @@
   </div>
   <div
     class="weeks"
-    role="img"
+    role="list"
     aria-label={m.routine_consistency_weeks({ title: routine.title, met })}
   >
     {#each kept.weeks as week (week.monday)}
+      {@const text = weekText(week)}
       <span
-        class="l{week.level}"
-        class:before={week.before}
-        class:now={addDays(week.monday, 6) >= today}
-        title={weekText(week)}
+        role="listitem"
+        class={[
+          `l${week.level}`,
+          week.before && 'before',
+          addDays(week.monday, 6) >= today && 'now',
+        ]}
+        aria-label={text}
+        title={text}
       ></span>
     {/each}
   </div>

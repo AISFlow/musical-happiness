@@ -176,10 +176,11 @@ describe('the card', () => {
     expect(strip.getByTestId('routine-consistency-summary')).toHaveTextContent(
       '18% of target days · 16-day run now · longest 16',
     );
-    const [weeks, weekdays] = strip.getAllByRole('img');
-    expect(weeks).toHaveAccessibleName(m.routine_consistency_weeks({ title: 'Run', met: 2 }));
-    expect(weeks?.children).toHaveLength(12);
-    expect(weekdays).toHaveAccessibleName(/Mon 25%, Tue 25%, Wed 18%.*Sun 18%/);
+    const name = m.routine_consistency_weeks({ title: 'Run', met: 2 });
+    const weeks = within(strip.getByRole('list', { name })).getAllByRole('listitem');
+    expect(weeks).toHaveLength(12);
+    expect(weeks.at(-1)).toHaveAccessibleName('Week of Dec 7: 2/5 days');
+    expect(strip.getByRole('img')).toHaveAccessibleName(/Mon 25%, Tue 25%, Wed 18%.*Sun 18%/);
   });
 
   it('does not call a day of the week missed that has not come by', () => {
