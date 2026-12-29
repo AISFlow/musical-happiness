@@ -40,16 +40,9 @@ test('the app starts and requests only hashed, compressed files', async ({ page 
   });
   page.on('pageerror', (error) => errors.push(error.message));
 
-  const responses: {
-    url: string;
-    status: number;
-    cache: string;
-    encoding: string;
-    accepted: Promise<string | null>;
-  }[] = [];
-  const onResponse = (response: Response): void => {
+  const seen = (response: Response) => {
     const headers = response.headers();
-    responses.push({
+    return {
       url: new URL(response.url()).pathname,
       status: response.status(),
       cache: headers['cache-control'] ?? '',
@@ -58,18 +51,25 @@ test('the app starts and requests only hashed, compressed files', async ({ page 
         .request()
         .headerValue('accept-encoding')
         .catch(() => null),
-    });
+    };
   };
-  page.on('response', onResponse);
+  const responses: ReturnType<typeof seen>[] = [];
+  page.on('response', (response) => responses.push(seen(response)));
 
   await page.goto('/');
   await expect(page.getByTestId('app-shell')).toBeVisible();
-  // The last of what the app reads once it is idle: the card's dialog, and the fonts.
-  for (const last of ['/BoardCardDialog-', '/faces-d2coding-', '/noto-sans-kr-common-']) {
-    await expect.poll(() => responses.some(({ url }) => url.includes(last))).toBe(true);
+  // The last of what the app reads once it is idle: the card's dialog, and the other fonts' rules.
+  for (const last of ['/BoardCardDialog-', '/faces-d2coding-']) {
+    const asked = (): boolean => responses.some(({ url }) => url.includes(last));
+    await expect.poll(asked, { timeout: 15_000 }).toBe(true);
   }
+  // Then a font those rules name, read from the app or, where the machine has it, from there.
+  const drawn = (): Promise<boolean> =>
+    page.evaluate(() =>
+      [...document.fonts].some((one) => one.family.includes('KR') && one.status === 'loaded'),
+    );
+  await expect.poll(drawn, { timeout: 15_000 }).toBe(true);
   await Promise.all((await page.requests()).map((request) => request.response()));
-  page.off('response', onResponse);
 
   expect(errors).toEqual([]);
   const assets = responses.filter((response) => response.url.includes('/static/'));

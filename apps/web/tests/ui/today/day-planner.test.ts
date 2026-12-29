@@ -170,6 +170,19 @@ describe('the plan of the day', () => {
     });
   });
 
+  it('puts a thing after what another tab has just put there, and says when', async () => {
+    const made = await planning();
+    const { paper } = made;
+    // Kept by the other tab, with the word of it (`storage`) still to come.
+    const block: TimeBlock = { kind: 'card', refId: paper.id, startMin: 1080, durationMin: 60 };
+    localStorage.setItem(keyOf(made), JSON.stringify(keptPlan([block])));
+    await choose(screen.getByTestId('plan-into'), 'evening');
+    await add('Email');
+    expect(rows()).toEqual(['Paper 6:00 PM', 'Email 7:00 PM']);
+    expect(screen.getByTestId('plan-said')).toHaveTextContent('Email');
+    expect(screen.getByTestId('plan-said')).toHaveTextContent('7:00 PM');
+  });
+
   it('forgets this reader’s old plans, and nobody else’s', async () => {
     const made = await makeToday();
     await made.store.load();

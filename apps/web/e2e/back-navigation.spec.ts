@@ -16,6 +16,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { ON_A_CARD, ON_A_VIEW, WORKSPACE } from './address.ts';
+import { cardStands } from './card.support.ts';
 import { MORNING, openDiary, year } from './diary.support.ts';
 import {
   atRest,
@@ -56,11 +57,12 @@ async function openBoard(page: Page, title: string): Promise<void> {
   await atRest(sidebar(page));
 }
 
-/** Presses a card of the board shown, once it is there and nothing moves it. */
+/** Opens a card of the board shown, and is done once nothing drawn late moves what is in it. */
 async function openCard(page: Page, title: string): Promise<void> {
   const card = page.locator('[data-card]', { hasText: title }).first();
   await expect(card).toBeVisible();
   await pressAtRest(card);
+  await cardStands(page);
 }
 
 test('1. /today restores Workspace A context (sidebar & tabs) on goBack() after opening a Workspace B card', async ({

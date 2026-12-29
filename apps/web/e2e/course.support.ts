@@ -182,7 +182,8 @@ export async function seedCourse(
       const made = await courses.createCourse(workspaceId, { visibility: 'open', ...course });
       const ids = new Map<string, string>();
       for (const { under = '', ...unit } of drafts) {
-        const parentId = ids.get(under) ?? '';
+        const parentId = under === '' ? '' : ids.get(under);
+        if (parentId === undefined) throw new Error(`no chapter "${under}" before "${unit.title}"`);
         ids.set(unit.title, (await courses.createUnit(made.id, { ...unit, parentId })).id);
       }
       return { courseId: made.id, unitIds: [...ids.values()] };

@@ -160,6 +160,10 @@
 
   async function loadMore(): Promise<void> {
     if (!backend.sharedJournal || !readToken || !hasMore || loadingMore) return;
+    // The cursor is of the rows before a reading of the list, which brings its own; one that
+    // failed goes first.
+    if (status === 'loading') return;
+    if (status === 'failed') return loadList(containerId, readToken, tagFilter, monthFilter);
     if (nextBeforeRecordedAt === undefined || !nextBeforeId) return;
     const seq = listSeq;
     loadingMore = true;

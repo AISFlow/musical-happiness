@@ -41,12 +41,14 @@ async function bodyElsewhere(
 async function atStandstill(target: Locator): Promise<void> {
   await target.evaluate(
     (element) =>
-      new Promise<void>((resolve) => {
+      new Promise<void>((resolve, reject) => {
+        const until = performance.now() + 5000;
         let [top, still] = [element.getBoundingClientRect().top, 0];
         const look = (): void => {
           const now = element.getBoundingClientRect().top;
           [top, still] = [now, now === top ? still + 1 : 0];
           if (still >= 6) resolve();
+          else if (performance.now() > until) reject(new Error('it still moves after 5 seconds'));
           else requestAnimationFrame(look);
         };
         requestAnimationFrame(look);

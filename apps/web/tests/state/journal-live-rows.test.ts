@@ -168,17 +168,33 @@ describe('JournalStore asked for more rows while it reads its timeline anew', ()
     store.close();
   });
 
-  it('drops a page on its way when a reload begins, whichever answer comes first', async () => {
+  it.each([
+    ['the reload', [0, 1]],
+    ['the page', [1, 0]],
+  ])('drops a page on its way when a reload begins, %s answered first', async (_what, order) => {
     const made = await journalOf(160);
-    const { ids, store } = made;
-    const letThrough = holdNext(made);
+    const { ids, store, listed } = made;
+    listed.mockClear();
+    const letMore = holdNext(made);
     const more = store.loadMore();
     expect(store.loadingMore).toBe(true);
+    const letReload = holdNext(made);
     const reading = store.reloadEntries();
     expect(store.loadingMore).toBe(false);
-    await reading;
-    letThrough();
-    await more;
+    await vi.waitFor(() => {
+      expect(listed.mock.calls.map(([, query]) => query?.beforeId)).toEqual([
+        expect.any(String),
+        undefined,
+      ]);
+    });
+    const answers = [
+      { letThrough: letReload, answered: reading },
+      { letThrough: letMore, answered: more },
+    ];
+    for (const { letThrough, answered } of order.flatMap((at) => answers[at] ?? [])) {
+      letThrough();
+      await answered;
+    }
     expect(rail(store)).toEqual(ids.slice(0, 50));
     await store.loadMore();
     expect(rail(store)).toEqual(ids.slice(0, 100));

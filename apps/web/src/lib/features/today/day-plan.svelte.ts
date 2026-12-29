@@ -5,13 +5,21 @@
  *
  * Where the browser keeps nothing (storage off, blocked or full) the plan is
  * this page's alone, and `kept` says so for the screen to tell the reader:
- * another tab's plan does not take its place then.
+ * another tab's plan does not take its place then, nor does this one take the
+ * place of what another tab has kept since.
  */
 import { on } from 'svelte/events';
 
-import { forgetStored, readStoredJson, storedKeys, writeStored } from '$lib/device-storage.ts';
+import { forgetStored, lookStored, parseStored, writeStored } from '$lib/device-storage.ts';
 import { addDays, type CalendarDate } from '$lib/logic/dates.ts';
-import { keptPlan, readPlan, type TimeBlock } from '$lib/logic/today-time-blocks.ts';
+import {
+  blockKey,
+  keptPlan,
+  placeBlock,
+  readPlan,
+  removeBlock,
+  type TimeBlock,
+} from '$lib/logic/today-time-blocks.ts';
 
 const PREFIX = 'fvoci:day-plan:';
 /** Days a plan is kept past its own: a reader who flies west is on the day before again. */
@@ -23,11 +31,15 @@ export interface PlanPlace {
   readonly date: CalendarDate;
 }
 
+const planOf = (text: string | null): readonly TimeBlock[] => readPlan(parseStored(text));
+
 export class DayPlan {
   readonly place: PlanPlace;
   /** Whether the day had a plan as it was opened. */
   readonly startedPlanned: boolean;
   readonly #key: string;
+  /** What the browser had of the plan when this page last read it or wrote it. */
+  #seen: string | null = null;
   blocks = $state.raw<readonly TimeBlock[]>([]);
   /** Whether the browser has the plan as it is here. */
   kept = $state(true);
@@ -35,30 +47,51 @@ export class DayPlan {
   constructor(place: PlanPlace) {
     this.place = place;
     this.#key = `${PREFIX}${place.userId}:${place.workspaceId}:${place.date}`;
-    this.blocks = readPlan(readStoredJson(this.#key));
+    this.#read();
     this.startedPlanned = this.blocks.length > 0;
   }
 
-  /**
-   * The plan to change: the one the browser has, which another tab may have changed with the
-   * word of it (`storage`) still to come; this page's own where the browser cannot tell.
-   */
-  #latest(): readonly TimeBlock[] {
-    if (!this.kept) return this.blocks;
-    const stored = readStoredJson(this.#key);
-    if (stored !== undefined) return readPlan(stored);
-    // Nothing read. The key is there but not readable, or taking away what is not there
-    // fails as well: no storage to read. Else another tab took the last block off.
-    const unreadable = storedKeys().includes(this.#key) || !writeStored(this.#key, null);
-    return unreadable ? this.blocks : [];
+  /** Takes the plan the browser has; where it cannot be read the plan stays as it is. */
+  #read(): void {
+    const look = lookStored(this.#key);
+    if (look.ok) [this.#seen, this.blocks] = [look.text, planOf(look.text)];
   }
 
-  change(edit: (blocks: readonly TimeBlock[]) => readonly TimeBlock[]): void {
-    const latest = this.#latest();
+  /**
+   * Changes the plan: the one the browser has, which another tab may have changed with the word
+   * of it (`storage`) still to come, or this page's own where it is not kept. It is written over
+   * nothing but what this page has read or written. False where the edit changed nothing.
+   */
+  change(edit: (blocks: readonly TimeBlock[]) => readonly TimeBlock[]): boolean {
+    const look = lookStored(this.#key);
+    const theirs = this.kept && look.ok && look.text !== this.#seen;
+    const latest = theirs ? planOf(look.text) : this.blocks;
     const next = edit(latest);
-    if (next === latest) return;
+    if (next === latest) return false;
+    if (theirs) this.#seen = look.text;
     this.blocks = next;
-    this.kept = writeStored(this.#key, next.length > 0 ? JSON.stringify(keptPlan(next)) : null);
+    const text = next.length > 0 ? JSON.stringify(keptPlan(next)) : null;
+    this.kept = look.ok && look.text === this.#seen && writeStored(this.#key, text);
+    if (this.kept) this.#seen = text;
+    return true;
+  }
+
+  /**
+   * Plans a thing where `startIn` says among the blocks that are there as it is put in, those
+   * another tab has just added with them. Gives when it starts; undefined where it was not
+   * put in, for want of a free time or because the day holds no more.
+   */
+  add(
+    { kind, refId, durationMin }: Omit<TimeBlock, 'startMin'>,
+    startIn: (blocks: readonly TimeBlock[]) => number | undefined,
+  ): number | undefined {
+    const key = blockKey({ kind, refId });
+    const put = this.change((blocks) => {
+      const startMin = startIn(removeBlock(blocks, key));
+      if (startMin === undefined) return blocks;
+      return placeBlock(blocks, { kind, refId, startMin, durationMin });
+    });
+    return put ? this.blocks.find((one) => blockKey(one) === key)?.startMin : undefined;
   }
 
   /** Follows what other tabs make of the plan, and forgets this reader's old ones. */
@@ -68,7 +101,7 @@ export class DayPlan {
     forgetStored((key) => key.startsWith(mine) && key.slice(key.lastIndexOf(':') + 1) < oldest);
     return on(window, 'storage', (event) => {
       if (!this.kept || (event.key !== null && event.key !== this.#key)) return;
-      this.blocks = readPlan(readStoredJson(this.#key));
+      this.#read();
     });
   }
 }
