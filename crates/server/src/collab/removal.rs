@@ -1,13 +1,14 @@
 //! Trash snapshots include pending edits, and no document work crosses deletion.
 
-use std::collections::{BTreeSet, HashSet};
+mod locks;
+
+use std::collections::HashSet;
 use std::future::Future;
+#[cfg(feature = "test-util")]
 use std::sync::Arc;
 
-use fvoci_store::Tenant;
 #[cfg(feature = "test-util")]
 use tokio::sync::Notify;
-use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 
 use super::{Collab, place};
 use crate::app::App;
@@ -30,198 +31,7 @@ pub(crate) enum Deletion {
     Containers(Vec<String>),
 }
 
-/// Keeps a structural store mutation on one side of a document deletion for the touched
-/// container(s): structure locks are acquired before document gates, in sorted
-/// `container_id` order, and never called while a document gate or slot is already held.
-#[derive(Debug)]
-#[must_use = "the gates are let go when this is dropped"]
-pub(crate) struct StructureChange {
-    _structures: Vec<ContainerReadGuard>,
-    _held: Vec<ContainerReadGuard>,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum LockMap {
-    Gates,
-    Structures,
-}
-
-impl LockMap {
-    fn of(self, inner: &super::Inner) -> &std::sync::Mutex<super::ContainerLocks> {
-        match self {
-            Self::Gates => &inner.gates,
-            Self::Structures => &inner.structures,
-        }
-    }
-}
-
-/// Tracks one reference to a per-container [`RwLock`] and removes its map entry on drop
-/// when no other caller holds or waits on that key (`strong_count == 2` while the map
-/// mutex is held).
-#[derive(Debug)]
-struct TrackedLock {
-    inner: Arc<super::Inner>,
-    which: LockMap,
-    key: (Tenant, String),
-    lock: Arc<RwLock<()>>,
-}
-
-impl TrackedLock {
-    async fn read_owned(self) -> ContainerReadGuard {
-        let guard = Arc::clone(&self.lock).read_owned().await;
-        ContainerReadGuard {
-            _guard: guard,
-            _tracked: self,
-        }
-    }
-
-    async fn write_owned(self) -> ContainerWriteGuard {
-        let guard = Arc::clone(&self.lock).write_owned().await;
-        ContainerWriteGuard {
-            _guard: guard,
-            _tracked: self,
-        }
-    }
-}
-
-impl Drop for TrackedLock {
-    fn drop(&mut self) {
-        let mut map = self
-            .which
-            .of(&self.inner)
-            .lock()
-            .expect("container locks are not poisoned");
-        // The map entry plus `self.lock`: nobody else holds or waits on this `RwLock`,
-        // and nobody can clone it out of the map while `map` is locked.
-        if Arc::strong_count(&self.lock) == 2 {
-            map.remove(&self.key);
-        }
-    }
-}
-
-/// Self-pruning read guard for a container gate or structure lock; `_guard` drops before
-/// `_tracked` in declaration order so the `RwLock` permit is released first.
-#[derive(Debug)]
-pub(super) struct ContainerReadGuard {
-    _guard: OwnedRwLockReadGuard<()>,
-    _tracked: TrackedLock,
-}
-
-/// Self-pruning write guard for a container gate or structure lock; `_guard` drops
-/// before `_tracked` in declaration order so the `RwLock` permit is released first.
-#[derive(Debug)]
-struct ContainerWriteGuard {
-    _guard: OwnedRwLockWriteGuard<()>,
-    _tracked: TrackedLock,
-}
-
 impl Collab {
-    /// Hold only around direct store writes on `container_id`, never around another
-    /// collab operation or while holding a document gate: a deletion waiting for the
-    /// gate would hold the second read back.
-    pub(crate) async fn changing_structure(
-        &self,
-        app: &App,
-        container_id: &str,
-    ) -> StructureChange {
-        let tenant = app.store().tenant();
-        let structure = self.structure(tenant, container_id).read_owned().await;
-        let gate = self.reading(tenant, container_id).await;
-        StructureChange {
-            _structures: vec![structure],
-            _held: vec![gate],
-        }
-    }
-
-    /// Hold around direct store writes spanning multiple containers, acquiring structure
-    /// locks and then document gates in sorted `container_id` order.
-    pub(crate) async fn changing_structures<I, S>(
-        &self,
-        app: &App,
-        container_ids: I,
-    ) -> StructureChange
-    where
-        I: IntoIterator<Item = S>,
-        S: AsRef<str>,
-    {
-        let tenant = app.store().tenant();
-        let sorted: BTreeSet<String> = container_ids
-            .into_iter()
-            .map(|id| id.as_ref().to_owned())
-            .collect();
-        let mut structures = Vec::with_capacity(sorted.len());
-        for id in &sorted {
-            structures.push(self.structure(tenant, id).read_owned().await);
-        }
-        let held = self.reading_many(tenant, &sorted).await;
-        StructureChange {
-            _structures: structures,
-            _held: held,
-        }
-    }
-
-    fn tracked_lock(&self, which: LockMap, tenant: Tenant, container_id: &str) -> TrackedLock {
-        debug_assert!(
-            !container_id.is_empty(),
-            "container lock key requires a non-empty container_id"
-        );
-        let key = (tenant, container_id.to_owned());
-        let lock = {
-            let mut map = which
-                .of(&self.inner)
-                .lock()
-                .expect("container locks are not poisoned");
-            Arc::clone(map.entry(key.clone()).or_default())
-        };
-        TrackedLock {
-            inner: Arc::clone(&self.inner),
-            which,
-            key,
-            lock,
-        }
-    }
-
-    /// The gate of a container's documents: document work reads it, a deletion writes
-    /// it. Neither organizations nor unrelated containers wait for each other's
-    /// deletions.
-    fn gate(&self, tenant: Tenant, container_id: &str) -> TrackedLock {
-        self.tracked_lock(LockMap::Gates, tenant, container_id)
-    }
-
-    /// The structure lock of a container: `changing_structure` reads it and the
-    /// `Deletion::Block` fast-path writes it so a room-bearing block cannot move under a
-    /// non-room block between the fast-path check and the deletion.
-    fn structure(&self, tenant: Tenant, container_id: &str) -> TrackedLock {
-        self.tracked_lock(LockMap::Structures, tenant, container_id)
-    }
-
-    /// Taken before any slot of the container, never while one is held.
-    pub(super) async fn reading(&self, tenant: Tenant, container_id: &str) -> ContainerReadGuard {
-        self.gate(tenant, container_id).read_owned().await
-    }
-
-    /// Acquires read gates for `container_ids` in their `BTreeSet` order.
-    pub(super) async fn reading_many(
-        &self,
-        tenant: Tenant,
-        container_ids: &BTreeSet<String>,
-    ) -> Vec<ContainerReadGuard> {
-        let mut guards = Vec::with_capacity(container_ids.len());
-        for id in container_ids {
-            guards.push(self.reading(tenant, id).await);
-        }
-        guards
-    }
-
-    async fn writing(&self, tenant: Tenant, container_ids: &[String]) -> Vec<ContainerWriteGuard> {
-        let sorted: BTreeSet<&str> = container_ids.iter().map(String::as_str).collect();
-        let mut guards = Vec::with_capacity(sorted.len());
-        for id in sorted {
-            guards.push(self.gate(tenant, id).write_owned().await);
-        }
-        guards
-    }
-
     /// Writes pending bodies before the trash snapshot, then closes the deleted rooms.
     /// The task owns the entire operation even when its HTTP caller goes away.
     pub(crate) async fn remove<T, W, F>(
