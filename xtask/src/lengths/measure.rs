@@ -7,7 +7,7 @@ use syn::ext::IdentExt as _;
 use syn::spanned::Spanned as _;
 use syn::visit::{self, Visit};
 
-use super::{Length, Measured, Subject, TEST_MODULE, is_test_file};
+use super::{Length, Measured, Subject, TEST_MODULE, is_example_file, is_test_file};
 use crate::files;
 
 /// The length of the file `file` and of the functions written in it.
@@ -24,8 +24,10 @@ use crate::files;
 /// one likes; code that is in a file the measure does not open (`include!`, a module
 /// kept by `#[path]` in a file that is no `.rs`); and, outside the test directory of a
 /// crate, what would take the limit of tests without being tests: a module named
-/// `tests` that is not `#[cfg(test)]`, another module kept in a file `tests.rs`, and a
-/// function, a type or a trait named `tests`.
+/// `tests` that is not `#[cfg(test)]`, another module kept in a file `tests.rs`, a module
+/// that is not `#[cfg(test)]` kept by `#[path]` under a directory `tests` (but for the
+/// examples of a crate, which no release holds), and a function, a type or a trait named
+/// `tests`.
 ///
 /// # Errors
 ///
@@ -44,6 +46,7 @@ pub(crate) fn measure_source(file: &str, source: &str) -> Result<Measured> {
     let mut meter = Meter {
         file,
         test_names_are_free: is_test_file(file) && !file.ends_with("/tests.rs"),
+        is_example: is_example_file(file),
         around: Vec::new(),
         measured: Measured {
             lengths: vec![Length {
@@ -63,6 +66,9 @@ struct Meter<'a> {
     /// Whether the file is in the test directory of a crate, where everything has the
     /// limits of tests and the name `tests` decides nothing.
     test_names_are_free: bool,
+    /// Whether the file is an example of a crate, whose modules may be kept in the test
+    /// directory of the crate as the tests' own are: no release holds either.
+    is_example: bool,
     /// The names around the code being read: inline modules, the type of an `impl`,
     /// a trait, functions.
     around: Vec<String>,
@@ -141,7 +147,9 @@ impl<'ast> Visit<'ast> for Meter<'_> {
         }
         if let Some(kept_in) = node.attrs.iter().find_map(files::path_attribute) {
             let line = node.ident.span().start().line;
-            let file_name = kept_in.rsplit(['/', '\\']).next().unwrap_or(&kept_in);
+            let mut parts = kept_in.rsplit(['/', '\\']);
+            let file_name = parts.next().unwrap_or(&kept_in);
+            let under_tests = parts.any(|directory| directory == TEST_MODULE);
             if std::path::Path::new(file_name)
                 .extension()
                 .is_none_or(|extension| extension != "rs")
@@ -158,6 +166,13 @@ impl<'ast> Visit<'ast> for Meter<'_> {
                 self.measured.refused.push(format!(
                     "{}:{line}: the module {} is kept in a file named tests.rs, which has the \
                      limits of tests: the name is kept for the #[cfg(test)] module `{TEST_MODULE}`",
+                    self.file, node.ident
+                ));
+            } else if under_tests && !of_tests && !self.test_names_are_free && !self.is_example {
+                self.measured.refused.push(format!(
+                    "{}:{line}: the module {} is kept in {kept_in}, under a directory \
+                     `{TEST_MODULE}`, whose files have the limits of tests: only a #[cfg(test)] \
+                     module is kept there",
                     self.file, node.ident
                 ));
             }

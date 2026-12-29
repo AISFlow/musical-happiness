@@ -84,7 +84,7 @@ fn what_is_at_its_limit_is_within_it() {
 #[test]
 fn a_long_file_and_a_long_function_are_refused() {
     let measured = [
-        file(CODE, 761),
+        file(CODE, 701),
         file("crates/a/tests/api/main.rs", 1201),
         function("grown", 101, 7),
         function("tests::a_scene", 201, 900),
@@ -92,7 +92,7 @@ fn a_long_file_and_a_long_function_are_refused() {
     assert_eq!(
         judge(&measured),
         [
-            "crates/a/src/lib.rs:1: crates/a/src/lib.rs has 761 lines, the limit is 760",
+            "crates/a/src/lib.rs:1: crates/a/src/lib.rs has 701 lines, the limit is 700",
             "crates/a/tests/api/main.rs:1: crates/a/tests/api/main.rs has 1201 lines, the limit is 1200",
             "crates/a/src/lib.rs:7: crates/a/src/lib.rs: fn grown has 101 lines, the limit is 100",
             "crates/a/src/lib.rs:900: crates/a/src/lib.rs: fn tests::a_scene has 201 lines, the limit is 200",
@@ -138,7 +138,7 @@ fn what_a_test_module_keeps_under_its_directory_gets_the_limits_of_tests() {
         "a directory of another name is code: {over:?}"
     );
     assert!(
-        over[0].ends_with("the limit is 760") && over[1].ends_with("the limit is 100"),
+        over[0].ends_with("the limit is 700") && over[1].ends_with("the limit is 100"),
         "{over:?}"
     );
     // The file does not say that it is of tests: the module above it does, or is refused.
@@ -191,6 +191,66 @@ fn code_in_a_file_that_is_not_measured_is_refused() {
             "crates/a/src/lib.rs:2: the module ledger is kept in a file named tests.rs"
         ),
         "a file takes the limits of tests by its name only as the test module: {problems:?}"
+    );
+}
+
+#[test]
+fn code_kept_by_a_path_under_a_directory_of_tests_is_refused() {
+    for path in [
+        "tests/foo.rs",
+        "sub/tests/bar.rs",
+        "../tests/baz.rs",
+        r"sub\tests\bar.rs",
+    ] {
+        let problems = refused(CODE, &format!("#[path = {path:?}]\nmod ledger;"));
+        assert_eq!(problems.len(), 1, "{path}: {problems:?}");
+        assert!(
+            problems[0].starts_with("crates/a/src/lib.rs:2: the module ledger is kept in")
+                && problems[0].contains("under a directory `tests`"),
+            "{path}: {problems:?}"
+        );
+    }
+    assert_eq!(
+        refused(
+            "crates/a/src/app/tests.rs",
+            "#[cfg(not(test))]\n#[path = \"tests/foo.rs\"]\nmod foo;"
+        )
+        .len(),
+        1,
+        "nor from the file of a test module, by a module that is not of tests itself"
+    );
+    for (file, source, what) in [
+        (
+            CODE,
+            "#[cfg(test)]\n#[path = \"tests/foo.rs\"]\nmod tests;",
+            "the test module",
+        ),
+        (
+            CODE,
+            "#[cfg(all(test, unix))]\n#[path = \"sub/tests/bar.rs\"]\nmod scenes;",
+            "a module of tests under another name",
+        ),
+        (
+            CODE,
+            "#[path = \"contests/foo.rs\"]\nmod one;\n#[path = \"tests_of/foo.rs\"]\nmod other;",
+            "a directory of another name",
+        ),
+        (
+            "crates/a/tests/api/main.rs",
+            "#[path = \"../tests/common.rs\"]\nmod common;",
+            "the tests of a crate",
+        ),
+        (
+            "crates/a/examples/fake.rs",
+            "#[path = \"../tests/api/fake.rs\"]\nmod fake;",
+            "an example of a crate, which no release holds",
+        ),
+    ] {
+        assert_eq!(refused(file, source), Vec::<String>::new(), "{what}");
+    }
+    assert!(
+        !is_example_file("crates/a/src/examples/fake.rs") && !is_example_file(CODE),
+        "a directory `examples` inside src is code"
     );
 }
 
@@ -381,7 +441,7 @@ fn planted_long_code_is_found_in_a_workspace() {
     assert_eq!(
         differences(&root),
         [
-            "crates/a/src/long.rs:1: crates/a/src/long.rs has 761 lines, the limit is 760",
+            "crates/a/src/long.rs:1: crates/a/src/long.rs has 701 lines, the limit is 700",
             "crates/a/src/lib.rs:1: crates/a/src/lib.rs: fn planted has 101 lines, the limit is 100",
         ],
         "a test file and a test of that length are within their limits, and only Rust is measured"
