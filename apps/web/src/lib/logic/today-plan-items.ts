@@ -5,8 +5,9 @@
  * the reader's own space while a shared one is open.
  */
 import { dateOfInstant, type CalendarDate } from './dates.ts';
+import type { AmountUnit } from './course-schedule.ts';
 import { wallTimeOf } from './date-entry.ts';
-import { blockKey, type PlanKind } from './today-time-blocks.ts';
+import { blockKey, MAX_DURATION_MIN, STEP_MIN, type PlanKind } from './today-time-blocks.ts';
 
 interface InWorkspace {
   readonly workspace: { readonly workspaceId: string };
@@ -26,6 +27,8 @@ export interface PlanSource {
     readonly courseId: string;
     readonly courseTitle: string;
     readonly title: string;
+    readonly amount?: number | null;
+    readonly amountUnit?: AmountUnit | null;
   })[];
   readonly reviews: readonly (InWorkspace & {
     readonly id: string;
@@ -88,6 +91,15 @@ const DEFAULT_MIN: Record<PlanKind, number> = {
 
 const MINUTE_MS = 60_000;
 
+/** A lecture is planned for as long as it runs, to the nearest step of the plan. */
+function unitMinutes({ amount, amountUnit }: PlanSource['units'][number]): number {
+  if (amountUnit !== 'minutes' || !Number.isFinite(amount) || (amount ?? 0) <= 0) {
+    return DEFAULT_MIN.unit;
+  }
+  const steps = Math.round((amount ?? 0) / STEP_MIN) * STEP_MIN;
+  return Math.min(MAX_DURATION_MIN, Math.max(STEP_MIN, steps));
+}
+
 /** The minute of the day a moment is, on the clock of `timeZone`. */
 export function minuteOfDay(instant: number, timeZone: string): number {
   const { hour, minute } = wallTimeOf(instant, timeZone);
@@ -146,7 +158,7 @@ export function planItems(
       item(
         'unit',
         unit.unitId,
-        { title: unit.title, place: unit.courseTitle },
+        { title: unit.title, place: unit.courseTitle, durationMin: unitMinutes(unit) },
         { kind: 'unit', containerId: unit.courseId, refId: unit.unitId },
       ),
     ),

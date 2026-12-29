@@ -1,12 +1,14 @@
 <!--
   Course outline tree in the left column of `CoursePage.svelte`: wraps
-  `PageTree` with unit completion icons, schedule badges, and chapter/unit
-  creation header buttons.
+  `PageTree` with unit completion icons, schedule badges, and header buttons
+  that make a chapter, a unit, or many lectures at once.
 -->
 <script lang="ts">
   import CircleIcon from '@lucide/svelte/icons/circle';
   import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
+  import ListPlusIcon from '@lucide/svelte/icons/list-plus';
 
+  import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import UnitTreeScheduleBadge from '$lib/features/course/UnitTreeScheduleBadge.svelte';
   import PageTree from '$lib/features/wiki/PageTree.svelte';
   import { COURSE_TREE_LABELS } from '$lib/features/wiki/tree-actions.ts';
@@ -28,6 +30,7 @@
     onOpenUnit: (id: string) => void;
     onCreateUnit: (draft: PageDraft, onCreated?: () => void) => void;
     onNewChapter: () => void;
+    onBulkAdd: () => void;
     onRenameChapter: (chapter: CourseUnit) => void;
     onDeleteItem: (item: CourseUnit) => void;
     onMoveUnit: (id: string, to: PagePlace) => Promise<boolean>;
@@ -44,6 +47,7 @@
     onOpenUnit,
     onCreateUnit,
     onNewChapter,
+    onBulkAdd,
     onRenameChapter,
     onDeleteItem,
     onMoveUnit,
@@ -117,6 +121,16 @@
       >
         {m.course_new_unit()}
       </Button>
+      <IconButton
+        label={m.course_bulk_open()}
+        class="size-7 text-muted-foreground"
+        aria-haspopup="dialog"
+        data-testid="bulk-add-lectures"
+        disabled={creating}
+        onclick={onBulkAdd}
+      >
+        <ListPlusIcon class="size-4" />
+      </IconButton>
     </div>
   {/snippet}
 </PageTree>

@@ -1,0 +1,317 @@
+/**
+ * How long the lectures of a course take a learner who plays them at a speed and goes over
+ * each one afterwards, and what that makes of a schedule: what a day has to hold until the
+ * target date, the date a day's worth ends on, how far that is from the exams, and the days
+ * of the course one by one.
+ *
+ * Nothing here moves a date by itself: a preview tells what a redistribution would do.
+ */
+import {
+  distributeUnits,
+  isValidStudyDays,
+  MAX_SCHEDULE_SPAN_DAYS,
+  studyDaysIncludes,
+  type AmountUnit,
+} from './course-schedule.ts';
+import { addDays, daysBetween, parseCalendarDate, type CalendarDate } from './dates.ts';
+
+export const PLAY_SPEEDS: readonly number[] = [0.75, 1, 1.25, 1.4, 1.5, 1.75, 2];
+/** Minutes kept after each lecture for going over it. */
+export const REVIEW_BUFFERS: readonly number[] = [0, 15, 30, 45, 60];
+
+export interface LecturePace {
+  readonly speed: number;
+  readonly bufferMin: number;
+}
+
+export const AS_RECORDED: LecturePace = { speed: 1, bufferMin: 0 };
+
+/** Where the browser keeps a learner's pace: of a course, or of `today`, all courses at once. */
+export const lecturePaceKey = (userId: string, courseId: string): string =>
+  `fvoci:lecture-pace:${userId}:${courseId}`;
+
+/** The pace that was kept as `value`; as recorded for whatever is none. */
+export function lecturePaceOf(value: unknown): LecturePace {
+  if (typeof value !== 'object' || value === null) return AS_RECORDED;
+  const speed = 'speed' in value ? PLAY_SPEEDS.find((one) => one === value.speed) : undefined;
+  const bufferMin =
+    'bufferMin' in value ? REVIEW_BUFFERS.find((one) => one === value.bufferMin) : undefined;
+  return {
+    speed: speed ?? AS_RECORDED.speed,
+    bufferMin: bufferMin ?? AS_RECORDED.bufferMin,
+  };
+}
+
+/** `1.0x`, `1.25x`. */
+export const speedLabel = (speed: number): string =>
+  `${Number.isInteger(speed) ? speed.toFixed(1) : speed}x`;
+
+/** Minutes to play `minutes` at `speed`. Counted in hundredths: 42 / 1.4 is over 30 in floats. */
+export const minutesAtSpeed = (minutes: number, speed: number): number =>
+  Math.ceil((minutes * 100) / Math.round(speed * 100));
+
+export interface StudyUnit {
+  readonly unitId: string;
+  readonly amount: number | null;
+  readonly amountUnit: AmountUnit | null;
+  readonly completed: boolean;
+}
+
+export interface StudyLoad {
+  readonly lectures: number;
+  /** The lectures whose length is known: the others count for no minutes. */
+  readonly timed: number;
+  readonly rawMinutes: number;
+  /** At the speed, with the time to go over each timed lecture. */
+  readonly minutes: number;
+}
+
+export function studyLoad(
+  units: readonly Pick<StudyUnit, 'amount' | 'amountUnit'>[],
+  pace: LecturePace,
+): StudyLoad {
+  const lengths = units
+    .filter((unit) => unit.amountUnit === 'minutes')
+    .map((unit) => unit.amount ?? 0)
+    .filter((amount) => Number.isFinite(amount) && amount > 0);
+  const rawMinutes = lengths.reduce((sum, amount) => sum + amount, 0);
+  return {
+    lectures: units.length,
+    timed: lengths.length,
+    rawMinutes,
+    minutes: minutesAtSpeed(rawMinutes, pace.speed) + lengths.length * pace.bufferMin,
+  };
+}
+
+/** What each of `days` study days has to hold for `load` to be done; undefined without a day. */
+export function dailyNeed(
+  load: StudyLoad,
+  days: number,
+): { readonly lectures: number; readonly minutes: number } | undefined {
+  if (days <= 0) return undefined;
+  return {
+    lectures: Math.ceil((load.lectures * 10) / days) / 10,
+    minutes: Math.ceil(load.minutes / days),
+  };
+}
+
+/** What a learner means to do each study day. */
+export interface DailyGoal {
+  readonly kind: 'lectures' | 'minutes';
+  readonly perDay: number;
+}
+
+export const GOAL_BOUNDS: Readonly<Record<DailyGoal['kind'], { min: number; max: number }>> = {
+  lectures: { min: 1, max: 20 },
+  minutes: { min: 30, max: 480 },
+};
+
+/**
+ * The study day `load` is done on, with `goal` kept from `start` on; undefined where nothing
+ * is left to count, the goal is out of its bounds, or the day is past the longest schedule.
+ */
+export function targetOfGoal(
+  load: StudyLoad,
+  goal: DailyGoal,
+  start: CalendarDate,
+  studyDays: number,
+): CalendarDate | undefined {
+  const { min, max } = GOAL_BOUNDS[goal.kind];
+  if (!Number.isInteger(goal.perDay) || goal.perDay < min || goal.perDay > max) return undefined;
+  const left = goal.kind === 'lectures' ? load.lectures : load.minutes;
+  const days = Math.ceil(left / goal.perDay);
+  return days > 0 ? studyDayFrom(start, days, studyDays) : undefined;
+}
+
+/** The `nth` study day from `start` on, `start` among them. */
+function studyDayFrom(
+  start: CalendarDate,
+  nth: number,
+  studyDays: number,
+): CalendarDate | undefined {
+  if (!isValidStudyDays(studyDays)) return undefined;
+  let left = nth;
+  for (let offset = 0; offset <= MAX_SCHEDULE_SPAN_DAYS; offset += 1) {
+    const day = addDays(start, offset);
+    if (studyDaysIncludes(studyDays, day)) left -= 1;
+    if (left === 0) return day;
+  }
+  return undefined;
+}
+
+/** The first study day after `date`. */
+export const nextStudyDay = (date: CalendarDate, studyDays: number): CalendarDate | undefined =>
+  studyDayFrom(addDays(date, 1), 1, studyDays);
+
+export interface ExamLike {
+  readonly id: string;
+  readonly title: string;
+  readonly examDate: string | null;
+}
+
+export interface ExamDay {
+  readonly id: string;
+  readonly title: string;
+  readonly date: CalendarDate;
+  /** Days from the day asked about to the exam; negative once it is over. */
+  readonly days: number;
+}
+
+/** The exams that have a day, the earliest first, each with its distance from `from`. */
+export function examDays(exams: readonly ExamLike[], from: CalendarDate): ExamDay[] {
+  return exams
+    .flatMap(({ id, title, examDate }) => {
+      const date = parseCalendarDate(examDate ?? '');
+      return date ? [{ id, title, date, days: daysBetween(from, date) }] : [];
+    })
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.title < b.title ? -1 : 1));
+}
+
+/** `D-142`, `D-Day`, `D+3`. */
+export function dDayLabel(days: number): string {
+  if (days === 0) return 'D-Day';
+  return days > 0 ? `D-${days}` : `D+${-days}`;
+}
+
+export interface PlannedUnit extends StudyUnit {
+  readonly scheduledDate: string | null;
+  readonly effectiveDate: string | null;
+}
+
+export interface PlanSpan {
+  readonly first: string;
+  readonly last: string;
+  /** The most lectures, and the most minutes, that one of its days has. */
+  readonly peakLectures: number;
+  readonly peakMinutes: number;
+}
+
+export interface RedistributionPreview {
+  /** How many units are given another day than they have. */
+  readonly moved: number;
+  /** As it is now; undefined where none of the units has a day. */
+  readonly before: PlanSpan | undefined;
+  readonly after: PlanSpan;
+}
+
+export interface RedistributionWindow {
+  readonly from: CalendarDate;
+  readonly target: CalendarDate;
+  readonly studyDays: number;
+}
+
+function planSpan(
+  dated: readonly { unit: StudyUnit; date: string }[],
+  pace: LecturePace,
+): PlanSpan | undefined {
+  const days = new Map<string, StudyUnit[]>();
+  for (const { unit, date } of dated) days.set(date, [...(days.get(date) ?? []), unit]);
+  const dates = [...days.keys()].sort();
+  const [first] = dates;
+  const last = dates.at(-1);
+  if (first === undefined || last === undefined) return undefined;
+  const loads = [...days.values()].map((units) => studyLoad(units, pace));
+  return {
+    first,
+    last,
+    peakLectures: Math.max(...loads.map((load) => load.lectures)),
+    peakMinutes: Math.max(...loads.map((load) => load.minutes)),
+  };
+}
+
+/**
+ * What a redistribution would make of `units`, given in the order of the outline: of the
+ * learner's own dates (`mine`, what is left to study) or of the course's (`shared`, all of
+ * it), as the server deals them out. Undefined where it has nothing to deal, or no day.
+ */
+export function previewRedistribution(
+  units: readonly PlannedUnit[],
+  scope: 'mine' | 'shared',
+  window: RedistributionWindow,
+  pace: LecturePace,
+): RedistributionPreview | undefined {
+  const dealt = scope === 'mine' ? units.filter((unit) => !unit.completed) : units;
+  const next = new Map(distributeUnits(dealt, window.from, window.target, window.studyDays));
+  const dated = (dateOf: (unit: PlannedUnit) => string | null | undefined) =>
+    dealt.flatMap((unit) => {
+      const date = dateOf(unit);
+      return date ? [{ unit, date }] : [];
+    });
+  const now = (unit: PlannedUnit) => (scope === 'mine' ? unit.effectiveDate : unit.scheduledDate);
+  const after = planSpan(
+    dated((unit) => next.get(unit.unitId)),
+    pace,
+  );
+  if (!after) return undefined;
+  return {
+    moved: dealt.filter((unit) => next.get(unit.unitId) !== now(unit)).length,
+    before: planSpan(dated(now), pace),
+    after,
+  };
+}
+
+export type RoadmapFilter = 'all' | 'overdue' | 'today' | 'upcoming' | 'unscheduled';
+
+export const ROADMAP_FILTERS: readonly RoadmapFilter[] = [
+  'all',
+  'overdue',
+  'today',
+  'upcoming',
+  'unscheduled',
+];
+
+interface RoadmapUnit {
+  readonly effectiveDate: string | null;
+  readonly completed: boolean;
+  readonly overdue: boolean;
+}
+
+function isIn(filter: RoadmapFilter, unit: RoadmapUnit, today: string): boolean {
+  switch (filter) {
+    case 'all':
+      return true;
+    case 'overdue':
+      return unit.overdue;
+    case 'today':
+      return unit.effectiveDate === today;
+    case 'upcoming':
+      return unit.effectiveDate !== null && unit.effectiveDate > today;
+    case 'unscheduled':
+      return unit.effectiveDate === null;
+  }
+}
+
+export interface RoadmapDay<Unit> {
+  /** Null for the units without a day, which come last. */
+  readonly date: string | null;
+  readonly units: readonly Unit[];
+  readonly exams: readonly ExamDay[];
+}
+
+/**
+ * The days of a course in their order, each with the units the filter leaves in the order
+ * given. An exam is a day of its own where nothing is to be studied on it.
+ */
+export function roadmapDays<Unit extends RoadmapUnit>(
+  units: readonly Unit[],
+  exams: readonly ExamDay[],
+  shown: { readonly filter: RoadmapFilter; readonly completed: boolean; readonly today: string },
+): RoadmapDay<Unit>[] {
+  const { filter, completed, today } = shown;
+  const days = new Map<string | null, Unit[]>();
+  for (const unit of units) {
+    if (!isIn(filter, unit, today) || (unit.completed && !completed)) continue;
+    days.set(unit.effectiveDate, [...(days.get(unit.effectiveDate) ?? []), unit]);
+  }
+  for (const { date } of exams) {
+    const isShown = filter === 'all' || (filter === 'upcoming' && date > today);
+    if (isShown && !days.has(date)) days.set(date, []);
+  }
+  return [...days]
+    .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : a < b ? -1 : 1))
+    .map(([date, there]) => ({
+      date,
+      units: there,
+      exams: exams.filter((exam) => exam.date === date),
+    }));
+}

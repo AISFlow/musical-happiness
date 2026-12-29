@@ -1,8 +1,8 @@
 <!--
   Embedded "Today's learning" tab panel inside `TodayHubPage.svelte`: connects
   `LearningTodayView` to `LearningTodayStore` for the active workspace without
-  registering a competing `nameWindow`. A unit completed here is told to the hub
-  (`onChanged`), whose tab badges count it.
+  registering a competing `nameWindow`. A unit completed or moved here is told to
+  the hub (`onChanged`), whose tab badges count it.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
@@ -18,7 +18,7 @@
     workspace: Workspace;
     workspaceId: string;
     router: Router;
-    /** Something due was completed here. */
+    /** Something due was completed here, or given another day. */
     onChanged?: (() => void) | undefined;
   }
 
@@ -49,6 +49,9 @@
     return router.href({ workspaceId, courseId: item.courseId, unitId: item.unitId });
   }
 
+  const scheduleOf = (courseId: string) =>
+    ({ workspaceId, courseId, courseTab: 'schedule' }) as const;
+
   function openUnit(item: LearningTodayItem): void {
     router.go({ workspaceId, courseId: item.courseId, unitId: item.unitId });
   }
@@ -60,6 +63,10 @@
   timeZone={serverTimeZone}
   {unitHref}
   onOpenUnit={openUnit}
+  courseScheduleHref={(courseId: string) => router.href(scheduleOf(courseId))}
+  onOpenCourseSchedule={(courseId: string) => {
+    router.go(scheduleOf(courseId));
+  }}
   onRefresh={() => void store.load(workspaceId)}
   {onChanged}
   embedded

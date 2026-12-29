@@ -11,6 +11,7 @@
   import type { Attachment } from 'svelte/attachments';
 
   import FilePlusIcon from '@lucide/svelte/icons/file-plus';
+  import ListPlusIcon from '@lucide/svelte/icons/list-plus';
   import ListTreeIcon from '@lucide/svelte/icons/list-tree';
   import XIcon from '@lucide/svelte/icons/x';
 
@@ -27,7 +28,11 @@
   import type { UnitStore } from '$lib/state/unit.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import { courseExamDialogChunk, courseMeetingDialogChunk } from './course-chunks.ts';
+  import {
+    bulkLectureDialogChunk,
+    courseExamDialogChunk,
+    courseMeetingDialogChunk,
+  } from './course-chunks.ts';
   import CourseHeader from './CourseHeader.svelte';
   import CourseTabBar from './CourseTabBar.svelte';
   import type { CourseSectionTab } from './course-meeting-labels.ts';
@@ -42,8 +47,8 @@
     /** Active section tab of the course (`units` by default). */
     activeTab?: CourseSectionTab;
     onSelectTab?: ((tab: CourseSectionTab) => void) | undefined;
-    meetingsTab?: Snippet | undefined;
-    examsTab?: Snippet | undefined;
+    /** What a tab past the units shows. */
+    section?: Snippet<[Exclude<CourseSectionTab, 'units'>]> | undefined;
     /** Whether the unit shown was just created here (autofocus its title). */
     autofocusUnit?: boolean;
     /** Whether a unit/chapter creation is currently in flight. */
@@ -52,6 +57,7 @@
     onCreateFirstUnit: () => void;
     makingMeeting?: boolean;
     makingExam?: boolean;
+    addingLectures?: boolean;
     /** Optional reserved slot for L2 "My progress". */
     progress?: Snippet | undefined;
     /** Below the outline: a way to bring another course in (the Migration Hub's link). */
@@ -90,13 +96,13 @@
     openings,
     activeTab = 'units',
     onSelectTab,
-    meetingsTab,
-    examsTab,
+    section,
     autofocusUnit = false,
     creating = false,
     onCreateFirstUnit,
     makingMeeting = $bindable(false),
     makingExam = $bindable(false),
+    addingLectures = $bindable(false),
     progress,
     quickImport,
     tree,
@@ -126,10 +132,11 @@
   const treeMax = $derived(roomMax(TREE_WIDTH, pane.width));
   const treeWidth = $derived(clampWidth(paneWidths.tree, TREE_WIDTH.min, treeMax));
 
-  /** Tabs to choose between: a meeting or an exam, or a tab of them shown (`CourseTabBar`). */
+  /** Tabs to choose between: a schedule, a meeting or an exam, or a tab of them shown (`CourseTabBar`). */
   const tabbed = $derived(
     onSelectTab !== undefined &&
-      (course.events.meetings.length > 0 ||
+      (course.scheduledCount > 0 ||
+        course.events.meetings.length > 0 ||
         course.events.exams.length > 0 ||
         activeTab !== 'units'),
   );
@@ -314,6 +321,7 @@
         {#if tabbed && onSelectTab}
           <CourseTabBar
             active={activeTab}
+            scheduledCount={course.scheduledCount}
             meetingsCount={course.events.meetings.length}
             examsCount={course.events.exams.length}
             panelIdPrefix={uid}
@@ -327,13 +335,9 @@
       </div>
     {/if}
 
-    {#if activeTab === 'meetings' && meetingsTab}
-      <div role="tabpanel" id="{uid}-panel-meetings" aria-labelledby="{uid}-tab-meetings">
-        {@render meetingsTab()}
-      </div>
-    {:else if activeTab === 'exams' && examsTab}
-      <div role="tabpanel" id="{uid}-panel-exams" aria-labelledby="{uid}-tab-exams">
-        {@render examsTab()}
+    {#if activeTab !== 'units' && section}
+      <div role="tabpanel" id="{uid}-panel-{activeTab}" aria-labelledby="{uid}-tab-{activeTab}">
+        {@render section(activeTab)}
       </div>
     {:else}
       <div
@@ -357,6 +361,20 @@
                   <FilePlusIcon aria-hidden="true" />
                   {m.course_first_unit()}
                 </Button>
+                {#if onSelectTab}
+                  <Button
+                    variant="outline"
+                    class="roomy:min-h-touch"
+                    aria-haspopup="dialog"
+                    data-testid="bulk-add-lectures"
+                    onclick={() => {
+                      addingLectures = true;
+                    }}
+                  >
+                    <ListPlusIcon aria-hidden="true" />
+                    {m.course_bulk_open()}
+                  </Button>
+                {/if}
               {/if}
             </div>
           </div>
@@ -403,6 +421,11 @@
   <LazyDialog chunk={courseExamDialogChunk} bind:open={makingExam}>
     {#snippet children(CourseExamDialog)}
       <CourseExamDialog bind:open={makingExam} {course} />
+    {/snippet}
+  </LazyDialog>
+  <LazyDialog chunk={bulkLectureDialogChunk} bind:open={addingLectures}>
+    {#snippet children(BulkLectureDialog)}
+      <BulkLectureDialog bind:open={addingLectures} {course} />
     {/snippet}
   </LazyDialog>
 {/if}

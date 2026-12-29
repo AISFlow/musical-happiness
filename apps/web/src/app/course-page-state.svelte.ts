@@ -1,8 +1,14 @@
 /**
- * Reactive dialog/transient state and course/chapter/unit actions for
- * `CoursePage.svelte`.
+ * Reactive dialog/transient state, course/chapter/unit actions and the bar's
+ * tools for `CoursePage.svelte`.
  */
+import {
+  courseBarTools,
+  registerContainerBarTools,
+} from '$lib/features/shell/container-bar-tools.svelte.ts';
 import type { TreeOpen } from '$lib/features/wiki/tree-open.svelte.ts';
+import { m } from '$lib/i18n/paraglide/messages.js';
+import { afterOwnSteps } from '$lib/layout/back.svelte.ts';
 import type { PagePlace } from '$lib/logic/page-moves.ts';
 import { ancestorsOf, firstUnit } from '$lib/logic/page-tree.ts';
 import type { CourseUnit } from '$lib/state/course-types.ts';
@@ -12,7 +18,7 @@ import { unitTrash, type Trash } from '$lib/state/trash.svelte.ts';
 import type { PageDraft } from '$lib/state/wiki-types.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
-import type { Router } from './router.svelte.ts';
+import { isSharedRoute, type CourseTab, type Router } from './router.svelte.ts';
 
 export type ChapterDialogState = { mode: 'create' } | { mode: 'rename'; chapter: CourseUnit };
 
@@ -59,6 +65,7 @@ export class CoursePageState {
   deleteCourseOpen = $state(false);
   makingMeeting = $state(false);
   makingExam = $state(false);
+  addingLectures = $state(false);
   trash = $state.raw<Trash | undefined>(undefined);
   trashOpen = $state(false);
 
@@ -71,7 +78,7 @@ export class CoursePageState {
     this.joined = false;
     this.made = undefined;
     [this.trash, this.trashOpen, this.sharing] = [undefined, false, false];
-    [this.makingMeeting, this.makingExam] = [false, false];
+    [this.makingMeeting, this.makingExam, this.addingLectures] = [false, false, false];
     [this.deleteOpen, this.movingOpen, this.chapterOpen, this.settingsOpen, this.deleteCourseOpen] =
       [false, false, false, false, false];
   }
@@ -103,6 +110,68 @@ export class CoursePageState {
   readonly openMoveTo = (chosen: CourseUnit): void => {
     [this.moving, this.movingOpen] = [chosen.id, true];
   };
+
+  readonly openSchedule = (): void => {
+    this.#source.router().openCourseTab('schedule');
+  };
+
+  readonly openBulkAdd = (): void => {
+    this.addingLectures = true;
+  };
+
+  /** The tools of the course in the top bar, until the function it gives is called. */
+  registerBarTools(store: CourseStore): () => void {
+    const { workspace } = store;
+    const router = this.#source.router();
+    const tools = (): ReturnType<typeof courseBarTools> =>
+      courseBarTools({
+        title: store.course?.title || m.course_untitled(),
+        canEdit: store.canEdit,
+        canManage: store.canManage,
+        canShare: store.canShare,
+        workspace,
+        containerId: store.courseId,
+        joinable: store.joinable,
+        onShare:
+          !isSharedRoute(router.route) && !store.course?.isTemplate
+            ? () => {
+                this.openShare(store);
+              }
+            : undefined,
+        onTrash: () => {
+          this.openTrash(store);
+        },
+        onNewMeeting: () => {
+          this.#makeInTab('meetings', () => {
+            this.makingMeeting = true;
+          });
+        },
+        onNewExam: () => {
+          this.#makeInTab('exams', () => {
+            this.makingExam = true;
+          });
+        },
+        onEdit: () => {
+          this.settingsOpen = true;
+        },
+        onDelete: () => {
+          this.deleteCourseOpen = true;
+        },
+      });
+    return registerContainerBarTools(workspace, store.courseId, () =>
+      store.status === 'ready' && !store.missing ? tools() : undefined,
+    );
+  }
+
+  /**
+   * Opens a dialog once its tab's entry is in: on a phone the bar's menu steps back as it
+   * closes, and the tab waits for that, so a dialog opened at once would take its entry
+   * under the tab's, and "back" would leave it.
+   */
+  #makeInTab(tab: CourseTab, open: () => void): void {
+    this.#source.router().openCourseTab(tab);
+    afterOwnSteps(open);
+  }
 
   openTrash(store: CourseStore): void {
     this.trash = unitTrash(store);

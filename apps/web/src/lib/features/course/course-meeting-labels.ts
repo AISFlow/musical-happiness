@@ -14,7 +14,7 @@ import {
 } from '$lib/state/course-types.ts';
 import type { CourseStore } from '$lib/state/course.svelte.ts';
 
-export type CourseSectionTab = 'units' | 'meetings' | 'exams';
+export type CourseSectionTab = 'units' | 'schedule' | 'meetings' | 'exams';
 
 /** Localized label for an attendance status. */
 export function attendanceLabel(status: AttendanceStatus): string {

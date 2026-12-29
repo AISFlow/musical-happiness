@@ -2,8 +2,9 @@
   Workspace "Today's learning" screen (`/w/<workspace>/learning/today`):
   shows the learner's incomplete overdue units (oldest first, explicitly noting
   no automatic shifting) and incomplete units due today across enrolled live
-  courses, with direct unit navigation and one-click completion. Where they are
-  of two courses or more, one course can be picked and shown alone.
+  courses, with direct unit navigation, one-click completion, and another day for
+  a unit at one press. Where they are of two courses or more, one course can be
+  picked and shown alone. The minutes of the day are told at the reader's speed.
 -->
 <script lang="ts">
   import { tick } from 'svelte';
@@ -15,12 +16,20 @@
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { addDays, parseCalendarDate } from '$lib/logic/dates.ts';
+  import {
+    minutesAtSpeed,
+    PLAY_SPEEDS,
+    speedLabel,
+    type LecturePace,
+  } from '$lib/logic/lecture-pacing.ts';
   import type { LearningTodayItem } from '$lib/state/course-types.ts';
   import type { LearningTodayStore } from '$lib/state/learning-today.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import { formatAmount } from './course-schedule-labels.ts';
-  import { amountTotals, coursePaces, type CoursePace } from './learning-pace.ts';
+  import { amountTotals, coursePaces, type AmountTotal, type CoursePace } from './learning-pace.ts';
+  import LecturePaceControls from './LecturePaceControls.svelte';
 
   interface Props {
     store: LearningTodayStore;
@@ -29,7 +38,10 @@
     unitHref: (item: LearningTodayItem) => string;
     onOpenUnit: (item: LearningTodayItem) => void;
     onRefresh: () => void;
-    /** A unit was completed from the list. */
+    /** The schedule of one course, offered where the units shown are of one alone. */
+    courseScheduleHref?: ((courseId: string) => string) | undefined;
+    onOpenCourseSchedule?: ((courseId: string) => void) | undefined;
+    /** A unit was completed from the list, or given another day. */
     onChanged?: (() => void) | undefined;
     /** Rendered inside `TodayHubPage`'s tab panel without outer scroll or duplicate heading. */
     embedded?: boolean;
@@ -42,6 +54,8 @@
     unitHref,
     onOpenUnit,
     onRefresh,
+    courseScheduleHref,
+    onOpenCourseSchedule,
     onChanged,
     embedded = false,
   }: Props = $props();
@@ -63,11 +77,25 @@
     course === undefined || item.courseId === course;
   const overdueUnits = $derived(store.overdueUnits.filter(ofCourse));
   const todayUnits = $derived(store.todayUnits.filter(ofCourse));
-  const amounts = $derived(
-    amountTotals([...overdueUnits, ...todayUnits])
-      .map(({ unit, total }) => formatAmount(total, unit))
-      .join(' · '),
-  );
+  const totals = $derived(amountTotals([...overdueUnits, ...todayUnits]));
+  const amounts = $derived(totals.map(amountAtSpeed).join(' · '));
+  const timed = $derived(totals.some(({ unit }) => unit === 'minutes'));
+  /** The course whose schedule is offered: the one picked, or the only one there is. */
+  const only = $derived(course ?? (courses.length === 1 ? courses[0]?.courseId : undefined));
+  const scheduleHref = $derived(only === undefined ? undefined : courseScheduleHref?.(only));
+  /** What is due today is caught up on: as recorded, or faster. */
+  const SPEEDS = PLAY_SPEEDS.filter((speed) => speed >= 1);
+  const LATER_DAYS = [1, 3, 7];
+
+  function amountAtSpeed({ unit, total }: AmountTotal): string {
+    const raw = formatAmount(total, unit);
+    if (unit !== 'minutes' || store.speed === 1) return raw;
+    return m.learning_today_minutes_at_speed({
+      raw,
+      speed: speedLabel(store.speed),
+      effective: formatAmount(minutesAtSpeed(total, store.speed), unit),
+    });
+  }
 
   const countsOf = ({ overdue, today }: CoursePace): string =>
     [
@@ -80,25 +108,49 @@
   let rootEl = $state<HTMLElement | null>(null);
   let announcement = $state('');
 
-  function openLink(event: MouseEvent, item: LearningTodayItem): void {
+  function openLink(event: MouseEvent, open: () => void): void {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
       return;
     }
     event.preventDefault();
-    onOpenUnit(item);
+    open();
   }
 
   async function completeItem(item: LearningTodayItem): Promise<void> {
+    if (!(await store.completeUnit(item, workspaceId))) return;
+    await follow(`${item.title || m.course_unit_untitled()}: ${m.course_unit_completed()}`);
+  }
+
+  async function moveItem(item: LearningTodayItem, daysFromToday: number): Promise<void> {
     const title = item.title || m.course_unit_untitled();
-    const ok = await store.completeUnit(item, workspaceId);
-    if (!ok) return;
+    const today = parseCalendarDate(store.today);
+    if (!today || !(await store.rescheduleUnit(item, daysFromToday, workspaceId))) return;
+    const date = addDays(today, daysFromToday);
+    await follow(m.learning_today_moved({ title, date }), item.unitId);
+  }
+
+  /** Tells what became of a unit, the focus on where it is now, or else on the next one. */
+  async function follow(words: string, unitId?: string): Promise<void> {
     onChanged?.();
-    announcement = `${title}: ${m.course_unit_completed()}`;
+    announcement = words;
     await tick();
-    const nextButton = rootEl?.querySelector<HTMLElement>('[data-testid="learning-item-complete"]');
-    (nextButton ?? rootEl)?.focus();
+    const rows = Array.from(rootEl?.querySelectorAll<HTMLElement>('li[data-unit]') ?? []);
+    const row = rows.find((one) => one.dataset.unit === unitId) ?? rows[0];
+    (row?.querySelector<HTMLElement>('button') ?? rootEl)?.focus();
   }
 </script>
+
+{#snippet summary(of: 'overdue' | 'due', tone: string | false, text: string)}
+  <span
+    class={[
+      'inline-flex items-center rounded-md border px-2 py-1 font-medium tabular-nums',
+      tone || 'border-border bg-muted/60 text-muted-foreground',
+    ]}
+    data-testid="learning-today-{of}-summary"
+  >
+    {text}
+  </span>
+{/snippet}
 
 {#snippet courseChip(id: string | undefined, name: string, counts: string)}
   <button
@@ -107,7 +159,7 @@
     data-testid="learning-course-chip"
     data-course={id ?? 'all'}
     class={[
-      'chip min-h-8 rounded-full border px-3 text-xs font-medium transition-colors roomy:min-h-touch',
+      'inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors roomy:min-h-touch',
       course === id
         ? 'border-foreground bg-foreground text-background'
         : 'border-border bg-background text-muted-foreground hover:bg-muted',
@@ -117,7 +169,7 @@
     }}
   >
     <span class="truncate">{name}</span>
-    {#if counts !== ''}<span class="counts tabular-nums">{counts}</span>{/if}
+    {#if counts !== ''}<span class="shrink-0 tabular-nums">{counts}</span>{/if}
   </button>
 {/snippet}
 
@@ -125,7 +177,7 @@
   {@const amountText = formatAmount(item.amount, item.amountUnit)}
   {@const unitTitle = item.title || m.course_unit_untitled()}
   {@const courseTitle = item.courseTitle || m.course_untitled()}
-  {@const busy = store.isCompleting(item.unitId)}
+  {@const busy = store.isChanging(item.unitId)}
   <li
     data-testid="learning-{kind}-item"
     data-unit={item.unitId}
@@ -142,52 +194,118 @@
       <CircleIcon class="size-4.5" aria-hidden="true" />
     </button>
 
-    <a
-      href={unitHref(item)}
-      class="flex min-w-0 flex-1 flex-col gap-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      onclick={(event) => {
-        openLink(event, item);
-      }}
-    >
-      <div class="flex flex-wrap items-center gap-1.5">
-        <span
-          class="inline-flex max-w-full items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
-        >
-          <BookOpenIcon class="size-3 shrink-0" aria-hidden="true" />
-          <span class="truncate">{courseTitle}</span>
-        </span>
-        {#if item.myPlannedDate !== null}
+    <div class="flex min-w-0 flex-1 flex-col gap-1">
+      <a
+        href={unitHref(item)}
+        class="flex min-w-0 flex-1 flex-col gap-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onclick={(event) => {
+          openLink(event, () => {
+            onOpenUnit(item);
+          });
+        }}
+      >
+        <div class="flex flex-wrap items-center gap-1.5">
           <span
-            class="rounded border border-border bg-background px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground"
-            data-testid="learning-item-personal"
+            class="inline-flex max-w-full items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
           >
-            {m.course_unit_my_date_personal()}
+            <BookOpenIcon class="size-3 shrink-0" aria-hidden="true" />
+            <span class="truncate">{courseTitle}</span>
           </span>
-        {/if}
-      </div>
+          {#if item.myPlannedDate !== null}
+            <span
+              class="rounded border border-border bg-background px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground"
+              data-testid="learning-item-personal"
+            >
+              {m.course_unit_my_date_personal()}
+            </span>
+          {/if}
+        </div>
 
-      <span class="truncate text-sm font-medium text-foreground" data-testid="learning-item-title">
-        {unitTitle}
-      </span>
-
-      <div class="flex flex-wrap items-center gap-2 text-xs tabular-nums">
         <span
-          class={['font-medium', kind === 'overdue' ? 'text-destructive' : 'text-primary']}
-          data-testid="learning-item-date"
+          class="truncate text-sm font-medium text-foreground"
+          data-testid="learning-item-title"
         >
-          {item.effectiveDate}
+          {unitTitle}
         </span>
-        {#if amountText !== ''}
+
+        <div class="flex flex-wrap items-center gap-2 text-xs tabular-nums">
           <span
-            class="rounded bg-muted px-1.5 py-0.5 text-muted-foreground"
-            data-testid="learning-item-amount"
+            class={['font-medium', kind === 'overdue' ? 'text-destructive' : 'text-primary']}
+            data-testid="learning-item-date"
           >
-            {amountText}
+            {item.effectiveDate}
           </span>
-        {/if}
+          {#if amountText !== ''}
+            <span
+              class="rounded bg-muted px-1.5 py-0.5 text-muted-foreground"
+              data-testid="learning-item-amount"
+            >
+              {amountText}
+            </span>
+          {/if}
+        </div>
+      </a>
+      <div
+        class="flex flex-wrap items-center gap-1.5"
+        role="group"
+        aria-label={m.learning_today_move({ title: unitTitle })}
+      >
+        {#each kind === 'overdue' ? [0, ...LATER_DAYS] : LATER_DAYS as days (days)}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="h-7 px-2 text-xs tabular-nums roomy:min-h-touch roomy:min-w-touch"
+            aria-label={days === 0
+              ? m.course_plan_to_today_label({ title: unitTitle })
+              : m.learning_today_postpone({ title: unitTitle, days })}
+            disabled={busy}
+            data-testid="learning-item-move-{days}"
+            onclick={() => void moveItem(item, days)}
+          >
+            {days === 0 ? m.course_plan_to_today() : `+${days}`}
+          </Button>
+        {/each}
       </div>
-    </a>
+    </div>
   </li>
+{/snippet}
+
+{#snippet unitSection(kind: 'overdue' | 'today', heading: string, items: LearningTodayItem[])}
+  {#if items.length > 0}
+    <section
+      class="flex flex-col gap-2.5"
+      aria-labelledby="{uid}-{kind}-heading"
+      data-testid="learning-{kind}-section"
+    >
+      <div class="flex flex-col gap-0.5">
+        <h3
+          id="{uid}-{kind}-heading"
+          class={[
+            'flex items-center gap-1.5 text-sm font-medium',
+            kind === 'overdue' ? 'text-destructive' : 'text-foreground',
+          ]}
+        >
+          {#if kind === 'overdue'}
+            <AlertCircleIcon class="size-4 shrink-0" aria-hidden="true" />
+          {:else}
+            <CalendarCheckIcon class="size-4 shrink-0 text-primary" aria-hidden="true" />
+          {/if}
+          {heading} ({items.length})
+        </h3>
+        {#if kind === 'overdue'}
+          <p class="text-xs text-muted-foreground" data-testid="learning-overdue-hint">
+            {m.learning_today_overdue_hint()}
+          </p>
+        {/if}
+      </div>
+      <ul class="flex flex-col gap-2">
+        {#each items as item (item.unitId)}
+          {@render unitRow(item, kind)}
+        {/each}
+      </ul>
+    </section>
+  {/if}
 {/snippet}
 
 <div
@@ -233,28 +351,17 @@
 
     {#if store.status === 'ready'}
       <div class="flex flex-wrap items-center gap-2 text-xs">
-        <span
-          class={[
-            'inline-flex items-center rounded-md border px-2 py-1 font-medium tabular-nums',
-            store.overdueUnits.length > 0
-              ? 'border-destructive/40 bg-destructive/10 text-destructive'
-              : 'border-border bg-muted/60 text-muted-foreground',
-          ]}
-          data-testid="learning-today-overdue-summary"
-        >
-          {m.course_schedule_overdue_count({ count: store.overdueUnits.length })}
-        </span>
-        <span
-          class={[
-            'inline-flex items-center rounded-md border px-2 py-1 font-medium tabular-nums',
-            store.todayUnits.length > 0
-              ? 'border-primary/30 bg-primary/10 text-primary'
-              : 'border-border bg-muted/60 text-muted-foreground',
-          ]}
-          data-testid="learning-today-due-summary"
-        >
-          {m.course_schedule_today_count({ count: store.todayUnits.length })}
-        </span>
+        {@render summary(
+          'overdue',
+          store.overdueUnits.length > 0 &&
+            'border-destructive/40 bg-destructive/10 text-destructive',
+          m.course_schedule_overdue_count({ count: store.overdueUnits.length }),
+        )}
+        {@render summary(
+          'due',
+          store.todayUnits.length > 0 && 'border-primary/30 bg-primary/10 text-primary',
+          m.course_schedule_today_count({ count: store.todayUnits.length }),
+        )}
       </div>
     {/if}
 
@@ -285,7 +392,7 @@
         <p class="max-w-sm text-xs text-muted-foreground">{m.learning_today_empty_hint()}</p>
       </div>
     {:else}
-      {#if courses.length > 1 || amounts !== ''}
+      {#if courses.length > 1 || amounts !== '' || scheduleHref}
         <div class="flex flex-wrap items-center gap-2" data-testid="learning-pace">
           {#if courses.length > 1}
             <div
@@ -311,6 +418,29 @@
               {m.learning_today_amounts({ amounts })}
             </span>
           {/if}
+          {#if timed}
+            <LecturePaceControls
+              pace={{ speed: store.speed, bufferMin: 0 }}
+              speeds={SPEEDS}
+              onChange={({ speed }: LecturePace) => {
+                store.setSpeed(speed);
+              }}
+            />
+          {/if}
+          {#if scheduleHref && only}
+            <a
+              href={scheduleHref}
+              class="inline-flex items-center justify-center text-xs font-medium text-primary hover:underline roomy:min-h-touch roomy:min-w-touch"
+              data-testid="learning-course-schedule"
+              onclick={(event) => {
+                openLink(event, () => {
+                  onOpenCourseSchedule?.(only);
+                });
+              }}
+            >
+              {m.learning_today_open_schedule()}
+            </a>
+          {/if}
         </div>
       {/if}
 
@@ -318,52 +448,8 @@
         class="learning-sections"
         data-split={overdueUnits.length > 0 && todayUnits.length > 0 ? 'true' : 'false'}
       >
-        {#if overdueUnits.length > 0}
-          <section
-            class="flex flex-col gap-2.5"
-            aria-labelledby="{uid}-overdue-heading"
-            data-testid="learning-overdue-section"
-          >
-            <div class="flex flex-col gap-0.5">
-              <h3
-                id="{uid}-overdue-heading"
-                class="flex items-center gap-1.5 text-sm font-medium text-destructive"
-              >
-                <AlertCircleIcon class="size-4 shrink-0" aria-hidden="true" />
-                {m.learning_today_overdue_heading()} ({overdueUnits.length})
-              </h3>
-              <p class="text-xs text-muted-foreground" data-testid="learning-overdue-hint">
-                {m.learning_today_overdue_hint()}
-              </p>
-            </div>
-            <ul class="flex flex-col gap-2">
-              {#each overdueUnits as item (item.unitId)}
-                {@render unitRow(item, 'overdue')}
-              {/each}
-            </ul>
-          </section>
-        {/if}
-
-        {#if todayUnits.length > 0}
-          <section
-            class="flex flex-col gap-2.5"
-            aria-labelledby="{uid}-today-heading"
-            data-testid="learning-today-section"
-          >
-            <h3
-              id="{uid}-today-heading"
-              class="flex items-center gap-1.5 text-sm font-medium text-foreground"
-            >
-              <CalendarCheckIcon class="size-4 shrink-0 text-primary" aria-hidden="true" />
-              {m.learning_today_today_heading()} ({todayUnits.length})
-            </h3>
-            <ul class="flex flex-col gap-2">
-              {#each todayUnits as item (item.unitId)}
-                {@render unitRow(item, 'today')}
-              {/each}
-            </ul>
-          </section>
-        {/if}
+        {@render unitSection('overdue', m.learning_today_overdue_heading(), overdueUnits)}
+        {@render unitSection('today', m.learning_today_today_heading(), todayUnits)}
       </div>
     {/if}
   </div>
@@ -372,17 +458,6 @@
 <style>
   .learning-wrap {
     max-width: 56rem;
-  }
-
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.375rem;
-    max-width: 100%;
-  }
-
-  .counts {
-    flex: none;
   }
 
   .learning-sections {

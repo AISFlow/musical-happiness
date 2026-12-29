@@ -3,7 +3,9 @@
  * chapters and units (`pageTree`), and the open `UnitStore`, built on
  * `TreeContainer` (`joinsByWrite: false` so learners enroll explicitly).
  */
+import { readStoredJson, writeStored } from '../device-storage.ts';
 import { isEmptyDoc } from '../editor/schema.ts';
+import { lecturePaceKey, lecturePaceOf, type LecturePace } from '../logic/lecture-pacing.ts';
 import type { PagePlace } from '../logic/page-moves.ts';
 import type { Container } from '../logic/wire.ts';
 
@@ -36,7 +38,7 @@ import { UnitStore } from './unit.svelte.ts';
 import type { Workspace } from './workspace.svelte.ts';
 import { take } from './write.ts';
 
-export type CourseStoreTab = 'units' | 'meetings' | 'exams';
+export type CourseStoreTab = 'units' | 'schedule' | 'meetings' | 'exams';
 
 /** Where a unit was marked complete: the toggle in its head, or the bar at its foot. */
 export type UnitCompletePlace = 'head' | 'foot';
@@ -66,6 +68,17 @@ export class CourseStore
    * once skipped, when the unit is marked incomplete again, or when another unit is shown.
    */
   reviewOffer = $state.raw<ReviewOffer | undefined>(undefined);
+
+  readonly #paceKey = $derived.by(() => lecturePaceKey(this.workspace.me?.id ?? '', this.courseId));
+  /** How the reader plays this course's lectures, as this browser keeps it. */
+  #pace = $derived(lecturePaceOf(readStoredJson(this.#paceKey)));
+
+  /** What the schedule has to show: every unit once a period is set, before it the units with a day. */
+  readonly scheduledCount = $derived.by(() => {
+    const units = this.schedule.view?.units ?? [];
+    if (this.schedule.schedule !== null) return Math.max(1, units.length);
+    return units.filter((unit) => unit.effectiveDate !== null).length;
+  });
 
   #activeTab: CourseStoreTab = 'units';
   #watchingIds: Set<string> | undefined;
@@ -273,8 +286,21 @@ export class CourseStore
   }
 
   #refreshActiveTab(): void {
-    if (this.#activeTab === 'meetings') void this.events.refreshMeetings();
+    if (this.#activeTab === 'schedule') {
+      void this.schedule.refresh();
+      void this.events.refreshExams();
+    } else if (this.#activeTab === 'meetings') void this.events.refreshMeetings();
     else if (this.#activeTab === 'exams') void this.events.refreshExams();
+  }
+
+  get lecturePace(): LecturePace {
+    return this.#pace;
+  }
+
+  /** Taken for this page at once, and kept for the next one where the browser keeps things. */
+  setLecturePace(pace: LecturePace): void {
+    this.#pace = pace;
+    if (this.workspace.me) writeStored(this.#paceKey, JSON.stringify(pace));
   }
 
   async load(options: { unitId?: string; activeTab?: CourseStoreTab } = {}): Promise<void> {

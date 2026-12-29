@@ -1,8 +1,9 @@
 <!--
   Compact study-schedule summary in the course left column: shows the saved
-  date range (if any), today/overdue unit counts, and a button to open the
-  schedule & manual redistribution dialog (`CourseScheduleDialog`, which also
-  displays the explicit reminder that overdue units never shift automatically).
+  date range (if any), today/overdue unit counts, and the buttons that open the
+  schedule tab and the schedule & manual redistribution dialog
+  (`CourseScheduleDialog`, which also displays the explicit reminder that overdue
+  units never shift automatically).
   Never mounted on public share links.
 -->
 <script lang="ts">
@@ -16,14 +17,16 @@
   import type { CourseStore } from '$lib/state/course.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import { courseScheduleDialogChunk } from './course-chunks.ts';
+  import { courseScheduleDialogChunk, courseScheduleTabChunk } from './course-chunks.ts';
   import { hasCourseScheduleSummary } from './course-schedule-labels.ts';
 
   interface Props {
     course: CourseStore;
+    /** Opens the schedule tab, where the course has tabs. */
+    onOpenTab?: (() => void) | undefined;
   }
 
-  let { course }: Props = $props();
+  let { course, onOpenTab }: Props = $props();
 
   let dialogOpen = $state(false);
   let lastZone: string | undefined;
@@ -106,6 +109,23 @@
       >
         {m.course_schedule_overdue_count({ count: overdueCount })}
       </span>
+      {#if onOpenTab}
+        <Button
+          variant="ghost"
+          size="sm"
+          class="ml-auto h-6 shrink-0 px-2 text-xs roomy:min-h-touch"
+          data-testid="open-course-schedule-tab"
+          onpointerenter={() => {
+            courseScheduleTabChunk.prefetch();
+          }}
+          onfocus={() => {
+            courseScheduleTabChunk.prefetch();
+          }}
+          onclick={onOpenTab}
+        >
+          {m.learning_today_open_schedule()}
+        </Button>
+      {/if}
     </div>
   </div>
 
