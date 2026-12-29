@@ -6,6 +6,7 @@
   service. Many places may be gathered into clusters (`catalog-map-clusters.ts`),
   each opened to the places in it, and narrowed to a region, which the map then
   goes to. Without WebGL or a basemap, the list alone is shown, and does it all.
+  Where there are more places than one page holds, it says it shows the first.
 -->
 <script lang="ts">
   import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
@@ -15,6 +16,7 @@
   import VectorMap from '$lib/components/vector-map/VectorMap.svelte';
   import type { VectorBasemapConfig, VectorMapPin } from '$lib/components/vector-map/types.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import type { CatalogEntry } from '$lib/state/catalog-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -26,18 +28,29 @@
     type PlaceCluster,
     type PlacedEntry,
   } from './catalog-map-clusters.ts';
-  import { appleMapsUrl, googleMapsUrl, placed, starsNumber, starsText } from './catalog.ts';
+  import { appleMapsUrl, googleMapsUrl, isIn, placed, starsNumber, starsText } from './catalog.ts';
   import CatalogMapCluster from './CatalogMapCluster.svelte';
   import CatalogMapTools from './CatalogMapTools.svelte';
 
   interface Props {
     workspace: Workspace;
     entries: readonly CatalogEntry[];
+    /** Whether the filters keep more places than `entries` has. */
+    isPartial?: boolean;
+    /** The region the places are narrowed to; empty for all of them. */
+    region?: string;
     catalogName: (entry: CatalogEntry) => string;
     onOpen: (entry: CatalogEntry) => void;
   }
 
-  let { workspace, entries, catalogName, onOpen }: Props = $props();
+  let {
+    workspace,
+    entries,
+    isPartial = false,
+    region = $bindable(''),
+    catalogName,
+    onOpen,
+  }: Props = $props();
 
   const REGIONS_OFFERED = 8;
 
@@ -46,7 +59,6 @@
   let chosenId = $state<string | undefined>(undefined);
   let clusterId = $state<string | undefined>(undefined);
   let gathered = $state(false);
-  let picked = $state('');
   let detail = $state<HTMLElement | undefined>(undefined);
 
   $effect(() => {
@@ -67,21 +79,31 @@
   });
 
   const places = $derived(entries.filter(placed));
-  /** The regions offered: none where one holds every place, which would tell nothing apart. */
+  /**
+   * The regions offered: those of the most places, and the one chosen, to be let go of. None
+   * where one holds every place, which would tell nothing apart.
+   */
   const regions = $derived.by(() => {
-    const most = regionTallies(places).slice(0, REGIONS_OFFERED);
-    return most[0]?.count === places.length ? [] : most;
+    const all = regionTallies(places);
+    if (region === '' && all[0]?.count === places.length) return [];
+    return all.filter(({ name }, at) => at < REGIONS_OFFERED || name === region);
   });
-  // A region the places of other filters are not in narrows nothing.
-  const region = $derived(regions.some(({ name }) => name === picked) ? picked : '');
-  const shown = $derived(
-    region === '' ? places : places.filter((entry) => entry.region.trim() === region),
-  );
+  const within = $derived(places.filter((entry) => isIn(entry, region)));
+  const shown = $derived(within.length > 0 ? within : places);
+  // With no place in it, a region is let go of: other filters would bring it back unasked.
+  $effect(() => {
+    if (region !== '' && within.length === 0) region = '';
+  });
   const chosen = $derived(shown.find((entry) => entry.id === chosenId));
 
   const canCluster = $derived(places.length >= CLUSTERS_FROM);
   const clusters = $derived(gathered && canCluster ? clusterPlaces(shown) : undefined);
-  const cluster = $derived(clusters?.find(({ id }) => id === clusterId));
+  /** The cluster opened; with a place chosen, the one it is in, wherever it was moved to. */
+  const cluster = $derived(
+    clusters?.find(
+      (one) => one.count > 1 && (chosen ? one.entries.includes(chosen) : one.id === clusterId),
+    ),
+  );
 
   const pins = $derived<VectorMapPin[]>(
     clusters
@@ -110,7 +132,7 @@
       label: `${areaName(one)} · ${m.catalog_map_count({ count: one.count })}`,
       badge: String(one.count),
       kind: 'card',
-      selected: one.id === clusterId || one.entries.some((entry) => entry.id === chosenId),
+      selected: one.id === cluster?.id,
     };
   }
 
@@ -124,22 +146,27 @@
     entry.placeName || entry.region || catalogName(entry);
 
   function choosePin(id: string): void {
-    const isCluster = clusters?.some((one) => one.id === id) ?? false;
-    clusterId = isCluster ? id : undefined;
-    chosenId = isCluster ? undefined : id;
+    const opened = clusters?.find((one) => one.id === id);
+    if (opened) {
+      void turnTo(opened);
+      return;
+    }
+    clusterId = undefined;
+    chosenId = id;
   }
 
   function pickRegion(name: string): void {
-    picked = name;
+    region = name;
     clusterId = undefined;
     chosenId = undefined;
   }
 
   /**
-   * From a cluster to a place in it (none: back again). The button pressed goes with what it
-   * was in: the focus goes to what is shown in its place, and brings it into view on a phone.
+   * Shows a cluster, or a place in it. The focus goes to what is shown: its buttons are the next
+   * stops, it comes into view on a phone, and the button pressed may be gone with what it was in.
    */
-  async function turnTo(entry: PlacedEntry | undefined): Promise<void> {
+  async function turnTo(opened: PlaceCluster, entry?: PlacedEntry): Promise<void> {
+    clusterId = opened.id;
     chosenId = entry?.id;
     await tick();
     detail?.focus();
@@ -184,6 +211,11 @@
   </div>
 
   <aside class="side" aria-label={m.catalog_map_places()}>
+    {#if isPartial}
+      <p class="count" data-testid="catalog-map-partial">
+        {m.catalog_map_partial({ count: new Intl.NumberFormat(getLocale()).format(places.length) })}
+      </p>
+    {/if}
     <CatalogMapTools
       {canCluster}
       bind:clustered={gathered}
@@ -195,14 +227,17 @@
       {#if chosen}
         <section class="chosen" data-testid="catalog-map-chosen" aria-live="polite">
           {#if cluster}
+            {@const back = m.catalog_map_back({ area: areaName(cluster) })}
             <Button
               variant="ghost"
               size="sm"
+              class="max-w-full"
+              title={back}
               data-testid="catalog-map-back"
-              onclick={() => void turnTo(undefined)}
+              onclick={() => void turnTo(cluster)}
             >
               <ArrowLeftIcon aria-hidden="true" />
-              {m.catalog_map_back({ area: areaName(cluster) })}
+              <span class="name">{back}</span>
             </Button>
           {/if}
           <p class="kicker">{catalogName(chosen)}</p>
@@ -254,7 +289,7 @@
           {cluster}
           name={areaName(cluster)}
           {placeOf}
-          onChoose={(entry: PlacedEntry) => void turnTo(entry)}
+          onChoose={(entry: PlacedEntry) => void turnTo(cluster, entry)}
         />
       {/if}
     </div>
@@ -270,7 +305,7 @@
                 type="button"
                 class="place"
                 data-testid="catalog-map-cluster"
-                aria-pressed={one.id === clusterId}
+                aria-pressed={one.id === cluster?.id}
                 onclick={() => {
                   choosePin(one.id);
                 }}
@@ -347,6 +382,7 @@
   .chosen p,
   .chosen h2 {
     margin: 0;
+    overflow-wrap: anywhere;
   }
   .chosen h2 {
     font-size: 1rem;

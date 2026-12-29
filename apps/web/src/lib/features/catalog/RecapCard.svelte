@@ -3,9 +3,10 @@
   catalog: how many entries, the mean rating, how many are on the map and have a
   photo, the best rated, the places most gone to, and a bar for each month and
   each rating. A bar of a rating narrows the entries to that rating and up, and
-  a region to those the search finds it in; pressed again, neither does. The
-  recap itself can be taken out (`RecapExport.svelte`). Folded on a phone until
-  opened.
+  a region to those the search finds it in; pressed again, neither does. While
+  the recap of another catalog or year is on its way, neither is to be pressed:
+  they are of the one before. The recap itself can be taken out
+  (`RecapExport.svelte`). Folded on a phone until opened.
 -->
 <script lang="ts">
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -136,6 +137,7 @@
                   title={says}
                   aria-label={says}
                   aria-pressed={pressed}
+                  disabled={status !== 'ready'}
                   data-testid="catalog-recap-rating"
                   onclick={() => (filters.minRatingHalf = pressed ? 0 : half)}
                 >
@@ -182,6 +184,7 @@
                       type="button"
                       title={m.catalog_recap_region_filter({ region: place.name })}
                       aria-pressed={pressed}
+                      disabled={status !== 'ready'}
                       data-testid="catalog-recap-region"
                       onclick={() => (filters.q = pressed ? '' : place.name)}
                     >
@@ -374,6 +377,13 @@
   }
   .best button:is(:hover, [aria-pressed='true']) {
     background: var(--accent);
+  }
+  /* Only a long wait is seen to be one. */
+  .bars button:disabled,
+  .best button:disabled {
+    opacity: 0.6;
+    cursor: default;
+    transition: opacity 0.1s 0.3s;
   }
   .bars button:focus-visible,
   .best button:focus-visible {

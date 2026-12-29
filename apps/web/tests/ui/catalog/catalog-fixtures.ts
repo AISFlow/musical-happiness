@@ -3,7 +3,12 @@ import { render } from '@testing-library/svelte';
 import { vi } from 'vitest';
 
 import { CatalogHub } from '$lib/features/catalog/catalog-hub.svelte.ts';
-import { NO_FILTERS, PAGE_SIZE, type CatalogSort } from '$lib/features/catalog/catalog.ts';
+import {
+  NO_FILTERS,
+  PAGE_SIZE,
+  type CatalogSort,
+  type CatalogView,
+} from '$lib/features/catalog/catalog.ts';
 import CatalogEntries from '$lib/features/catalog/CatalogEntries.svelte';
 import type {
   CatalogEntry,
@@ -95,12 +100,13 @@ export const many = (count: number) =>
   Array.from({ length: count }, (_, at) => entry(`e${String(at).padStart(3, '0')}`));
 
 /** Shows the entries of `hub`; what `render` gives, to change the order or to leave. */
-export function show(hub: CatalogHub, sort: CatalogSort) {
-  const workspace = { info: { role: 'admin' }, me: { id: 'u' } } as unknown as Workspace;
+export function show(hub: CatalogHub, sort: CatalogSort, view: CatalogView = 'gallery') {
+  const known = { info: { role: 'admin' }, me: { id: 'u' }, backend: {} };
+  const workspace = known as unknown as Workspace;
   return render(CatalogEntries, {
     hub,
     workspace,
-    view: 'gallery',
+    view,
     filters: { ...NO_FILTERS },
     sort,
     title: 'Cafés',

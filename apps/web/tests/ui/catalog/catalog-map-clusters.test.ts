@@ -15,6 +15,8 @@ const at = (id: string, lat: number, lng: number, change: Partial<CatalogEntry> 
   entry(id, { ...change, lat, lng }) as PlacedEntry;
 const members = (places: readonly PlacedEntry[]) =>
   clusterPlaces(places).map(({ entries }) => entries.map(({ id }) => id).sort());
+const middles = (places: readonly PlacedEntry[]) =>
+  clusterPlaces(places).map(({ id, lat, lng }) => ({ id, lat, lng }));
 
 describe('the areas of the taste map', () => {
   it('say how many places they have, their mean, their best and their region', () => {
@@ -56,6 +58,12 @@ describe('the areas of the taste map', () => {
     expect(clusterPlaces([])).toEqual([]);
   });
 
+  it('are the same where adding up the other way around gives another sum', () => {
+    const lats = [0.00299, 0.00302, 0.0029915000000000002, 0.0045005];
+    const places = lats.map((lat, n) => at('abcd'.charAt(n), lat, 1));
+    expect(middles([...places].reverse())).toEqual(middles(places));
+  });
+
   it('hold every place once, and are the same in whatever order the places come', () => {
     const degrees = (most: number) => fc.integer({ min: -most * 100, max: most * 100 });
     const places = fc
@@ -69,6 +77,7 @@ describe('the areas of the taste map', () => {
         );
         expect(new Set(clusters.map(({ id }) => id)).size).toBe(clusters.length);
         expect(members([...all].reverse())).toEqual(members(all));
+        expect(middles([...all].reverse())).toEqual(middles(all));
       }),
     );
   });

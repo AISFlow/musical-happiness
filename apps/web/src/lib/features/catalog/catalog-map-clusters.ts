@@ -4,7 +4,7 @@
  * fits all of them, so a cell is about as wide on the screen whether they fill a city or the
  * world), and a cell is joined with those beside it whose places are near its own: a line of
  * the grid through a neighbourhood does not part it. The same places give the same areas, in
- * whatever order they come. Each place is looked at a fixed number of times.
+ * whatever order they come. Cells are held against those beside them, never place against place.
  */
 import type { CatalogEntry, CatalogTally } from '$lib/state/catalog-types.ts';
 
@@ -68,11 +68,12 @@ function cellOf(places: readonly PlacedEntry[]): number {
   return 360 / Math.floor(360 / Math.max(LEAST_CELL, across / CELLS_ACROSS, tall / CELLS_ACROSS));
 }
 
-/** The middle of `places`, to some ten centimetres. */
+/** The middle of `places`, to some ten centimetres; added up by id, as another order may round apart. */
 function middleOf(places: readonly PlacedEntry[]): Point {
-  const from = places[0]?.lng ?? 0;
+  const ordered = [...places].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const from = ordered[0]?.lng ?? 0;
   let [lat, lng] = [0, 0];
-  for (const place of places) {
+  for (const place of ordered) {
     lat += place.lat;
     lng += wrapped(place.lng - from);
   }

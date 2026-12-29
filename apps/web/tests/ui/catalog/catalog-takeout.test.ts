@@ -144,6 +144,25 @@ describe('the entries saved', () => {
     expect((await textOf(file)).trimEnd().split('\r\n')).toHaveLength(PAGE_SIZE + 3);
   });
 
+  it('are those of the region the map is narrowed to, past the places it shows', async () => {
+    const all = [' Busan', 'Seoul', 'Seoul', 'Busan'].map((region, n) =>
+      entry(`e${String(n)}`, { lat: 1, lng: 1, region }),
+    );
+    const { hub } = hubOf(all);
+    await hub.loadEntries({ limit: 2 });
+    const { rerender } = show(hub, 'visited', 'map');
+    expect(await screen.findByTestId('catalog-map-partial')).toHaveTextContent('first 2 places');
+    await fireEvent.click(screen.getByRole('button', { name: 'Busan 1' }));
+    await press('export-csv');
+    await says(m.catalog_export_saved({ count: 2 }));
+    expect(await textOf(saved.mock.calls[0]?.[0] ?? new Blob())).not.toContain('Seoul');
+    // Every place is read now. The region is the map's: it narrows no other view.
+    expect(screen.queryByTestId('catalog-map-partial')).toBeNull();
+    await rerender({ view: 'list' });
+    await press('export-csv');
+    await says(m.catalog_export_saved({ count: all.length }));
+  });
+
   it('are none where a page cannot be read, and it says that', async () => {
     const { hub } = hubOf(many(PAGE_SIZE + 2), () => {
       throw new Error('refused');

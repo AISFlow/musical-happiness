@@ -59,11 +59,14 @@ function install({ entries, recap }: { entries: CatalogEntry[]; recap: CatalogRe
   });
 }
 
-async function openCatalog(page: Page): Promise<void> {
+async function openCatalog(page: Page, region = 'Seongsu'): Promise<void> {
   const blank = { workspaceId: 'w', catalogId: 'c', subtitle: '', oneLiner: '', notes: '' };
   const undated = { experiencedOn: '', placeName: '', formattedAddress: '', countryCode: null };
   const rest = { mapsUrl: '', cover: null, createdBy: 'u', createdAt: 1, updatedAt: 1 };
-  const entries = ENTRIES.map((one) => ({ ...blank, ...undated, ...rest, ...one, id: one.title }));
+  const entries = ENTRIES.map((one) => ({
+    ...{ ...blank, ...undated, ...rest, ...one, id: one.title },
+    region: one.region.replace('Seongsu', region),
+  }));
   const recap: CatalogRecap = {
     year: null,
     totalCount: 5,
@@ -76,7 +79,7 @@ async function openCatalog(page: Page): Promise<void> {
     topEntries: entries.slice(0, 1),
     topCountries: [],
     topRegions: [
-      { name: 'Seongsu', count: 3 },
+      { name: region, count: 3 },
       { name: 'Busan', count: 1 },
     ],
     firstDay: '',
@@ -189,6 +192,9 @@ test('the taste map gathers places in clusters and by region, from the keyboard'
   const panel = page.getByTestId('catalog-map-cluster-panel');
   await expect(panel).toContainText('3 places · Average 4.0★');
   await expect(panel).toContainText('Best rated: Onion');
+  // The focus goes into what was opened: the next stop is the first of its places.
+  await page.keyboard.press('Tab');
+  await expect(panel.getByRole('button', { name: /Onion/ })).toBeFocused();
   await panel.getByRole('button', { name: /Nudake/ }).press('Enter');
   const chosen = page.getByTestId('catalog-map-chosen');
   await expect(chosen.getByRole('heading')).toHaveText('Nudake');
@@ -209,7 +215,7 @@ test('the taste map gathers places in clusters and by region, from the keyboard'
 
 test('all of it fits a phone of 390×844, under a finger', async ({ page, isMobile }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await openCatalog(page);
+  await openCatalog(page, 'Seongsudong'.repeat(6).slice(0, 60));
   const fits = async (ids: string[]) => {
     for (const id of ids) {
       const box = await page.getByTestId(id).first().boundingBox();
@@ -228,4 +234,9 @@ test('all of it fits a phone of 390×844, under a finger', async ({ page, isMobi
   await page.getByTestId('catalog-map-mode-clusters').click();
   await page.getByTestId('catalog-map-cluster').click();
   await fits(['catalog-map-mode-pins', 'catalog-map-region', 'catalog-map-cluster-entry']);
+  await page.getByTestId('catalog-map-cluster-entry').first().click();
+  await fits(['catalog-map-back', 'catalog-map-chosen']);
+  // The list scrolls by itself: what is too wide for it widens no page.
+  const side = page.getByTestId('catalog-map').locator('aside');
+  expect(await side.evaluate((one) => one.scrollWidth - one.clientWidth)).toBeLessThanOrEqual(0);
 });

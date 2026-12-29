@@ -54,8 +54,8 @@ export class CatalogHub {
   #entriesTurn = 0;
   #recapTurn = 0;
   #asked: CatalogEntryQuery = {};
-  /** The catalog the tags are of. */
-  #taggedIn: string | undefined;
+  /** The catalog the tags are of (`undefined` for all of them); null while they are of none yet. */
+  #taggedIn: string | undefined | null = null;
   /** The next page on its way, and every page: who asks meanwhile waits for the same. */
   #more: Promise<void> | undefined;
   #all: Promise<EveryEntry> | undefined;

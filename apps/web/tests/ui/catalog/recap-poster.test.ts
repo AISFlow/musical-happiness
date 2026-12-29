@@ -1,6 +1,8 @@
 /** The recap taken out of the catalog: a poster that is one safe file, and its Markdown. */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { catalogMarkdown } from '$lib/features/catalog/catalog-export.ts';
+import { posterPaint } from '$lib/features/catalog/recap-image.ts';
 import {
   fitted,
   POSTER,
@@ -46,23 +48,11 @@ const numberOf = (element: Element, name: string) => Number(element.getAttribute
 describe('the poster', () => {
   it('says the recap, and is as large as it is asked to be', () => {
     const root = drawn(recapPosterSvg(recapOf(), WORDS, PAINT, 2));
-    expect(['width', 'height', 'viewBox'].map((name) => root.getAttribute(name))).toEqual([
-      '2160',
-      '2700',
-      '0 0 1080 1350',
-    ]);
+    const size = ['width', 'height', 'viewBox'].map((name) => root.getAttribute(name));
+    expect(size).toEqual(['2160', '2700', '0 0 1080 1350']);
     const texts = textsOf(root);
-    expect(texts.slice(0, 11)).toEqual(
-      ['FVOCI', 'Cafés', '2026 in review'].concat([
-        'Entries',
-        '12',
-        'Average',
-        '4.1',
-        'On the map',
-        '7',
-        'Photos',
-        '3',
-      ]),
+    expect(texts.slice(0, 11).join(' | ')).toBe(
+      'FVOCI | Cafés | 2026 in review | Entries | 12 | Average | 4.1 | On the map | 7 | Photos | 3',
     );
     expect(texts).toEqual(expect.arrayContaining(['0.5★', '5.0★', 'Onion', '★★★★½', 'Seongsu']));
   });
@@ -97,6 +87,26 @@ describe('the poster', () => {
     }
   });
 
+  it('names five of each at most, and never cuts a count', () => {
+    const names = Array.from('abcdefgh', (name) => `Place ${name}`);
+    const recap = recapOf({
+      totalCount: 1_234_567,
+      topEntries: names.map((title) => entry(title, { ratingHalf: 9 })),
+      topRegions: names.map((name) => ({ name, count: 250_000 })),
+    });
+    const root = drawn(recapPosterSvg(recap, WORDS, PAINT));
+    expect(textsOf(root).filter((text) => text.startsWith('Place'))).toHaveLength(10);
+    const counts = [...root.querySelectorAll('text')].filter((one) =>
+      /^(1234567|250000)$/.test(one.textContent),
+    );
+    expect(counts).toHaveLength(6);
+    for (const count of counts) {
+      // A digit of DejaVu Sans Bold, which many a Linux writes in, is 0.696 of its size.
+      const wide = 0.7 * numberOf(count, 'font-size') * count.textContent.length;
+      expect(wide).toBeLessThan(numberOf(count.parentElement ?? count, 'width'));
+    }
+  });
+
   it('leaves out what there is none of', () => {
     const none = { topEntries: [], topRegions: [], topCountries: [] };
     const bare = recapOf({ averageRatingHalf: null, ...none });
@@ -113,8 +123,35 @@ describe('the poster', () => {
   });
 });
 
+describe('the colors of the poster', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('are read back from a surface, and as the theme writes them where it does not tell them', () => {
+    const root = document.createElement('div');
+    root.style.setProperty('--primary', 'theme-ink');
+    document.body.append(root);
+    let known = [255, 99, 71, 255];
+    const surface = { fillStyle: '', fillRect: vi.fn() };
+    const getImageData = () => ({
+      data: surface.fillStyle === 'theme-ink' ? [1, 2, 254, 255] : known,
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      Object.assign(surface, { getImageData }) as unknown as RenderingContext,
+    );
+    expect(posterPaint(root).brand).toBe('#0102fe');
+    known = [254, 99, 71, 255];
+    expect(posterPaint(root).brand).toBe('theme-ink');
+  });
+});
+
 it('is written as Markdown, with what is markup in a name escaped', () => {
-  const recap = recapOf({ topEntries: [entry('a', { title: 'Café *One*', ratingHalf: 9 })] });
+  const recap = recapOf({
+    topEntries: ['Café *One*', '1. Fish &amp; Chips'].map((title) =>
+      entry(title, { title, ratingHalf: 9 }),
+    ),
+    topRegions: [{ name: '- Seoul', count: 5 }],
+  });
+  expect(catalogMarkdown('# R&D &lt; C #', [])).toBe('# \\# R&D \\&lt; C \\#\n\n\n');
   expect(recapMarkdown(recap, WORDS)).toBe(
     [
       '# Cafés · 2026 in review',
@@ -127,10 +164,11 @@ it('is written as Markdown, with what is markup in a name escaped', () => {
       '**Best**',
       '',
       '1. Café \\*One\\* ★★★★½',
+      '2. 1\\. Fish \\&amp; Chips ★★★★½',
       '',
       '**Regions**',
       '',
-      '- Seongsu: 5',
+      '- \\- Seoul: 5',
       '- KR: 7',
       '',
     ].join('\n'),

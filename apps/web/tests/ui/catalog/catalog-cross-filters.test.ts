@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import CatalogFilterBar from '$lib/features/catalog/CatalogFilterBar.svelte';
 import CatalogMap from '$lib/features/catalog/CatalogMap.svelte';
+import { topTags } from '$lib/features/catalog/catalog.ts';
 import RecapCard from '$lib/features/catalog/RecapCard.svelte';
 import type { VectorMapPin } from '$lib/components/vector-map/types.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
@@ -114,11 +115,12 @@ describe('the recap taken out', () => {
     );
   });
 
-  it('waits for the recap asked for, and is not offered of nothing', async () => {
+  it('waits for the recap asked for, as its filters do, and is not offered of nothing', async () => {
     const { rerender } = recapCard({ status: 'loading' });
-    for (const kind of ['svg', 'png', 'copy']) {
+    for (const kind of ['svg', 'png', 'copy', 'region']) {
       expect(screen.getByTestId(`catalog-recap-${kind}`)).toBeDisabled();
     }
+    for (const bar of screen.getAllByTestId('catalog-recap-rating')) expect(bar).toBeDisabled();
     await rerender({ status: 'ready', recap: recapOf({ totalCount: 0 }) });
     expect(screen.queryByTestId('catalog-recap-export')).toBeNull();
   });
@@ -169,6 +171,19 @@ describe('the filter bar', () => {
     await press('catalog-tag-chip', 1);
     expect(filters.tag).toBe('');
   });
+
+  it('knows a tag however it is typed, and offers eight at most, a tag typed first or not', async () => {
+    const filters = filtersHost();
+    filters.tag = '##카페'.normalize('NFD');
+    const { hub } = hubOf([entry('one', { tags: ['카페', ...Array.from('abcdefghi')] })]);
+    await hub.loadEntries({ tag: '카페' });
+    expect(hub.topTags).toHaveLength(8);
+    const offered = topTags([entry('one', { tags: ['카페'] })]);
+    render(CatalogFilterBar, { filters, sort: 'visited', view: 'gallery', topTags: offered });
+    expect(pressed('catalog-tag-chip')).toEqual(['#카페']);
+    await press('catalog-tag-chip');
+    expect(filters.tag).toBe('');
+  });
 });
 
 describe('the taste map', () => {
@@ -183,8 +198,8 @@ describe('the taste map', () => {
   function tasteMap(entries: CatalogEntry[], mapBasemap?: () => Promise<object>) {
     const workspace = { backend: { mapBasemap } } as unknown as Workspace;
     const onOpen = vi.fn();
-    render(CatalogMap, { workspace, entries, catalogName: () => 'Cafés', onOpen });
-    return { onOpen };
+    const given = { workspace, entries, catalogName: () => 'Cafés', onOpen };
+    return { onOpen, ...render(CatalogMap, given) };
   }
   const listed = (id: string) =>
     screen.queryAllByTestId(id).map((one) => one.firstElementChild?.textContent);
@@ -197,6 +212,7 @@ describe('the taste map', () => {
     expect(listed('catalog-map-place')).toEqual(['busan']);
     await press('catalog-map-cluster');
     const panel = screen.getByTestId('catalog-map-cluster-panel');
+    expect(panel.parentElement).toHaveFocus();
     expect(panel).toHaveTextContent('3 places · Average 4.0★ Best rated: onion');
     expect(listed('catalog-map-cluster-entry')).toEqual(['onion', 'fritz', 'nudake']);
     await press('catalog-map-cluster-entry', 1);
@@ -220,6 +236,43 @@ describe('the taste map', () => {
     expect(screen.queryByTestId('catalog-map-chosen')).toBeNull();
     await press('catalog-map-all-places');
     expect(listed('catalog-map-place')).toHaveLength(4);
+  });
+
+  it('goes to the cluster a place chosen has moved to', async () => {
+    const { rerender } = tasteMap(places);
+    const moved = (lat: number) =>
+      places.map((one) => (one.id === 'fritz' ? { ...one, lat } : one));
+    await press('catalog-map-mode-clusters');
+    await press('catalog-map-cluster');
+    await press('catalog-map-cluster-entry', 1);
+    await rerender({ entries: moved(35.101) });
+    expect(pressed('catalog-map-cluster')).toEqual(['Haeundae 2 places · Average 3.8★']);
+    await press('catalog-map-back');
+    expect(listed('catalog-map-cluster-entry')).toEqual(['busan', 'fritz']);
+    await press('catalog-map-cluster-entry', 1);
+    await rerender({ entries: moved(10) });
+    expect(screen.getByTestId('catalog-map-chosen')).toHaveTextContent('fritz');
+    expect(screen.queryByTestId('catalog-map-back')).toBeNull();
+  });
+
+  it('offers eight regions, and the one chosen for as long as a place is in it', async () => {
+    const of = (regions: string) =>
+      Array.from(regions, (region, n) => place(`${region}${String(n)}`, n, { region }));
+    const { rerender } = tasteMap(of('abcdefghij'));
+    expect(screen.getAllByTestId('catalog-map-region')).toHaveLength(8);
+    await press('catalog-map-region', 7);
+    await rerender({ entries: of('aabbccddeeffgghii') });
+    expect(screen.getAllByTestId('catalog-map-region')).toHaveLength(9);
+    expect(pressed('catalog-map-region')).toEqual(['h 1']);
+    expect(listed('catalog-map-place')).toEqual(['h14']);
+    // The only region left is offered still, to be let go of.
+    await rerender({ entries: of('h') });
+    expect(pressed('catalog-map-region')).toEqual(['h 1']);
+    await rerender({ entries: of('ab') });
+    expect(listed('catalog-map-place')).toHaveLength(2);
+    await rerender({ entries: of('abh') });
+    expect(pressed('catalog-map-region')).toEqual([]);
+    expect(listed('catalog-map-place')).toHaveLength(3);
   });
 
   it('offers neither for a few places of one region', () => {

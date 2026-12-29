@@ -4,26 +4,36 @@
  */
 import type { PosterPaint } from './recap-poster.ts';
 
+/** A color every browser knows by name, and what is read back of it: no two parts are alike. */
+const KNOWN = { name: 'tomato', dot: [255, 99, 71] };
+
+/** The red, green and blue of `colors` painted one over the other. */
+function dotOf(context: CanvasRenderingContext2D, ...colors: string[]): number[] {
+  for (const color of colors) {
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+  }
+  return Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+}
+
 /**
  * The colors of the theme as `#rrggbb`: a token may be of any color space, which a picture
  * opened elsewhere may not know, so each is painted once and read back. A browser that gives
- * no surface to paint on leaves them as the theme writes them, which other browsers read.
+ * no surface to paint on, or that tells other dots than were painted to keep a reader from
+ * being known by them, leaves them as the theme writes them, which other browsers read.
  */
 export function posterPaint(root: Element): PosterPaint {
   const surface = document.createElement('canvas');
   [surface.width, surface.height] = [1, 1];
   const context = surface.getContext('2d', { willReadFrequently: true });
+  const isTrue = context !== null && dotOf(context, KNOWN.name).join() === KNOWN.dot.join();
   const style = getComputedStyle(root);
   const read = (token: string): string => {
     const written = style.getPropertyValue(token).trim();
-    if (!context) return written || 'currentColor';
+    if (!context || !isTrue) return written || 'currentColor';
     // Over the page: a token of the dark theme may let it through.
-    for (const color of [style.getPropertyValue('--background'), written]) {
-      context.fillStyle = color;
-      context.fillRect(0, 0, 1, 1);
-    }
-    const [r = 0, g = 0, b = 0] = context.getImageData(0, 0, 1, 1).data;
-    return `#${[r, g, b].map((part) => part.toString(16).padStart(2, '0')).join('')}`;
+    const dot = dotOf(context, style.getPropertyValue('--background'), written);
+    return `#${dot.map((part) => part.toString(16).padStart(2, '0')).join('')}`;
   };
   return {
     background: read('--background'),

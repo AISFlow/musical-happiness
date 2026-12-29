@@ -10,7 +10,7 @@
 import { escapeXml, XML_DECLARATION } from '$lib/logic/xml.ts';
 import type { CatalogRecap } from '$lib/state/catalog-types.ts';
 
-import { plain } from './catalog-export.ts';
+import { plain, plainStart } from './catalog-export.ts';
 import { barShares, recapPlaces, starsNumber, starsText } from './catalog.ts';
 
 /** The size of the poster, in its own units: upright, as a phone and a feed show it. */
@@ -57,6 +57,8 @@ const MARGIN = 72;
 const INNER = POSTER.width - 2 * MARGIN;
 const GAP = 20;
 const ROW = 52;
+/** How wide a bold digit is, as a share of its size, in the widest fonts a system has for its own. */
+const DIGIT = 0.72;
 
 /** Letters drawn about as wide as they are tall. */
 const WIDE =
@@ -93,16 +95,22 @@ export function fitted(text: string, room: number, size: number): string {
   return `${kept.trimEnd()}…`;
 }
 
-/** `text` in the middle of the height of `box`, which cuts what the estimate let past it. */
+/**
+ * `text` in the middle of the height of `box`, which cuts what the estimate let past it. A count
+ * is written smaller instead, and never cut: short of a digit, it would be another one.
+ */
 function words(
-  text: string,
+  text: string | number,
   box: Box,
-  { size, anchor = 'start', ...style }: Attributes & { size: number; anchor?: string },
+  { size: most, anchor = 'start', ...style }: Attributes & { size: number; anchor?: string },
 ): string {
+  const isCount = typeof text === 'number';
+  const size = isCount ? Math.min(most, box.width / (DIGIT * String(text).length)) : most;
   const x = { start: 0, middle: box.width / 2, end: box.width }[anchor] ?? 0;
   const look = { x, y: box.height / 2, dy: '0.35em', 'font-size': size, 'text-anchor': anchor };
-  const line = escapeXml(fitted(text, box.width, size));
-  return tag('svg', { ...box }, tag('text', { ...look, ...style }, line));
+  const line = isCount ? String(text) : escapeXml(fitted(text, box.width, size));
+  const overflow = isCount ? 'visible' : undefined;
+  return tag('svg', { ...box, overflow }, tag('text', { ...look, ...style }, line));
 }
 
 function heading(text: string, x: number, y: number, width: number, paint: PosterPaint): string {
@@ -112,10 +120,10 @@ function heading(text: string, x: number, y: number, width: number, paint: Poste
 function drawnFigures(recap: CatalogRecap, said: RecapWords, paint: PosterPaint): string {
   const average = recap.averageRatingHalf;
   const figures = [
-    [said.total, String(recap.totalCount)],
+    [said.total, recap.totalCount],
     [said.average, average === null ? '–' : starsNumber(average)],
-    [said.placed, String(recap.placedCount)],
-    [said.photos, String(recap.photoCount)],
+    [said.placed, recap.placedCount],
+    [said.photos, recap.photoCount],
   ] as const;
   const width = (INNER - 3 * GAP) / 4;
   return figures
@@ -162,7 +170,7 @@ function drawnBars(
       count === 0
         ? ''
         : words(
-            String(count),
+            count,
             { ...label, y: base - height - 28 },
             { size: 18, anchor: 'middle', fill: paint.foreground },
           ),
@@ -178,7 +186,7 @@ function drawnBars(
 
 /** Lines of a name and what is said of it at the end. */
 function drawnRows(
-  rows: readonly (readonly [name: string, end: string])[],
+  rows: readonly (readonly [name: string, end: string | number])[],
   { x, y, width }: Omit<Box, 'height'>,
   endWidth: number,
   paint: PosterPaint,
@@ -219,7 +227,7 @@ export function recapPosterSvg(
   const best = recap.topEntries
     .slice(0, 5)
     .map((entry) => [entry.title, starsText(entry.ratingHalf)] as const);
-  const places = recapPlaces(recap).map(({ name, count }) => [name, String(count)] as const);
+  const places = recapPlaces(recap).map(({ name, count }) => [name, count] as const);
   const [left, right] = [580, INNER - 580 - 2 * GAP];
   const beside = MARGIN + left + 2 * GAP;
   const bold = { 'font-weight': 700, fill: paint.foreground };
@@ -258,7 +266,7 @@ export function recapMarkdown(recap: CatalogRecap, said: RecapWords): string {
   const listed = (name: string, lines: readonly string[]): string[] =>
     lines.length === 0 ? [] : ['', `**${plain(name)}**`, '', ...lines];
   return [
-    `# ${plain(`${said.title} · ${said.period}`)}`,
+    `# ${plainStart(`${said.title} · ${said.period}`)}`,
     '',
     `- ${said.total}: ${recap.totalCount}`,
     ...(average === null ? [] : [`- ${said.average}: ${starsNumber(average)}★`]),
@@ -267,12 +275,12 @@ export function recapMarkdown(recap: CatalogRecap, said: RecapWords): string {
     ...listed(
       said.best,
       recap.topEntries.map((entry, at) =>
-        `${at + 1}. ${plain(entry.title)} ${starsText(entry.ratingHalf)}`.trimEnd(),
+        `${at + 1}. ${plainStart(entry.title)} ${starsText(entry.ratingHalf)}`.trimEnd(),
       ),
     ),
     ...listed(
       said.regions,
-      recapPlaces(recap).map(({ name, count }) => `- ${plain(name)}: ${count}`),
+      recapPlaces(recap).map(({ name, count }) => `- ${plainStart(name)}: ${count}`),
     ),
     '',
   ].join('\n');

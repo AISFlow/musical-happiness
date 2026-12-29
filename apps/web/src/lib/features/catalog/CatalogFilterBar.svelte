@@ -166,7 +166,13 @@
     {/each}
   </div>
   {#if topTags.length > 0}
-    <div class="tags" role="group" aria-label={m.catalog_top_tags()} data-testid="catalog-top-tags">
+    <div
+      class="tags"
+      role="group"
+      aria-label={m.catalog_top_tags()}
+      title={m.catalog_top_tags()}
+      data-testid="catalog-top-tags"
+    >
       {#each topTags as { tag } (tag)}
         <button
           type="button"

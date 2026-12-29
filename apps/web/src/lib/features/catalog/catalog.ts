@@ -113,9 +113,9 @@ export function filtering(filters: CatalogFilters): boolean {
   );
 }
 
-/** The tag the entries are narrowed to, as an entry has it: without `#`; empty for none. */
+/** The tag the entries are narrowed to, as the server reads it and an entry has it; empty for none. */
 export function tagOf(filters: CatalogFilters): string {
-  return filters.tag.trim().replace(/^#/u, '');
+  return filters.tag.trim().replace(/^#+/u, '').normalize('NFC');
 }
 
 /** The query of a list of the catalog's entries (every catalog's without one). */
@@ -259,6 +259,10 @@ export function patchRequestOf(entry: CatalogEntry, draft: EntryDraft): PatchCat
 export function placed(entry: CatalogEntry): entry is CatalogEntry & { lat: number; lng: number } {
   return entry.lat !== null && entry.lng !== null;
 }
+
+/** Whether the entry is in `region`, as the taste map tells regions apart; all are in none (``). */
+export const isIn = (entry: CatalogEntry, region: string): boolean =>
+  region === '' || entry.region.trim() === region;
 
 /** The place's coordinates as a query: `37.5665,126.978`. */
 function coordinates(lat: number, lng: number): string {
