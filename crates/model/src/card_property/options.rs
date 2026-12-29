@@ -5,6 +5,11 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+// Named by the documentation of an option, whose words are its description in the
+// contract: the link is written there as it was beside the definition.
+#[cfg(doc)]
+use super::CardPropertyDefinition;
+
 /// Chip color shown for a [`PropertyOption`].
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, utoipa::ToSchema,

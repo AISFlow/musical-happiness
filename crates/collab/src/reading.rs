@@ -146,6 +146,8 @@ enum StepsMode {
 /// [`Refusal::Gap`] for a state that is no whole document: one whose changes name
 /// changes it does not hold, or each other in a ring, which the library would leave
 /// waiting.
+///
+/// [`scan::check`]: crate::scan::check
 pub(crate) fn count(state: &[u8], stop_past: u64) -> Result<Read, Refusal> {
     count_with(state, OriginPolicy::Raw, StepsMode::Count(stop_past))
 }

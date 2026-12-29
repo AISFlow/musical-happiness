@@ -22,7 +22,7 @@ use super::{content_of, is_text, letters_of};
 use crate::FIELD;
 use crate::doc::StateCounts;
 use crate::reading::{DirectItem, LOOKED_PER_STEP, ReadingCache, ReadingCacheBuilder};
-use crate::schema::{self};
+use crate::schema;
 use crate::update::MAX_CLIENT_CHANGES;
 use builder::WireBuilder;
 
