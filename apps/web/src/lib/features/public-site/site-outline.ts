@@ -6,6 +6,7 @@
  */
 import { HEADING_TAGS } from '$lib/editor/render.ts';
 import { headingSlugs } from '$lib/logic/public-site-anchors.ts';
+import { foldText } from '$lib/logic/wiki-text-match.ts';
 
 /** A heading of the outline: its text, its level, its address, and where the body draws it. */
 export interface OutlineHeading {
@@ -56,6 +57,49 @@ export function headingsOf(doc: unknown): OutlineHeading[] {
   return found.map((heading, place) => ({ ...heading, slug: slugs[place] ?? '' }));
 }
 
+/** What a section says: the place its heading is drawn at, none for what is before the first. */
+interface Section {
+  at: number | undefined;
+  text: string;
+}
+
+function sectionsOf(doc: unknown): Section[] {
+  const sections: Section[] = [{ at: undefined, text: '' }];
+  let drawn = 0;
+  const walk = (node: unknown): void => {
+    if (typeof node !== 'object' || node === null) return;
+    const { type, attrs, content } = node as { type?: unknown; attrs?: unknown; content?: unknown };
+    if (type === 'heading') {
+      const level = (attrs as { level?: unknown } | undefined)?.level;
+      if (typeof level === 'number' && HEADING_TAGS[level] !== undefined) {
+        sections.push({ at: drawn++, text: '' });
+      }
+    }
+    const last = sections.at(-1);
+    if (!last || !Array.isArray(content)) return;
+    const own = content.some((child) => typeof (child as { text?: unknown }).text === 'string');
+    if (own) last.text += `${textOf(node)}\n`;
+    else content.forEach(walk);
+  };
+  walk(doc);
+  return sections;
+}
+
+/**
+ * Where to open a page found by `words`: the place of the heading over the first section
+ * that has the most of them. None where that is the page's beginning, or none has any.
+ */
+export function sectionHolding(doc: unknown, words: readonly string[]): number | undefined {
+  const wanted = words.map(foldText);
+  let best: { at: number | undefined; held: number } = { at: undefined, held: 0 };
+  for (const { at, text } of sectionsOf(doc)) {
+    const folded = foldText(text);
+    const held = wanted.filter((word) => folded.includes(word)).length;
+    if (held > best.held) best = { at, held };
+  }
+  return best.at;
+}
+
 /** What `body`, the element the body is drawn into, has its headings drawn as: each at its `at`. */
 export function headingElements(body: ParentNode): NodeListOf<HTMLElement> {
   return body.querySelectorAll<HTMLElement>(DRAWN);
@@ -67,7 +111,7 @@ export function headingElements(body: ParentNode): NodeListOf<HTMLElement> {
  */
 export function revealHeading(
   body: ParentNode | undefined,
-  heading: OutlineHeading,
+  heading: Pick<OutlineHeading, 'at'>,
   behavior: ScrollBehavior = 'auto',
 ): void {
   const element = body && headingElements(body)[heading.at];

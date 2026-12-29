@@ -1,15 +1,20 @@
 <!--
   The table of contents of a published site: a wiki's pages under one another, or a
-  board's cards, each a link to its page; the one open is marked. A branch folds.
+  board's cards, each a link to its page; the one open is marked. A branch folds. Above
+  them are the headings of the page open, on a screen with no room for them beside it.
 -->
 <script lang="ts">
-  import { SvelteSet } from 'svelte/reactivity';
+  import { tick } from 'svelte';
+  import { MediaQuery, SvelteSet } from 'svelte/reactivity';
 
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { pageRows, type PageTreeNode } from '$lib/logic/page-tree.ts';
 
+  import SiteOutline from './SiteOutline.svelte';
+  import { pageSections } from './page-sections.svelte.ts';
+  import type { OutlineHeading } from './site-outline.ts';
   import type { SiteEntry } from './site-view.svelte.ts';
 
   interface Props {
@@ -29,7 +34,29 @@
     if (folded.has(id)) folded.delete(id);
     else folded.add(id);
   }
+
+  /** Whether the article lists its headings beside itself (SiteArticle.svelte). */
+  const beside = new MediaQuery('min-width: 90rem');
+
+  /** Goes to a section of the page open; contents that cover the page are closed for it. */
+  async function goTo(heading: OutlineHeading): Promise<void> {
+    if (current !== undefined && document.querySelector('main')?.inert) {
+      onopen(current);
+      await tick();
+      pageSections.reveal(heading, 'auto');
+    } else pageSections.reveal(heading, 'smooth');
+  }
 </script>
+
+{#if pageSections.headings.length > 1 && !beside.current}
+  <section class="sections" aria-label={m.site_on_this_page()} data-testid="site-contents-outline">
+    <SiteOutline
+      headings={pageSections.headings}
+      reading={pageSections.reading}
+      onpick={(heading: OutlineHeading) => void goTo(heading)}
+    />
+  </section>
+{/if}
 
 <ul class="contents" role="list">
   {#each rows as row (row.page.id)}
@@ -68,6 +95,12 @@
 </ul>
 
 <style>
+  .sections {
+    max-block-size: 40dvh;
+    overflow-y: auto;
+    padding: 0.75rem;
+    border-block-end: 1px solid var(--border);
+  }
   .contents {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

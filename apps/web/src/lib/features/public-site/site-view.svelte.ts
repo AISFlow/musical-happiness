@@ -63,6 +63,8 @@ export class SiteView {
   searching = $state(false);
   /** Whether the last search failed (busy, too often, or no connection), not found nothing. */
   searchFailed = $state(false);
+  /** The page picked from a search and the words it was found by, while it is the one open. */
+  sought = $state.raw<{ readonly id: string; readonly words: readonly string[] }>();
 
   /** Loads the reader's code; called again after a load that failed. */
   readonly #load: () => Promise<SiteReader>;
@@ -116,6 +118,7 @@ export class SiteView {
     this.pageStatus = 'loading';
     // Another page's text is not shown at this page's address while it is read.
     if (this.page?.id !== pageId) this.page = undefined;
+    if (this.sought?.id !== pageId) this.sought = undefined;
     try {
       const page = await (await this.#reader()).page(slug, pageId, read.signal);
       if (reading !== this.#pageReads) return;
@@ -134,6 +137,7 @@ export class SiteView {
     this.#pageReads += 1;
     this.#pageRead?.abort();
     this.page = undefined;
+    this.sought = undefined;
     this.pageStatus = 'ready';
   }
 

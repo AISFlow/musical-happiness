@@ -4,8 +4,9 @@
   day on the reader's clock, and, once one is chosen, who books it. The clock
   is of the zone the reader is in, or of the one they pick instead; where the
   host's hours are in another, a slot is told on the host's clock too
-  (`booking-clock.ts`). A slot booked is told the same way, with its invite to
-  save (`booking-invite.ts`).
+  (`booking-zones.ts`, `booking-clock.ts`). Over the days is a line of them to
+  jump to one by. A slot booked is told the same way, with its invite to save
+  (`booking-invite.ts`) and its words to copy.
 
   An address that offers no slots (never did, turned off, given a new token,
   or of an organization whose public links are off) says only that it is not
@@ -19,10 +20,12 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
+  import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { bookingInvite } from '$lib/logic/booking-invite.ts';
+  import type { CalendarDate } from '$lib/logic/dates.ts';
   import { displayDayLong, displayTime, type DisplayContext } from '$lib/logic/format.ts';
   import { regional } from '$lib/regional.ts';
   import { fileName, saveBlob } from '$lib/save.ts';
@@ -38,14 +41,10 @@
   import { Label } from '$lib/ui/label/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
-  import { slotText, startTexts } from './booking-clock.ts';
-  import {
-    BOOKING_LIMITS,
-    guestProblem,
-    isKnownZone,
-    slotsByDay,
-    zoneChoices,
-  } from './booking-slots.ts';
+  import { slotText } from './booking-clock.ts';
+  import { BOOKING_LIMITS, guestProblem, isKnownZone } from './booking-slots.ts';
+  import { daysOnClocks, zonesToChoose } from './booking-zones.ts';
+  import BookingDays from './BookingDays.svelte';
 
   interface Props {
     /** The calls of a page's address, fetched with the page. */
@@ -77,28 +76,38 @@
   let problem = $state('');
   /** The slot booked, and the page as it was then. */
   let booked = $state.raw<{ claimed: BookingClaimed; email: string; of: PublicBookingPage }>();
+  /** The browser let the summary of the slot booked not be copied. */
+  let uncopied = $state(false);
   nameWindow(() => [page?.title || m.app_name()]);
 
-  const days = $derived(
-    (page ? slotsByDay(page.slots, context.timeZone) : []).map((group) => ({
-      ...group,
-      starts: startTexts(group.slots, context),
-    })),
-  );
+  const days = $derived(page ? daysOnClocks(page.slots, context, page.timeZone) : []);
   /** When the slot chosen starts, as its button says it. */
   const chosenStart = $derived.by(() => {
     const at = chosen?.start;
     if (at === undefined) return '';
-    return days.find(({ starts }) => starts.has(at))?.starts.get(at) ?? displayTime(at, context);
+    const told = days.flatMap(({ slots }) => slots).find(({ slot }) => slot.start === at);
+    return told?.guest ?? displayTime(at, context);
   });
 
   const zones = $derived(
-    zoneChoices(
-      here.timeZone,
+    zonesToChoose(
+      [here.timeZone, ...(page ? [page.timeZone] : [])],
       timeZone,
-      ...(page && isKnownZone(page.timeZone) ? [page.timeZone] : []),
+      page?.slots[0]?.start ?? Date.now(),
+      locale,
     ),
   );
+
+  const dayId = (day: CalendarDate): string => `${uid}-${day}`;
+
+  /** Goes to the slots of `day`, whose heading takes the focus: what is tabbed to next is them. */
+  function jumpTo(day: CalendarDate): void {
+    const heading = document.getElementById(dayId(day));
+    if (!heading) return;
+    heading.focus({ preventScroll: true });
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    heading.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' });
+  }
 
   /**
    * A slot on the clock of the host, whose hours are in `hostZone`; nothing where that is
@@ -108,6 +117,14 @@
     hostZone === timeZone || !isKnownZone(hostZone)
       ? undefined
       : m.book_host_time({ slot: slotText(slot, contextIn(hostZone)) });
+
+  /** The slot booked in words, on both clocks: nothing of who booked it, nor the page's address. */
+  function summaryOf({ claimed, of }: NonNullable<typeof booked>): string {
+    const slot = { start: claimed.slotStart, end: claimed.slotEnd };
+    return [of.title, slotText(slot, context), hostText(slot, claimed.timeZone)]
+      .filter(Boolean)
+      .join('\n');
+  }
 
   /** Saves the invite of the slot booked. */
   function saveInvite({ claimed, of }: NonNullable<typeof booked>): void {
@@ -172,6 +189,7 @@
         await bookings
       ).claim(token, { slotStart: slot.start, name: name.trim(), email: email.trim(), note });
       booked = { claimed, email: email.trim(), of };
+      uncopied = false;
       chosen = undefined;
       note = '';
     } catch (error) {
@@ -191,7 +209,7 @@
 {/snippet}
 
 <main
-  class="min-h-[calc(100dvh-var(--safe-top))] overflow-x-hidden px-4 pt-8 pb-[calc(2rem+var(--safe-bottom))] sm:pt-12 sm:pb-[calc(3rem+var(--safe-bottom))]"
+  class="min-h-[calc(100dvh-var(--safe-top))] px-4 pt-8 pb-[calc(2rem+var(--safe-bottom))] sm:pt-12 sm:pb-[calc(3rem+var(--safe-bottom))]"
 >
   <div class="mx-auto grid w-full max-w-xl gap-6" data-testid="booking-page">
     {#if booked}
@@ -218,6 +236,18 @@
           >
             {m.book_invite()}
           </Button>
+          <CopyButton
+            text={summaryOf(done)}
+            label={m.book_copy()}
+            class="min-h-touch"
+            testId="booking-copy"
+            onCopied={() => {
+              uncopied = false;
+            }}
+            onFailed={() => {
+              uncopied = true;
+            }}
+          />
           <Button
             variant="outline"
             class="min-h-touch"
@@ -229,6 +259,9 @@
             {m.book_another()}
           </Button>
         </div>
+        {#if uncopied}
+          <p class="text-sm text-destructive" role="alert">{m.book_copy_refused()}</p>
+        {/if}
       </div>
     {:else if page}
       {@const shown = page}
@@ -246,9 +279,16 @@
             bind:value={timeZone}
             data-testid="booking-zone"
           >
-            {#each zones as one (one)}
-              <option value={one}>{one}</option>
-            {/each}
+            <optgroup label={m.book_zones_common()}>
+              {#each zones.common as { zone, text } (zone)}
+                <option value={zone}>{text}</option>
+              {/each}
+            </optgroup>
+            <optgroup label={m.book_zones_others()}>
+              {#each zones.others as zone (zone)}
+                <option value={zone}>{zone}</option>
+              {/each}
+            </optgroup>
           </select>
         </label>
         <p class="text-sm text-muted-foreground" data-testid="booking-zones">
@@ -265,29 +305,46 @@
       {#if days.length === 0}
         <p class="text-muted-foreground" data-testid="booking-none">{m.book_none()}</p>
       {:else}
-        <section class="grid gap-4" aria-labelledby="{uid}-choose">
+        <section class="slots grid gap-4" aria-labelledby="{uid}-choose">
           <h2 id="{uid}-choose" class="text-sm font-semibold text-muted-foreground">
             {m.book_choose()}
           </h2>
+          {#if days.length > 1}
+            <BookingDays {days} {locale} onjump={jumpTo} />
+          {/if}
           {#each days as group (group.day)}
             <div class="grid gap-2">
-              <h3 class="text-sm font-medium">{displayDayLong(group.day, locale)}</h3>
+              <h3 id={dayId(group.day)} class="text-sm font-medium" tabindex="-1">
+                {displayDayLong(group.day, locale)}
+              </h3>
               <div class="flex flex-wrap gap-2">
-                {#each group.slots as slot (slot.start)}
-                  <Button
-                    variant={chosen?.start === slot.start ? 'default' : 'outline'}
-                    size="sm"
-                    class="min-h-touch tabular-nums"
-                    aria-pressed={chosen?.start === slot.start}
-                    data-testid="booking-slot"
-                    data-start={slot.start}
-                    onclick={() => {
-                      chosen = slot;
-                      problem = '';
-                    }}
-                  >
-                    {group.starts.get(slot.start)}
-                  </Button>
+                {#each group.slots as { slot, guest, host } (slot.start)}
+                  <div class="slot">
+                    <Button
+                      variant={chosen?.start === slot.start ? 'default' : 'outline'}
+                      size="sm"
+                      class="min-h-touch tabular-nums"
+                      aria-pressed={chosen?.start === slot.start}
+                      aria-describedby={host ? `${uid}-host-${slot.start}` : undefined}
+                      data-testid="booking-slot"
+                      data-start={slot.start}
+                      onclick={() => {
+                        chosen = slot;
+                        problem = '';
+                      }}
+                    >
+                      {guest}
+                    </Button>
+                    {#if host}
+                      <span
+                        id="{uid}-host-{slot.start}"
+                        class="host text-muted-foreground"
+                        data-testid="booking-slot-host-start"
+                      >
+                        {m.book_host_start({ time: host })}
+                      </span>
+                    {/if}
+                  </div>
                 {/each}
               </div>
             </div>
@@ -364,3 +421,30 @@
     {/if}
   </div>
 </main>
+
+<style>
+  /* Clipped, not hidden: that would make it what the line of the days sticks to. */
+  main {
+    overflow-x: clip;
+  }
+  /* No wider for the days in one line than the page is. */
+  .slots {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* A day jumped to stays clear of that line. */
+  h3 {
+    scroll-margin-block-start: 5.5rem;
+  }
+  h3:focus {
+    outline: none;
+  }
+  .slot {
+    display: grid;
+    gap: 0.125rem;
+  }
+  .host {
+    text-align: center;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+  }
+</style>

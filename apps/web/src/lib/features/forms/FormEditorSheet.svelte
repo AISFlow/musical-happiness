@@ -10,7 +10,8 @@
   and is not sent unless its rules are mended. Nothing is sent until "Save";
   what the server refuses is said above the buttons, by where it is, and the
   sheet stays open. A save answered once the sheet was made anew for another
-  form leaves that one open.
+  form leaves that one open. "Preview" shows the form as it stands in the sheet,
+  saved or not, in place of its settings, which stay as they are behind it.
   The sheet is the whole width of a phone, clear of its notch, home bar and
   keyboard, and scrolls inside while its title and buttons stay.
 -->
@@ -34,6 +35,7 @@
 
   import FormCardValuesEditor from './FormCardValuesEditor.svelte';
   import { formProblem } from './form-problems.ts';
+  import FormPreview from './FormPreview.svelte';
   import FormQuestionsEditor from './FormQuestionsEditor.svelte';
   import { prunedSettings, sentSettings } from './form-settings.ts';
 
@@ -77,6 +79,7 @@
       ...(draft.randomAssignment ? [draft.randomAssignment.propertyId] : []),
     ]),
   );
+  let previewing = $state(false);
   let saving = $state(false);
   let failure = $state('');
   /** Whether this sheet is still there: `open` is the editor's, whichever sheet is in it. */
@@ -155,6 +158,28 @@
       <Sheet.Title class="min-w-0 flex-1 text-base font-semibold">
         {form ? m.boardform_editor_edit() : m.boardform_editor_new()}
       </Sheet.Title>
+      <div class="modes" role="group" aria-label={m.intake_mode()}>
+        <button
+          type="button"
+          aria-pressed={!previewing}
+          data-testid="form-editor-edit"
+          onclick={() => {
+            previewing = false;
+          }}
+        >
+          {m.intake_mode_edit()}
+        </button>
+        <button
+          type="button"
+          aria-pressed={previewing}
+          data-testid="form-editor-preview"
+          onclick={() => {
+            previewing = true;
+          }}
+        >
+          {m.intake_mode_preview()}
+        </button>
+      </div>
       <Sheet.Close>
         {#snippet child({ props }: { props: Record<string, unknown> })}
           <IconButton {...props} label={m.ui_close()}>
@@ -163,7 +188,16 @@
         {/snippet}
       </Sheet.Close>
     </Sheet.Header>
-    <form id={`${uid}-form`} class="flex min-h-0 flex-1 flex-col" onsubmit={save}>
+    {#if previewing}
+      <!-- Beside the settings' own form: a form in a form would send that one. -->
+      <FormPreview settings={$state.snapshot(draft)} properties={board.cardProperties} />
+    {/if}
+    <form
+      id={`${uid}-form`}
+      class="flex min-h-0 flex-1 flex-col"
+      hidden={previewing}
+      onsubmit={save}
+    >
       <div class="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto px-4 py-4">
         <label class="grid gap-1 text-sm">
           {m.boardform_form_title()}
@@ -271,3 +305,34 @@
     </form>
   </Sheet.Content>
 </Sheet.Root>
+
+<style>
+  .modes {
+    display: flex;
+    flex: none;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--muted);
+  }
+  .modes button {
+    min-block-size: 1.75rem;
+    padding-inline: 0.75rem;
+    border-radius: 6px;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+  .modes button[aria-pressed='true'] {
+    background: var(--background);
+    color: var(--foreground);
+  }
+  .modes button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+  @media (max-width: 1023px), (pointer: coarse) {
+    .modes button {
+      min-block-size: 44px;
+    }
+  }
+</style>

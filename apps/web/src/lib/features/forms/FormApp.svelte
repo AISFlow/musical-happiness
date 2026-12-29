@@ -65,8 +65,10 @@
   </Button>
 {/snippet}
 
+<!-- Clipped, not hidden: that would make it what the form's progress sticks to. -->
 <main
-  class="min-h-[calc(100dvh-var(--safe-top))] overflow-x-hidden px-4 pt-8 pb-[calc(2rem+var(--safe-bottom))] sm:pt-12 sm:pb-[calc(3rem+var(--safe-bottom))]"
+  style="overflow-x: clip"
+  class="min-h-[calc(100dvh-var(--safe-top))] px-4 pt-8 pb-[calc(2rem+var(--safe-bottom))] sm:pt-12 sm:pb-[calc(3rem+var(--safe-bottom))]"
 >
   <div class="mx-auto grid w-full max-w-xl gap-6" data-testid="intake-page">
     {#if form}
@@ -87,6 +89,7 @@
       {/if}
       <IntakeForm
         form={shown}
+        {token}
         send={async (submission: FormSubmission) => (await forms).submit(token, submission)}
         onChanged={read}
       />

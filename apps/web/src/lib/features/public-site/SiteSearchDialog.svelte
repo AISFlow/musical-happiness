@@ -1,16 +1,21 @@
 <!--
   The search of a published site (⌘K / Ctrl+K): its pages or cards whose title or text
-  holds every word typed, as the server finds them, each a link to its page.
+  holds every word typed, as the server finds them, each a link to its page. The words are
+  marked in the title and in the text around the first of them, and a page picked opens at
+  the section that has them.
 -->
 <script lang="ts">
   import SearchIcon from '@lucide/svelte/icons/search';
+  import { tick } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { closeOnBack } from '$lib/layout/back.svelte.ts';
+  import { afterOwnSteps, closeOnBack } from '$lib/layout/back.svelte.ts';
+  import type { TextPart } from '$lib/logic/wiki-text-match.ts';
   import { SITE_SEARCH_MAX_CHARS } from '$lib/state/site-reader.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
 
+  import { excerpt, markWords, searchWords } from './site-snippet.ts';
   import type { SiteView } from './site-view.svelte.ts';
 
   interface Props {
@@ -27,6 +32,7 @@
   /** Typed and not asked yet, for the wait between keys: nothing is found until it is. */
   let pending = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const words = $derived(searchWords(query));
 
   /** What was asked and found is forgotten, however the dialog closes. */
   function forget(): void {
@@ -53,11 +59,27 @@
     }, 200);
   }
 
-  function pick(id: string): void {
+  async function pick(id: string): Promise<void> {
+    // Before the dialog forgets the words.
+    const sought = { id, words };
     close();
     onpick(id);
+    // Closing takes the dialog's entry out of the history, and the browser then scrolls to
+    // where the page was: going to the words before that would be undone.
+    await tick();
+    afterOwnSteps(() => {
+      requestAnimationFrame(() => {
+        view.sought = sought;
+      });
+    });
   }
 </script>
+
+{#snippet marked(parts: TextPart[])}
+  {#each parts as part (part.at)}{#if part.matched}<mark>
+        {part.text}
+      </mark>{:else}{part.text}{/if}{/each}
+{/snippet}
 
 <Dialog.Root
   bind:open
@@ -114,11 +136,18 @@
                 onclick={(event: MouseEvent) => {
                   if (event.metaKey || event.ctrlKey || event.shiftKey) return;
                   event.preventDefault();
-                  pick(hit.id);
+                  void pick(hit.id);
                 }}
               >
-                <span class="hit-title">{hit.title || m.site_untitled()}</span>
-                {#if hit.snippet}<span class="snippet">{hit.snippet}</span>{/if}
+                <span class="hit-title">
+                  {#if hit.title}{@render marked(markWords(hit.title, words))}
+                  {:else}{m.site_untitled()}{/if}
+                </span>
+                {#if hit.snippet}
+                  <span class="snippet" data-testid="site-search-snippet">
+                    {@render marked(excerpt(hit.snippet, words))}
+                  </span>
+                {/if}
               </a>
             </li>
           {/each}
@@ -186,5 +215,11 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
+  }
+  mark {
+    border-radius: 3px;
+    background: color-mix(in oklab, var(--primary) 15%, transparent);
+    color: var(--foreground);
+    font-weight: 600;
   }
 </style>

@@ -293,7 +293,7 @@
             />
           {/if}
           {#if showingSlots === page.id}
-            <BookedSlots {calls} {workspaceId} pageId={page.id} {context} />
+            <BookedSlots {calls} {workspaceId} pageId={page.id} {context} title={titleOf(page)} />
           {/if}
         </li>
       {/each}
