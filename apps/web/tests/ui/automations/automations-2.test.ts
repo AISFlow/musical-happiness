@@ -251,12 +251,11 @@ describe('the log of a rule', () => {
     createdAt: Date.UTC(2026, 11, 16, 3),
     ...more,
   });
+  const MOVED = { type: 'set', propertyId: 'status', before: 'todo', after: 'done' } as const;
   const RUNS = [
-    run('a', {
-      effects: [{ type: 'set', propertyId: 'status', before: 'todo', after: 'done' }],
-    }),
+    run('a', { effects: [MOVED] }),
     run('b', { outcome: 'skipped', reason: 'cardRefused', cardId: 'card-deleted' }),
-    run('c', { effects: [{ type: 'commented', text: 'a | b' }], cardId: 'card-2' }),
+    run('c', { effects: [{ type: 'commented', text: 'a | b' }, MOVED], cardId: 'card-2' }),
   ];
   const cardsShown = () => screen.queryAllByTestId('automation-run-card').map(text);
   const filter = (name: string) => screen.getByRole('button', { name });
@@ -286,7 +285,7 @@ describe('the log of a rule', () => {
     expect(table[0]).toBe('| Time (Asia/Seoul) | Result | Card | What it did |');
     expect(table).toHaveLength(4);
     expect(table[2]).toContain('| Card 1 | Status: To do → Done |');
-    // What was typed is text: it adds no column.
-    expect(table[3]).toContain(String.raw`a \| b`);
+    // What was typed is text and adds no column; two effects are two lines of one row.
+    expect(table[3]).toMatch(/a \\\| b.*<br>Status: To do → Done \|$/);
   });
 });
