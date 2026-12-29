@@ -11,6 +11,9 @@ const OF_TESTS: &str = "crates/a/src/app/tests.rs";
 const UNDER_TESTS: &str = "under a directory `tests`";
 const AMONG_EXAMPLES: &str = "among the examples of a crate";
 
+/// What a refusal says of a file outside the directories the step measures.
+const NOT_MEASURED: &str = "outside the directories that are measured";
+
 /// Holds that `source`, read as the file `file`, has one module refused, for `why`.
 #[track_caller]
 fn assert_refused(file: &str, source: &str, why: &str) {
@@ -294,5 +297,60 @@ fn code_is_not_kept_among_the_examples_which_keep_theirs_among_the_tests() {
         ),
     ] {
         assert_kept(file, source, what);
+    }
+}
+
+#[test]
+fn a_module_is_not_kept_outside_the_directories_that_are_measured() {
+    for path in [
+        "../../../vendor/ledger.rs",
+        "../../../../ledger.rs",
+        "/srv/ledger.rs",
+        "/crates/a/src/ledger.rs",
+        "../../../cratesx/ledger.rs",
+        r"..\..\..\apps\web\ledger.rs",
+    ] {
+        assert_refused(
+            CODE,
+            &format!("#[path = {path:?}]\nmod ledger;"),
+            NOT_MEASURED,
+        );
+    }
+    // A file that is not measured has no limit at all, of code or of tests.
+    for (file, source) in [
+        (
+            CODE,
+            "#[cfg(test)]\n#[path = \"../../../vendor/scenes.rs\"]\nmod scenes;",
+        ),
+        (
+            CODE,
+            "#[cfg_attr(unix, path = \"../../../vendor/unix.rs\")]\nmod platform;",
+        ),
+        (
+            "crates/a/tests/api/main.rs",
+            "#[path = \"../../../../shared/common.rs\"]\nmod common;",
+        ),
+        (
+            "crates/a/examples/fake.rs",
+            "#[path = \"../../../shared/fake.rs\"]\nmod fake;",
+        ),
+        (
+            "xtask/src/main.rs",
+            "#[path = \"../../scripts/steps.rs\"]\nmod steps;",
+        ),
+    ] {
+        assert_refused(file, source, NOT_MEASURED);
+    }
+    for (file, path) in [
+        (CODE, "../../b/src/ledger.rs"),
+        (CODE, "../../../xtask/src/shared.rs"),
+        (CODE, "../../../crates/a/src/ledger.rs"),
+        ("xtask/src/main.rs", "../../crates/a/src/shared.rs"),
+    ] {
+        assert_kept(
+            file,
+            &format!("#[path = {path:?}]\nmod ledger;"),
+            "a file of a directory that is measured, in whichever crate",
+        );
     }
 }

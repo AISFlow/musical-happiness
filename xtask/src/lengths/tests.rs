@@ -86,7 +86,7 @@ fn what_is_at_its_limit_is_within_it() {
 #[test]
 fn a_long_file_and_a_long_function_are_refused() {
     let measured = [
-        file(CODE, 701),
+        file(CODE, 601),
         file("crates/a/tests/api/main.rs", 1201),
         function("grown", 101, 7),
         function("tests::a_scene", 201, 900),
@@ -94,7 +94,7 @@ fn a_long_file_and_a_long_function_are_refused() {
     assert_eq!(
         judge(&measured),
         [
-            "crates/a/src/lib.rs:1: crates/a/src/lib.rs has 701 lines, the limit is 700",
+            "crates/a/src/lib.rs:1: crates/a/src/lib.rs has 601 lines, the limit is 600",
             "crates/a/tests/api/main.rs:1: crates/a/tests/api/main.rs has 1201 lines, the limit is 1200",
             "crates/a/src/lib.rs:7: crates/a/src/lib.rs: fn grown has 101 lines, the limit is 100",
             "crates/a/src/lib.rs:900: crates/a/src/lib.rs: fn tests::a_scene has 201 lines, the limit is 200",
@@ -140,7 +140,7 @@ fn what_a_test_module_keeps_under_its_directory_gets_the_limits_of_tests() {
         "a directory of another name is code: {over:?}"
     );
     assert!(
-        over[0].ends_with("the limit is 700") && over[1].ends_with("the limit is 100"),
+        over[0].ends_with("the limit is 600") && over[1].ends_with("the limit is 100"),
         "{over:?}"
     );
     // The file does not say that it is of tests: the module above it does, or is refused.
@@ -194,6 +194,43 @@ fn code_in_a_file_that_is_not_measured_is_refused() {
         ),
         "a file takes the limits of tests by its name only as the test module: {problems:?}"
     );
+}
+
+#[test]
+fn include_is_refused_by_whatever_path_and_name_it_is_called() {
+    for source in [
+        "std::include!(\"generated.rs\");",
+        "core::include!(\"generated.rs\");",
+        "::std::include!(\"generated.rs\");",
+        "r#include!(\"generated.rs\");",
+        "fn rows() -> Vec<u8> { vec![std::include!(\"rows.rs\")] }",
+        "macro_rules! rows { () => { include!(\"rows.rs\") }; }",
+        "use std::include as bring;",
+    ] {
+        let problems = refused(CODE, source);
+        assert_eq!(problems.len(), 1, "{source}: {problems:?}");
+        assert!(
+            problems[0].starts_with("crates/a/src/lib.rs:1: include!"),
+            "{source}: {problems:?}"
+        );
+    }
+    for (source, what) in [
+        (
+            "const TEXT: &str = std::include_str!(\"text.txt\");",
+            "a text is no code",
+        ),
+        (
+            "const BYTES: &[u8] = ::core::include_bytes!(\"data.bin\");",
+            "nor are bytes",
+        ),
+        (
+            "fn include() {}\nfn call() { include(); assert!(true, \"include!\"); }",
+            "a function of the name, and the name in a text",
+        ),
+        ("use std::include;", "the macro imported by its own name"),
+    ] {
+        assert_eq!(refused(CODE, source), Vec::<String>::new(), "{what}");
+    }
 }
 
 #[test]
@@ -388,7 +425,7 @@ fn planted_long_code_is_found_in_a_workspace() {
     assert_eq!(
         differences(&root),
         [
-            "crates/a/src/long.rs:1: crates/a/src/long.rs has 701 lines, the limit is 700",
+            "crates/a/src/long.rs:1: crates/a/src/long.rs has 601 lines, the limit is 600",
             "crates/a/src/lib.rs:1: crates/a/src/lib.rs: fn planted has 101 lines, the limit is 100",
         ],
         "a test file and a test of that length are within their limits, and only Rust is measured"

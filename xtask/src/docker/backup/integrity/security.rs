@@ -18,9 +18,11 @@ const PIPA_TRIGGERS: [(&str, &str); 4] = [
     ("user_consent_log", "user_consent_log_is_kept"),
 ];
 
-/// Lower bound on `public` trigger functions in the baseline schema (currently 13); a
-/// smaller count after restore indicates trigger functions were dropped or skipped.
-const MIN_PUBLIC_FUNCTIONS: usize = 9;
+/// Lower bound on the functions of `public` after a restore: the baseline makes 52, its
+/// triggers' (`CREATE FUNCTION` in `0001_baseline.sql`), and a smaller count says that
+/// trigger functions were dropped or skipped. A unit test holds it close below what the
+/// baseline makes.
+const MIN_PUBLIC_FUNCTIONS: usize = 50;
 
 /// Re-verifies the `fvoci` role and forced `org_wall` RLS, PIPA immutability triggers on
 /// all four ledgers, `_sqlx_migrations` read-only lock, `pg_stat_statements` isolation,
@@ -167,4 +169,35 @@ fn verify_pg_stat_statements_and_functions(trial: &Trial) -> Result<()> {
         "public trigger functions lost search_path or EXECUTE isolation after restore: {bad_funcs}"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MIN_PUBLIC_FUNCTIONS;
+
+    /// The schema a restored database is made from.
+    const BASELINE: &str = "crates/store/schema/postgres/0001_baseline.sql";
+
+    /// How far below what the baseline makes the floor may lie: a few functions may
+    /// leave the baseline without a change here, and no more.
+    const SLACK: usize = 4;
+
+    #[test]
+    fn the_floor_of_public_functions_stays_close_below_the_baseline() {
+        let baseline = crate::workspace_root().join(BASELINE);
+        let text = std::fs::read_to_string(&baseline).expect("the baseline is read");
+        let made = text
+            .lines()
+            .filter(|line| {
+                line.starts_with("CREATE FUNCTION ")
+                    || line.starts_with("CREATE OR REPLACE FUNCTION ")
+            })
+            .count();
+        assert!(
+            (MIN_PUBLIC_FUNCTIONS..=MIN_PUBLIC_FUNCTIONS + SLACK).contains(&made),
+            "the baseline makes {made} functions and a restore is asked for \
+             {MIN_PUBLIC_FUNCTIONS}: a floor above them fails every restore, and one far \
+             below them lets a restore that dropped functions pass"
+        );
+    }
 }

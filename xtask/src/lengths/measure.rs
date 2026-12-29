@@ -8,7 +8,8 @@ use syn::spanned::Spanned as _;
 use syn::visit::{self, Visit};
 
 use super::{
-    Length, Measured, Subject, TEST_MODULE, has_test_limits, is_example_file, is_test_file,
+    DIRECTORIES, Length, Measured, Subject, TEST_MODULE, has_test_limits, is_example_file,
+    is_test_file,
 };
 use crate::files;
 
@@ -23,8 +24,10 @@ use crate::files;
 /// Their lines count in the file.
 ///
 /// Refused, whatever the lengths: `rustfmt::skip`, under which a line holds as much as
-/// one likes; code that is in a file the measure does not open (`include!`, a module
-/// kept by `#[path]` in a file that is no `.rs`); and, outside the test directory of a
+/// one likes; code that is in a file the measure does not open (`include!`, by whatever
+/// path or name it is called and inside the tokens of another macro as well; a module
+/// kept by `#[path]` in a file that is no `.rs`, or outside the directories that are
+/// measured, be it one of tests); and, outside the test directory of a
 /// crate, what would take the limit of tests without being tests: a module named
 /// `tests` that is not `#[cfg(test)]`, another module kept in a file `tests.rs`, code kept
 /// by `#[path]` among the tests or the examples (see [`Meter::refuse_kept`]), and a
@@ -118,6 +121,14 @@ impl Meter<'_> {
         }
     }
 
+    /// Refuses `include!`, called or imported under another name, on the line `line`.
+    fn refuse_include(&mut self, line: usize) {
+        self.measured.refused.push(format!(
+            "{}:{line}: include! brings in code that is not measured. Make it a module",
+            self.file
+        ));
+    }
+
     /// Refuses a file that a `#[path]` keeps the module `module` in, if the measure
     /// does not open it or would measure code in it as tests.
     ///
@@ -128,6 +139,9 @@ impl Meter<'_> {
     /// `#[cfg_attr(test, …)]`), and what the tests and the examples of a crate keep
     /// themselves. Where the file is, is asked of [`target_of`], not of the path as it
     /// is written: `tests/../ledger.rs` is beside the file that names it.
+    ///
+    /// A file outside the directories that are measured is opened by nothing, so no
+    /// module is kept there, of code or of tests ([`is_measured`]).
     fn refuse_kept(&mut self, module: &syn::ItemMod, kept: &KeptIn) {
         let name = &module.ident;
         let kept_in = &kept.path;
@@ -154,6 +168,12 @@ impl Meter<'_> {
                 "is kept in {kept_in}, among the examples of a crate, which may keep their \
                  modules among its tests: only an example or a #[cfg(test)] module is kept \
                  there"
+            )
+        } else if !is_measured(&target, kept_in) {
+            format!(
+                "is kept in {kept_in}, outside the directories that are measured ({}): its \
+                 file has no limit at all",
+                DIRECTORIES.join(", ")
             )
         } else {
             return;
@@ -184,14 +204,24 @@ impl<'ast> Visit<'ast> for Meter<'_> {
     }
 
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
-        if node.path.is_ident("include") {
-            self.measured.refused.push(format!(
-                "{}:{}: include! brings in code that is not measured. Make it a module",
-                self.file,
-                node.bang_token.span.start().line
-            ));
+        // `std::include!`, `core::include!` and `::std::include!` are the one macro, and
+        // so is one inside the call or the definition of another macro, whose tokens
+        // are not parsed.
+        let called = node.path.segments.last();
+        if called.is_some_and(|segment| segment.ident.unraw() == INCLUDE)
+            || calls_include(node.tokens.clone())
+        {
+            self.refuse_include(node.bang_token.span.start().line);
         }
         visit::visit_macro(self, node);
+    }
+
+    fn visit_use_rename(&mut self, node: &'ast syn::UseRename) {
+        // Under another name the calls would not be seen.
+        if node.ident.unraw() == INCLUDE {
+            self.refuse_include(node.ident.span().start().line);
+        }
+        visit::visit_use_rename(self, node);
     }
 
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
@@ -383,6 +413,37 @@ fn target_of(file: &str, kept_in: &str) -> String {
         }
     }
     parts.join("/")
+}
+
+/// Whether the file `target` ([`target_of`]) that the `#[path]` `kept_in` names is one
+/// the step measures: under one of [`DIRECTORIES`]. A path from the root of the file
+/// system is under none, whatever it goes on with.
+fn is_measured(target: &str, kept_in: &str) -> bool {
+    let top = target.split('/').next();
+    !kept_in.starts_with(['/', '\\']) && DIRECTORIES.iter().any(|directory| top == Some(directory))
+}
+
+/// The macro that brings in the code of a file the measure does not open.
+const INCLUDE: &str = "include";
+
+/// Whether `tokens`, which a macro was called or defined with, call `include!`
+/// themselves, at any depth: the name and the `!` after it.
+fn calls_include(tokens: TokenStream) -> bool {
+    let mut trees = tokens.into_iter().peekable();
+    while let Some(tree) = trees.next() {
+        let found = match tree {
+            TokenTree::Ident(name) => {
+                name.unraw() == INCLUDE
+                    && matches!(trees.peek(), Some(TokenTree::Punct(mark)) if mark.as_char() == '!')
+            }
+            TokenTree::Group(group) => calls_include(group.stream()),
+            TokenTree::Punct(_) | TokenTree::Literal(_) => false,
+        };
+        if found {
+            return true;
+        }
+    }
+    false
 }
 
 /// Every name among `tokens`, at any depth, in the order they are written.

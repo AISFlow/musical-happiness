@@ -16,7 +16,7 @@ use crate::files;
 use crate::steps;
 
 /// The most lines a file may have.
-pub(crate) const MAX_FILE_LINES: usize = 700;
+pub(crate) const MAX_FILE_LINES: usize = 600;
 
 /// The most lines a function may have, from the line of its `fn` to the line of its
 /// closing brace, comments and empty lines included. (clippy's `too_many_lines`, which
