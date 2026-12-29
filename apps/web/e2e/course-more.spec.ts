@@ -8,11 +8,14 @@
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+import type { DocNode } from '../src/lib/editor/schema.ts';
+
 import {
   addUnit,
   createFirstUnit,
   hideTree,
   newCourse,
+  serveSharedCourse,
   showTree,
   unitTree,
 } from './course.support.ts';
@@ -22,35 +25,13 @@ import { openApp, pressInBar } from './shell.support.ts';
 
 test.describe.configure({ mode: 'parallel', timeout: 90_000 });
 
-interface Elsewhere {
-  userId: string;
-  course: {
-    unit(courseId: string, unitId: string): Promise<{ updatedAt: number }>;
-    patchUnit(courseId: string, unitId: string, patch: object): Promise<unknown>;
-    createComment(
-      courseId: string,
-      unitId: string,
-      body: object,
-    ): Promise<{ id: string; updatedAt: number }>;
-    deleteComment(courseId: string, unitId: string, commentId: string): Promise<void>;
-  };
-}
-
-interface Dev {
-  backend: {
-    addMember(containerId: string, userId: string, role: string): Promise<unknown>;
-    course: { unit(courseId: string, unitId: string): Promise<{ body: unknown }> };
-  };
-  someoneElse(): Elsewhere;
-}
-
 const comments = (page: Page): Locator => page.getByTestId('card-comments');
 const commentRows = (page: Page): Locator => comments(page).locator('[data-comment]');
 const composer = (page: Page): Locator => page.getByTestId('comment-composer');
 const versions = (page: Page): Locator => page.getByTestId('body-versions');
 const versionRows = (page: Page): Locator => versions(page).locator('[data-version]');
 
-const paragraph = (text: string): object => ({
+const paragraph = (text: string): DocNode => ({
   type: 'doc',
   content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
 });
@@ -101,7 +82,7 @@ test('unit comments CRUD, edit history, undo delete, live arrival, and watch tog
   // Another member's comment arrives live without a reload.
   await page.evaluate(
     async ({ at, body }) => {
-      const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
+      const dev = window.fvociDev;
       const other = dev.someoneElse();
       await dev.backend.addMember(at.courseId, other.userId, 'editor');
       await other.course.createComment(at.courseId, at.unitId, body);
@@ -126,18 +107,14 @@ test('unit body versions: ⌘S manual keep, diff compare, and restore', async ({
 
   // Another editor writes a second version whole so we have two versions to compare & restore.
   await page.evaluate(
-    async ({ at, text }) => {
-      const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
+    async ({ at, body: doc }) => {
+      const dev = window.fvociDev;
       const other = dev.someoneElse();
       await dev.backend.addMember(at.courseId, other.userId, 'editor');
       const detail = await other.course.unit(at.courseId, at.unitId);
-      const doc = {
-        type: 'doc',
-        content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
-      };
       await other.course.patchUnit(at.courseId, at.unitId, { body: doc, readAt: detail.updatedAt });
     },
-    { at: place, text: 'Second revised paragraph' },
+    { at: place, body: paragraph('Second revised paragraph') },
   );
   await expect(body.locator('[contenteditable]').first()).toContainText('Second revised paragraph');
 
@@ -185,7 +162,7 @@ test('[[ unit reference links between units and renders backlinks', async ({ pag
   // after the last key.
   const stored = (): Promise<string> =>
     page.evaluate(async ({ courseId, unitId }) => {
-      const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
+      const { backend } = window.fvociDev;
       return JSON.stringify((await backend.course.unit(courseId, unitId)).body);
     }, u1);
   await expect.poll(stored, { timeout: 15_000 }).toContain(u2.unitId);
@@ -220,114 +197,35 @@ test('public link dialog works on a course and SharedCourse reads a shared cours
   const unitA = '01930000-0000-7000-8000-00000000aa02';
   const unitB = '01930000-0000-7000-8000-00000000aa03';
   const outsideId = '01930000-0000-7000-8000-00000000aa99';
-  const baseApi = `/api/v1/shared/${courseId}`;
-
-  await page.route(`**${baseApi}**`, async (route) => {
-    const pathname = new URL(route.request().url()).pathname;
-    if (pathname === baseApi) {
-      await route.fulfill({
-        json: {
-          id: courseId,
-          workspaceId: '',
-          kind: 'course',
-          title: 'Public Course',
-          visibility: 'private',
-          icon: '',
-          description: '',
-          cardProperties: [],
-          properties: {},
-          createdBy: '',
-          modifiedBy: '',
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      });
-      return;
-    }
-    if (pathname === `${baseApi}/units`) {
-      await route.fulfill({
-        json: [
-          {
-            id: chapterId,
-            kind: 'chapter',
-            parentId: '',
-            title: 'Part 1',
-            order: 'a',
-            createdAt: 1,
-            updatedAt: 1,
-          },
-          {
-            id: unitA,
-            kind: 'unit',
-            parentId: chapterId,
-            title: 'First Lesson',
-            order: 'a',
-            createdAt: 2,
-            updatedAt: 2,
-          },
-          {
-            id: unitB,
-            kind: 'unit',
-            parentId: chapterId,
-            title: 'Second Lesson',
-            order: 'b',
-            createdAt: 3,
-            updatedAt: 3,
-          },
+  const part = { parentId: chapterId };
+  const next: DocNode = {
+    type: 'doc',
+    content: [
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: 'Read next: ' },
+          { type: 'reference', attrs: { id: unitB } },
+          { type: 'text', text: ' and ' },
+          { type: 'reference', attrs: { id: outsideId } },
         ],
-      });
-      return;
-    }
-    if (pathname === `${baseApi}/units/${unitA}`) {
-      await route.fulfill({
-        json: {
-          id: unitA,
-          courseId,
-          kind: 'unit',
-          parentId: chapterId,
-          title: 'First Lesson',
-          order: 'a',
-          body: {
-            type: 'doc',
-            content: [
-              {
-                type: 'paragraph',
-                content: [
-                  { type: 'text', text: 'Read next: ' },
-                  { type: 'reference', attrs: { id: unitB } },
-                  { type: 'text', text: ' and ' },
-                  { type: 'reference', attrs: { id: outsideId } },
-                ],
-              },
-            ],
-          },
-          createdBy: '',
-          modifiedBy: '',
-          createdAt: 2,
-          updatedAt: 2,
-        },
-      });
-      return;
-    }
-    if (pathname === `${baseApi}/units/${unitB}`) {
-      await route.fulfill({
-        json: {
-          id: unitB,
-          courseId,
-          kind: 'unit',
-          parentId: chapterId,
-          title: 'Second Lesson',
-          order: 'b',
-          body: paragraph('Welcome to the second lesson.'),
-          createdBy: '',
-          modifiedBy: '',
-          createdAt: 3,
-          updatedAt: 3,
-        },
-      });
-      return;
-    }
-    await route.fulfill({ status: 404, json: { detail: 'not found' } });
+      },
+    ],
+  };
+  await serveSharedCourse(page, {
+    id: courseId,
+    title: 'Public Course',
+    units: [
+      { id: chapterId, kind: 'chapter', title: 'Part 1' },
+      { id: unitA, ...part, title: 'First Lesson', body: next },
+      {
+        id: unitB,
+        ...part,
+        title: 'Second Lesson',
+        order: 'b',
+        body: paragraph('Welcome to the second lesson.'),
+      },
+    ],
   });
 
   await page.goto(sharedUrl);

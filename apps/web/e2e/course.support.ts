@@ -5,6 +5,9 @@
  */
 import { expect, type Locator, type Page } from '@playwright/test';
 
+import type { CourseDraft, UnitDraft } from '../src/lib/state/course-types.ts';
+
+import { WORKSPACE } from './address.ts';
 import { atRest, chooseFromMenu, pressAtRest, showSidebar, sidebar } from './shell.support.ts';
 
 const ID = '[0-9a-f-]{36}';
@@ -156,4 +159,85 @@ export async function unitAction(page: Page, label: string, action: string): Pro
     unitTree(page).getByRole('button', { name: label, exact: true }),
     action,
   );
+}
+
+/** The day `offset` days from now, in UTC. */
+export const utcDay = (offset: number): string =>
+  new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * Makes an open course and its units on the backend in memory, as the reader or as somebody
+ * else; `under` is the title of the chapter a unit goes into. Gives their identifiers.
+ */
+export async function seedCourse(
+  page: Page,
+  by: 'reader' | 'somebody',
+  draft: Partial<CourseDraft> & { title: string },
+  units: (UnitDraft & { title: string; under?: string })[],
+): Promise<{ courseId: string; unitIds: string[] }> {
+  return page.evaluate(
+    async ({ workspaceId, who, course, drafts }) => {
+      const { backend, someoneElse } = window.fvociDev;
+      const { course: courses } = who === 'reader' ? backend : someoneElse();
+      const made = await courses.createCourse(workspaceId, { visibility: 'open', ...course });
+      const ids = new Map<string, string>();
+      for (const { under = '', ...unit } of drafts) {
+        const parentId = ids.get(under) ?? '';
+        ids.set(unit.title, (await courses.createUnit(made.id, { ...unit, parentId })).id);
+      }
+      return { courseId: made.id, unitIds: [...ids.values()] };
+    },
+    { workspaceId: WORKSPACE, who: by, course: draft, drafts: units },
+  );
+}
+
+/** A unit or a chapter as a public link gives it; its body comes with it alone. */
+interface SharedUnit extends UnitDraft {
+  id: string;
+  title: string;
+  body?: object;
+  order?: string;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+/**
+ * Stands in for the API a public link of a course reads: the course, the list of its units
+ * and each of them. What it is asked for that has one of `forbidden` in its path is refused,
+ * and is in the list this gives.
+ */
+export async function serveSharedCourse(
+  page: Page,
+  shared: { id: string; title: string; units: SharedUnit[] },
+  forbidden: string[] = [],
+): Promise<string[]> {
+  const at = { createdAt: 1, updatedAt: 1 };
+  const by = { createdBy: '', modifiedBy: '' };
+  const course = { id: shared.id, workspaceId: '', kind: 'course', title: shared.title };
+  const look = { visibility: 'private', icon: '', description: '' };
+  const listed = shared.units.map(({ body, ...unit }) => {
+    const entry = { kind: 'unit', parentId: '', order: 'a', ...at, ...unit };
+    return { entry, whole: { ...entry, ...by, courseId: shared.id, body: body ?? null } };
+  });
+  const base = `/api/v1/shared/${shared.id}`;
+  const answers = new Map<string, object>([
+    [base, { ...course, ...look, cardProperties: [], properties: {}, ...by, ...at }],
+    [`${base}/units`, listed.map(({ entry }) => entry)],
+  ]);
+  for (const { whole } of listed) answers.set(`${base}/units/${whole.id}`, whole);
+
+  const refused: string[] = [];
+  await page.route('**/api/v1/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const json = answers.get(pathname);
+    if (forbidden.some((part) => pathname.includes(part))) {
+      refused.push(pathname);
+      await route.fulfill({ status: 500, json: { detail: 'forbidden on shared link' } });
+    } else if (json) {
+      await route.fulfill({ json });
+    } else {
+      await route.fulfill({ status: 404, json: { detail: 'not found' } });
+    }
+  });
+  return refused;
 }

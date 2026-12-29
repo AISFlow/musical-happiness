@@ -11,12 +11,11 @@ import {
   settingsPartAsked,
   withoutSettingsPartAsked,
 } from '$lib/features/account/collection-sources.ts';
-import PersonalPrivacySection from '$lib/features/account/PersonalPrivacySection.svelte';
 import ReconsentBanner from '$lib/features/account/ReconsentBanner.svelte';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import type { LegalPolicy } from '$lib/logic/legal-links.ts';
 import { BackendError, type CollectionNotice } from '$lib/state/backend.ts';
-import { SAMPLE_ME, SAMPLE_PACKAGE } from './personal-privacy.support.ts';
+import { renderSection, SAMPLE_ME, SAMPLE_PACKAGE } from './personal-privacy.support.ts';
 
 afterEach(() => {
   cleanup();
@@ -48,14 +47,9 @@ const INVITED: CollectionNotice = {
 
 describe('PersonalPrivacySection', () => {
   it('displays accepted versions and the processing suspension warning, and builds no JSON file of its own', () => {
-    render(PersonalPrivacySection, {
-      props: {
-        me: { ...SAMPLE_ME, processingSuspendedAt: Date.UTC(2026, 3, 1, 0, 0, 0) },
-        locale: 'en',
-        timeZone: 'UTC',
-        exportPersonalArchive: () => Promise.resolve(new Blob()),
-        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
-      },
+    renderSection({
+      me: { ...SAMPLE_ME, processingSuspendedAt: Date.UTC(2026, 3, 1, 0, 0, 0) },
+      exportPersonalArchive: () => Promise.resolve(new Blob()),
     });
 
     expect(screen.getByTestId('processing-suspended-notice')).toHaveTextContent(
@@ -71,15 +65,7 @@ describe('PersonalPrivacySection', () => {
   });
 
   it('says what the archive holds beside its button, and nothing where there is none', () => {
-    const props = {
-      me: SAMPLE_ME,
-      locale: 'en' as const,
-      timeZone: 'UTC',
-      readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
-    };
-    const archived = render(PersonalPrivacySection, {
-      props: { ...props, exportPersonalArchive: () => Promise.resolve(new Blob()) },
-    });
+    const archived = renderSection({ exportPersonalArchive: () => Promise.resolve(new Blob()) });
     const contents = screen.getByTestId('export-personal-archive-contents');
     expect(contents).toHaveTextContent(
       'What you wrote or made that is still in the Trash is included separately and marked as in the Trash.',
@@ -93,19 +79,13 @@ describe('PersonalPrivacySection', () => {
     );
     archived.unmount();
 
-    render(PersonalPrivacySection, { props });
+    renderSection();
     expect(screen.queryByTestId('export-personal-archive-contents')).toBeNull();
   });
 
   it('describes the archive button by what the archive holds', () => {
-    render(PersonalPrivacySection, {
-      props: {
-        me: SAMPLE_ME,
-        locale: 'en',
-        timeZone: 'UTC',
-        exportPersonalArchive: () => Promise.resolve(new Blob()),
-        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
-      },
+    renderSection({
+      exportPersonalArchive: () => Promise.resolve(new Blob()),
     });
     expect(screen.getByTestId('export-personal-archive')).toHaveAccessibleDescription(
       /what others wrote is not included/,
@@ -120,18 +100,12 @@ describe('PersonalPrivacySection', () => {
       workspaceId === 'ws-large' ? Promise.reject(tooLong) : Promise.resolve(new Blob()),
     );
     exportPersonalArchive.mockRejectedValueOnce(tooLong);
-    render(PersonalPrivacySection, {
-      props: {
-        me: SAMPLE_ME,
-        locale: 'en',
-        timeZone: 'UTC',
-        exportPersonalArchive,
-        archiveSpaces: [
-          { id: 'ws-own', name: 'My space' },
-          { id: 'ws-large', name: 'Lab' },
-        ],
-        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
-      },
+    renderSection({
+      exportPersonalArchive,
+      archiveSpaces: [
+        { id: 'ws-own', name: 'My space' },
+        { id: 'ws-large', name: 'Lab' },
+      ],
     });
 
     await fireEvent.click(screen.getByTestId('export-personal-archive'));
@@ -165,15 +139,9 @@ describe('PersonalPrivacySection', () => {
       .fn<(workspaceId?: string) => Promise<Blob>>()
       .mockRejectedValueOnce(new BackendError(503, { reason: 'personal_export_too_long' }))
       .mockRejectedValueOnce(new BackendError(429, { reason: 'personal_export_rate_limited' }));
-    render(PersonalPrivacySection, {
-      props: {
-        me: SAMPLE_ME,
-        locale: 'en',
-        timeZone: 'UTC',
-        exportPersonalArchive,
-        archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
-        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
-      },
+    renderSection({
+      exportPersonalArchive,
+      archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
     });
 
     await fireEvent.click(screen.getByTestId('export-personal-archive'));
@@ -193,16 +161,10 @@ describe('PersonalPrivacySection', () => {
       .mockRejectedValueOnce(new BackendError(403, { reason: 'password_confirmation_required' }))
       .mockResolvedValue(new Blob());
     const confirmPassword = vi.fn(() => Promise.resolve());
-    render(PersonalPrivacySection, {
-      props: {
-        me: SAMPLE_ME,
-        locale: 'en',
-        timeZone: 'UTC',
-        exportPersonalArchive,
-        archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
-        confirmPassword,
-        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
-      },
+    renderSection({
+      exportPersonalArchive,
+      archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
+      confirmPassword,
     });
 
     await fireEvent.click(screen.getByTestId('export-personal-archive'));
@@ -223,15 +185,9 @@ describe('PersonalPrivacySection', () => {
     const exportPersonalArchive = vi
       .fn<(workspaceId?: string) => Promise<Blob>>()
       .mockRejectedValue(tooLarge);
-    render(PersonalPrivacySection, {
-      props: {
-        me: SAMPLE_ME,
-        locale: 'en',
-        timeZone: 'UTC',
-        exportPersonalArchive,
-        archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
-        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
-      },
+    renderSection({
+      exportPersonalArchive,
+      archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
     });
 
     await fireEvent.click(screen.getByTestId('export-personal-archive'));
@@ -253,17 +209,12 @@ describe('PersonalPrivacySection', () => {
     const onSignInAgain = vi.fn<(orgId: string) => Promise<void>>(
       () => new Promise<void>(() => undefined),
     );
-    render(PersonalPrivacySection, {
-      props: {
-        me: { ...SAMPLE_ME, hasPassword: false },
-        locale: 'en',
-        timeZone: 'UTC',
-        exportPersonalArchive,
-        signInOrganizations: () =>
-          Promise.resolve({ organizations: [{ orgId: 'org-acme', name: 'Acme' }], unread: 0 }),
-        onSignInAgain,
-        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
-      },
+    renderSection({
+      me: { ...SAMPLE_ME, hasPassword: false },
+      exportPersonalArchive,
+      signInOrganizations: () =>
+        Promise.resolve({ organizations: [{ orgId: 'org-acme', name: 'Acme' }], unread: 0 }),
+      onSignInAgain,
     });
 
     await fireEvent.click(screen.getByTestId('export-personal-archive'));
@@ -289,23 +240,18 @@ describe('PersonalPrivacySection', () => {
     const onSignInAgain = vi.fn<(orgId: string) => Promise<void>>(
       () => new Promise<void>(() => undefined),
     );
-    render(PersonalPrivacySection, {
-      props: {
-        me: { ...SAMPLE_ME, hasPassword: false },
-        locale: 'en',
-        timeZone: 'UTC',
-        exportPersonalArchive,
-        signInOrganizations: () =>
-          Promise.resolve({
-            organizations: [
-              { orgId: 'org-acme', name: 'Acme' },
-              { orgId: 'org-beta', name: 'Beta' },
-            ],
-            unread: 0,
-          }),
-        onSignInAgain,
-        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
-      },
+    renderSection({
+      me: { ...SAMPLE_ME, hasPassword: false },
+      exportPersonalArchive,
+      signInOrganizations: () =>
+        Promise.resolve({
+          organizations: [
+            { orgId: 'org-acme', name: 'Acme' },
+            { orgId: 'org-beta', name: 'Beta' },
+          ],
+          unread: 0,
+        }),
+      onSignInAgain,
     });
 
     await fireEvent.click(screen.getByTestId('export-personal-archive'));
@@ -329,14 +275,9 @@ describe('PersonalPrivacySection asked for by name', () => {
       value: scrolled,
       configurable: true,
     });
-    render(PersonalPrivacySection, {
-      props: {
-        me: SAMPLE_ME,
-        locale: 'en',
-        timeZone: 'UTC',
-        readCollectionNotice: () => Promise.resolve(INVITED),
-        reveal: true,
-      },
+    renderSection({
+      readCollectionNotice: () => Promise.resolve(INVITED),
+      reveal: true,
     });
     expect(scrolled).toHaveBeenCalledWith({ block: 'nearest' });
     expect(await screen.findAllByTestId('collection-source')).toHaveLength(2);

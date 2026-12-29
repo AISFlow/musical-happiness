@@ -1,7 +1,10 @@
 /** An account, and what its archive holds, for the tests of the personal privacy controls. */
+import { render } from '@testing-library/svelte';
+import type { ComponentProps } from 'svelte';
 
+import PersonalPrivacySection from '$lib/features/account/PersonalPrivacySection.svelte';
 import { emptyName } from '$lib/logic/person-names.ts';
-import { type PersonalDataPackage, type User } from '$lib/state/backend.ts';
+import type { PersonalDataPackage, User } from '$lib/state/backend.ts';
 
 export const SAMPLE_ME: User = {
   id: '01930000-0000-7000-8000-000000000010',
@@ -42,3 +45,15 @@ export const SAMPLE_PACKAGE: PersonalDataPackage = {
     suspensionRight: { law: 'pipa_article_37', privacyUrl: null, suspendedAt: null },
   },
 };
+
+/** Renders the section in English for the account, with what else it is given. */
+export const renderSection = (props: Partial<ComponentProps<typeof PersonalPrivacySection>> = {}) =>
+  render(PersonalPrivacySection, {
+    props: {
+      me: SAMPLE_ME,
+      locale: 'en',
+      timeZone: 'UTC',
+      readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
+      ...props,
+    },
+  });

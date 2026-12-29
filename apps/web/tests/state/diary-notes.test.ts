@@ -19,8 +19,9 @@ import { BackendError } from '$lib/state/backend.ts';
 // Loaded before a room is opened, as the page has it by then (`memory-diaries.test.ts` too).
 import '$lib/state/memory/rooms.ts';
 
+import { holdNext } from '../support/held.ts';
 import { settle, text } from './support.ts';
-import { aPage } from './diary-notes.support.ts';
+import { aDayMade, aPage, holdPatches } from './diary-notes.support.ts';
 
 async function statusOf(promise: Promise<unknown>): Promise<number | 'ok'> {
   try {
@@ -105,15 +106,14 @@ describe('the notes and days of diaries in memory', () => {
 
 describe('the notes of a day on its page', () => {
   it('are the day’s at once, and make the entry of a day that has none, once', async () => {
-    const { store, backend, diary, today } = await aPage();
+    const { store, backend, today, stored } = await aPage();
     const making = vi.spyOn(backend.diary, 'createEntry');
     const entry = store.day(today);
     entry.mark({ mood: 'great' });
     entry.mark({ mood: 'good' });
     expect(entry.notes.mood).toBe('good');
     await vi.waitFor(async () => {
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
-      expect(listed?.mood).toBe('good');
+      expect((await stored())?.mood).toBe('good');
     });
     expect(making).toHaveBeenCalledTimes(1);
     expect(store.entries.map((one) => one.mood)).toEqual(['good']);
@@ -121,18 +121,9 @@ describe('the notes of a day on its page', () => {
   });
 
   it('keep a day with a mood from being deleted as blank when it is folded before the mood is answered', async () => {
-    const { store, backend, diary, today } = await aPage();
+    const { store, backend, diary, today, stored } = await aPage();
     // The mood is held on its way until the day is folded.
-    const patch = backend.diary.patchEntry.bind(backend.diary);
-    let release = (): void => undefined;
-    vi.spyOn(backend.diary, 'patchEntry').mockImplementationOnce(
-      (...args) =>
-        new Promise((resolve, reject) => {
-          release = () => {
-            patch(...args).then(resolve, reject);
-          };
-        }),
-    );
+    const { release } = holdPatches(backend);
     const entry = store.day(today);
     entry.openBody();
     entry.mark({ mood: 'okay' });
@@ -145,8 +136,7 @@ describe('the notes of a day on its page', () => {
     expect(await backend.diary.entriesOn(diary.id, monthDayOf(today))).toHaveLength(1);
     release();
     await vi.waitFor(async () => {
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
-      expect(listed?.mood).toBe('okay');
+      expect((await stored())?.mood).toBe('okay');
     });
     store.close();
   });
@@ -169,10 +159,7 @@ describe('the notes of a day on its page', () => {
   });
 
   it('send what is typed once, when the field is left, over what another device sent meanwhile', async () => {
-    const { store, backend, diary, today } = await aPage();
-    const there = await backend.diary.createEntry(diary.id, today);
-    await store.show(monthDayOf(today));
-    const entry = store.day(today);
+    const { store, backend, diary, stored, there, entry } = await aDayMade();
     const patching = vi.spyOn(backend.diary, 'patchEntry');
     for (const typed of ['비', '비 온', '비 온 뒤 맑음']) entry.mark({ weather: typed }, 'later');
     expect(patching).not.toHaveBeenCalled();
@@ -184,8 +171,7 @@ describe('the notes of a day on its page', () => {
     expect(entry.notes.weather).toBe('비 온 뒤 맑음');
     entry.sendNotes();
     await vi.waitFor(async () => {
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
-      expect(listed?.weather).toBe('비 온 뒤 맑음');
+      expect((await stored())?.weather).toBe('비 온 뒤 맑음');
     });
     expect(patching).toHaveBeenCalledTimes(1);
     expect(patching).toHaveBeenCalledWith(
@@ -198,10 +184,7 @@ describe('the notes of a day on its page', () => {
   });
 
   it('send what is typed as the page goes, and still once it has gone', async () => {
-    const { store, backend, diary, today } = await aPage();
-    const there = await backend.diary.createEntry(diary.id, today);
-    await store.show(monthDayOf(today));
-    const entry = store.day(today);
+    const { store, backend, diary, there, entry } = await aDayMade();
     const patching = vi.spyOn(backend.diary, 'patchEntry');
     entry.mark({ place: '집' }, 'later');
     store.leave(false);
@@ -210,10 +193,7 @@ describe('the notes of a day on its page', () => {
   });
 
   it('send as the page goes what was typed while another note was on its way', async () => {
-    const { store, backend, diary, today } = await aPage();
-    const there = await backend.diary.createEntry(diary.id, today);
-    await store.show(monthDayOf(today));
-    const entry = store.day(today);
+    const { store, backend, diary, there, entry } = await aDayMade();
     // The first note is on its way, and stays so: the page goes before it is answered.
     const patching = vi
       .spyOn(backend.diary, 'patchEntry')
@@ -232,7 +212,7 @@ describe('the notes of a day on its page', () => {
   });
 
   it('send what is typed as the page goes in the same write as a draft not taken yet', async () => {
-    const { store, backend, diary, today } = await aPage();
+    const { store, backend, diary, today, stored } = await aPage();
     const entry = store.day(today);
     entry.openBody();
     entry.write(text('떠나기 전'));
@@ -251,7 +231,7 @@ describe('the notes of a day on its page', () => {
       { keepalive: true },
     );
     await vi.waitFor(async () => {
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
+      const listed = await stored();
       expect(listed?.weather).toBe('맑음');
       expect(listed?.body).toEqual(text('떠나기 전'));
     });
@@ -259,7 +239,7 @@ describe('the notes of a day on its page', () => {
   });
 
   it('hold the notes of a day while its draft waits for the room, and send them as it takes it', async () => {
-    const { store, backend, diary, today } = await aPage();
+    const { store, backend, diary, today, stored } = await aPage();
     const entry = store.day(today);
     entry.openBody();
     entry.write(text('방이 받기 전'));
@@ -274,8 +254,7 @@ describe('the notes of a day on its page', () => {
     expect(entry.notes.mood).toBe('good');
     expect(entry.takeDraft()).toEqual(text('방이 받기 전'));
     await vi.waitFor(async () => {
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
-      expect(listed?.mood).toBe('good');
+      expect((await stored())?.mood).toBe('good');
     });
     expect(patching).toHaveBeenCalledWith(
       diary.id,
@@ -312,15 +291,11 @@ describe('the notes of a day on its page', () => {
   });
 
   it('hear another device’s notes once a page kept to come back to has sent its own', async () => {
-    const { store, backend, diary, today } = await aPage();
-    const there = await backend.diary.createEntry(diary.id, today);
-    await store.show(monthDayOf(today));
-    const entry = store.day(today);
+    const { store, backend, diary, stored, there, entry } = await aDayMade();
     entry.mark({ weather: '비' }, 'later');
     store.leave(true);
     await vi.waitFor(async () => {
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
-      expect(listed?.weather).toBe('비');
+      expect((await stored())?.weather).toBe('비');
     });
     await settle();
     await backend.as(backend.userId).diary.patchEntry(diary.id, there.id, { weather: '눈' });
@@ -331,27 +306,14 @@ describe('the notes of a day on its page', () => {
   });
 
   it('send nothing twice from a page kept to come back to, what was on its way answered after', async () => {
-    const { store, backend, diary, today } = await aPage();
-    await backend.diary.createEntry(diary.id, today);
-    await store.show(monthDayOf(today));
-    const entry = store.day(today);
-    const patch = backend.diary.patchEntry.bind(backend.diary);
-    let release = (): void => undefined;
-    const patching = vi.spyOn(backend.diary, 'patchEntry').mockImplementationOnce(
-      (...args) =>
-        new Promise((resolve, reject) => {
-          release = () => {
-            patch(...args).then(resolve, reject);
-          };
-        }),
-    );
+    const { store, backend, stored, entry } = await aDayMade();
+    const { patching, release } = holdPatches(backend);
     entry.mark({ weather: '비' }, 'later');
     entry.sendNotes();
     entry.mark({ place: '집' }, 'later');
     store.leave(true);
     await vi.waitFor(async () => {
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
-      expect(listed?.place).toBe('집');
+      expect((await stored())?.place).toBe('집');
     });
     release();
     await settle();
@@ -363,43 +325,19 @@ describe('the notes of a day on its page', () => {
   });
 
   it('send nothing twice when an in-flight note settles before leave’s combined write', async () => {
-    const { store, backend, diary, today } = await aPage();
-    const there = await backend.diary.createEntry(diary.id, today);
-    await store.show(monthDayOf(today));
-    const entry = store.day(today);
-    const patch = backend.diary.patchEntry.bind(backend.diary);
-    let releaseFirst = (): void => undefined;
-    let releaseLeave = (): void => undefined;
-    const patching = vi
-      .spyOn(backend.diary, 'patchEntry')
-      .mockImplementationOnce(
-        (...args) =>
-          new Promise((resolve, reject) => {
-            releaseFirst = () => {
-              patch(...args).then(resolve, reject);
-            };
-          }),
-      )
-      .mockImplementationOnce(
-        (...args) =>
-          new Promise((resolve, reject) => {
-            releaseLeave = () => {
-              patch(...args).then(resolve, reject);
-            };
-          }),
-      );
+    const { store, backend, diary, stored, there, entry } = await aDayMade();
+    const { patching, release } = holdPatches(backend, 2);
     entry.mark({ weather: '비' }, 'later');
     entry.sendNotes();
     entry.mark({ place: '집' }, 'later');
     store.leave(true);
     // S1 answers BEFORE leave's combined write L: S1 must not resend `{ place }` or clear `#sending`.
-    releaseFirst();
+    release();
     await settle();
     expect(patching).toHaveBeenCalledTimes(2);
-    releaseLeave();
+    release();
     await vi.waitFor(async () => {
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
-      expect(listed).toMatchObject({ weather: '비', place: '집' });
+      expect(await stored()).toMatchObject({ weather: '비', place: '집' });
     });
     await settle();
     expect(patching).toHaveBeenCalledTimes(2);
@@ -412,14 +350,13 @@ describe('the notes of a day on its page', () => {
   });
 
   it('send what was emptied in a day left blank whose deletion is refused', async () => {
-    const { store, backend, diary, today } = await aPage();
+    const { store, backend, today, stored } = await aPage();
     const entry = store.day(today);
     entry.openBody();
     entry.mark({ weather: '비' });
     await vi.waitFor(async () => {
       expect(entry.room?.status).toBe('joined');
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
-      expect(listed?.weather).toBe('비');
+      expect((await stored())?.weather).toBe('비');
     });
     vi.spyOn(backend.diary, 'deleteEntry').mockRejectedValueOnce(
       new BackendError(500, { detail: 'down' }),
@@ -429,21 +366,13 @@ describe('the notes of a day on its page', () => {
     entry.closeBody();
     // Kept, the entry has what was emptied in it, as the reader left it.
     await vi.waitFor(async () => {
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
-      expect(listed?.weather).toBe('');
+      expect((await stored())?.weather).toBe('');
     });
     store.close();
   });
 
   it('make no entry for notes that hold nothing, left unsent when the entry went', async () => {
-    const { store, backend, diary, today } = await aPage();
-    const there = await backend.diary.createEntry(diary.id, today);
-    await backend.diary.patchEntry(diary.id, there.id, { mood: 'bad' });
-    await store.show(monthDayOf(today));
-    const entry = store.day(today);
-    await vi.waitFor(() => {
-      expect(entry.entry?.mood).toBe('bad');
-    });
+    const { store, backend, diary, today, there, entry } = await aDayMade('bad');
     // Its mood taken away, refused as the entry is gone; then the entry is heard deleted.
     vi.spyOn(backend.diary, 'patchEntry').mockRejectedValueOnce(
       new BackendError(404, { detail: 'no such entry' }),
@@ -462,24 +391,10 @@ describe('the notes of a day on its page', () => {
   });
 
   it('clear nothing made elsewhere with a mood taken away on its way to an entry gone', async () => {
-    const { store, backend, diary, today } = await aPage();
-    const there = await backend.diary.createEntry(diary.id, today);
-    await backend.diary.patchEntry(diary.id, there.id, { mood: 'bad' });
-    await store.show(monthDayOf(today));
-    const entry = store.day(today);
-    await vi.waitFor(() => {
-      expect(entry.entry?.mood).toBe('bad');
-    });
+    const { store, backend, diary, today, stored, there, entry } = await aDayMade('bad');
     // The mood taken away is on its way while the entry is deleted elsewhere and another made.
-    let refuse = (): void => undefined;
-    const patching = vi.spyOn(backend.diary, 'patchEntry').mockImplementationOnce(
-      () =>
-        new Promise((_, reject) => {
-          refuse = () => {
-            reject(new BackendError(404, { detail: 'no such entry' }));
-          };
-        }),
-    );
+    const patching = vi.spyOn(backend.diary, 'patchEntry');
+    const onItsWay = holdNext(patching);
     entry.mark({ mood: null });
     const elsewhere = backend.as(backend.userId).diary;
     await elsewhere.deleteEntry(diary.id, there.id);
@@ -488,12 +403,11 @@ describe('the notes of a day on its page', () => {
     await vi.waitFor(() => {
       expect(entry.entry?.id).toBe(again.id);
     });
-    refuse();
+    onItsWay.refuse(new BackendError(404, { detail: 'no such entry' }));
     await settle();
     entry.mark({ weather: '비' });
     await vi.waitFor(async () => {
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
-      expect(listed).toMatchObject({ weather: '비', mood: 'good' });
+      expect(await stored()).toMatchObject({ weather: '비', mood: 'good' });
     });
     expect(patching).toHaveBeenLastCalledWith(
       diary.id,
@@ -507,14 +421,7 @@ describe('the notes of a day on its page', () => {
   });
 
   it('forget a mood taken away and refused for a moment, once its entry goes', async () => {
-    const { store, backend, diary, today } = await aPage();
-    const there = await backend.diary.createEntry(diary.id, today);
-    await backend.diary.patchEntry(diary.id, there.id, { mood: 'bad' });
-    await store.show(monthDayOf(today));
-    const entry = store.day(today);
-    await vi.waitFor(() => {
-      expect(entry.entry?.mood).toBe('bad');
-    });
+    const { store, backend, diary, today, stored, there, entry } = await aDayMade('bad');
     const patching = vi
       .spyOn(backend.diary, 'patchEntry')
       .mockRejectedValueOnce(new BackendError(500, { detail: 'down' }));
@@ -532,8 +439,7 @@ describe('the notes of a day on its page', () => {
     });
     entry.mark({ weather: '비' });
     await vi.waitFor(async () => {
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
-      expect(listed).toMatchObject({ weather: '비', mood: 'good' });
+      expect(await stored()).toMatchObject({ weather: '비', mood: 'good' });
     });
     // Only the first, refused, ever held the mood taken away.
     expect(patching.mock.calls.filter(([, , patch]) => 'mood' in patch)).toHaveLength(1);
@@ -541,23 +447,9 @@ describe('the notes of a day on its page', () => {
   });
 
   it('drop only blank keys from a mixed patch on 404, and send the kept keys immediately to the next entry', async () => {
-    const { store, backend, diary, today } = await aPage();
-    const there = await backend.diary.createEntry(diary.id, today);
-    await backend.diary.patchEntry(diary.id, there.id, { mood: 'bad' });
-    await store.show(monthDayOf(today));
-    const entry = store.day(today);
-    await vi.waitFor(() => {
-      expect(entry.entry?.mood).toBe('bad');
-    });
-    let refuse = (): void => undefined;
-    const patching = vi.spyOn(backend.diary, 'patchEntry').mockImplementationOnce(
-      () =>
-        new Promise((_, reject) => {
-          refuse = () => {
-            reject(new BackendError(404, { detail: 'no such entry' }));
-          };
-        }),
-    );
+    const { store, backend, diary, today, stored, there, entry } = await aDayMade('bad');
+    const patching = vi.spyOn(backend.diary, 'patchEntry');
+    const onItsWay = holdNext(patching);
     // Mixed patch: sets weather AND clears mood in one write.
     entry.mark({ weather: '비', mood: null });
     const elsewhere = backend.as(backend.userId).diary;
@@ -567,11 +459,10 @@ describe('the notes of a day on its page', () => {
     await vi.waitFor(() => {
       expect(entry.entry?.id).toBe(again.id);
     });
-    refuse();
+    onItsWay.refuse(new BackendError(404, { detail: 'no such entry' }));
     // Immediately sends `{ weather: '비' }` (without `mood: null`) to `again`, preserving `mood: 'good'`.
     await vi.waitFor(async () => {
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
-      expect(listed).toMatchObject({ weather: '비', mood: 'good' });
+      expect(await stored()).toMatchObject({ weather: '비', mood: 'good' });
     });
     expect(patching).toHaveBeenLastCalledWith(
       diary.id,
@@ -583,14 +474,7 @@ describe('the notes of a day on its page', () => {
   });
 
   it('drop only blank keys from mixed waiting notes when an entry is replaced', async () => {
-    const { store, backend, diary, today } = await aPage();
-    const there = await backend.diary.createEntry(diary.id, today);
-    await backend.diary.patchEntry(diary.id, there.id, { mood: 'bad' });
-    await store.show(monthDayOf(today));
-    const entry = store.day(today);
-    await vi.waitFor(() => {
-      expect(entry.entry?.mood).toBe('bad');
-    });
+    const { store, backend, diary, today, stored, there, entry } = await aDayMade('bad');
     vi.spyOn(backend.diary, 'patchEntry').mockRejectedValueOnce(
       new BackendError(500, { detail: 'down' }),
     );
@@ -601,14 +485,13 @@ describe('the notes of a day on its page', () => {
     const again = await elsewhere.createEntry(diary.id, today);
     await elsewhere.patchEntry(diary.id, again.id, { mood: 'good' });
     await vi.waitFor(async () => {
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
-      expect(listed).toMatchObject({ id: again.id, weather: '비', mood: 'good' });
+      expect(await stored()).toMatchObject({ id: again.id, weather: '비', mood: 'good' });
     });
     store.close();
   });
 
   it('do not let a permanently refused draft block notes from being sent', async () => {
-    const { store, backend, diary, today } = await aPage();
+    const { store, backend, today, stored } = await aPage();
     const entry = store.day(today);
     entry.openBody();
     entry.write(text('too big'));
@@ -626,19 +509,17 @@ describe('the notes of a day on its page', () => {
     });
     // Held notes are sent on their own once the draft is refused, and later marks go right through.
     await vi.waitFor(async () => {
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
-      expect(listed?.weather).toBe('맑음');
+      expect((await stored())?.weather).toBe('맑음');
     });
     entry.mark({ mood: 'great' });
     await vi.waitFor(async () => {
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
-      expect(listed).toMatchObject({ weather: '맑음', mood: 'great' });
+      expect(await stored()).toMatchObject({ weather: '맑음', mood: 'great' });
     });
     store.close();
   });
 
   it('write the body after the notes of a day left before its entry was made', async () => {
-    const { store, backend, diary, today } = await aPage();
+    const { store, today, stored } = await aPage();
     const entry = store.day(today);
     entry.mark({ weather: '흐림' }, 'later');
     entry.write({
@@ -647,7 +528,7 @@ describe('the notes of a day on its page', () => {
     });
     store.close();
     await vi.waitFor(async () => {
-      const [listed] = await backend.diary.entriesOn(diary.id, monthDayOf(today));
+      const listed = await stored();
       expect(listed?.weather).toBe('흐림');
       expect(JSON.stringify(listed?.body)).toContain('흐린 날');
     });

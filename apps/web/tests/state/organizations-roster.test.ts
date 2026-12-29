@@ -8,8 +8,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { OrgAdmin } from '$lib/state/org-admin.svelte.ts';
 
+import { held } from '../support/held.ts';
 import { watched } from './watched.svelte.ts';
-import { serve, organizations } from './organizations.support.ts';
+import {
+  ADA,
+  answerOf,
+  BEA,
+  organizations,
+  rosterPage,
+  serve,
+  serveRoster,
+} from './organizations.support.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -17,44 +26,11 @@ afterEach(() => {
 
 describe('the organization screen', () => {
   it('pages members with cursor and drops stale out-of-order search responses', async () => {
-    let resolveSlowSearch!: (value: Response) => void;
-    let resolveFastSearch!: (value: Response) => void;
-    const jsonResp = (body: unknown) =>
-      new Response(JSON.stringify(body), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    vi.stubGlobal('fetch', (url: string) => {
-      if (url.endsWith('/org/o')) {
-        return Promise.resolve(jsonResp({ id: 'o', name: 'Acme', publicLinks: true }));
-      }
-      if (url.includes('/org/o/members')) {
-        if (url.includes('q=slow')) {
-          return new Promise<Response>((resolve) => {
-            resolveSlowSearch = resolve;
-          });
-        }
-        if (url.includes('q=fast')) {
-          return new Promise<Response>((resolve) => {
-            resolveFastSearch = resolve;
-          });
-        }
-        if (url.includes('cursor=c1')) {
-          return Promise.resolve(
-            jsonResp({
-              members: [{ userId: 'u2', username: 'bea', displayName: 'Bea', role: 'member' }],
-              nextCursor: null,
-            }),
-          );
-        }
-        return Promise.resolve(
-          jsonResp({
-            members: [{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }],
-            nextCursor: 'c1',
-          }),
-        );
-      }
-      return Promise.resolve(jsonResp([]));
+    const [slowAnswer, fastAnswer] = [held<Response>(), held<Response>()];
+    serveRoster(({ searchParams }) => {
+      if (searchParams.get('q') === 'slow') return slowAnswer.promise;
+      if (searchParams.get('q') === 'fast') return fastAnswer.promise;
+      return searchParams.get('cursor') === 'c1' ? rosterPage([BEA]) : rosterPage([ADA], 'c1');
     });
 
     const admin = new OrgAdmin(organizations(), 'o');
@@ -68,75 +44,32 @@ describe('the organization screen', () => {
 
     const slow = admin.searchMembers('slow');
     const fast = admin.searchMembers('fast');
-    resolveFastSearch(
-      jsonResp({
-        members: [{ userId: 'u2', username: 'bea', displayName: 'Bea', role: 'member' }],
-        nextCursor: null,
-      }),
-    );
+    fastAnswer.answer(rosterPage([BEA]));
     await fast;
     expect(admin.members.map((m) => m.userId)).toEqual(['u2']);
 
-    resolveSlowSearch(
-      jsonResp({
-        members: [{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }],
-        nextCursor: 'c-stale',
-      }),
-    );
+    slowAnswer.answer(rosterPage([ADA], 'c-stale'));
     await slow;
     expect(admin.members.map((m) => m.userId)).toEqual(['u2']);
     expect(admin.membersNextCursor).toBeNull();
   });
 
   it('prevents cursor mixing after a failed search and retries append vs replace correctly', async () => {
-    const urls: string[] = [];
+    const bob = (id: string, username: string) => ({ ...BEA, userId: id, username });
     let failBobOnce = true;
     let failAppendOnce = true;
-    const jsonResp = (body: unknown, status = 200) =>
-      new Response(JSON.stringify(body), {
-        status,
-        headers: {
-          'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json',
-        },
-      });
-    vi.stubGlobal('fetch', (url: string) => {
-      urls.push(url);
-      if (url.endsWith('/org/o')) {
-        return Promise.resolve(jsonResp({ id: 'o', name: 'Acme', publicLinks: true }));
+    const { asked: urls } = serveRoster(({ searchParams }) => {
+      if (searchParams.get('cursor') === 'c-bob') {
+        if (!failAppendOnce) return rosterPage([bob('u3', 'bob2')]);
+        failAppendOnce = false;
+        return answerOf({ status: 500, detail: 'append boom' }, 500);
       }
-      if (url.includes('/org/o/members')) {
-        if (url.includes('q=bob') && !url.includes('cursor=')) {
-          if (failBobOnce) {
-            failBobOnce = false;
-            return Promise.resolve(jsonResp({ status: 500, detail: 'boom' }, 500));
-          }
-          return Promise.resolve(
-            jsonResp({
-              members: [{ userId: 'u2', username: 'bob1', displayName: 'Bob 1', role: 'member' }],
-              nextCursor: 'c-bob',
-            }),
-          );
-        }
-        if (url.includes('cursor=c-bob')) {
-          if (failAppendOnce) {
-            failAppendOnce = false;
-            return Promise.resolve(jsonResp({ status: 500, detail: 'append boom' }, 500));
-          }
-          return Promise.resolve(
-            jsonResp({
-              members: [{ userId: 'u3', username: 'bob2', displayName: 'Bob 2', role: 'member' }],
-              nextCursor: null,
-            }),
-          );
-        }
-        return Promise.resolve(
-          jsonResp({
-            members: [{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }],
-            nextCursor: 'c-unfiltered',
-          }),
-        );
+      if (searchParams.get('q') === 'bob' && !searchParams.has('cursor')) {
+        if (!failBobOnce) return rosterPage([bob('u2', 'bob1')], 'c-bob');
+        failBobOnce = false;
+        return answerOf({ status: 500, detail: 'boom' }, 500);
       }
-      return Promise.resolve(jsonResp([]));
+      return rosterPage([ADA], 'c-unfiltered');
     });
 
     const admin = new OrgAdmin(organizations(), 'o');
@@ -171,40 +104,18 @@ describe('the organization screen', () => {
   });
 
   it('preserves loaded depth on role change/removal after load-more and clears membersLoading on failed load', async () => {
-    const roster = [
-      { userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' },
-      { userId: 'u2', username: 'bea', displayName: 'Bea', role: 'member' },
-      { userId: 'u3', username: 'cara', displayName: 'Cara', role: 'member' },
-    ];
+    const roster = [ADA, BEA, { ...BEA, userId: 'u3', username: 'cara', displayName: 'Cara' }];
     const memberUrls: string[] = [];
-    const jsonResp = (body: unknown, status = 200) =>
-      new Response(JSON.stringify(body), {
-        status,
-        headers: {
-          'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json',
-        },
-      });
-    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
-      const method = init?.method ?? 'GET';
-      if (method === 'PUT' && url.endsWith('/members/u2/role')) {
-        const target = roster.find((m) => m.userId === 'u2');
-        if (target) target.role = 'admin';
-        return Promise.resolve(new Response(null, { status: 204 }));
-      }
-      if (url.endsWith('/org/o')) {
-        return Promise.resolve(jsonResp({ id: 'o', name: 'Acme', publicLinks: true }));
-      }
-      if (url.includes('/org/o/members')) {
-        memberUrls.push(url);
-        const parsed = new URL(url, 'http://localhost');
-        const perPage = Number(parsed.searchParams.get('perPage') ?? '1');
-        const cursor = parsed.searchParams.get('cursor');
-        const start = cursor ? roster.findIndex((m) => m.userId === cursor) + 1 : 0;
-        const slice = roster.slice(start, start + perPage);
-        const nextCursor = start + perPage < roster.length ? (slice.at(-1)?.userId ?? null) : null;
-        return Promise.resolve(jsonResp({ members: slice, nextCursor }));
-      }
-      return Promise.resolve(jsonResp([]));
+    const { asked } = serveRoster((url) => {
+      memberUrls.push(url.href);
+      // Bea's role is the new one from the change on.
+      const made = asked.some((one) => one.endsWith('/members/u2/role'));
+      const now = roster.map((one) => (made && one === BEA ? { ...one, role: 'admin' } : one));
+      const perPage = Number(url.searchParams.get('perPage') ?? '1');
+      const cursor = url.searchParams.get('cursor');
+      const start = cursor ? now.findIndex((m) => m.userId === cursor) + 1 : 0;
+      const slice = now.slice(start, start + perPage);
+      return rosterPage(slice, start + perPage < now.length ? slice.at(-1)?.userId : null);
     });
 
     const admin = new OrgAdmin(organizations(), 'o');
@@ -231,35 +142,10 @@ describe('the organization screen', () => {
   });
 
   it('does not loop when OrgAdmin.load() runs inside $effect after loadMore and trailing whitespace search', async () => {
-    let orgLoads = 0;
-    const jsonResp = (body: unknown) =>
-      new Response(JSON.stringify(body), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    vi.stubGlobal('fetch', (url: string) => {
-      if (url.endsWith('/org/o')) {
-        orgLoads += 1;
-        return Promise.resolve(jsonResp({ id: 'o', name: 'Acme', publicLinks: true }));
-      }
-      if (url.includes('/org/o/members')) {
-        if (url.includes('cursor=c1')) {
-          return Promise.resolve(
-            jsonResp({
-              members: [{ userId: 'u2', username: 'bea', displayName: 'Bea', role: 'member' }],
-              nextCursor: null,
-            }),
-          );
-        }
-        return Promise.resolve(
-          jsonResp({
-            members: [{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }],
-            nextCursor: 'c1',
-          }),
-        );
-      }
-      return Promise.resolve(jsonResp([]));
-    });
+    const { asked } = serveRoster(({ searchParams }) =>
+      searchParams.get('cursor') === 'c1' ? rosterPage([BEA]) : rosterPage([ADA], 'c1'),
+    );
+    const orgLoads = (): number => asked.filter((url) => url.endsWith('/org/o')).length;
 
     const admin = new OrgAdmin(organizations(), 'o');
     const stop = watched(() => {
@@ -269,7 +155,7 @@ describe('the organization screen', () => {
       await vi.waitFor(() => {
         expect(admin.status).toBe('ready');
       });
-      expect(orgLoads).toBe(1);
+      expect(orgLoads()).toBe(1);
 
       await admin.loadMoreMembers();
       flushSync();
@@ -280,7 +166,7 @@ describe('the organization screen', () => {
       flushSync();
       await new Promise((resolve) => setTimeout(resolve, 20));
       flushSync();
-      expect(orgLoads).toBe(1);
+      expect(orgLoads()).toBe(1);
 
       await admin.searchMembers('ada');
       await admin.loadMoreMembers();
@@ -288,54 +174,19 @@ describe('the organization screen', () => {
       flushSync();
       await new Promise((resolve) => setTimeout(resolve, 20));
       flushSync();
-      expect(orgLoads).toBe(1);
+      expect(orgLoads()).toBe(1);
     } finally {
       stop();
     }
   });
 
   it('bumps usageRevision immediately on removeMember even when a search supersedes full reload', async () => {
-    let resolveReloadMembers!: (value: Response) => void;
+    const reloaded = held<Response>();
     let memberCalls = 0;
-    const jsonResp = (body: unknown) =>
-      new Response(JSON.stringify(body), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
-      const method = init?.method ?? 'GET';
-      if (method === 'DELETE' && url.endsWith('/members/u2')) {
-        return Promise.resolve(new Response(null, { status: 204 }));
-      }
-      if (url.endsWith('/org/o')) {
-        return Promise.resolve(jsonResp({ id: 'o', name: 'Acme', publicLinks: true }));
-      }
-      if (url.includes('/org/o/members')) {
-        memberCalls += 1;
-        if (memberCalls === 1) {
-          return Promise.resolve(
-            jsonResp({
-              members: [
-                { userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' },
-                { userId: 'u2', username: 'bea', displayName: 'Bea', role: 'member' },
-              ],
-              nextCursor: null,
-            }),
-          );
-        }
-        if (url.includes('q=ada')) {
-          return Promise.resolve(
-            jsonResp({
-              members: [{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }],
-              nextCursor: null,
-            }),
-          );
-        }
-        return new Promise<Response>((resolve) => {
-          resolveReloadMembers = resolve;
-        });
-      }
-      return Promise.resolve(jsonResp([]));
+    serveRoster(({ searchParams }) => {
+      memberCalls += 1;
+      if (memberCalls === 1) return rosterPage([ADA, BEA]);
+      return searchParams.get('q') === 'ada' ? rosterPage([ADA]) : reloaded.promise;
     });
 
     const admin = new OrgAdmin(organizations(), 'o');
@@ -348,7 +199,7 @@ describe('the organization screen', () => {
     });
     // Concurrent search supersedes the full-reload roster fetch sequence.
     await admin.searchMembers('ada');
-    resolveReloadMembers(jsonResp({ members: [], nextCursor: null }));
+    reloaded.answer(rosterPage([]));
     expect(await removing).toBe(true);
     expect(admin.usageRevision).toBe(beforeRemove + 1);
     expect(admin.members.map((m) => m.userId)).toEqual(['u1']);
@@ -363,38 +214,24 @@ describe('the organization screen', () => {
       role: index === 0 ? 'admin' : 'member',
     }));
     const memberRequests: URL[] = [];
-    let holdSecondPage = false;
-    let resolveSecondPage!: (value: Response) => void;
-    const jsonResp = (body: unknown) =>
-      new Response(JSON.stringify(body), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    vi.stubGlobal('fetch', (url: string) => {
-      if (url.endsWith('/org/o')) {
-        return Promise.resolve(jsonResp({ id: 'o', name: 'Acme', publicLinks: true }));
+    const secondPage = held<Response>();
+    let [holdSecondPage, secondPageAsked] = [false, false];
+    serveRoster((url) => {
+      memberRequests.push(url);
+      if (url.searchParams.get('q') === 'cancel') return rosterPage([allMembers[0]]);
+      const perPage = Number(url.searchParams.get('perPage') ?? '600');
+      expect(perPage).toBeLessThanOrEqual(1000);
+      const cursor = url.searchParams.get('cursor');
+      const start = cursor ? Number(cursor.slice(1)) + 1 : 0;
+      const slice = allMembers.slice(start, start + perPage);
+      if (holdSecondPage && cursor !== null) {
+        secondPageAsked = true;
+        return secondPage.promise;
       }
-      if (url.includes('/org/o/members')) {
-        const parsed = new URL(url, 'http://localhost');
-        memberRequests.push(parsed);
-        const q = parsed.searchParams.get('q');
-        if (q === 'cancel') {
-          return Promise.resolve(jsonResp({ members: [allMembers[0]], nextCursor: null }));
-        }
-        const perPage = Number(parsed.searchParams.get('perPage') ?? '600');
-        expect(perPage).toBeLessThanOrEqual(1000);
-        const cursor = parsed.searchParams.get('cursor');
-        const start = cursor ? Number(cursor.slice(1)) + 1 : 0;
-        const slice = allMembers.slice(start, start + perPage);
-        const nextCursor = start + perPage < total ? `c${String(start + slice.length - 1)}` : null;
-        if (holdSecondPage && cursor !== null) {
-          return new Promise<Response>((resolve) => {
-            resolveSecondPage = resolve;
-          });
-        }
-        return Promise.resolve(jsonResp({ members: slice, nextCursor }));
-      }
-      return Promise.resolve(jsonResp([]));
+      return rosterPage(
+        slice,
+        start + perPage < total ? `c${String(start + slice.length - 1)}` : null,
+      );
     });
 
     const admin = new OrgAdmin(organizations(), 'o');
@@ -418,10 +255,10 @@ describe('the organization screen', () => {
     holdSecondPage = true;
     const reloading = admin.load();
     await vi.waitFor(() => {
-      expect(typeof resolveSecondPage).toBe('function');
+      expect(secondPageAsked).toBe(true);
     });
     await admin.searchMembers('cancel');
-    resolveSecondPage(jsonResp({ members: allMembers.slice(1000, 1200), nextCursor: 'c1199' }));
+    secondPage.answer(rosterPage(allMembers.slice(1000, 1200), 'c1199'));
     await reloading;
     expect(admin.members.map((m) => m.userId)).toEqual(['u0']);
     expect(admin.membersLoadedQuery).toBe('cancel');

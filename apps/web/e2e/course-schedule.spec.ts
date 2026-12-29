@@ -16,61 +16,20 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { WORKSPACE } from './address.ts';
-import { hideTree, ON_A_COURSE, showTree, unitTree } from './course.support.ts';
+import {
+  hideTree,
+  ON_A_COURSE,
+  seedCourse,
+  serveSharedCourse,
+  showTree,
+  unitTree,
+  utcDay,
+} from './course.support.ts';
 import { chooseFromMenu, openApp, showSidebar, sidebar, stageOf, strip } from './shell.support.ts';
 import { goInside } from './wiki.support.ts';
 
 test.describe.configure({ mode: 'parallel', timeout: 90_000 });
 test.use({ timezoneId: 'UTC' });
-
-interface DevCourse {
-  createCourse(
-    workspaceId: string,
-    draft: { title: string; visibility: 'open' | 'private'; minimumRole?: 'viewer' | 'editor' },
-  ): Promise<{ id: string }>;
-  createUnit(
-    courseId: string,
-    draft: {
-      kind?: 'unit' | 'chapter';
-      title?: string;
-      parentId?: string;
-      amount?: number;
-      amountUnit?: 'minutes' | 'pages' | 'problems';
-      scheduledDate?: string;
-    },
-  ): Promise<{ id: string }>;
-  putSchedule(
-    courseId: string,
-    update: { startDate: string; targetDate: string; studyDays: number; autoAssign?: boolean },
-  ): Promise<unknown>;
-  putUnitProgress(
-    courseId: string,
-    unitId: string,
-    update: { completed?: boolean },
-  ): Promise<unknown>;
-  putUnitSchedule(
-    courseId: string,
-    unitId: string,
-    update: { plannedDate: string | null },
-  ): Promise<unknown>;
-}
-
-interface Dev {
-  backend: {
-    userId: string;
-    addMember(containerId: string, userId: string, role: string): Promise<unknown>;
-    course: DevCourse;
-  };
-  someoneElse(): { userId: string; course: DevCourse };
-}
-
-function isoDateOffset(daysOffset: number): string {
-  const date = new Date(Date.now() + daysOffset * 86_400_000);
-  const year = date.getUTCFullYear();
-  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(date.getUTCDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
 
 async function openLearningToday(page: Page): Promise<void> {
   const stage = await stageOf(page);
@@ -90,37 +49,13 @@ test('configures amounts & schedule, preserves overdue units without auto-shift,
 }) => {
   await openApp(page);
 
-  const courseId = await page.evaluate(async (wsId) => {
-    const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-    const course = await dev.backend.course.createCourse(wsId, {
-      title: 'Distributed Systems',
-      visibility: 'open',
-    });
-    const ch = await dev.backend.course.createUnit(course.id, {
-      kind: 'chapter',
-      title: 'Foundations',
-    });
-    await dev.backend.course.createUnit(course.id, {
-      kind: 'unit',
-      title: 'Logical Clocks',
-      parentId: ch.id,
-    });
-    await dev.backend.course.createUnit(course.id, {
-      kind: 'unit',
-      title: 'Raft Consensus',
-      parentId: ch.id,
-      amount: 20,
-      amountUnit: 'pages',
-    });
-    await dev.backend.course.createUnit(course.id, {
-      kind: 'unit',
-      title: 'Consistency Models',
-      parentId: ch.id,
-      amount: 10,
-      amountUnit: 'problems',
-    });
-    return course.id;
-  }, WORKSPACE);
+  const under = 'Foundations';
+  const { courseId } = await seedCourse(page, 'reader', { title: 'Distributed Systems' }, [
+    { kind: 'chapter', title: 'Foundations' },
+    { title: 'Logical Clocks', under },
+    { title: 'Raft Consensus', under, amount: 20, amountUnit: 'pages' },
+    { title: 'Consistency Models', under, amount: 10, amountUnit: 'problems' },
+  ]);
 
   await goInside(page, `/w/${WORKSPACE}/courses/${courseId}`);
   await expect(page.getByTestId('unit-title')).toHaveValue('Logical Clocks');
@@ -142,8 +77,8 @@ test('configures amounts & schedule, preserves overdue units without auto-shift,
   const dialog = page.getByTestId('course-schedule-dialog');
   await expect(dialog).toBeVisible();
 
-  const start = isoDateOffset(-4);
-  const today = isoDateOffset(0);
+  const start = utcDay(-4);
+  const today = utcDay(0);
   await dialog.getByTestId('schedule-start-date').fill(start);
   await dialog.getByTestId('schedule-target-date').fill(today);
   // Enable Sat and Sun so every day in the 5-day window is a study day.
@@ -170,7 +105,7 @@ test('configures amounts & schedule, preserves overdue units without auto-shift,
   await hideTree(page);
 
   // Set a personal plannedDate for Logical Clocks -> overrides overdue badge, then reset back.
-  const futureDate = isoDateOffset(3);
+  const futureDate = utcDay(3);
   await page.getByTestId('unit-my-date-input').fill(futureDate);
   await expect(page.getByTestId('unit-status-overdue')).toHaveCount(0);
   await page.getByTestId('unit-my-date-clear').click();
@@ -212,7 +147,7 @@ test('configures amounts & schedule, preserves overdue units without auto-shift,
   await page.getByTestId('open-course-schedule').click();
   const redistDialog = page.getByTestId('course-schedule-dialog');
   await expect(redistDialog).toBeVisible();
-  const nextWeek = isoDateOffset(7);
+  const nextWeek = utcDay(7);
   await redistDialog.getByTestId('schedule-target-date').fill(nextWeek);
   await redistDialog.getByTestId('redistribute-my-schedule').click();
   await expect(redistDialog.getByTestId('schedule-dialog-overdue-count')).toHaveText('Overdue 0');
@@ -224,121 +159,47 @@ test('isolates unjoined open-course readers and strips all schedule UI/requests 
 }) => {
   await openApp(page);
 
-  const openCourseId = await page.evaluate(
-    async ({ wsId, pastDate, futureDate }) => {
-      const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-      const other = dev.someoneElse();
-      const course = await other.course.createCourse(wsId, {
-        title: 'Open Physics',
-        visibility: 'open',
-        minimumRole: 'viewer',
-      });
-      const u1 = await other.course.createUnit(course.id, {
-        kind: 'unit',
-        title: 'Kinematics',
-        amount: 30,
-        amountUnit: 'minutes',
-        scheduledDate: pastDate,
-      });
-      await other.course.putUnitSchedule(course.id, u1.id, { plannedDate: futureDate });
-      return course.id;
-    },
-    { wsId: WORKSPACE, pastDate: isoDateOffset(-3), futureDate: isoDateOffset(5) },
+  const amount = { amount: 30, amountUnit: 'minutes' } as const;
+  const { courseId, unitIds } = await seedCourse(
+    page,
+    'somebody',
+    { title: 'Open Physics', minimumRole: 'viewer' },
+    [{ title: 'Kinematics', ...amount, scheduledDate: utcDay(-3) }],
+  );
+  await page.evaluate(
+    ([course = '', unit = '', plannedDate = '']) =>
+      window.fvociDev.someoneElse().course.putUnitSchedule(course, unit, { plannedDate }),
+    [courseId, unitIds[0], utcDay(5)],
   );
 
   // Unjoined reader sees shared date, never sees creator's personal date, and no prompt of its own.
-  await goInside(page, `/w/${WORKSPACE}/courses/${openCourseId}`);
+  await goInside(page, `/w/${WORKSPACE}/courses/${courseId}`);
   await expect(page.getByTestId('course-join')).toBeVisible();
-  await expect(page.getByTestId('unit-shared-date-text')).toContainText(isoDateOffset(-3));
+  await expect(page.getByTestId('unit-shared-date-text')).toContainText(utcDay(-3));
   await expect(page.getByTestId('unit-my-date-join-hint')).toHaveCount(0);
   await expect(page.getByTestId('unit-my-date-input')).toHaveCount(0);
-  await expect(page.getByTestId('course-screen')).not.toContainText(isoDateOffset(5));
+  await expect(page.getByTestId('course-screen')).not.toContainText(utcDay(5));
 
   // Unjoined course does not appear in Today's learning.
   await openLearningToday(page);
   await expect(page.getByTestId('learning-today-empty')).toBeVisible();
 
   // Public shared course makes zero /schedule or /learning/today calls and shows zero schedule UI.
-  const sharedCourseId = '01930000-0000-7000-8000-00000000cc01';
-  const sharedUnitId = '01930000-0000-7000-8000-00000000cc02';
-  const forbiddenCalls: string[] = [];
-  await page.route('**/api/v1/**', async (route) => {
-    const pathname = new URL(route.request().url()).pathname;
-    if (pathname.includes('/schedule') || pathname.includes('/learning/today')) {
-      forbiddenCalls.push(pathname);
-      await route.fulfill({ status: 500, json: { detail: 'forbidden on shared link' } });
-      return;
-    }
-    if (pathname === `/api/v1/shared/${sharedCourseId}`) {
-      await route.fulfill({
-        json: {
-          id: sharedCourseId,
-          workspaceId: '',
-          kind: 'course',
-          title: 'Public Course',
-          visibility: 'private',
-          icon: '',
-          description: '',
-          cardProperties: [],
-          properties: {},
-          createdBy: '',
-          modifiedBy: '',
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      });
-      return;
-    }
-    if (pathname === `/api/v1/shared/${sharedCourseId}/units`) {
-      await route.fulfill({
-        json: [
-          {
-            id: sharedUnitId,
-            kind: 'unit',
-            parentId: '',
-            title: 'Public Lesson',
-            order: 'a',
-            amount: 30,
-            amountUnit: 'minutes',
-            scheduledDate: isoDateOffset(-2),
-            createdAt: 1,
-            updatedAt: 1,
-          },
-        ],
-      });
-      return;
-    }
-    if (pathname === `/api/v1/shared/${sharedCourseId}/units/${sharedUnitId}`) {
-      await route.fulfill({
-        json: {
-          id: sharedUnitId,
-          courseId: sharedCourseId,
-          kind: 'unit',
-          parentId: '',
-          title: 'Public Lesson',
-          order: 'a',
-          amount: 30,
-          amountUnit: 'minutes',
-          scheduledDate: isoDateOffset(-2),
-          body: null,
-          createdBy: '',
-          modifiedBy: '',
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      });
-      return;
-    }
-    await route.fulfill({ status: 404, json: { detail: 'not found' } });
-  });
+  const id = '01930000-0000-7000-8000-00000000cc01';
+  const unit = { id: '01930000-0000-7000-8000-00000000cc02', title: 'Public Lesson' };
+  const refused = await serveSharedCourse(
+    page,
+    { id, title: 'Public Course', units: [{ ...unit, ...amount, scheduledDate: utcDay(-2) }] },
+    ['/schedule', '/learning/today'],
+  );
 
-  await page.goto(`/shared/${sharedCourseId}?r=tok`);
+  await page.goto(`/shared/${id}?r=tok`);
   await expect(page.getByTestId('shared-course')).toBeVisible();
   await expect(page.getByTestId('unit-title')).toHaveText('Public Lesson');
   await expect(page.getByTestId('course-schedule-panel')).toHaveCount(0);
   await expect(page.getByTestId('unit-schedule-controls')).toHaveCount(0);
   await expect(page.getByTestId('unit-tree-date')).toHaveCount(0);
-  expect(forbiddenCalls).toEqual([]);
+  expect(refused).toEqual([]);
 });
 
 test('direct Today’s learning navigation syncs auto timeZone without closing the store', async ({
@@ -346,34 +207,10 @@ test('direct Today’s learning navigation syncs auto timeZone without closing t
 }) => {
   await openApp(page);
 
-  await page.evaluate(async (wsId) => {
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const browserDate = (offset: number): string => {
-      const parts = new Intl.DateTimeFormat('en-US', {
-        timeZone: zone,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).formatToParts(new Date(Date.now() + offset * 86_400_000));
-      const pick = (type: string): string => parts.find((p) => p.type === type)?.value ?? '00';
-      return `${pick('year')}-${pick('month')}-${pick('day')}`;
-    };
-    const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-    const course = await dev.backend.course.createCourse(wsId, {
-      title: 'Direct Today Course',
-      visibility: 'open',
-    });
-    await dev.backend.course.createUnit(course.id, {
-      kind: 'unit',
-      title: 'Missed Lecture',
-      scheduledDate: browserDate(-2),
-    });
-    await dev.backend.course.createUnit(course.id, {
-      kind: 'unit',
-      title: 'Current Lecture',
-      scheduledDate: browserDate(0),
-    });
-  }, WORKSPACE);
+  await seedCourse(page, 'reader', { title: 'Direct Today Course' }, [
+    { title: 'Missed Lecture', scheduledDate: utcDay(-2) },
+    { title: 'Current Lecture', scheduledDate: utcDay(0) },
+  ]);
 
   await goInside(page, `/w/${WORKSPACE}/learning/today`);
   await expect(page.getByTestId('learning-today-view')).toBeVisible();

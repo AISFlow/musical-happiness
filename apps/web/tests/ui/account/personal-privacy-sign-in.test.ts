@@ -3,14 +3,13 @@
  * read organization by organization, some unread, late or gone. The rest of the
  * section is in `personal-privacy.test.ts`.
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { signInChoices } from '../../../src/app/sign-in-organizations.ts';
-import PersonalPrivacySection from '$lib/features/account/PersonalPrivacySection.svelte';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { BackendError, type SignInChoices } from '$lib/state/backend.ts';
-import { SAMPLE_ME, SAMPLE_PACKAGE } from './personal-privacy.support.ts';
+import { renderSection, SAMPLE_ME } from './personal-privacy.support.ts';
 
 afterEach(() => {
   cleanup();
@@ -27,16 +26,11 @@ describe('PersonalPrivacySection’s sign-in choices', () => {
     const exportPersonalArchive = vi
       .fn<(workspaceId?: string) => Promise<Blob>>()
       .mockRejectedValue(new BackendError(403, { reason: 'sign_in_again' }));
-    const rendered = render(PersonalPrivacySection, {
-      props: {
-        me: { ...SAMPLE_ME, hasPassword: false },
-        locale: 'en',
-        timeZone: 'UTC',
-        exportPersonalArchive,
-        signInOrganizations,
-        onSignInAgain,
-        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
-      },
+    const rendered = renderSection({
+      me: { ...SAMPLE_ME, hasPassword: false },
+      exportPersonalArchive,
+      signInOrganizations,
+      onSignInAgain,
     });
     return { exportPersonalArchive, unmount: rendered.unmount };
   }
