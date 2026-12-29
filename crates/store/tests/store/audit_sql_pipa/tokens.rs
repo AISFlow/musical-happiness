@@ -290,8 +290,9 @@ impl SsoOrg {
     }
 }
 
-/// Item 1 (a): Deleting an OIDC provider (`oidc.rs:227`) revokes SSO DAV tokens across orgs
-/// while keeping password-origin DAV tokens live.
+/// Item 1 (a): Deleting an OIDC provider (`Store::delete_oidc_provider`, which hands the
+/// removal to `dav::follow_provider`) revokes SSO DAV tokens across orgs while keeping
+/// password-origin DAV tokens live.
 #[tokio::test]
 async fn oidc_provider_removal_revokes_sso_dav_tokens() {
     let test = common::setup().await;

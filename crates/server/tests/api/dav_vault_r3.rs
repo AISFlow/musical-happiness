@@ -274,15 +274,8 @@ async fn verify_move_preserves_real_title_under_same_leaf(ts: &TestServer, base:
     let _p1 = new_page(ts, &wiki.id, "Plan").await;
     let p2 = new_page(ts, &wiki.id, "Plan").await;
     let budget = new_page(ts, &wiki.id, "Q3: Budget?").await;
-    check(
-        ts,
-        "MKCOL",
-        &format!("{base}/TitleWiki/Archive"),
-        tok,
-        &[],
-        StatusCode::CREATED,
-    )
-    .await;
+    let at = format!("{base}/TitleWiki/Archive");
+    check(ts, "MKCOL", &at, tok, &[], StatusCode::CREATED).await;
 
     let plan2 = enc("Plan (2).md");
     let budget_leaf = enc("Q3_ Budget_.md");
@@ -346,97 +339,38 @@ async fn verify_rename_and_child_overwrite_guards(ts: &TestServer, base: &str, t
 
     // Minor #3: same-container MOVE overwrite refuses destination with child items (409).
     let rb = format!("{base}/RenamedTitleWiki");
-    check(
-        ts,
-        "MKCOL",
-        &format!("{rb}/Guide"),
-        tok,
-        &[],
-        StatusCode::CREATED,
-    )
-    .await;
-    check(
-        ts,
-        "PUT",
-        &format!("{rb}/Guide/Sub.md"),
-        tok,
-        b"sub\n",
-        StatusCode::CREATED,
-    )
-    .await;
-    check(
-        ts,
-        "PUT",
-        &format!("{rb}/Other.md"),
-        tok,
-        b"other\n",
-        StatusCode::CREATED,
-    )
-    .await;
+    let at = format!("{rb}/Guide");
+    check(ts, "MKCOL", &at, tok, &[], StatusCode::CREATED).await;
+    let at = format!("{rb}/Guide/Sub.md");
+    check(ts, "PUT", &at, tok, b"sub\n", StatusCode::CREATED).await;
+    let at = format!("{rb}/Other.md");
+    check(ts, "PUT", &at, tok, b"other\n", StatusCode::CREATED).await;
     let dst = format!("{rb}/Guide.md");
     let hdrs = [("destination", dst.as_str()), ("overwrite", "T")];
-    check_hdr(
-        ts,
-        "MOVE",
-        &format!("{rb}/Other.md"),
-        tok,
-        &hdrs,
-        &[],
-        StatusCode::CONFLICT,
-    )
-    .await;
-    check(
-        ts,
-        "GET",
-        &format!("{rb}/Guide/Sub.md"),
-        tok,
-        &[],
-        StatusCode::OK,
-    )
-    .await;
+    let at = format!("{rb}/Other.md");
+    check_hdr(ts, "MOVE", &at, tok, &hdrs, &[], StatusCode::CONFLICT).await;
+    let at = format!("{rb}/Guide/Sub.md");
+    check(ts, "GET", &at, tok, &[], StatusCode::OK).await;
 }
 
 async fn verify_mkcol_depth_and_attachment_pin_flow(ts: &TestServer, base: &str, tok: &str) {
     let rb = format!("{base}/RenamedTitleWiki");
     // Minor #4: MKCOL on existing .md note returns 405 Method Not Allowed.
-    check(
-        ts,
-        "MKCOL",
-        &format!("{rb}/Other.md"),
-        tok,
-        &[],
-        StatusCode::METHOD_NOT_ALLOWED,
-    )
-    .await;
+    let at = format!("{rb}/Other.md");
+    check(ts, "MKCOL", &at, tok, &[], StatusCode::METHOD_NOT_ALLOWED).await;
 
     // Minor #5: Resource Depth: 0 allowed on COPY & MOVE; collection MOVE Depth: 0 -> 400.
     let copy_dst = format!("{rb}/OtherCopy.md");
     let copy_h = [("destination", copy_dst.as_str()), ("depth", "0")];
-    check_hdr(
-        ts,
-        "COPY",
-        &format!("{rb}/Other.md"),
-        tok,
-        &copy_h,
-        &[],
-        StatusCode::CREATED,
-    )
-    .await;
+    let at = format!("{rb}/Other.md");
+    check_hdr(ts, "COPY", &at, tok, &copy_h, &[], StatusCode::CREATED).await;
     let mv_dst = format!("{rb}/OtherMoved.md");
     let mv_h = [("destination", mv_dst.as_str()), ("depth", "0")];
     check_hdr(ts, "MOVE", &copy_dst, tok, &mv_h, &[], StatusCode::CREATED).await;
     let col_dst = format!("{rb}/GuideRenamed");
     let col_h = [("destination", col_dst.as_str()), ("depth", "0")];
-    check_hdr(
-        ts,
-        "MOVE",
-        &format!("{rb}/Guide"),
-        tok,
-        &col_h,
-        &[],
-        StatusCode::BAD_REQUEST,
-    )
-    .await;
+    let at = format!("{rb}/Guide");
+    check_hdr(ts, "MOVE", &at, tok, &col_h, &[], StatusCode::BAD_REQUEST).await;
 
     // Critical smoke test: standalone vault attachment upload & in-place overwrite both succeed.
     let att = format!("{rb}/attachments/contract.pdf");

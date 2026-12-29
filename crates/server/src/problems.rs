@@ -22,13 +22,16 @@ mod ai;
 mod archive;
 mod boards;
 mod diary;
+mod editing;
 mod geo;
 mod kinds;
+mod organizations;
 mod passkeys;
 mod plans;
 mod seals;
 mod sign_in;
 mod sites;
+mod uploads;
 mod webhooks;
 
 /// What a kind of problem is the kind of: every error either has a reason, and is the
@@ -258,235 +261,6 @@ fn describe_search(reason: Reason) -> Option<&'static str> {
     })
 }
 
-/// The descriptions of the reasons a spreadsheet is not imported for.
-fn describe_spreadsheet(reason: Reason) -> Option<&'static str> {
-    Some(match reason {
-        Reason::SpreadsheetUnsupported => {
-            "Status 422. The uploaded file is no spreadsheet the server imports: not a CSV or \
-             TSV text, nor an `.xlsx` workbook (a workbook of Excel 97–2003, `.xls`, is not \
-             read). Save it as `.xlsx` or `.csv` and try again."
-        }
-        Reason::SpreadsheetEncrypted => {
-            "Status 422. The uploaded workbook is encrypted with a password. Save it without \
-             one and try again."
-        }
-        Reason::SpreadsheetUnreadable => {
-            "Status 422. The uploaded spreadsheet is corrupt or truncated, or its text is in \
-             no encoding the server reads (UTF-8, UTF-16 with its byte order mark, or CP949 \
-             (EUC-KR)). Save a fresh copy as UTF-8 CSV or `.xlsx` and try again."
-        }
-        Reason::SpreadsheetTooLarge => {
-            "Status 422. The uploaded spreadsheet is past a bound of what an import reads: \
-             a workbook that unpacks to more than 32 MiB or has more than 32 sheets, or a \
-             sheet with more than 64 columns, more than 5,000 rows below its header, or a \
-             cell of more than 64 KiB. Split it and try again."
-        }
-        Reason::SpreadsheetSheetMissing => {
-            "Status 422. The uploaded workbook has no sheet of the name the request asked \
-             for. Its preview lists its sheets."
-        }
-        Reason::SpreadsheetEmpty => {
-            "Status 422. The sheet of the uploaded spreadsheet has nothing in it: not even a \
-             header."
-        }
-        _ => return None,
-    })
-}
-
-/// The descriptions of the reasons of uploads in parts and of archives.
-fn describe_transfer(reason: Reason) -> Option<&'static str> {
-    Some(match reason {
-        Reason::TooManyUploads => {
-            "Status 429. The user has as many uploads in parts open as one user may. Complete \
-             or abandon one first. No wait is told: what makes room is the user's own doing."
-        }
-        Reason::UploadsPending => {
-            "Status 429. The user's open uploads in parts hold back as many bytes as one \
-             user's may. Complete or abandon one first."
-        }
-        Reason::ServerUploadsPending => {
-            "Status 429. The open uploads in parts of all users hold back as many bytes as the \
-             server lets them. Try again later."
-        }
-        Reason::FileVersionStale => {
-            "Status 409. A version of a file was written from a version (`baseVersion`) that \
-             is the file's newest no more: somebody wrote one meanwhile. Nothing is changed, \
-             and an uploaded file that was to become the version (`addFileVersion`) is still \
-             a file of the board. Read the versions again (`getFileVersions`), and write \
-             from the newest or attach the uploaded file on its own."
-        }
-        Reason::FileBeingEdited => {
-            "Status 409. The file's lease (`holdFileLease`) is held by another editor: \
-             somebody else, or the caller in another window, has the file open in the \
-             editor. `getFileLease` says who, where the caller may know. Nothing keeps a \
-             version from being written meanwhile (`addFileVersion` is held to \
-             `baseVersion`); the lease is let go of when that editor is closed, and ends \
-             90 seconds after it was last held on to otherwise."
-        }
-        Reason::ExportRunning => {
-            "Status 429. The user has an export running, and runs one at a time. Try again \
-             when it is done."
-        }
-        Reason::ServerExportsBusy => {
-            "Status 429. The server runs as many exports as it may at once. Try again later."
-        }
-        Reason::ImportRunning => {
-            "Status 429. The user has an import running, and runs one at a time. Try again \
-             when it is done."
-        }
-        Reason::ServerImportsBusy => {
-            "Status 429. The server runs as many imports as it may; retry after `Retry-After`."
-        }
-        Reason::FileTooLarge => {
-            "Status 413. The file is larger than the largest the server stores (`limit`, the \
-             `maxFileBytes` of `getClientConfig`), sent in one request or in parts."
-        }
-        Reason::DocumentEncrypted => {
-            "Status 422. The uploaded document (`.hwp`, `.hwpx`, or `.docx`) is encrypted, \
-             password-protected, DRM-protected, or distribution-locked, so the server cannot \
-             convert it into a wiki page. Remove password protection and try again."
-        }
-        Reason::DocumentUnsupported => {
-            "Status 422. The uploaded file is not a supported `.hwp` (HWP 5.0), `.hwpx`, or \
-             `.docx` document. Convert the file to one of those formats and try again."
-        }
-        Reason::DocumentUnreadable => {
-            "Status 422. The uploaded document is corrupt, truncated, exceeds safe \
-             decompression or structure bounds, or cannot be converted into a valid wiki page \
-             body. Save a fresh copy of the document and try again."
-        }
-        Reason::RequestTooLarge => {
-            "Status 413. The body of the request is larger than its route reads (`limit`, in \
-             bytes), by the length it declares or by what it sends. A request without a \
-             session is read no further than the sign-in and the registration need. A file \
-             is not sent in such a body: `uploadFile` and the parts of an upload have limits \
-             and reasons of their own."
-        }
-        Reason::DatabaseBusy => {
-            "Status 503. The database did not take a statement of the request in the time \
-             it had: no connection to the database was to be had (all in use, or the \
-             database not reached). That statement did nothing, and may be taken a moment \
-             later; what the request had done before it is done."
-        }
-        _ => return None,
-    })
-}
-
-/// The descriptions of the reasons somebody is not let in for, and an invitation's mail is
-/// not sent for.
-fn describe_invitation(reason: Reason) -> Option<&'static str> {
-    Some(match reason {
-        Reason::InvitationRequired => {
-            "Status 403. The server has one organization, which its first user started by \
-             registering. Everybody after gets in by the link of an invitation, and this \
-             registration is none."
-        }
-        Reason::InvitationUnavailable => {
-            "Status 404. The link of the invitation lets nobody in. The answer is the same \
-             whether there never was such a link, it ended after its seven days, it was \
-             used as often as it may be, it was revoked, or who made it may no longer \
-             invite. Ask for a new link."
-        }
-        Reason::TooManyRecipients => {
-            "Status 400. An invitation mail request names more recipients than \
-             `invitation_mail_recipients` allows (20 unless configured), which `limit` \
-             tells. `errors` names `/recipients`. Nothing was sent: send fewer at a time."
-        }
-        Reason::InvitationMailLimit => {
-            "Status 429. The workspace queued as many invitation messages within the last \
-             hour as `invitation_mail_per_hour` allows (100 unless configured), counting the \
-             recipients of this request. Nothing of it was sent. `Retry-After` and \
-             `retryAfter` say when enough of the earlier messages are an hour old."
-        }
-        _ => return None,
-    })
-}
-
-/// The descriptions of the reasons the administrators of an organization or of a
-/// workspace are refused for.
-fn describe_organization(reason: Reason) -> Option<&'static str> {
-    Some(match reason {
-        Reason::PasswordSignInRequired => {
-            "Status 401, with a session that is good, from the routes under the \
-             `/w/{workspaceId}` of the user's own space: the account has a password, and \
-             its space takes only sessions that showed it, while this one was made \
-             through an organization's provider and has not. A provider is an \
-             organization's, and the space is the person's alone. The session stays, and \
-             opens what is of the organizations it opened before: give the password in \
-             it (`confirmPassword`) and it opens the space too, as a session made with \
-             the password (`login`) does. `getMyWorkspaces` says beforehand that it is closed so \
-             (`passwordRequired`). An account without a password (`hasPassword` of \
-             `getMe`) is refused nothing so. What is shared from the space by a public \
-             link is read without a session and is not closed."
-        }
-        Reason::WorkspaceNameTaken => {
-            "Status 409. Another workspace of the organization that is in use has the name; \
-             one in the trash leaves its name to be taken. `errors` names `/name`, or \
-             `/organizationName` where the first registration names the organization so."
-        }
-        Reason::TeamNameTaken => {
-            "Status 409. Another team of the workspace has the name, in the same or another \
-             letter case: `Design` and `DESIGN` are one name. `errors` names `/name`."
-        }
-        Reason::DefaultWorkspace => {
-            "Status 409. The organization's default workspace, which whoever joins the \
-             organization gets into, is not deleted."
-        }
-        Reason::LastOrgAdmin => {
-            "Status 409. The change would leave the organization without an administrator. \
-             Make somebody else one first. From `requestAccountDeletion`: the account is \
-             the only administrator of an organization that has other people in it, or \
-             of the server's own first organization, and `orgId` names that organization, \
-             the first by identifier if there are several (`getAccountDeletion` lists \
-             them all). Another organization that has nobody else does not stand in the \
-             way: it goes with the account."
-        }
-        Reason::SoleOrgAdmin => {
-            "Status 409, leaving or removing a member from an organization \
-             (`leaveOrganization`, `removeOrgMember`): the account is its only \
-             administrator, and other people are in it. Make another member its \
-             administrator first (`putOrgRole`); where the others are guests of its \
-             workspaces only, invite a member first. Nothing changed."
-        }
-        Reason::AloneInOrganization => {
-            "Status 409, leaving or removing a member from an organization \
-             (`leaveOrganization`, `removeOrgMember`): nobody else is in it, and it \
-             would be left empty. Invite somebody to stay with it first. An organization \
-             of one goes with its account when that is deleted \
-             (`requestAccountDeletion`), but the server's own first one. Nothing changed."
-        }
-        Reason::LastInstanceAdmin => {
-            "Status 409, leaving or removing a member from the server's own first \
-             organization (`leaveOrganization`, `removeOrgMember`): the account is the \
-             server's only administrator, which it is as an administrator of that \
-             organization. Make somebody else an administrator of the organization \
-             first. Nothing changed."
-        }
-        Reason::CannotRemoveSelf => {
-            "Status 409, removing a member from an organization (`removeOrgMember`): an \
-             administrator cannot remove themselves here. Leave the organization through \
-             `leaveOrganization` instead. Nothing changed."
-        }
-        Reason::PublicLinksOff => {
-            "Status 403. The organization has turned its public links off: no board of it is \
-             shared by a link until they are on again. Stopping a board's sharing is not \
-             refused."
-        }
-        Reason::CopyOutDisabled => {
-            "Status 403. The organization has turned off copying containers out to another \
-             organization, including to a user's personal space (`allowCopyOut`)."
-        }
-        Reason::ConsentChanged => {
-            "Status 409, sending an intake form (`submitPublicForm`): the form's consent text \
-             changed since the form was read (the `consentDigest` sent names other words), \
-             or the form asks for consent where it did not (none was sent). Nothing was \
-             stored. Read the form again (`getPublicForm`) and send the answers agreeing to \
-             its words as they are now."
-        }
-        _ => return None,
-    })
-}
-
 /// The descriptions of the reasons a value of a card relation is refused for.
 fn describe_relation(reason: Reason) -> Option<&'static str> {
     Some(match reason {
@@ -528,112 +302,6 @@ fn describe_relation(reason: Reason) -> Option<&'static str> {
         }
         _ => return None,
     })
-}
-
-/// What the reasons of a body edited together mean.
-fn describe_editing_together(reason: Reason) -> &'static str {
-    match reason {
-        Reason::UpdateRefused => {
-            "Status 400. The document of a card's body that is edited together does not take \
-             the update: it is no update, writes outside the body, or would leave a document \
-             that is no body. The document is as it was."
-        }
-        Reason::UpdateOutOfStep => {
-            "Status 409. The update builds on changes the document of the body does not \
-             have: the editor that made it holds another document, or one that was made \
-             again. Load the document again and make the change there."
-        }
-        Reason::UpdateTooLarge => {
-            "Status 413. The update is larger than the server takes (setting \
-             `collab_update_bytes`); `limit` is the limit in bytes. Send the change in \
-             smaller updates."
-        }
-        Reason::DocumentTooLarge => {
-            "Status 413. With the update the document of the body, or the body, would be \
-             larger than it may be (setting `collab_state_bytes`, and the limit of a body), \
-             or the document would take more steps to read than it may; `limit` is the \
-             limit in bytes."
-        }
-        Reason::TableTooLarge => {
-            "Status 400. A table in the body has, or with the update would have, more than \
-             200 rows or more than 20 columns. Nothing was changed."
-        }
-        Reason::TooManyDocuments => {
-            "Status 503. The server holds as many documents of bodies being edited as it \
-             may (settings `collab_workers`, `collab_documents_per_worker`, \
-             `collab_worker_memory_bytes`). Try again when others are closed."
-        }
-        Reason::DocumentUnavailable => {
-            "Status 503. The document of the body cannot be worked on for now: the process \
-             that holds the documents ended or did not answer in time, which drops what was \
-             under way, or did so again and again with this document, which is closed for \
-             a while; or a write of the card's whole body came while what its editors typed \
-             could not be written to the card first, and was not done; or another process \
-             wrote the stored document since this one read it (a server that lost the lock \
-             of its database and has not gone down yet), and this one leaves it alone. The \
-             document is as it was stored before. Try again later."
-        }
-        Reason::ComplexBlocksUseAppend => {
-            "Status 409. A body is written whole from Markdown (`bodyMarkdown`) over one \
-             with blocks its Markdown does not hold as they are (`complexBlocks` of \
-             `getCard` with `format=markdown`): merged cells, cells of more than a line, \
-             formulas Markdown cannot write. Nothing was changed. Add Markdown after the \
-             body (`appendCardMarkdown`), or write it as JSON (`body`)."
-        }
-        Reason::RoomHasActiveEditors => {
-            "Status 409. A personal API token writes a card's body whole while people may \
-             write in it, which would lose what they typed and have not sent yet. Nothing \
-             was changed. Add Markdown after the body (`appendCardMarkdown`), which keeps \
-             what they type, or try again once they have left."
-        }
-        other => describe_rooms(other),
-    }
-}
-
-/// What the reasons mean that only the rooms of the websocket give (`docRefused`,
-/// `docNack`, `docLeft`).
-fn describe_rooms(reason: Reason) -> &'static str {
-    match reason {
-        Reason::DocumentReadOnly => {
-            "Over the websocket only (`docNack`). The connection is in the room of the \
-             card's body to read: its user reads the card's board and may not change its \
-             cards. The update went to nobody; the editor that made it holds a change the \
-             document does not, and comes into the room anew to drop it."
-        }
-        Reason::ConnectionTooSlow => {
-            "Over the websocket only (`docLeft`, `docRefused`). As many messages wait \
-             for the connection as may (settings `collab_queue_messages`, and twice \
-             `collab_state_bytes` in bytes), and it was put out of the room, or not let \
-             in, so that the others go on. The frames that waited for it of the room \
-             are dropped. Come into the room again: the whole document is sent anew."
-        }
-        Reason::TooManyDocumentsJoined => {
-            "Over the websocket only (`docRefused`). The connection is in as many rooms \
-             as one connection may be (setting `collab_documents_per_connection`). Leave \
-             one, or open another connection."
-        }
-        Reason::DocumentFull => {
-            "Over the websocket only (`docRefused`). As many connections are in the room \
-             of the card's body as may be (setting `collab_connections_per_document`). \
-             Try again when one has left."
-        }
-        Reason::TooManyConnectionsJoined => {
-            "Over the websocket only (`docRefused`). As many of the user's own connections \
-             are in the room of the card's body as one user's may be (setting \
-             `collab_connections_per_user`): the card is open in that many tabs or \
-             devices. Close one of them."
-        }
-        Reason::TooManyFrames => {
-            "Over the websocket only (`docRefused`, `docLeft`). The connection sent the \
-             rooms more than it may: as many frames a second as the setting \
-             `collab_frames_per_second` says, and as many at once after a pause, a \
-             `joinDoc` and a sync step 1 counting as five. A `joinDoc` past it is \
-             refused; a frame past it puts the connection out of the room the frame was \
-             for, since the room no longer has what the connection sent. Send less often, \
-             and come in again."
-        }
-        other => unreachable!("{other:?} is no reason of the rooms"),
-    }
 }
 
 /// How long a cache may keep a page: the pages change with a release of the server.
@@ -700,6 +368,9 @@ async fn handle_problems(OriginalUri(asked): OriginalUri) -> Response {
 
 mod access;
 use self::access::describe_access;
+use editing::describe_editing_together;
+use organizations::{describe_invitation, describe_organization};
+use uploads::{describe_spreadsheet, describe_transfer};
 
 #[cfg(test)]
 mod tests;

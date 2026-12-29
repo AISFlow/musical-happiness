@@ -184,15 +184,8 @@ async fn verify_trip_date_inference(ts: &TestServer, base: &str, tok: &str) {
         )
         .await
         .created_json();
-    check(
-        ts,
-        "PUT",
-        &format!("{base}/DateTrip/2026-12-18-Day-1.md"),
-        tok,
-        b"Shinkansen.\n",
-        StatusCode::CREATED,
-    )
-    .await;
+    let at = format!("{base}/DateTrip/2026-12-18-Day-1.md");
+    check(ts, "PUT", &at, tok, b"Shinkansen.\n", StatusCode::CREATED).await;
     let snap: TripSnapshot = ts
         .client
         .get(&format!("{TEST_WS}/trips/{}", trip.id))
@@ -321,24 +314,10 @@ async fn verify_cross_container_guards(ts: &TestServer, base: &str, tok: &str) -
         .created_json();
 
     // 1) Cross-container MOVE of Wiki page with child subpage -> 409 Conflict.
-    check(
-        ts,
-        "MKCOL",
-        &format!("{base}/MoveSrc/Parent"),
-        tok,
-        &[],
-        StatusCode::CREATED,
-    )
-    .await;
-    check(
-        ts,
-        "PUT",
-        &format!("{base}/MoveSrc/Parent/Child.md"),
-        tok,
-        b"child\n",
-        StatusCode::CREATED,
-    )
-    .await;
+    let at = format!("{base}/MoveSrc/Parent");
+    check(ts, "MKCOL", &at, tok, &[], StatusCode::CREATED).await;
+    let at = format!("{base}/MoveSrc/Parent/Child.md");
+    check(ts, "PUT", &at, tok, b"child\n", StatusCode::CREATED).await;
     check_hdr(
         ts,
         "MOVE",
@@ -351,15 +330,8 @@ async fn verify_cross_container_guards(ts: &TestServer, base: &str, tok: &str) -
     .await;
 
     // 2) Cross-container COPY/MOVE of note with attachment -> 409 Conflict.
-    check(
-        ts,
-        "PUT",
-        &format!("{base}/MoveSrc/attachments/pic.png"),
-        tok,
-        b"png-bytes",
-        StatusCode::CREATED,
-    )
-    .await;
+    let at = format!("{base}/MoveSrc/attachments/pic.png");
+    check(ts, "PUT", &at, tok, b"png-bytes", StatusCode::CREATED).await;
     check(
         ts,
         "PUT",
@@ -421,24 +393,10 @@ async fn verify_cross_copy_title(ts: &TestServer, dst_wiki_id: &str, base: &str,
 
 async fn verify_atomic_wiki_move(ts: &TestServer, src_wiki_id: &str, base: &str, tok: &str) {
     // 4) Same-container atomic Wiki reparent + rename + overwrite trash in one tx.
-    check(
-        ts,
-        "MKCOL",
-        &format!("{base}/MoveSrc/TargetDir"),
-        tok,
-        &[],
-        StatusCode::CREATED,
-    )
-    .await;
-    check(
-        ts,
-        "PUT",
-        &format!("{base}/MoveSrc/TargetDir/Victim.md"),
-        tok,
-        b"old victim\n",
-        StatusCode::CREATED,
-    )
-    .await;
+    let at = format!("{base}/MoveSrc/TargetDir");
+    check(ts, "MKCOL", &at, tok, &[], StatusCode::CREATED).await;
+    let at = format!("{base}/MoveSrc/TargetDir/Victim.md");
+    check(ts, "PUT", &at, tok, b"old victim\n", StatusCode::CREATED).await;
     check_hdr(
         ts,
         "MOVE",

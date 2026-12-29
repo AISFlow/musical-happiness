@@ -12,7 +12,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::common::{
-    ApiResponse, Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer,
+    ApiResponse, Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WORKSPACE_ID, TestServer,
     UNKNOWN_ID,
 };
 
@@ -94,19 +94,15 @@ pub(crate) async fn category_boards(
     client: &Client,
     workspace_id: &str,
 ) -> Vec<CategoryContainers> {
-    let entry: WorkspaceEntry = client
-        .get(&format!("/w/{workspace_id}/entry"))
-        .await
-        .ok_json();
+    let entry = format!("/w/{workspace_id}/entry");
+    let entry: WorkspaceEntry = client.get(&entry).await.ok_json();
     entry.categories
 }
 
 /// `CreateCategory`
 pub(crate) async fn create_category(client: &Client, category: &Category) -> Category {
-    client
-        .post(&categories_path(&category.workspace_id), category)
-        .await
-        .created_json()
+    let categories = categories_path(&category.workspace_id);
+    client.post(&categories, category).await.created_json()
 }
 
 /// Files a board under a category (`putCategoryContainer`).
@@ -116,33 +112,23 @@ pub(crate) async fn file_board(
     category_id: &str,
     board_id: &str,
 ) {
-    let response = client
-        .put(
-            &format!("/w/{workspace_id}/categories/{category_id}/containers/{board_id}"),
-            &json!({}),
-        )
-        .await;
-    response.check_no_content();
+    let place = format!("/w/{workspace_id}/categories/{category_id}/containers/{board_id}");
+    client.put(&place, &json!({})).await.check_no_content();
 }
 
 fn names(category_boards: &[CategoryContainers]) -> Vec<&str> {
-    category_boards
-        .iter()
-        .map(|entry| entry.category.name.as_str())
-        .collect()
+    let entries = category_boards.iter();
+    entries.map(|entry| entry.category.name.as_str()).collect()
 }
 
 pub(crate) fn ids(category_boards: &[CategoryContainers]) -> Vec<&str> {
-    category_boards
-        .iter()
-        .map(|entry| entry.category.id.as_str())
-        .collect()
+    let entries = category_boards.iter();
+    entries.map(|entry| entry.category.id.as_str()).collect()
 }
 
 pub(crate) fn board_ids(entry: &CategoryContainers) -> Vec<&str> {
-    entry
-        .container_metadata
-        .iter()
+    let boards = entry.container_metadata.iter();
+    boards
         .map(|metadata| metadata.container_id.as_str())
         .collect()
 }
@@ -151,10 +137,8 @@ pub(crate) fn board_ids(entry: &CategoryContainers) -> Vec<&str> {
 #[track_caller]
 fn filed(listed: &[CategoryContainers]) -> Vec<(&str, Vec<&str>)> {
     let each = listed.iter().map(|entry| {
-        let hidden = entry
-            .container_metadata
-            .iter()
-            .any(|metadata| metadata.hidden);
+        let mut boards = entry.container_metadata.iter();
+        let hidden = boards.any(|metadata| metadata.hidden);
         assert!(!hidden, "a hidden board: {entry:?}");
         let mut boards = board_ids(entry);
         boards.sort_unstable();
@@ -176,10 +160,9 @@ pub(crate) fn entry<'a>(
     category_boards: &'a [CategoryContainers],
     category_id: &str,
 ) -> &'a CategoryContainers {
-    category_boards
-        .iter()
-        .find(|entry| entry.category.id == category_id)
-        .unwrap_or_else(|| panic!("category {category_id} is listed"))
+    let mut entries = category_boards.iter();
+    let entry = entries.find(|entry| entry.category.id == category_id);
+    entry.unwrap_or_else(|| panic!("category {category_id} is listed"))
 }
 
 #[track_caller]
@@ -226,10 +209,8 @@ async fn walk(th: &TestServer, board: impl AsyncFn() -> String) {
 async fn sidebar() {
     let th = Setup::one_user().start().await;
     let open = ContainerVisibility::Open;
-    walk(&th, async || {
-        th.create_board(TEST_WORKSPACE_ID, open).await.id
-    })
-    .await;
+    let board = async || th.create_board(TEST_WORKSPACE_ID, open).await.id;
+    walk(&th, board).await;
     th.teardown().await;
 }
 
@@ -239,10 +220,8 @@ async fn sidebar() {
 async fn sidebar_with_boards_from_the_store() {
     let th = Setup::one_user().start().await;
     let user_id = th.client.me().await.id;
-    walk(&th, async || {
-        board_with_admin(&th, TEST_WORKSPACE_ID, &user_id).await.id
-    })
-    .await;
+    let board = async || board_with_admin(&th, TEST_WORKSPACE_ID, &user_id).await.id;
+    walk(&th, board).await;
     th.teardown().await;
 }
 
@@ -252,9 +231,8 @@ async fn sidebar_with_boards_from_the_store() {
 #[tokio::test]
 async fn hide_unhide_container() {
     let th = Setup::one_user().start().await;
-    let board = board_with_admin(&th, TEST_WORKSPACE_ID, &th.client.me().await.id)
-        .await
-        .id;
+    let user_id = th.client.me().await.id;
+    let board = board_with_admin(&th, TEST_WORKSPACE_ID, &user_id).await.id;
     let listed = category_boards(&th.client, TEST_WORKSPACE_ID).await;
     assert_eq!(filed(&listed), [("Boards", vec![board.as_str()])]);
     let categories = categories_path(TEST_WORKSPACE_ID);
@@ -373,10 +351,8 @@ impl Shelf {
         self.file(&created, &boards).await;
         let boards: Vec<&String> = boards.iter().collect();
         let order = self.order_boards(&created, &boards);
-        (
-            created.clone(),
-            order.await.expect("the boards are put in order"),
-        )
+        let order = order.await.expect("the boards are put in order");
+        (created, order)
     }
 
     async fn file(&self, category: &Category, boards: &[String]) {
@@ -452,11 +428,8 @@ async fn delete_category_base_case() {
     let deleted = on.delete(&created.id).await.expect("the owner deletes it");
     assert_eq!(deleted.id, created.id, "the deleted category is returned");
     assert!(deleted.deleted_at.is_some_and(|at| at > 0), "{deleted:?}");
-    assert_eq!(
-        ids(&on.list().await),
-        [system.id],
-        "only the default is left"
-    );
+    let left = on.list().await;
+    assert_eq!(ids(&left), [system.id], "only the default is left");
     on.th.teardown().await;
 }
 
@@ -501,9 +474,8 @@ async fn move_containers_to_default_category_when_default_category_already_exist
     let custom = on.make("Custom Category 1").await;
     let boards = open_boards(&on.th, TEST_WORKSPACE_ID, 2).await;
     on.file(&custom, &boards).await;
-    on.delete(&custom.id)
-        .await
-        .expect("the category is deleted");
+    let deleted = on.delete(&custom.id).await;
+    deleted.expect("the category is deleted");
     let listed = on.list().await;
     assert_eq!(ids(&listed), [system.id], "only the default is left");
     assert_eq!(filed(&listed), [("Boards", sorted(&boards))]);
@@ -522,9 +494,8 @@ async fn move_containers_to_default_category_when_default_category_doesnt_alread
     let filing = store.add_update_category_container(&on.user_id, &custom.id, &boards);
     filing.await.expect("the board is filed");
     assert_eq!(on.stored().await.len(), 1, "only the custom category");
-    on.delete(&custom.id)
-        .await
-        .expect("the category is deleted");
+    let deleted = on.delete(&custom.id).await;
+    deleted.expect("the category is deleted");
     let listed = on.list().await;
     assert_eq!(filed(&listed), [("Boards", sorted(&boards))]);
     assert_eq!(listed[0].category.category_type, CategoryType::System);
@@ -688,11 +659,12 @@ async fn create_containers_category_user_has_implicit_access_to_some_board() {
 #[tokio::test]
 async fn create_containers_category_user_has_explicit_access_to_some_board() {
     let on = Shelf::start().await;
-    let boards = [
+    let (one, two, three) = (
         on.own_board().await,
         on.own_board().await,
         on.own_board().await,
-    ];
+    );
+    let boards = [one, two, three];
     // A board of another workspace is not filed in this workspace's default category.
     board_with_admin(&on.th, ROOT_WORKSPACE_ID, &on.user_id).await;
     let listed = on.list().await;

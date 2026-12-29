@@ -5,10 +5,11 @@
 use serde_json::{Value, json};
 
 use crate::board_broadcasts::WorkspaceSocket;
-use crate::common::{Client, ROOT_WS, Setup, TEST_WORKSPACE_ID, TEST_WS, UNKNOWN_ID};
+use crate::common::{Client, ROOT_WS, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer, UNKNOWN_ID};
+use crate::steps::Steps;
 use crate::wiki_isolation::{put_on, wiki_of};
 
-/// A text of a comment: one paragraph.
+/// A text of a comment: one paragraph, as `{says …}` is in a step.
 fn text(said: &str) -> Value {
     json!({"type": "doc", "content": [{"type": "paragraph", "content": [
         {"type": "text", "text": said}
@@ -20,20 +21,41 @@ fn comments_of(at: &str, wiki: &str, page: &str) -> String {
     format!("{at}/wikis/{wiki}/pages/{page}/comments")
 }
 
+/// A server with a wiki of the first user that is open or private, and a page of it:
+/// the steps, in which they are `{wiki}` and `{page}` and the comments of the page are
+/// at `{comments}`, then the wiki and the page.
+async fn started(visibility: &str) -> (TestServer, Steps, String, String) {
+    let th = Setup::native().start().await.init_basic().await;
+    let (wiki, page) = wiki_of(&th.client, visibility).await;
+    let mut steps = Steps::of(&th);
+    steps.name("wiki", &wiki);
+    steps.name("page", &page);
+    steps.name("comments", comments_of(TEST_WS, &wiki, &page));
+    (th, steps, wiki, page)
+}
+
 /// Writes a comment on the page as `client`: its block.
 async fn written(client: &Client, wiki: &str, page: &str, said: &str) -> Value {
-    let made = client
-        .post(
-            &comments_of(TEST_WS, wiki, page),
-            &json!({"body": text(said)}),
-        )
-        .await;
+    let comment = json!({"body": text(said)});
+    let comments = comments_of(TEST_WS, wiki, page);
+    let made = client.post(&comments, &comment).await;
     made.check_created();
     made.value()
 }
 
 fn id(value: &Value) -> String {
     value["id"].as_str().expect("an id").to_owned()
+}
+
+/// Names a comment in the steps, and as `{read}` when it was last written.
+fn name_comment(steps: &mut Steps, name: &str, comment: &Value) {
+    steps.name(name, id(comment));
+    steps.name("read", comment["updatedAt"].to_string());
+}
+
+/// A comment that is nowhere, as [`on_theirs`] takes one.
+fn nothing() -> Value {
+    json!({"id": UNKNOWN_ID, "updatedAt": 1})
 }
 
 /// What the operations of comments answer about the comment `theirs` of somebody else,
@@ -64,19 +86,14 @@ async fn on_their_own(client: &Client, wiki: &str, page: &str) -> ([u16; 3], boo
     let change = json!({"body": text("second"), "readAt": mine["updatedAt"]});
     let changed = client.patch(&comment, &change).await;
     if changed.status.is_success() {
-        assert!(
-            changed.value()["editedAt"].as_i64().unwrap_or(0) > 0,
-            "{}",
-            changed.text()
-        );
+        let edited = changed.value()["editedAt"].as_i64().unwrap_or(0);
+        assert!(edited > 0, "{}", changed.text());
     }
     let versions = client.get(&format!("{comment}/versions")).await;
     let kept_first = versions.status.is_success() && versions.value()[0]["body"] == text("first");
     let deleted = client.delete(&comment).await;
-    (
-        [changed, versions, deleted].map(|response| response.status.as_u16()),
-        kept_first,
-    )
+    let statuses = [changed, versions, deleted].map(|response| response.status.as_u16());
+    (statuses, kept_first)
 }
 
 /// A viewer reads the comments, a commenter writes their own and changes and deletes
@@ -84,21 +101,13 @@ async fn on_their_own(client: &Client, wiki: &str, page: &str) -> ([u16; 3], boo
 /// admins' alone to change or delete: as the comments of a card are.
 #[tokio::test]
 async fn each_role_of_the_wiki_does_to_the_comments_of_a_page_what_it_does_to_a_cards() {
-    let th = Setup::native().start().await.init_basic().await;
+    let (th, mut steps, wiki, page) = started("private").await;
     let member = th.client2.me().await.id;
-    let (wiki, page) = wiki_of(&th.client, "private").await;
     let theirs = written(&th.client, &wiki, &page, "the admin's").await;
     // Changed once, so that its versions are there to read.
-    let at = format!("{}/{}", comments_of(TEST_WS, &wiki, &page), id(&theirs));
-    let changed = th
-        .client
-        .patch(
-            &at,
-            &json!({"body": text("again"), "readAt": theirs["updatedAt"]}),
-        )
-        .await;
-    changed.check_ok();
-    let theirs = changed.value();
+    name_comment(&mut steps, "theirs", &theirs);
+    let changed = r#"PATCH {comments}/{theirs} {"body": {says again}, "readAt": {read}} => 200"#;
+    let theirs = steps.run(changed).await.value();
 
     for (role, expected) in [
         ("viewer", [200, 403, 200, 403, 403]),
@@ -106,34 +115,23 @@ async fn each_role_of_the_wiki_does_to_the_comments_of_a_page_what_it_does_to_a_
         ("editor", [200, 201, 200, 403, 403]),
     ] {
         put_on(&th.client, &wiki, &member, role).await;
-        assert_eq!(
-            on_theirs(&th.client2, TEST_WS, &wiki, &page, &theirs).await,
-            expected,
-            "{role}"
-        );
+        let answered = on_theirs(&th.client2, TEST_WS, &wiki, &page, &theirs).await;
+        assert_eq!(answered, expected, "{role}");
         if role != "viewer" {
-            assert_eq!(
-                on_their_own(&th.client2, &wiki, &page).await,
-                ([200, 200, 204], true),
-                "{role}"
-            );
+            let own = on_their_own(&th.client2, &wiki, &page).await;
+            assert_eq!(own, ([200, 200, 204], true), "{role}");
         }
     }
     // The comment of somebody else, by the admin: changed and deleted.
     let mine = written(&th.client2, &wiki, &page, "the member's").await;
-    let comments = comments_of(TEST_WS, &wiki, &page);
-    let listed = th.client.get(&comments).await.value();
+    let listed = steps.ask("GET {comments}").await.value();
     let listed: Vec<String> = listed.as_array().expect("a list").iter().map(id).collect();
     assert!(listed.ends_with(&[id(&mine)]), "oldest first: {listed:?}");
-    let at = format!("{comments}/{}", id(&mine));
-    th.client
-        .patch(
-            &at,
-            &json!({"body": text("moderated"), "readAt": mine["updatedAt"]}),
-        )
-        .await
-        .check_ok();
-    th.client.delete(&at).await.check_no_content();
+    name_comment(&mut steps, "mine", &mine);
+    let asked = r#"
+PATCH {comments}/{mine} {"body": {says moderated}, "readAt": {read}} => 200
+DELETE {comments}/{mine} => 204"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -141,18 +139,13 @@ async fn each_role_of_the_wiki_does_to_the_comments_of_a_page_what_it_does_to_a_
 /// a wiki that is nowhere.
 #[tokio::test]
 async fn who_may_not_read_the_wiki_is_answered_of_its_comments_as_of_none() {
-    let th = Setup::native().start().await.init_basic().await;
-    let (wiki, page) = wiki_of(&th.client, "private").await;
+    let (th, _, wiki, page) = started("private").await;
     let theirs = written(&th.client, &wiki, &page, "hidden").await;
-    let nothing = json!({"id": UNKNOWN_ID, "updatedAt": 1});
-    let none = on_theirs(&th.client2, TEST_WS, UNKNOWN_ID, UNKNOWN_ID, &nothing).await;
+    let none = on_theirs(&th.client2, TEST_WS, UNKNOWN_ID, UNKNOWN_ID, &nothing()).await;
     assert_eq!(none, [404; 5]);
     for (client, at) in [(&th.client2, TEST_WS), (&th.client, ROOT_WS)] {
-        assert_eq!(
-            on_theirs(client, at, &wiki, &page, &theirs).await,
-            none,
-            "{at}"
-        );
+        let answered = on_theirs(client, at, &wiki, &page, &theirs).await;
+        assert_eq!(answered, none, "{at}");
         let of_wiki = client.get(&comments_of(at, &wiki, &page)).await;
         let of_none = client.get(&comments_of(at, UNKNOWN_ID, &page)).await;
         assert_eq!(of_wiki.problem(), of_none.problem(), "{at}");
@@ -165,53 +158,24 @@ async fn who_may_not_read_the_wiki_is_answered_of_its_comments_as_of_none() {
 /// left it, a change, deletion or restoring of a comment they wrote while they were in.
 #[tokio::test]
 async fn an_open_wiki_not_joined_has_its_comments_read_as_a_viewer_does() {
-    let th = Setup::native().start().await.init_basic().await;
-    let (open, page) = wiki_of(&th.client, "open").await;
+    let (th, mut steps, open, page) = started("open").await;
     let theirs = written(&th.client, &open, &page, "open").await;
-    assert_eq!(
-        on_theirs(&th.client2, TEST_WS, &open, &page, &theirs).await,
-        [200, 403, 200, 403, 403]
-    );
-    let read = th
-        .client2
-        .get(&comments_of(TEST_WS, &open, &page))
-        .await
-        .value();
-    let read: Vec<String> = read.as_array().expect("a list").iter().map(id).collect();
-    assert_eq!(
-        read,
-        [id(&theirs)],
-        "what who did not join the open wiki reads"
-    );
-
-    let membership = format!("{TEST_WS}/containers/{open}");
-    th.client2
-        .post(&format!("{membership}/join"), &json!({}))
-        .await
-        .check_ok();
-    let kept = written(&th.client2, &open, &page, "kept").await;
-    let gone = written(&th.client2, &open, &page, "gone").await;
-    let comments = comments_of(TEST_WS, &open, &page);
-    th.client2
-        .delete(&format!("{comments}/{}", id(&gone)))
-        .await
-        .check_no_content();
-    th.client2
-        .post(&format!("{membership}/leave"), &json!({}))
-        .await
-        .check_no_content();
-
-    let own = format!("{comments}/{}", id(&kept));
-    let change = json!({"body": text("changed"), "readAt": kept["updatedAt"]});
-    let answers = [
-        th.client2.patch(&own, &change).await,
-        th.client2.delete(&own).await,
-        th.client2
-            .post(&format!("{comments}/{}/restore", id(&gone)), &json!({}))
-            .await,
-    ]
-    .map(|response| response.status.as_u16());
-    assert_eq!(answers, [403; 3], "their own, once they left");
+    let answered = on_theirs(&th.client2, TEST_WS, &open, &page, &theirs).await;
+    assert_eq!(answered, [200, 403, 200, 403, 403]);
+    steps.name("theirs", id(&theirs));
+    let asked = r#"
+# What who did not join the open wiki reads.
+member: GET {comments} => 200 | /*/id is ["{theirs}"]
+member: POST {ws}/containers/{wiki}/join {} => 200
+member: POST {comments} {"body": {says kept}} => 201 | kept=/id | read=/updatedAt
+member: POST {comments} {"body": {says gone}} => 201 | gone=/id
+member: DELETE {comments}/{gone} => 204
+member: POST {ws}/containers/{wiki}/leave {} => 204
+# Their own, once they left.
+member: PATCH {comments}/{kept} {"body": {says changed}, "readAt": {read}} => 403
+member: DELETE {comments}/{kept} => 403
+member: POST {comments}/{gone}/restore {} => 403"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -220,54 +184,23 @@ async fn an_open_wiki_not_joined_has_its_comments_read_as_a_viewer_does() {
 /// no page's.
 #[tokio::test]
 async fn a_comment_is_reached_through_its_own_page_only() {
-    let th = Setup::native().start().await.init_basic().await;
+    let (th, mut steps, wiki, page) = started("private").await;
     let client = &th.client;
-    let (wiki, page) = wiki_of(client, "private").await;
     let (other_wiki, other_page) = wiki_of(client, "private").await;
-    let sibling = client
-        .post(
-            &format!("{TEST_WS}/wikis/{wiki}/pages"),
-            &json!({"title": "sibling"}),
-        )
-        .await;
-    sibling.check_created();
-    let sibling = id(&sibling.value());
-    let child = client
-        .post(
-            &format!("{TEST_WS}/wikis/{wiki}/pages"),
-            &json!({"title": "below", "parentId": page}),
-        )
-        .await;
-    child.check_created();
-    let child = json!({"id": id(&child.value()), "updatedAt": 1});
-    let comment = written(client, &wiki, &page, "here").await;
-    let board = client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({"visibility": "private"}),
-        )
-        .await;
-    board.check_created();
-    let board = id(&board.value());
-    let card = client
-        .post(
-            &format!("{TEST_WS}/boards/{board}/cards"),
-            &json!({"title": "a card"}),
-        )
-        .await;
-    card.check_created();
-    let card = id(&card.value());
-    let on_card = client
-        .post(
-            &format!("{TEST_WS}/boards/{board}/cards/{card}/comments"),
-            &json!({"body": text("on a card")}),
-        )
-        .await;
-    on_card.check_created();
-    let on_card = on_card.value();
+    steps.name("other", &other_page);
+    let asked = r#"
+POST {ws}/wikis/{wiki}/pages {"title": "sibling"} => 201 | sibling=/id
+POST {ws}/wikis/{wiki}/pages {"title": "below", "parentId": "{page}"} => 201 | child=/id
+POST {comments} {"body": {says here}} => 201 | comment=/ | here=/id
+POST {ws}/boards {"visibility": "private"} => 201 | board=/id
+POST {ws}/boards/{board}/cards {"title": "a card"} => 201 | card=/id
+POST {ws}/boards/{board}/cards/{card}/comments {"body": {says on a card}} => 201"#;
+    let on_card = steps.run(asked).await.value();
+    let comment = steps.json("{comment}");
+    let child = json!({"id": steps.named("child"), "updatedAt": 1});
+    let sibling = steps.named("sibling").to_owned();
 
-    let nothing = json!({"id": UNKNOWN_ID, "updatedAt": 1});
-    let none = on_theirs(client, TEST_WS, &wiki, &page, &nothing).await;
+    let none = on_theirs(client, TEST_WS, &wiki, &page, &nothing()).await;
     assert_eq!(none, [200, 201, 404, 404, 404]);
     for (wiki, page, comment, what) in [
         (&wiki, &sibling, &comment, "on another page"),
@@ -275,46 +208,24 @@ async fn a_comment_is_reached_through_its_own_page_only() {
         (&wiki, &page, &child, "a page below"),
         (&wiki, &page, &on_card, "a card's"),
     ] {
-        assert_eq!(
-            on_theirs(client, TEST_WS, wiki, page, comment).await,
-            none,
-            "{what}"
-        );
+        let answered = on_theirs(client, TEST_WS, wiki, page, comment).await;
+        assert_eq!(answered, none, "{what}");
     }
-    // Nor is the page of another wiki one to comment on, nor a card a page.
-    for (wiki, page) in [(&wiki, &other_page), (&board, &card)] {
-        let made = client
-            .post(
-                &comments_of(TEST_WS, wiki, page),
-                &json!({"body": text("stray")}),
-            )
-            .await;
-        made.check_not_found();
-    }
-    // Nor is a page's comment one of a card's, under a card the user has.
-    let below = format!("{TEST_WS}/boards/{board}/cards/{card}");
-    let block = format!("{below}/comments/{}", id(&comment));
-    let attachment = format!("{below}/attachments/{}", id(&comment));
-    for refused in [
-        client
-            .patch(&block, &json!({"body": text("x"), "readAt": 1}))
-            .await,
-        client.delete(&block).await,
-        client.get(&format!("{block}/versions")).await,
-        client.post(&format!("{block}/restore"), &json!({})).await,
-        client.delete(&attachment).await,
-        client
-            .post(&format!("{attachment}/restore"), &json!({}))
-            .await,
-    ] {
-        refused.check_not_found();
-    }
-    // The comment is still there, as it was.
-    let listed = client
-        .get(&comments_of(TEST_WS, &wiki, &page))
-        .await
-        .value();
-    assert_eq!(listed[0]["body"], text("here"));
+    steps.name("below", steps.filled("{ws}/boards/{board}/cards/{card}"));
+    let asked = r#"
+# Nor is the page of another wiki one to comment on, nor a card a page.
+POST {ws}/wikis/{wiki}/pages/{other}/comments {"body": {says stray}} => 404
+POST {ws}/wikis/{board}/pages/{card}/comments {"body": {says stray}} => 404
+# Nor is a page's comment one of a card's, under a card the user has.
+PATCH {below}/comments/{here} {"body": {says x}, "readAt": 1} => 404
+DELETE {below}/comments/{here} => 404
+GET {below}/comments/{here}/versions => 404
+POST {below}/comments/{here}/restore {} => 404
+DELETE {below}/attachments/{here} => 404
+POST {below}/attachments/{here}/restore {} => 404
+# The comment is still there, as it was.
+GET {comments} => 200 | /0/body is {says here}"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -322,95 +233,54 @@ async fn a_comment_is_reached_through_its_own_page_only() {
 /// more: the request names nothing else of it.
 #[tokio::test]
 async fn a_comment_is_a_text_written_over_what_was_read() {
-    let th = Setup::native().start().await.init_basic().await;
-    let client = &th.client;
-    let (wiki, page) = wiki_of(client, "private").await;
-    let comments = comments_of(TEST_WS, &wiki, &page);
-    let empty = json!({"type": "doc", "content": []});
-    for (refused, at) in [
-        (json!({}), Some("/body")),
-        (json!({"body": null}), Some("/body")),
-        (json!({"body": empty}), Some("/body")),
-        // Unknown fields in the request body are rejected by field name.
-        (json!({"body": text("x"), "parentId": UNKNOWN_ID}), None),
-        (json!({"body": text("x"), "type": "card"}), None),
-    ] {
-        let made = client.post(&comments, &refused).await;
-        made.check_bad_request();
-        assert_eq!(
-            made.refused_place().as_deref(),
-            at,
-            "{refused}: {}",
-            made.text()
-        );
-    }
-    let comment = written(client, &wiki, &page, "first").await;
-    let at = format!("{comments}/{}", id(&comment));
+    let (th, mut steps, ..) = started("private").await;
+    let asked = r#"
+POST {comments} {} => 400 | at /body
+POST {comments} {"body": null} => 400 | at /body
+POST {comments} {"body": {"type": "doc", "content": []}} => 400 | at /body
+# Unknown fields in the request body are rejected by field name.
+POST {comments} {"body": {says x}, "parentId": "{unknown}"} => 400 | lacks errors
+POST {comments} {"body": {says x}, "type": "card"} => 400 | lacks errors
+POST {comments} {"body": {says first}} => 201 | comment=/id | read=/updatedAt"#;
+    let comment = steps.run(asked).await.value();
     let stale = comment["updatedAt"].as_i64().expect("a time") - 1;
-    let conflict = client
-        .patch(&at, &json!({"body": text("late"), "readAt": stale}))
-        .await;
-    assert_eq!(conflict.status.as_u16(), 409, "{}", conflict.text());
-    for (refused, place) in [
-        (json!({"body": text("x")}), Some("/readAt")),
-        (
-            json!({"body": null, "readAt": comment["updatedAt"]}),
-            Some("/body"),
-        ),
-        (
-            json!({"body": text("x"), "readAt": comment["updatedAt"], "parentId": page}),
-            None,
-        ),
-    ] {
-        let patched = client.patch(&at, &refused).await;
-        patched.check_bad_request();
-        assert_eq!(patched.refused_place().as_deref(), place, "{refused}");
-    }
-    let listed = client.get(&comments).await.value();
-    assert_eq!(listed[0]["body"], text("first"));
-    assert!(listed[0].get("editedAt").is_none(), "{listed}");
-    // The tree has the page alone.
-    let tree = client
-        .get(&format!("{TEST_WS}/wikis/{wiki}/pages"))
-        .await
-        .value();
-    assert_eq!(tree.as_array().map(Vec::len), Some(1), "{tree}");
+    steps.name("stale", stale.to_string());
+    let asked = r#"
+PATCH {comments}/{comment} {"body": {says late}, "readAt": {stale}} => 409
+PATCH {comments}/{comment} {"body": {says x}} => 400 | at /readAt
+PATCH {comments}/{comment} {"body": null, "readAt": {read}} => 400 | at /body
+PATCH {comments}/{comment} {"body": {says x}, "readAt": {read}, "parentId": "{page}"} => 400
+    | lacks errors
+GET {comments} => 200 | /0/body is {says first} | /0 lacks editedAt
+# The tree has the page alone.
+GET {ws}/wikis/{wiki}/pages => 200 | len 1"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
 /// The members of the wiki are told of a comment written on a page, as of a card's.
 #[tokio::test]
 async fn the_members_of_the_wiki_are_told_of_a_comment() {
-    let th = Setup::native().start().await.init_basic().await;
+    let (th, _, wiki, page) = started("private").await;
     let member = th.client2.me().await.id;
-    let (wiki, page) = wiki_of(&th.client, "private").await;
     put_on(&th.client, &wiki, &member, "viewer").await;
     let mut listener =
         WorkspaceSocket::subscribe(&th, &th.client2, TEST_WORKSPACE_ID, &member).await;
     let comment = written(&th.client, &wiki, &page, "told").await;
+    let of_comment = |told: &Value| told["block"]["id"] == comment["id"];
     let mut heard = Vec::new();
     for _ in 0..20 {
         heard.extend(listener.drain().await);
-        if heard
-            .iter()
-            .any(|told| told["block"]["id"] == comment["id"])
-        {
+        if heard.iter().any(of_comment) {
             break;
         }
     }
-    let told = heard
-        .iter()
-        .find(|told| told["block"]["id"] == comment["id"])
-        .unwrap_or_else(|| panic!("told of the comment: {heard:?}"));
+    let told = heard.iter().find(|told| of_comment(told));
+    let told = told.unwrap_or_else(|| panic!("told of the comment: {heard:?}"));
     assert_eq!(told["type"], "blockChanged");
-    assert_eq!(
-        (
-            &told["block"]["type"],
-            &told["block"]["parentId"],
-            &told["block"]["containerId"]
-        ),
-        (&json!("comment"), &json!(page), &json!(wiki))
-    );
+    let block = &told["block"];
+    let of = (&block["type"], &block["parentId"], &block["containerId"]);
+    assert_eq!(of, (&json!("comment"), &json!(page), &json!(wiki)));
     th.teardown().await;
 }
 
@@ -418,47 +288,25 @@ async fn the_members_of_the_wiki_are_told_of_a_comment() {
 /// on its own keeps what it said before for the wiki's members.
 #[tokio::test]
 async fn the_comments_of_a_page_in_the_trash_are_not_there() {
-    let th = Setup::native().start().await.init_basic().await;
-    let client = &th.client;
-    let (wiki, page) = wiki_of(client, "private").await;
-    let comments = comments_of(TEST_WS, &wiki, &page);
-    let comment = written(client, &wiki, &page, "first").await;
-    let at = format!("{comments}/{}", id(&comment));
-    client
-        .patch(
-            &at,
-            &json!({"body": text("second"), "readAt": comment["updatedAt"]}),
-        )
-        .await
-        .check_ok();
-    let gone = written(client, &wiki, &page, "gone").await;
-    let gone_at = format!("{comments}/{}", id(&gone));
-    client.delete(&gone_at).await.check_no_content();
-    client.get(&format!("{gone_at}/versions")).await.check_ok();
-    let listed = client.get(&comments).await.value();
-    assert_eq!(listed.as_array().map(Vec::len), Some(1), "{listed}");
-
-    client
-        .delete(&format!("{TEST_WS}/wikis/{wiki}/pages/{page}"))
-        .await
-        .check_no_content();
-    let nothing = json!({"id": UNKNOWN_ID, "updatedAt": 1});
-    let none = on_theirs(client, TEST_WS, &wiki, UNKNOWN_ID, &nothing).await;
+    let (th, mut steps, wiki, page) = started("private").await;
+    let asked = r#"
+POST {comments} {"body": {says first}} => 201 | comment=/id | read=/updatedAt | first=/
+PATCH {comments}/{comment} {"body": {says second}, "readAt": {read}} => 200
+POST {comments} {"body": {says gone}} => 201 | gone=/id
+DELETE {comments}/{gone} => 204
+GET {comments}/{gone}/versions => 200
+GET {comments} => 200 | len 1
+DELETE {ws}/wikis/{wiki}/pages/{page} => 204"#;
+    steps.run(asked).await;
+    let comment = steps.json("{first}");
+    let none = on_theirs(&th.client, TEST_WS, &wiki, UNKNOWN_ID, &nothing()).await;
     assert_eq!(none, [404; 5]);
-    assert_eq!(
-        on_theirs(client, TEST_WS, &wiki, &page, &comment).await,
-        none
-    );
-    client
-        .get(&format!("{gone_at}/versions"))
-        .await
-        .check_not_found();
+    let answered = on_theirs(&th.client, TEST_WS, &wiki, &page, &comment).await;
+    assert_eq!(answered, none);
+    steps.run("GET {comments}/{gone}/versions => 404").await;
     // The comment went with the page.
-    let deleted = th
-        .app
-        .deleted_block(&id(&comment))
-        .await
-        .expect("the trash");
+    let deleted = th.app.deleted_block(&id(&comment)).await;
+    let deleted = deleted.expect("the trash");
     assert!(deleted.is_some(), "the comment is in the trash");
     th.teardown().await;
 }
@@ -469,92 +317,45 @@ async fn the_comments_of_a_page_in_the_trash_are_not_there() {
 /// it and not alone, and none while the page is in the trash.
 #[tokio::test]
 async fn a_comment_deleted_on_its_own_comes_back_onto_its_page() {
-    let th = Setup::native().start().await.init_basic().await;
+    let (th, mut steps, wiki, _) = started("private").await;
     let member = th.client2.me().await.id;
-    let (wiki, page) = wiki_of(&th.client, "private").await;
     put_on(&th.client, &wiki, &member, "commenter").await;
-    let comments = comments_of(TEST_WS, &wiki, &page);
-    let undelete = |id: &str| format!("{comments}/{id}/restore");
-
-    // Their own, deleted and brought back by them.
-    let own = written(&th.client2, &wiki, &page, "mine").await;
-    th.client2
-        .delete(&format!("{comments}/{}", id(&own)))
-        .await
-        .check_no_content();
-    let back = th.client2.post(&undelete(&id(&own)), &json!({})).await;
-    back.check_ok();
-    assert_eq!(back.value()["body"], text("mine"));
-    let listed = th.client2.get(&comments).await.value();
-    assert_eq!(listed.as_array().map(Vec::len), Some(1), "{listed}");
-    // Twice is not there any more to bring back.
-    th.client2
-        .post(&undelete(&id(&own)), &json!({}))
-        .await
-        .check_not_found();
-
-    // Theirs, deleted by the admin: the admin's to bring back, not the author's.
-    th.client
-        .delete(&format!("{comments}/{}", id(&own)))
-        .await
-        .check_no_content();
-    let refused = th.client2.post(&undelete(&id(&own)), &json!({})).await;
-    refused.check_forbidden();
-    assert!(
-        refused.text().contains("somebody else deleted"),
-        "{}",
-        refused.text()
-    );
-    // The admin's, deleted by the admin: not the commenter's.
-    let admins = written(&th.client, &wiki, &page, "the admin's").await;
-    th.client
-        .delete(&format!("{comments}/{}", id(&admins)))
-        .await
-        .check_no_content();
-    th.client2
-        .post(&undelete(&id(&admins)), &json!({}))
-        .await
-        .check_forbidden();
-    th.client
-        .post(&undelete(&id(&own)), &json!({}))
-        .await
-        .check_ok();
-
-    // Under another page of the same wiki, as no comment, and as nothing at all: not
-    // there, to the letter.
-    let sibling = th
-        .client
-        .post(
-            &format!("{TEST_WS}/wikis/{wiki}/pages"),
-            &json!({"title": "sibling"}),
-        )
-        .await;
-    sibling.check_created();
-    let sibling = id(&sibling.value());
-    let none = th.client.post(&undelete(UNKNOWN_ID), &json!({})).await;
-    none.check_not_found();
+    let asked = r#"
+# Their own, deleted and brought back by them.
+member: POST {comments} {"body": {says mine}} => 201 | own=/id
+member: DELETE {comments}/{own} => 204
+member: POST {comments}/{own}/restore {} => 200 | /body is {says mine}
+member: GET {comments} => 200 | len 1
+# Twice is not there any more to bring back.
+member: POST {comments}/{own}/restore {} => 404
+# Theirs, deleted by the admin: the admin's to bring back, not the author's.
+DELETE {comments}/{own} => 204
+member: POST {comments}/{own}/restore {} => 403 | with somebody else deleted
+# The admin's, deleted by the admin: not the commenter's.
+POST {comments} {"body": {says the admin's}} => 201 | admins=/id
+DELETE {comments}/{admins} => 204
+member: POST {comments}/{admins}/restore {} => 403
+POST {comments}/{own}/restore {} => 200
+# Under another page of the same wiki, as no comment, and as nothing at all: not
+# there, to the letter.
+POST {ws}/wikis/{wiki}/pages {"title": "sibling"} => 201 | sibling=/id
+POST {comments}/{unknown}/restore {} => 404"#;
+    let none = steps.run(asked).await;
     for named in [
-        format!(
-            "{TEST_WS}/wikis/{wiki}/pages/{sibling}/comments/{}/restore",
-            id(&admins)
-        ),
-        undelete(&page),
+        "{ws}/wikis/{wiki}/pages/{sibling}/comments/{admins}/restore",
+        "{comments}/{page}/restore",
     ] {
-        let answer = th.client.post(&named, &json!({})).await;
+        let answer = steps.ask(&format!("POST {named} {{}}")).await;
         assert_eq!(answer.problem(), none.problem(), "{named}");
     }
     // An editor, no admin, does not bring back somebody else's.
     put_on(&th.client, &wiki, &member, "editor").await;
-    th.client2
-        .post(&undelete(&id(&admins)), &json!({}))
-        .await
-        .check_forbidden();
+    let refused = "member: POST {comments}/{admins}/restore {} => 403";
+    steps.run(refused).await;
     // A viewer brings nothing back, refused before anything is looked for.
     put_on(&th.client, &wiki, &member, "viewer").await;
-    th.client2
-        .post(&undelete(UNKNOWN_ID), &json!({}))
-        .await
-        .check_forbidden();
+    let refused = "member: POST {comments}/{unknown}/restore {} => 403";
+    steps.run(refused).await;
 
     th.teardown().await;
 }
@@ -563,48 +364,30 @@ async fn a_comment_deleted_on_its_own_comes_back_onto_its_page() {
 /// its own.
 #[tokio::test]
 async fn a_comment_gone_with_its_page_comes_back_with_the_page() {
-    let th = Setup::native().start().await.init_basic().await;
-    let (wiki, page) = wiki_of(&th.client, "private").await;
-    let comments = comments_of(TEST_WS, &wiki, &page);
-    let undelete = |id: &str| format!("{comments}/{id}/restore");
-    let own = written(&th.client, &wiki, &page, "deleted on its own").await;
-    th.client
-        .delete(&format!("{comments}/{}", id(&own)))
-        .await
-        .check_no_content();
-    let with_page = written(&th.client, &wiki, &page, "with the page").await;
-    th.client
-        .delete(&format!("{TEST_WS}/wikis/{wiki}/pages/{page}"))
-        .await
-        .check_no_content();
-    // While the page is in the trash, nothing of it comes back.
-    th.client
-        .post(&undelete(&id(&own)), &json!({}))
-        .await
-        .check_not_found();
-    th.client
-        .post(
-            &format!("{TEST_WS}/wikis/{wiki}/pages/{page}/restore"),
-            &json!({}),
-        )
-        .await
-        .check_ok();
-    th.client
-        .post(&undelete(&id(&with_page)), &json!({}))
-        .await
-        .check_not_found();
-    let listed = th.client.get(&comments).await.value();
+    let (th, mut steps, ..) = started("private").await;
+    let asked = r#"
+POST {comments} {"body": {says deleted on its own}} => 201 | own=/id
+DELETE {comments}/{own} => 204
+POST {comments} {"body": {says with the page}} => 201 | with=/id
+DELETE {ws}/wikis/{wiki}/pages/{page} => 204
+# While the page is in the trash, nothing of it comes back.
+POST {comments}/{own}/restore {} => 404
+POST {ws}/wikis/{wiki}/pages/{page}/restore {} => 200
+POST {comments}/{with}/restore {} => 404
+GET {comments} => 200"#;
+    let listed = steps.run(asked).await.value();
     let listed: Vec<String> = listed.as_array().expect("a list").iter().map(id).collect();
+    let (with_page, own) = (
+        steps.named("with").to_owned(),
+        steps.named("own").to_owned(),
+    );
     assert!(
-        listed.contains(&id(&with_page)),
+        listed.contains(&with_page),
         "back with its page: {listed:?}"
     );
     // The one deleted on its own before stays in the trash, and comes back on its own.
-    assert!(!listed.contains(&id(&own)), "{listed:?}");
-    th.client
-        .post(&undelete(&id(&own)), &json!({}))
-        .await
-        .check_ok();
+    assert!(!listed.contains(&own), "{listed:?}");
+    steps.run("POST {comments}/{own}/restore {} => 200").await;
     th.teardown().await;
 }
 
@@ -612,36 +395,14 @@ async fn a_comment_gone_with_its_page_comes_back_with_the_page() {
 /// what names the card, for the wiki's readers.
 #[tokio::test]
 async fn a_comment_that_names_a_card_is_its_pages_naming_of_it() {
-    let th = Setup::native().start().await.init_basic().await;
-    let client = &th.client;
-    let (wiki, page) = wiki_of(client, "private").await;
-    let board = client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({"visibility": "private"}),
-        )
-        .await;
-    board.check_created();
-    let board = id(&board.value());
-    let card = client
-        .post(
-            &format!("{TEST_WS}/boards/{board}/cards"),
-            &json!({"title": "named"}),
-        )
-        .await;
-    card.check_created();
-    let card = id(&card.value());
-    let naming = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-        {"type": "reference", "attrs": {"id": card}}
-    ]}]});
-    client
-        .post(
-            &comments_of(TEST_WS, &wiki, &page),
-            &json!({ "body": naming }),
-        )
-        .await
-        .check_created();
-    let naming = client.get(&format!("{TEST_WS}/references/to/{card}")).await;
-    assert!(naming.text().contains(&page), "{}", naming.text());
+    let (th, mut steps, ..) = started("private").await;
+    let asked = r#"
+POST {ws}/boards {"visibility": "private"} => 201 | board=/id
+POST {ws}/boards/{board}/cards {"title": "named"} => 201 | card=/id
+POST {comments} {"body": {"type": "doc", "content": [{"type": "paragraph", "content": [
+    {"type": "reference", "attrs": {"id": "{card}"}}]}]}} => 201"#;
+    steps.run(asked).await;
+    let naming = steps.ask("GET {ws}/references/to/{card}").await.text();
+    assert!(naming.contains(steps.named("page")), "{naming}");
     th.teardown().await;
 }

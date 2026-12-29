@@ -1,7 +1,38 @@
 //! The category routes: what each takes and refuses, and the exact answers.
 
 use super::*;
+use crate::steps::Steps;
 use fvoci_model::MAX_TIME_MILLIS;
+
+/// What is told of a category that is not there for who asks.
+const NO_CATEGORY: &str = r#"404 | /detail is "category not found""#;
+
+/// What is told of a request that is a bad one and nothing more particular.
+const BAD_REQUEST: &str = r#"400 | /type is "/problems/bad-request""#;
+
+/// What is told of a method the path does not take.
+const NOT_ALLOWED: &str = r#"405 | /detail is "method not allowed""#;
+
+/// The steps of a server about the categories of `user_id`, its first user: `{mine}` is
+/// the two members that say whose a category of the root workspace is.
+fn steps_of(th: &TestServer, user_id: &str) -> Steps {
+    let mut steps = Steps::of(th);
+    let mine = format!(r#""userId": "{user_id}", "workspaceId": "{ROOT_WORKSPACE_ID}""#);
+    steps.name("user", user_id);
+    steps.name("mine", mine);
+    steps
+}
+
+/// A category of the root workspace called `name`, made by the first user, `user_id`.
+async fn made(th: &TestServer, user_id: &str, name: &str) -> Category {
+    create_category(&th.client, &category(ROOT_WORKSPACE_ID, user_id, name)).await
+}
+
+/// The first category the first user has in the root workspace, which the listing makes.
+async fn default_category(th: &TestServer) -> String {
+    let listed = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
+    listed[0].category.id.clone()
+}
 
 // ---------------------------------------------------------------------------------------
 // Category route validation and exact HTTP responses
@@ -12,22 +43,17 @@ async fn category_routes_need_a_session() {
     let th = Setup::native().start().await.init_basic().await;
     let anonymous = th.anonymous();
     let requests = [
-        (Method::POST, &format!("{ROOT_WS}/categories")),
-        (Method::PUT, &format!("{ROOT_WS}/category-order")),
-        (Method::PATCH, &format!("{ROOT_WS}/categories/any")),
-        (Method::DELETE, &format!("{ROOT_WS}/categories/any")),
-        (
-            Method::PUT,
-            &format!("{ROOT_WS}/categories/any/container-order"),
-        ),
-        (
-            Method::PUT,
-            &format!("{ROOT_WS}/categories/any/containers/any"),
-        ),
+        (Method::POST, "categories"),
+        (Method::PUT, "category-order"),
+        (Method::PATCH, "categories/any"),
+        (Method::DELETE, "categories/any"),
+        (Method::PUT, "categories/any/container-order"),
+        (Method::PUT, "categories/any/containers/any"),
     ];
 
     for (method, path) in requests {
-        let response = anonymous.send_raw_body(method.clone(), path, "{}").await;
+        let path = format!("{ROOT_WS}/{path}");
+        let response = anonymous.send_raw_body(method, &path, "{}").await;
         check_error(&response, StatusCode::UNAUTHORIZED, "no session token");
     }
 
@@ -43,8 +69,7 @@ async fn category_routes_need_a_workspace_that_exists() {
     let th = Setup::native().start().await.init_basic().await;
     let user = th.client.me().await;
     category_boards(&th.client, ROOT_WORKSPACE_ID).await;
-    let created =
-        create_category(&th.client, &category(ROOT_WORKSPACE_ID, &user.id, "Cat A")).await;
+    let created = made(&th, &user.id, "Cat A").await;
     let board = board_with_admin(&th, ROOT_WORKSPACE_ID, &user.id).await;
     file_board(&th.client, ROOT_WORKSPACE_ID, &created.id, &board.id).await;
     let before = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
@@ -55,23 +80,18 @@ async fn category_routes_need_a_workspace_that_exists() {
         let place = format!("{one}/containers/{}", board.id);
         let order = format!("{one}/container-order");
         let new = json!({"name": "New", "userId": user.id, "workspaceId": workspace_id});
+        let all = format!("/w/{workspace_id}/category-order");
         let requests = [
             (Method::POST, categories.clone(), new),
-            (
-                Method::PUT,
-                format!("/w/{workspace_id}/category-order"),
-                json!(ids(&before)),
-            ),
+            (Method::PUT, all, json!(ids(&before))),
             (Method::PATCH, one.clone(), json!({"name": "Renamed"})),
             (Method::DELETE, one.clone(), Value::Null),
             (Method::PUT, order, json!([board.id])),
             (Method::PUT, place, json!({"hidden": true})),
         ];
         for (method, path, body) in requests {
-            let response = th
-                .client
-                .send_raw_body(method, &path, &body.to_string())
-                .await;
+            let body = body.to_string();
+            let response = th.client.send_raw_body(method, &path, &body).await;
             check_error(&response, StatusCode::NOT_FOUND, "workspace not found");
         }
     }
@@ -90,25 +110,15 @@ async fn the_default_category_is_created_once_per_workspace() {
 
     let first = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
     let second = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
-    let other_workspace = category_boards(&th.client, TEST_WORKSPACE_ID).await;
+    let elsewhere = category_boards(&th.client, TEST_WORKSPACE_ID).await;
     let other_user = category_boards(&th.client2, ROOT_WORKSPACE_ID).await;
 
     assert_eq!(names(&first), ["Boards"], "created by the first listing");
     assert_eq!(second, first, "and not again by the second");
-    assert_eq!(
-        names(&other_workspace),
-        ["Boards"],
-        "each workspace has its own"
-    );
-    assert_ne!(
-        ids(&other_workspace),
-        ids(&first),
-        "with its own identifier"
-    );
-    assert_eq!(
-        other_workspace[0].category.workspace_id, TEST_WORKSPACE_ID,
-        "in that workspace"
-    );
+    assert_eq!(names(&elsewhere), ["Boards"], "each workspace has its own");
+    assert_ne!(ids(&elsewhere), ids(&first), "with its own identifier");
+    let place = &elsewhere[0].category.workspace_id;
+    assert_eq!(place, TEST_WORKSPACE_ID, "in that workspace");
     assert_eq!(names(&other_user), ["Boards"], "each user has their own");
     assert_ne!(ids(&other_user), ids(&first), "with its own identifier");
 
@@ -121,8 +131,7 @@ async fn the_default_category_is_created_once_per_workspace() {
 async fn a_custom_category_named_boards_stands_in_for_the_default_one() {
     let th = Setup::native().start().await.init_basic().await;
     let user = th.client.me().await;
-    let custom =
-        create_category(&th.client, &category(ROOT_WORKSPACE_ID, &user.id, "Boards")).await;
+    let custom = made(&th, &user.id, "Boards").await;
 
     let listed = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
 
@@ -139,85 +148,39 @@ async fn a_custom_category_named_boards_stands_in_for_the_default_one() {
 async fn create_category_answers_the_stored_category() {
     let th = Setup::native().start().await.init_basic().await;
     let user = th.client.me().await;
+    let mut steps = steps_of(&th, &user.id);
 
-    let response = th
-        .client
-        .post(
-            &format!("{ROOT_WS}/categories"),
-            &json!({"name": "Cat A", "userId": user.id, "workspaceId": ROOT_WORKSPACE_ID}),
-        )
-        .await;
-    let created: Category = response.created_json();
-    assert_eq!(
-        response.value(),
-        json!({
-            "id": created.id,
-            "name": "Cat A",
-            "userId": user.id,
-            "workspaceId": ROOT_WORKSPACE_ID,
-            "createdAt": created.created_at,
-            "updatedAt": created.created_at,
-            // Preserved quirk: a category created at the top is stored one place down.
-            "sortOrder": 10,
-            "type": "custom",
-        }),
-        "the created category"
-    );
+    let made = r#"POST {root}/categories {"name": "Cat A", {mine}} => 201"#;
+    let response = steps.run(made).await;
+    let created: Category = response.json();
+    let stored = json!({
+        "id": created.id, "name": "Cat A", "userId": user.id, "workspaceId": ROOT_WORKSPACE_ID,
+        "createdAt": created.created_at, "updatedAt": created.created_at,
+        // Preserved quirk: a category created at the top is stored one place down.
+        "sortOrder": 10, "type": "custom",
+    });
+    assert_eq!(response.value(), stored, "the created category");
     assert!(is_id(&created.id), "a generated identifier: {}", created.id);
     assert!(created.created_at > 0, "a creation time");
 
     // What the client may choose: the times and the type. A
     // negative sort order counts as zero and a `sorting` member is no member of a
     // category. The identifier is the server's to make.
-    let response = th
-        .client
-        .post(
-            &format!("{ROOT_WS}/categories"),
-            &json!({
-                "name": "With id",
-                "userId": user.id,
-                "workspaceId": ROOT_WORKSPACE_ID,
-                "sortOrder": -5,
-                "createdAt": 5,
-                "sorting": "alpha",
-                "type": "system",
-            }),
-        )
-        .await;
-    let answered = response.created_json::<Value>();
+    let chosen = r#"POST {root}/categories {"name": "With id", {mine}, "sortOrder": -5,
+    "createdAt": 5, "sorting": "alpha", "type": "system"} => 201"#;
+    let answered: Value = steps.run(chosen).await.json();
     let made_id = answered["id"].as_str().expect("an identifier").to_owned();
     assert!(is_id(&made_id), "a generated identifier: {made_id}");
-    assert_eq!(
-        answered,
-        json!({
-            "id": made_id,
-            "name": "With id",
-            "userId": user.id,
-            "workspaceId": ROOT_WORKSPACE_ID,
-            "createdAt": 5,
-            "updatedAt": 5,
-            "sortOrder": 10,
-            "type": "system",
-        }),
-        "the created category"
-    );
+    let stored = json!({
+        "id": made_id, "name": "With id", "userId": user.id, "workspaceId": ROOT_WORKSPACE_ID,
+        "createdAt": 5, "updatedAt": 5, "sortOrder": 10, "type": "system",
+    });
+    assert_eq!(answered, stored, "the created category");
 
     // A blank type is no type, and not the default; `null` is none (`request_forms`).
-    for blank in [json!("  "), json!("")] {
-        let response = th
-            .client
-            .post(
-                &format!("{ROOT_WS}/categories"),
-                &json!({"name": "Blank type", "userId": user.id, "workspaceId": ROOT_WORKSPACE_ID, "type": blank}),
-            )
-            .await;
-        response.check_bad_request();
-        assert_eq!(
-            response.refused_at(),
-            "/type",
-            "type {blank} is refused, not read as custom"
-        );
-    }
+    let blank = r#"POST {root}/categories {"name": "Blank type", {mine}, "type": "{blank}"}
+    => 400 | at /type"#;
+    steps.each("blank", &["  ", ""], blank).await;
 
     th.teardown().await;
 }
@@ -251,16 +214,11 @@ async fn create_category_refuses_times_and_places_past_what_is_kept() {
         ("sortOrder", json!(i64::MAX)),
         ("sortOrder", json!(2_147_483_648_i64)),
     ] {
-        let response = th
-            .client
-            .post(path, &body("x", member, value.clone()))
-            .await;
+        let asked = body("x", member, value.clone());
+        let response = th.client.post(path, &asked).await;
         response.check_bad_request();
-        assert_eq!(
-            response.refused_at(),
-            format!("/{member}"),
-            "{member}: {value}"
-        );
+        let place = response.refused_at();
+        assert_eq!(place, format!("/{member}"), "{member}: {value}");
     }
     assert_eq!(listed().await, before, "no refused category is stored");
 
@@ -268,23 +226,14 @@ async fn create_category_refuses_times_and_places_past_what_is_kept() {
     at_the_ends["updatedAt"] = json!(MAX_TIME_MILLIS);
     at_the_ends["sortOrder"] = json!(2_147_483_647_i64);
     let kept: Category = th.client.post(path, &at_the_ends).await.created_json();
-    assert_eq!(
-        (kept.created_at, kept.updated_at),
-        (MAX_TIME_MILLIS, MAX_TIME_MILLIS),
-        "the last time is kept as it is"
-    );
-    let next: Category = th
-        .client
-        .post(path, &body("Next", "sortOrder", json!(0)))
-        .await
-        .created_json();
+    let (times, last) = ((kept.created_at, kept.updated_at), MAX_TIME_MILLIS);
+    assert_eq!(times, (last, last), "the last time is kept as it is");
+    let next = body("Next", "sortOrder", json!(0));
+    let next: Category = th.client.post(path, &next).await.created_json();
     let ends = th.app.category(&kept.id).await.expect("it is stored");
-    assert!(
-        ends.sort_order > kept.sort_order && next.sort_order < ends.sort_order,
-        "a category made after it moves it down: {} then {}",
-        kept.sort_order,
-        ends.sort_order
-    );
+    let (was, now) = (kept.sort_order, ends.sort_order);
+    let moved = now > was && next.sort_order < now;
+    assert!(moved, "one made after it moves it down: {was} then {now}");
     th.teardown().await;
 }
 
@@ -295,60 +244,41 @@ async fn create_category_refuses_invalid_requests() {
     let user = th.client.me().await;
     let other = th.client2.me().await;
     let path = &format!("{ROOT_WS}/categories");
-    let invalid_type = r#"type must be "system" or "custom""#;
+    let mut steps = steps_of(&th, &user.id);
+    steps.name("other", &other.id);
+    steps.name("root-id", ROOT_WORKSPACE_ID);
     // A category is made for the session's user and nobody else, whatever else the
     // body says.
-    for body in [
-        json!({"name": "x", "userId": other.id, "workspaceId": ROOT_WORKSPACE_ID}),
-        json!({"name": "x", "workspaceId": ROOT_WORKSPACE_ID}),
-        json!({"name": "x", "userId": other.id, "workspaceId": ROOT_WORKSPACE_ID, "type": "bogus"}),
-        // Wrong-case field names are ignored as unknown, leaving `userId` absent.
-        json!({"name": "x", "userID": user.id, "workspaceID": ROOT_WORKSPACE_ID}),
-    ] {
-        let response = th.client.post(path, &body).await;
-        check_error(
-            &response,
-            StatusCode::FORBIDDEN,
-            "a user makes categories for themselves only",
-        );
-        assert_eq!(response.refused_at(), "/userId", "{body}");
-    }
+    let for_another = r#"
+POST {root}/categories {"name": "x", "userId": "{other}", "workspaceId": "{root-id}"} => OTHERS
+POST {root}/categories {"name": "x", "workspaceId": "{root-id}"} => OTHERS
+POST {root}/categories
+    {"name": "x", "userId": "{other}", "workspaceId": "{root-id}", "type": "bogus"} => OTHERS
+# Wrong-case field names are ignored as unknown, leaving `userId` absent.
+POST {root}/categories {"name": "x", "userID": "{user}", "workspaceID": "{root-id}"} => OTHERS"#;
+    let others = r#"403 | /detail is "a user makes categories for themselves only" | at /userId"#;
+    steps.run(&for_another.replace("OTHERS", others)).await;
 
     // Another workspace than the path's: one that exists, one that does not, and text that
     // is no identifier.
-    for workspace_id in [TEST_WORKSPACE_ID, UNKNOWN_ID, "1"] {
-        let body = json!({"name": "x", "userId": user.id, "workspaceId": workspace_id});
-        let response = th.client.post(path, &body).await;
-        check_error(&response, StatusCode::BAD_REQUEST, "workspaceId mismatch");
-    }
+    let elsewhere = r#"POST {root}/categories {"name": "x", "userId": "{user}", "workspaceId": "{at}"}
+    => 400 | /detail is "workspaceId mismatch""#;
+    let places = [TEST_WORKSPACE_ID, UNKNOWN_ID, "1"];
+    steps.each("at", &places, elsewhere).await;
 
-    let cases = [
-        (
-            "a blank name",
-            json!({"name": "  ", "userId": user.id, "workspaceId": ROOT_WORKSPACE_ID}),
-            "the category has no name".to_owned(),
-        ),
-        (
-            "a `null` name, no name and no string",
-            json!({"name": null, "userId": user.id, "workspaceId": ROOT_WORKSPACE_ID}),
-            "invalid type: null, expected a string".to_owned(),
-        ),
-        (
-            "a blank type, which is no type and not the default",
-            json!({"name": "x", "userId": user.id, "workspaceId": ROOT_WORKSPACE_ID, "type": " "}),
-            invalid_type.to_owned(),
-        ),
-        (
-            "a blank name and an unknown type: both are refused",
-            json!({"name": "", "userId": user.id, "workspaceId": ROOT_WORKSPACE_ID, "type": "bogus"}),
-            "2 members of the request were refused".to_owned(),
-        ),
-    ];
-    for (case, body, message) in cases {
-        let response = th.client.post(path, &body).await;
-        response.check_bad_request();
-        assert_eq!(response.error_message(), message, "{case}");
-    }
+    let cases = r#"
+# A blank name.
+POST {root}/categories {"name": "  ", {mine}} => 400 | /detail is "the category has no name"
+# A `null` name, no name and no string.
+POST {root}/categories {"name": null, {mine}}
+    => 400 | /detail is "invalid type: null, expected a string"
+# A blank type, which is no type and not the default.
+POST {root}/categories {"name": "x", {mine}, "type": " "}
+    => 400 | /detail is "type must be \"system\" or \"custom\""
+# A blank name and an unknown type: both are refused.
+POST {root}/categories {"name": "", {mine}, "type": "bogus"}
+    => 400 | /detail is "2 members of the request were refused""#;
+    steps.run(cases).await;
 
     // A body that is no JSON object with members of the right types is a bad request.
     for malformed in [
@@ -361,45 +291,24 @@ async fn create_category_refuses_invalid_requests() {
     ] {
         let response = th.client.send_raw_body(Method::POST, path, malformed).await;
         response.check_bad_request();
-        assert_eq!(
-            response.problem_type(),
-            "/problems/bad-request",
-            "{malformed}"
-        );
+        let kind = response.problem_type();
+        assert_eq!(kind, "/problems/bad-request", "{malformed}");
     }
 
     // The server makes the identifier. A request that names one is refused whether or
     // not somebody has a category of that identifier: the answer must not tell.
-    let others = create_category(
-        &th.client2,
-        &category(ROOT_WORKSPACE_ID, &other.id, "Theirs"),
-    )
-    .await;
-    for id in ["fresh", UNKNOWN_ID, others.id.as_str()] {
-        let named =
-            json!({"id": id, "name": "x", "userId": user.id, "workspaceId": ROOT_WORKSPACE_ID});
-        let response = th.client.post(path, &named).await;
-        check_error(
-            &response,
-            StatusCode::BAD_REQUEST,
-            "a new category cannot have an ID",
-        );
-        assert_eq!(response.refused_at(), "/id", "the member at fault");
-    }
-    th.client
-        .post(
-            path,
-            &json!({"name": "x", "userId": user.id, "workspaceId": ROOT_WORKSPACE_ID}),
-        )
-        .await
-        .check_created();
+    let theirs = category(ROOT_WORKSPACE_ID, &other.id, "Theirs");
+    let theirs = create_category(&th.client2, &theirs).await;
+    let named = r#"POST {root}/categories {"id": "{id}", "name": "x", {mine}}
+    => 400 | /detail is "a new category cannot have an ID" | at /id"#;
+    let named_ids = ["fresh", UNKNOWN_ID, theirs.id.as_str()];
+    steps.each("id", &named_ids, named).await;
+    let valid = r#"POST {root}/categories {"name": "x", {mine}} => 201"#;
+    steps.run(valid).await;
 
     let listed = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
-    assert_eq!(
-        names(&listed),
-        ["x", "Boards"],
-        "only the valid one was stored"
-    );
+    let stored = names(&listed);
+    assert_eq!(stored, ["x", "Boards"], "only the valid one was stored");
 
     th.teardown().await;
 }
@@ -413,67 +322,41 @@ async fn patch_category_changes_the_name_only_and_rejects_collapsed() {
     let th = Setup::native().start().await.init_basic().await;
     let user = th.client.me().await;
     // Read first: that makes the default category, which goes before the others.
-    let system = category_boards(&th.client, ROOT_WORKSPACE_ID)
-        .await
-        .into_iter()
-        .find(|entry| entry.category.category_type == CategoryType::System)
-        .expect("the default category")
-        .category;
-    let created =
-        create_category(&th.client, &category(ROOT_WORKSPACE_ID, &user.id, "Cat A")).await;
+    let listed = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
+    let mut listed = listed.into_iter();
+    let system = listed.find(|entry| entry.category.category_type == CategoryType::System);
+    let system = system.expect("the default category").category;
+    let created = made(&th, &user.id, "Cat A").await;
     let path = format!("{ROOT_WS}/categories/{}", created.id);
+    let mut steps = Steps::of(&th);
+    steps.name("category", &created.id);
+    steps.name("system", &system.id);
 
-    th.client
-        .patch(&path, &json!({"collapsed": true}))
-        .await
-        .check_bad_request();
+    let renamed = r#"
+PATCH {root}/categories/{category} {"collapsed": true} => 400
+PATCH {root}/categories/{category} {"name": " Cat A2 "} => 200"#;
+    let updated: Category = steps.run(renamed).await.json();
+    let mut expected = created.clone();
+    expected.name = "Cat A2".to_owned();
+    expected.updated_at = updated.updated_at;
+    assert_eq!(updated, expected, "the name changed, and nothing else");
 
-    let response = th.client.patch(&path, &json!({"name": " Cat A2 "})).await;
-    let updated: Category = response.ok_json();
-    assert_eq!(
-        updated,
-        Category {
-            name: "Cat A2".to_owned(),
-            updated_at: updated.updated_at,
-            ..created.clone()
-        },
-        "the name changed, and nothing else"
-    );
-
-    let response = th
-        .client
-        .patch(
-            &format!("{ROOT_WS}/categories/{}", system.id),
-            &json!({"name": "Renamed"}),
-        )
-        .await;
-    let kept: Category = response.ok_json();
+    let kept = r#"PATCH {root}/categories/{system} {"name": "Renamed"} => 200"#;
+    let kept: Category = steps.run(kept).await.json();
     assert_eq!(kept.name, system.name, "a system category keeps its name");
 
-    let theirs = create_category(
-        &th.client2,
-        &category(ROOT_WORKSPACE_ID, &th.client2.me().await.id, "Theirs"),
-    )
-    .await;
-    for route in [
-        format!("{TEST_WS}/categories/{}", created.id),
-        format!("{ROOT_WS}/categories/{UNKNOWN_ID}"),
-        format!("{ROOT_WS}/categories/nope"),
-        format!("{ROOT_WS}/categories/{}", theirs.id),
-    ] {
-        let response = th.client.patch(&route, &json!({"name": "n"})).await;
-        check_error(&response, StatusCode::NOT_FOUND, "category not found");
-    }
-    let response = th.client.patch(&path, &json!({"name": ""})).await;
-    check_error(
-        &response,
-        StatusCode::BAD_REQUEST,
-        "the category has no name",
-    );
-    th.client
-        .send_raw_body(Method::PATCH, &path, "{nope")
-        .await
-        .check_bad_request();
+    let theirs = category(ROOT_WORKSPACE_ID, &th.client2.me().await.id, "Theirs");
+    let theirs = create_category(&th.client2, &theirs).await;
+    steps.name("theirs", theirs.id);
+    let refused = r#"
+PATCH {ws}/categories/{category} {"name": "n"} => NONE
+PATCH {root}/categories/{unknown} {"name": "n"} => NONE
+PATCH {root}/categories/nope {"name": "n"} => NONE
+PATCH {root}/categories/{theirs} {"name": "n"} => NONE
+PATCH {root}/categories/{category} {"name": ""} => 400 | /detail is "the category has no name""#;
+    steps.run(&refused.replace("NONE", NO_CATEGORY)).await;
+    let malformed = th.client.send_raw_body(Method::PATCH, &path, "{nope").await;
+    malformed.check_bad_request();
     let stored = th.app.category(&created.id).await.expect("it is stored");
     assert_eq!(stored, updated, "none of these changed the category");
 
@@ -485,55 +368,33 @@ async fn patch_category_changes_the_name_only_and_rejects_collapsed() {
 async fn delete_category_over_the_api() {
     let th = Setup::native().start().await.init_basic().await;
     let user = th.client.me().await;
-    let default_id = category_boards(&th.client, ROOT_WORKSPACE_ID).await[0]
-        .category
-        .id
-        .clone();
-    let created =
-        create_category(&th.client, &category(ROOT_WORKSPACE_ID, &user.id, "Cat A")).await;
-    let path = format!("{ROOT_WS}/categories/{}", created.id);
+    let default_id = default_category(&th).await;
+    let created = made(&th, &user.id, "Cat A").await;
+    let mut steps = Steps::of(&th);
+    steps.name("category", &created.id);
+    steps.name("default", default_id);
 
-    for missing in [UNKNOWN_ID, "nope"] {
-        let response = th
-            .client
-            .delete(&format!("{ROOT_WS}/categories/{missing}"))
-            .await;
-        check_error(&response, StatusCode::NOT_FOUND, "category not found");
-    }
-
-    // In another workspace than its own the category does not exist.
-    let response = th
-        .client
-        .delete(&format!("{TEST_WS}/categories/{}", created.id))
-        .await;
-    check_error(&response, StatusCode::NOT_FOUND, "category not found");
-
-    let response = th
-        .client
-        .delete(&format!("{ROOT_WS}/categories/{default_id}"))
-        .await;
-    check_error(
-        &response,
-        StatusCode::FORBIDDEN,
-        "a system category cannot be deleted",
-    );
+    let refused = r#"
+DELETE {root}/categories/{unknown} => NONE
+DELETE {root}/categories/nope => NONE
+# In another workspace than its own the category does not exist.
+DELETE {ws}/categories/{category} => NONE
+DELETE {root}/categories/{default} => 403 | /detail is "a system category cannot be deleted""#;
+    steps.run(&refused.replace("NONE", NO_CATEGORY)).await;
 
     let listed = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
     assert_eq!(names(&listed), ["Cat A", "Boards"], "nothing was deleted");
 
     // A deletion has no result to answer with.
-    let response = th.client.delete(&path).await;
-    response.check_no_content();
-    let error = th
-        .app
-        .category(&created.id)
-        .await
-        .expect_err("the category is gone from the store");
+    let deleted = "DELETE {root}/categories/{category} => 204";
+    steps.run(deleted).await;
+    let error = th.app.category(&created.id).await;
+    let error = error.expect_err("the category is gone from the store");
     assert!(error.is_not_found(), "not found: {error:?}");
 
     // It is gone: there is nothing to delete a second time.
-    let response = th.client.delete(&path).await;
-    check_error(&response, StatusCode::NOT_FOUND, "category not found");
+    let gone = "DELETE {root}/categories/{category} => NONE";
+    steps.run(&gone.replace("NONE", NO_CATEGORY)).await;
 
     let listed = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
     assert_eq!(names(&listed), ["Boards"], "the category is gone");
@@ -554,81 +415,61 @@ async fn reorder_categories_over_the_api() {
     let response = th.client.send_raw_body(Method::PUT, path, "[]").await;
     response.check_ok();
     assert_eq!(response.value(), json!([]), "the answer to the empty order");
-    th.client
-        .send_raw_body(Method::PUT, path, "null")
-        .await
-        .check_bad_request();
+    let nothing = th.client.send_raw_body(Method::PUT, path, "null").await;
+    nothing.check_bad_request();
 
-    let default_id = category_boards(&th.client, ROOT_WORKSPACE_ID).await[0]
-        .category
-        .id
-        .clone();
-    let second = create_category(
-        &th.client,
-        &category(ROOT_WORKSPACE_ID, &user.id, "Category 2"),
-    )
-    .await;
-    let third = create_category(
-        &th.client,
-        &category(ROOT_WORKSPACE_ID, &user.id, "Category 3"),
-    )
-    .await;
+    let default_id = default_category(&th).await;
+    let second = made(&th, &user.id, "Category 2").await;
+    let third = made(&th, &user.id, "Category 3").await;
     let before = [third.id.as_str(), second.id.as_str(), default_id.as_str()];
     let listed = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
     assert_eq!(ids(&listed), before, "the order to begin with");
+    let mut steps = Steps::of(&th);
+    steps.name("default", &default_id);
+    steps.name("second", &second.id);
+    steps.name("third", &third.id);
 
-    let refused = [
-        json!([default_id, second.id]),
-        json!([default_id, second.id, "zzz"]),
-        json!([default_id, second.id, UNKNOWN_ID]),
-        json!([default_id, second.id, third.id, third.id]),
-        json!([]),
-        Value::Null,
-        json!({}),
-        json!("reorder"),
-    ];
-    for body in refused {
-        let response = th.client.put(path, &body).await;
-        response.check_bad_request();
-        assert_eq!(response.problem_type(), "/problems/bad-request", "{body}");
-    }
-    th.client
-        .send_raw_body(Method::PUT, path, "[")
-        .await
-        .check_bad_request();
+    let refused = r#"
+PUT {root}/category-order ["{default}", "{second}"] => BAD
+PUT {root}/category-order ["{default}", "{second}", "zzz"] => BAD
+PUT {root}/category-order ["{default}", "{second}", "{unknown}"] => BAD
+PUT {root}/category-order ["{default}", "{second}", "{third}", "{third}"] => BAD
+PUT {root}/category-order [] => BAD
+PUT {root}/category-order null => BAD
+PUT {root}/category-order {} => BAD
+PUT {root}/category-order "reorder" => BAD"#;
+    steps.run(&refused.replace("BAD", BAD_REQUEST)).await;
+    let cut_short = th.client.send_raw_body(Method::PUT, path, "[").await;
+    cut_short.check_bad_request();
     let listed = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
     assert_eq!(ids(&listed), before, "a refused order changes nothing");
 
     // Another user's order of these categories is refused: they are not theirs.
     category_boards(&th.client2, ROOT_WORKSPACE_ID).await;
-    let response = th.client2.put(path, &json!([default_id])).await;
-    response.check_bad_request();
+    let theirs = r#"member: PUT {root}/category-order ["{default}"] => 400"#;
+    steps.run(theirs).await;
     let listed = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
     assert_eq!(ids(&listed), before, "and changes nothing");
 
     let new_order = [default_id.as_str(), third.id.as_str(), second.id.as_str()];
-    let response = th.client.put(path, &new_order).await;
-    assert_eq!(response.ok_json::<Vec<String>>(), new_order, "the answer");
+    let reordered = r#"PUT {root}/category-order ["{default}", "{third}", "{second}"] => 200"#;
+    let answer: Vec<String> = steps.run(reordered).await.json();
+    assert_eq!(answer, new_order, "the answer");
     let listed = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
     assert_eq!(ids(&listed), new_order, "the new order");
-    let places: Vec<i64> = listed
-        .iter()
-        .map(|entry| entry.category.sort_order)
-        .collect();
-    assert_eq!(
-        places,
-        [10, 20, 30],
-        "the listing tells each category's place, from the first gap"
-    );
+    let places = listed.iter().map(|entry| entry.category.sort_order);
+    let places: Vec<i64> = places.collect();
+    let said = "the listing tells each category's place, from the first gap";
+    assert_eq!(places, [10, 20, 30], "{said}");
 
     // Naming one category twice is refused with 400 and changes nothing.
-    let twice = [default_id.as_str(), default_id.as_str(), second.id.as_str()];
-    th.client.put(path, &twice).await.check_bad_request();
+    let twice = r#"PUT {root}/category-order ["{default}", "{default}", "{second}"] => 400"#;
+    steps.run(twice).await;
     let listed = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
     assert_eq!(ids(&listed), new_order, "unchanged after duplicate IDs");
 
     // A new category comes first, also after a reorder.
-    let new = create_category(&th.client, &category(ROOT_WORKSPACE_ID, &user.id, "New")).await;
+    let new = made(&th, &user.id, "New").await;
     let listed = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
     assert_eq!(ids(&listed)[0], new.id, "the new category is first");
 
@@ -640,12 +481,8 @@ async fn reorder_categories_over_the_api() {
 async fn reorder_category_containers_over_the_api() {
     let th = Setup::native().start().await.init_basic().await;
     let user = th.client.me().await;
-    let default_id = category_boards(&th.client, ROOT_WORKSPACE_ID).await[0]
-        .category
-        .id
-        .clone();
-    let created =
-        create_category(&th.client, &category(ROOT_WORKSPACE_ID, &user.id, "Cat A")).await;
+    let default_id = default_category(&th).await;
+    let created = made(&th, &user.id, "Cat A").await;
     let boards = open_boards(&th, ROOT_WORKSPACE_ID, 3).await;
     for board_id in &boards {
         file_board(&th.client, ROOT_WORKSPACE_ID, &created.id, board_id).await;
@@ -653,66 +490,54 @@ async fn reorder_category_containers_over_the_api() {
     let path = format!("{ROOT_WS}/categories/{}/container-order", created.id);
     let order = async || {
         let listed = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
-        board_ids(entry(&listed, &created.id))
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
+        let boards = board_ids(entry(&listed, &created.id)).into_iter();
+        boards.map(str::to_owned).collect::<Vec<_>>()
     };
+    let mut steps = Steps::of(&th);
+    steps.name("category", &created.id);
+    steps.name("default", default_id);
+    for (name, board) in ["a", "b", "c"].into_iter().zip(&boards) {
+        steps.name(name, board);
+    }
 
     let new_order = [boards[1].as_str(), boards[2].as_str(), boards[0].as_str()];
-    let response = th.client.put(&path, &new_order).await;
-    assert_eq!(response.ok_json::<Vec<String>>(), new_order, "the answer");
+    let reordered =
+        r#"PUT {root}/categories/{category}/container-order ["{b}", "{c}", "{a}"] => 200"#;
+    let answer: Vec<String> = steps.run(reordered).await.json();
+    assert_eq!(answer, new_order, "the answer");
     assert_eq!(order().await, new_order, "the new order");
 
-    let refused = [
-        json!([boards[0], boards[1]]),
-        json!([boards[0], boards[1], "other"]),
-        json!([boards[0], boards[1], UNKNOWN_ID]),
-        json!([]),
-        Value::Null,
-        json!({}),
-    ];
-    for body in refused {
-        let response = th.client.put(&path, &body).await;
-        response.check_bad_request();
-        assert_eq!(response.problem_type(), "/problems/bad-request", "{body}");
-    }
-    th.client
-        .send_raw_body(Method::PUT, &path, "{")
-        .await
-        .check_bad_request();
+    let refused = r#"
+PUT {root}/categories/{category}/container-order ["{a}", "{b}"] => BAD
+PUT {root}/categories/{category}/container-order ["{a}", "{b}", "other"] => BAD
+PUT {root}/categories/{category}/container-order ["{a}", "{b}", "{unknown}"] => BAD
+PUT {root}/categories/{category}/container-order [] => BAD
+PUT {root}/categories/{category}/container-order null => BAD
+PUT {root}/categories/{category}/container-order {} => BAD"#;
+    steps.run(&refused.replace("BAD", BAD_REQUEST)).await;
+    let cut_short = th.client.send_raw_body(Method::PUT, &path, "{").await;
+    cut_short.check_bad_request();
     assert_eq!(order().await, new_order, "a refused order changes nothing");
 
     // A category of another workspace than the path's, and one that does not exist.
-    for route in [
-        format!("{TEST_WS}/categories/{}/container-order", created.id),
-        format!("{ROOT_WS}/categories/{UNKNOWN_ID}/container-order"),
-        format!("{ROOT_WS}/categories/nope/container-order"),
-    ] {
-        let response = th.client.put(&route, &new_order).await;
-        check_error(&response, StatusCode::NOT_FOUND, "category not found");
-    }
+    let elsewhere = r#"
+PUT {ws}/categories/{category}/container-order ["{b}", "{c}", "{a}"] => NONE
+PUT {root}/categories/{unknown}/container-order ["{b}", "{c}", "{a}"] => NONE
+PUT {root}/categories/nope/container-order ["{b}", "{c}", "{a}"] => NONE"#;
+    steps.run(&elsewhere.replace("NONE", NO_CATEGORY)).await;
     assert_eq!(order().await, new_order, "a refused order changes nothing");
 
     // The empty order of an empty category is answered with the empty list, not `null`.
-    let response = th
-        .client
-        .send_raw_body(
-            Method::PUT,
-            &format!("{ROOT_WS}/categories/{default_id}/container-order"),
-            "[]",
-        )
-        .await;
+    let empty = path.replace(&created.id, steps.named("default"));
+    let response = th.client.send_raw_body(Method::PUT, &empty, "[]").await;
     response.check_ok();
     assert_eq!(response.value(), json!([]), "the answer to the empty order");
 
     // A deleted category has no boards to order.
-    th.client
-        .delete(&format!("{ROOT_WS}/categories/{}", created.id))
-        .await
-        .check_no_content();
-    let response = th.client.put(&path, &new_order).await;
-    check_error(&response, StatusCode::NOT_FOUND, "category not found");
+    let deleted = r#"
+DELETE {root}/categories/{category} => 204
+PUT {root}/categories/{category}/container-order ["{b}", "{c}", "{a}"] => NONE"#;
+    steps.run(&deleted.replace("NONE", NO_CATEGORY)).await;
 
     th.teardown().await;
 }
@@ -723,90 +548,51 @@ async fn update_category_container_over_the_api() {
     let th = Setup::native().start().await.init_basic().await;
     let user = th.me_as_no_admin(&th.client).await;
     let board = board_with_admin(&th, ROOT_WORKSPACE_ID, &user.id).await;
-    let default_id = category_boards(&th.client, ROOT_WORKSPACE_ID).await[0]
-        .category
-        .id
-        .clone();
-    let created =
-        create_category(&th.client, &category(ROOT_WORKSPACE_ID, &user.id, "Cat A")).await;
-    let board_path = |workspace_id: &str, category_id: &str| {
-        format!(
-            "/w/{workspace_id}/categories/{category_id}/containers/{}",
-            board.id
-        )
-    };
+    let default_id = default_category(&th).await;
+    let created = made(&th, &user.id, "Cat A").await;
     let places = async || {
         let listed = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
-        (
-            board_ids(entry(&listed, &created.id))
-                .into_iter()
-                .map(str::to_owned)
-                .collect::<Vec<_>>(),
-            board_ids(entry(&listed, &default_id))
-                .into_iter()
-                .map(str::to_owned)
-                .collect::<Vec<_>>(),
-        )
+        let of = |id: &str| -> Vec<String> {
+            let boards = board_ids(entry(&listed, id)).into_iter();
+            boards.map(str::to_owned).collect()
+        };
+        (of(&created.id), of(&default_id))
     };
-    assert_eq!(
-        places().await,
-        (vec![], vec![board.id.clone()]),
-        "the board starts in the default category"
-    );
+    let at_first = (vec![], vec![board.id.clone()]);
+    let moved = (vec![board.id.clone()], vec![]);
+    let began = places().await;
+    assert_eq!(began, at_first, "the board starts in the default category");
+    let mut steps = Steps::of(&th);
+    steps.name("board", &board.id);
+    steps.name("category", &created.id);
+    steps.name("default", &default_id);
 
-    let response = th
-        .client
-        .put(&board_path(ROOT_WORKSPACE_ID, &created.id), &json!({}))
-        .await;
-    response.check_no_content();
-    assert_eq!(
-        places().await,
-        (vec![board.id.clone()], vec![]),
-        "the board moved"
-    );
+    let filed = "PUT {root}/categories/{category}/containers/{board} {} => 204";
+    steps.run(filed).await;
+    assert_eq!(places().await, moved, "the board moved");
 
     // A nonexistent, cross-workspace, or deleted category is refused without moving the board.
-    let deleted = create_category(
-        &th.client,
-        &category(ROOT_WORKSPACE_ID, &user.id, "Deleted"),
-    )
-    .await;
-    th.client
-        .delete(&format!("{ROOT_WS}/categories/{}", deleted.id))
-        .await
-        .check_no_content();
-    for path in [
-        board_path(ROOT_WORKSPACE_ID, UNKNOWN_ID),
-        board_path(ROOT_WORKSPACE_ID, "nope"),
-        board_path(TEST_WORKSPACE_ID, &default_id),
-        board_path(ROOT_WORKSPACE_ID, &deleted.id),
+    let deleted = made(&th, &user.id, "Deleted").await;
+    steps.name("deleted", &deleted.id);
+    steps.run("DELETE {root}/categories/{deleted} => 204").await;
+    for category in [
+        "{root}/categories/{unknown}",
+        "{root}/categories/nope",
+        "{ws}/categories/{default}",
+        "{root}/categories/{deleted}",
     ] {
-        let response = th.client.put(&path, &json!({})).await;
-        check_error(&response, StatusCode::NOT_FOUND, "category not found");
-        assert_eq!(
-            places().await,
-            (vec![board.id.clone()], vec![]),
-            "the board stays after {path}"
-        );
+        let refused = format!("PUT {category}/containers/{{board}} {{}} => {NO_CATEGORY}");
+        steps.run(&refused).await;
+        assert_eq!(places().await, moved, "the board stays after {category}");
     }
 
     // Only a board the user can see may be filed in a category.
     let private = board_of_somebody_else(&th, ROOT_WORKSPACE_ID).await;
-    for board_id in [UNKNOWN_ID, "no-such-board", private.as_str()] {
-        let response = th
-            .client
-            .put(
-                &format!("{ROOT_WS}/categories/{default_id}/containers/{board_id}"),
-                &json!({}),
-            )
-            .await;
-        check_error(&response, StatusCode::NOT_FOUND, "board not found");
-    }
-    assert_eq!(
-        places().await,
-        (vec![board.id.clone()], vec![]),
-        "nothing was filed"
-    );
+    let unseen = r#"PUT {root}/categories/{default}/containers/{it} {}
+    => 404 | /detail is "board not found""#;
+    let boards = [UNKNOWN_ID, "no-such-board", private.as_str()];
+    steps.each("it", &boards, unseen).await;
+    assert_eq!(places().await, moved, "nothing was filed");
 
     th.teardown().await;
 }
@@ -819,55 +605,36 @@ async fn the_word_reorder_is_an_identifier_like_any_other() {
     let th = Setup::native().start().await.init_basic().await;
     let user = th.client.me().await;
     category_boards(&th.client, ROOT_WORKSPACE_ID).await;
-    let created =
-        create_category(&th.client, &category(ROOT_WORKSPACE_ID, &user.id, "Cat A")).await;
+    let created = made(&th, &user.id, "Cat A").await;
     let board = board_with_admin(&th, ROOT_WORKSPACE_ID, &user.id).await;
     file_board(&th.client, ROOT_WORKSPACE_ID, &created.id, &board.id).await;
     let before = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
+    let mut steps = Steps::of(&th);
+    steps.name("category", &created.id);
 
-    // Among the categories: a change and a deletion of the category `reorder`.
-    let as_category = format!("{ROOT_WS}/categories/reorder");
-    let response = th
-        .client
-        .patch(&as_category, &json!({"name": "Renamed"}))
-        .await;
-    check_error(&response, StatusCode::NOT_FOUND, "category not found");
-    let response = th.client.delete(&as_category).await;
-    check_error(&response, StatusCode::NOT_FOUND, "category not found");
-
-    // Among the boards of a category: the place of the board `reorder`, which takes
-    // `PUT` alone (treating `reorder` as a container ID, never a reorder route).
-    let as_board = format!("{ROOT_WS}/categories/{}/containers/reorder", created.id);
-    let response = th.client.put(&as_board, &json!({})).await;
-    check_error(&response, StatusCode::NOT_FOUND, "board not found");
-    let response = th.client.delete(&as_board).await;
-    check_error(
-        &response,
-        StatusCode::METHOD_NOT_ALLOWED,
-        "method not allowed",
-    );
+    // Among the categories: a change and a deletion of the category `reorder`. Among the
+    // boards of a category: the place of the board `reorder`, which takes `PUT` alone
+    // (treating `reorder` as a container ID, never a reorder route).
+    let as_identifier = r#"
+PATCH {root}/categories/reorder {"name": "Renamed"} => NONE
+DELETE {root}/categories/reorder => NONE
+PUT {root}/categories/{category}/containers/reorder {} => 404 | /detail is "board not found"
+DELETE {root}/categories/{category}/containers/reorder => PUTS"#;
+    let as_identifier = as_identifier.replace("NONE", NO_CATEGORY);
+    let response = steps.run(&as_identifier.replace("PUTS", NOT_ALLOWED)).await;
     assert_eq!(response.header("allow"), "PUT", "what the path takes");
 
     let after = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
     assert_eq!(after, before, "none of these changed anything");
 
     // The paths of the orders take `PUT` and nothing else.
-    let response = th.client.delete(&format!("{ROOT_WS}/category-order")).await;
-    check_error(
-        &response,
-        StatusCode::METHOD_NOT_ALLOWED,
-        "method not allowed",
-    );
-    assert_eq!(response.header("allow"), "PUT", "what the path takes");
-
-    let order = format!("{ROOT_WS}/categories/{}/container-order", created.id);
-    let response = th.client.post_empty(&order).await;
-    check_error(
-        &response,
-        StatusCode::METHOD_NOT_ALLOWED,
-        "method not allowed",
-    );
-    assert_eq!(response.header("allow"), "PUT", "what the path takes");
+    for order in [
+        "DELETE {root}/category-order",
+        "POST {root}/categories/{category}/container-order",
+    ] {
+        let response = steps.run(&format!("{order} => {NOT_ALLOWED}")).await;
+        assert_eq!(response.header("allow"), "PUT", "what the path takes");
+    }
 
     th.teardown().await;
 }

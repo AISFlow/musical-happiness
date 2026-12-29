@@ -7,8 +7,9 @@
 #   test-services.sh postgres-17 | postgres-19
 #   test-services.sh stock-18
 #
-# It makes what xtask/src/containers.rs makes (`prepare_postgres`,
-# `prepare_object_store`): the same images, names, ports, credentials and role. Change
+# It makes what xtask/src/containers/ makes (`prepare_postgres` and
+# `prepare_object_store` in prepare.rs, the images in images.rs, the names and ports in
+# containers.rs above it): the same images, names, ports, credentials and role. Change
 # one with the other. FVOCI_TEST_PG_CONTAINER and FVOCI_TEST_PG_PORT name another
 # PostgreSQL container and port, as they do for xtask. `postgres-17` and `postgres-19`
 # make the same PostgreSQL from the image of that major, where xtask makes 18 only: the

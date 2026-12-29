@@ -19,180 +19,139 @@ use crate::fake_smtp::FakeSmtp;
 use crate::oidc::org_of;
 use crate::passkeys::with_password_step_up;
 use crate::plans::{grant, on as plans_on, operator};
+use crate::steps::Steps;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
+/// Where the operator lists the organizations that are to be deleted.
+const PENDING: &str = "/operator/organizations/pending-deletions";
+
+/// The quotes that are refused, and after the arrow the place each is refused at.
+const REFUSED_QUOTES: &str = r#"{"tier": "free", "billingMode": "per_seat", "seats": 2} -> /billingMode
+{"tier": "team", "billingMode": "per_seat", "seats": 0} -> /seats
+{"tier": "team", "billingMode": "flat", "seats": 2} -> /seats
+{"tier": "team", "billingMode": "per_seat"} -> /seats"#;
+
+/// The queries of the members of `{org}` that are refused; `{long}` is an overlong `q`.
+const REFUSED_MEMBERS: &str = r#"
+GET /org/{org}/members?perPage=0 => 400 | /errors/0/parameter is "perPage"
+GET /org/{org}/members?perPage=1001 => 400 | /errors/0/parameter is "perPage"
+GET /org/{org}/members?cursor=not-a-cursor => 400 | /errors/0/parameter is "cursor"
+GET /org/{org}/members?page=0 => 400 | /errors/0/parameter is "page"
+GET /org/{org}/members?q=%00 => 400 | /errors/0/parameter is "q"
+GET /org/{org}/members?q={long} => 400 | /errors/0/parameter is "q""#;
+
+/// Runs a statement as the system does.
+async fn execute(ts: &TestServer, sql: &str) {
+    let done = ts.app.store().system().execute_unchecked(sql).await;
+    done.expect("the statement runs");
+}
+
+/// The usage of the organization as `client` reads it.
+async fn usage_of(client: &Client, org_id: &str) -> OrgUsage {
+    client.get(&format!("/org/{org_id}/usage")).await.ok_json()
+}
+
 async fn verify_email(ts: &TestServer, user_id: &str) {
-    ts.app
-        .store()
-        .system()
-        .execute_unchecked(&format!(
-            "UPDATE users SET email_verified_at = now() WHERE id = '{user_id}'"
-        ))
-        .await
-        .expect("mark user email verified");
+    let verified = format!("UPDATE users SET email_verified_at = now() WHERE id = '{user_id}'");
+    execute(ts, &verified).await;
 }
 
 async fn wait_for_edu_token(smtp: &FakeSmtp, recipient: &str) -> String {
-    let body =
-        tokio::time::timeout(Duration::from_secs(15), async {
-            loop {
-                if let Some(msg) = smtp.messages().await.into_iter().find(|m| {
-                    m.recipient == recipient && m.decoded.contains("/confirm-email?edu=1#")
-                }) {
-                    return msg.decoded;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
+    let edu = |text: &str| text.contains("/confirm-email?edu=1#");
+    let arrives = async {
+        loop {
+            let mut messages = smtp.messages().await.into_iter();
+            if let Some(msg) = messages.find(|m| m.recipient == recipient && edu(&m.decoded)) {
+                return msg.decoded;
             }
-        })
-        .await
-        .expect("EDU verification email arrives");
-    let link = body
-        .lines()
-        .find(|line| line.starts_with("http") && line.contains("/confirm-email?edu=1#"))
-        .expect("EDU link line");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let body = tokio::time::timeout(Duration::from_secs(15), arrives).await;
+    let body = body.expect("EDU verification email arrives");
+    let linked = |line: &&str| line.starts_with("http") && edu(line);
+    let link = body.lines().find(linked);
+    let link = link.expect("EDU link line");
     link.split_once('#').expect("fragment").1.trim().to_owned()
 }
 
 async fn issue_pat(client: &Client, workspace_id: &str) -> String {
-    let resp: Value = client
-        .post(
-            "/users/me/api-tokens",
-            &json!({
-                "name": "wave31-pat",
-                "scope": "write",
-                "workspaceIds": [workspace_id],
-            }),
-        )
-        .await
-        .created_json();
+    let pat = json!({"name": "wave31-pat", "scope": "write", "workspaceIds": [workspace_id]});
+    let issued = client.post("/users/me/api-tokens", &pat).await;
+    let resp: Value = issued.created_json();
     resp["token"].as_str().expect("pat secret").to_owned()
 }
 
 async fn assert_quote_endpoint(client: &Client, path: &str) {
-    let per_seat: PlanQuote = client
-        .post(
-            path,
-            &json!({"tier": "team", "billingMode": "per_seat", "seats": 3}),
-        )
-        .await
-        .ok_json();
+    let seats = |seats: u32| json!({"tier": "team", "billingMode": "per_seat", "seats": seats});
+    let per_seat: PlanQuote = client.post(path, &seats(3)).await.ok_json();
     assert_eq!(per_seat.billing_mode, BillingMode::PerSeat, "{path}");
     assert_eq!(per_seat.licensed_seats, Some(3), "{path}");
     assert!(!per_seat.snapped_to_flat, "{path} should not snap at 3");
     assert_eq!(per_seat.break_even_seats, Some(5), "{path}");
-    assert_eq!(per_seat.entitlements.max_members, Some(3), "{path}");
-    assert_eq!(
-        per_seat.entitlements.max_storage_bytes,
-        Some(150 * GIB),
-        "{path}"
-    );
-    assert_eq!(
-        per_seat.entitlements.form_submissions_per_month,
-        Some(7_500),
-        "{path}"
-    );
-    assert_eq!(
-        per_seat.entitlements.workspace_mail_per_month,
-        Some(7_500),
-        "{path}"
-    );
+    let scaled = per_seat.entitlements;
+    assert_eq!(scaled.max_members, Some(3), "{path}");
+    assert_eq!(scaled.max_storage_bytes, Some(150 * GIB), "{path}");
+    assert_eq!(scaled.form_submissions_per_month, Some(7_500), "{path}");
+    assert_eq!(scaled.workspace_mail_per_month, Some(7_500), "{path}");
 
-    let snapped: PlanQuote = client
-        .post(
-            path,
-            &json!({"tier": "team", "billingMode": "per_seat", "seats": 5}),
-        )
-        .await
-        .ok_json();
+    let snapped: PlanQuote = client.post(path, &seats(5)).await.ok_json();
     assert_eq!(snapped.billing_mode, BillingMode::Flat, "{path}");
     assert_eq!(snapped.licensed_seats, None, "{path}");
     assert!(snapped.snapped_to_flat, "{path} should snap at 5");
     assert_eq!(snapped.break_even_seats, Some(5), "{path}");
     assert_eq!(snapped.entitlements.max_members, None, "{path}");
-    assert_eq!(
-        snapped.entitlements.max_storage_bytes,
-        Some(300 * GIB),
-        "server storage ceiling bounds quote"
-    );
+    // The server's storage ceiling bounds the quote.
+    let storage = snapped.entitlements.max_storage_bytes;
+    assert_eq!(storage, Some(300 * GIB), "{path}: the ceiling");
 
-    for (body, pointer) in [
-        (
-            json!({"tier": "free", "billingMode": "per_seat", "seats": 2}),
-            "/billingMode",
-        ),
-        (
-            json!({"tier": "team", "billingMode": "per_seat", "seats": 0}),
-            "/seats",
-        ),
-        (
-            json!({"tier": "team", "billingMode": "flat", "seats": 2}),
-            "/seats",
-        ),
-        (json!({"tier": "team", "billingMode": "per_seat"}), "/seats"),
-    ] {
+    for refused in REFUSED_QUOTES.lines() {
+        let (body, pointer) = refused.split_once(" -> ").expect("a quote and a place");
+        let body: Value = serde_json::from_str(body).expect("the JSON of a quote");
         let resp = client.post(path, &body).await;
         resp.check_status(StatusCode::BAD_REQUEST);
         let value = resp.value();
         assert_eq!(value["errors"][0]["pointer"], pointer, "{path}");
         let detail = value["detail"].as_str().unwrap_or("");
-        assert!(
-            !detail.contains("licensedSeats"),
-            "{path} detail must refer to seats, not licensedSeats: {detail:?}"
-        );
+        // The detail must refer to seats, not licensedSeats.
+        let licensed = detail.contains("licensedSeats");
+        assert!(!licensed, "{path} detail names licensedSeats: {detail:?}");
     }
 }
 
 #[tokio::test]
 async fn plan_quote_endpoints_normalize_auto_snap_ceilings_and_flags() {
-    let ts = Setup::local_mode()
-        .configure(|cfg| {
-            plans_on(cfg);
-            // Set server storage ceiling below Team flat (500 GiB) to prove ceilings cap quotes.
-            cfg.max_org_storage_bytes = 300 * GIB;
-        })
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let setup = Setup::local_mode().configure(|cfg| {
+        plans_on(cfg);
+        // Set server storage ceiling below Team flat (500 GiB) to prove ceilings cap quotes.
+        cfg.max_org_storage_bytes = 300 * GIB;
+    });
+    let ts = setup.start().await.init_basic().await;
     let org_id = org_of(&ts).await;
     let admin_name = ts.client.me().await.username;
     let unstepped = ts.login(&admin_name, PASSWORD).await;
     let op = operator(&ts, &ts.client).await;
 
     // 1. Both OrgUsage.tiers and OperatorOrgEntitlements.tiers carry per-tier flags.
-    let usage: OrgUsage = op.get(&format!("/org/{org_id}/usage")).await.ok_json();
-    let op_view: Value = op
-        .get(&format!("/operator/orgs/{org_id}/entitlements"))
-        .await
-        .ok_json();
+    let usage = usage_of(&op, &org_id).await;
+    let op_view = format!("/operator/orgs/{org_id}/entitlements");
+    let op_view: Value = op.get(&op_view).await.ok_json();
     assert_eq!(usage.tiers.len(), 6, "six tiers in usage catalog");
     for row in &usage.tiers {
-        let expected = matches!(row.tier.as_str(), "edu_pro" | "team" | "team_pro");
-        assert_eq!(
-            row.supports_per_seat, expected,
-            "usage supportsPerSeat {}",
-            row.tier
-        );
-        assert_eq!(
-            row.allows_alpha_early_adopter, expected,
-            "usage allowsAlphaEarlyAdopter {}",
-            row.tier
-        );
+        let tier = row.tier.as_str();
+        let expected = matches!(tier, "edu_pro" | "team" | "team_pro");
+        assert_eq!(row.supports_per_seat, expected, "usage perSeat {tier}");
+        let alpha = row.allows_alpha_early_adopter;
+        assert_eq!(alpha, expected, "usage allowsAlphaEarlyAdopter {tier}");
     }
     let op_tiers = op_view["tiers"].as_array().expect("operator tiers");
     assert_eq!(op_tiers.len(), 6, "six tiers in operator catalog");
     for row in op_tiers {
         let tier = row["tier"].as_str().expect("tier");
         let expected = matches!(tier, "edu_pro" | "team" | "team_pro");
-        assert_eq!(
-            row["supportsPerSeat"], expected,
-            "op supportsPerSeat {tier}"
-        );
-        assert_eq!(
-            row["allowsAlphaEarlyAdopter"], expected,
-            "op allowsAlphaEarlyAdopter {tier}"
-        );
+        assert_eq!(row["supportsPerSeat"], expected, "op perSeat {tier}");
+        assert_eq!(row["allowsAlphaEarlyAdopter"], expected, "op alpha {tier}");
     }
 
     // 2. Org-admin and operator quote endpoints agree on per-seat scaling, auto-snap, and ceilings.
@@ -201,44 +160,22 @@ async fn plan_quote_endpoints_normalize_auto_snap_ceilings_and_flags() {
 
     // 3. Authorization boundaries: plain org member gets 404 on org quote & 403 on operator quote;
     //    un-stepped-up admin gets 403 on operator quote; PAT gets 403 on both.
-    ts.client2
-        .post(
-            &format!("/org/{org_id}/plan-quote"),
-            &json!({"tier": "team", "billingMode": "flat"}),
-        )
-        .await
-        .check_not_found();
-    ts.client2
-        .post(
-            "/operator/plan-quote",
-            &json!({"tier": "team", "billingMode": "flat"}),
-        )
-        .await
-        .check_status(StatusCode::FORBIDDEN);
-    unstepped
-        .post(
-            "/operator/plan-quote",
-            &json!({"tier": "team", "billingMode": "flat"}),
-        )
-        .await
-        .check_status(StatusCode::FORBIDDEN);
+    let mut steps = Steps::of(&ts);
+    steps.person("unstepped", &unstepped);
+    steps.name("org", &org_id);
+    let asked = r#"
+member: POST /org/{org}/plan-quote {"tier": "team", "billingMode": "flat"} => 404
+member, unstepped: POST /operator/plan-quote {"tier": "team", "billingMode": "flat"} => 403"#;
+    steps.run(asked).await;
 
     let pat = issue_pat(&op, ROOT_WORKSPACE_ID).await;
-    let pat_client = ts.client_with_token(&pat);
-    for path in [
-        format!("/org/{org_id}/plan-quote"),
-        "/operator/plan-quote".to_owned(),
-    ] {
-        let resp = pat_client
-            .post(&path, &json!({"tier": "team", "billingMode": "flat"}))
-            .await;
-        resp.check_status(StatusCode::FORBIDDEN);
-        assert_eq!(
-            resp.error_reason(),
-            "token_forbidden_endpoint",
-            "PAT forbidden on {path}"
-        );
-    }
+    steps.person("pat", &ts.client_with_token(&pat));
+    let asked = r#"
+pat: POST /org/{org}/plan-quote {"tier": "team", "billingMode": "flat"} => 403
+    | because token_forbidden_endpoint
+pat: POST /operator/plan-quote {"tier": "team", "billingMode": "flat"} => 403
+    | because token_forbidden_endpoint"#;
+    steps.run(asked).await;
 
     ts.teardown().await;
 }
@@ -255,88 +192,49 @@ async fn assert_form_grace_meters(ts: &TestServer, org_id: &str, period: &str) {
         (220, MeterState::Over, 100),
         (221, MeterState::Blocked, 100),
     ] {
-        ts.app
-            .store()
-            .system()
-            .execute_unchecked(&format!(
-                "INSERT INTO org_usage (org_id, period_ym, form_submissions, workspace_mail) \
-                 VALUES ('{org_id}', '{period}', {count}, 0) \
-                 ON CONFLICT (org_id, period_ym) DO UPDATE SET form_submissions = EXCLUDED.form_submissions"
-            ))
-            .await
-            .expect("seed form_submissions count");
-        let usage: OrgUsage = ts
-            .client
-            .get(&format!("/org/{org_id}/usage"))
-            .await
-            .ok_json();
-        let forms = usage
-            .meters
-            .iter()
-            .find(|m| m.capability == Capability::FormSubmissionsPerMonth)
-            .expect("forms meter");
-        assert_eq!(
-            forms.used,
-            u64::try_from(count).expect("non-negative count"),
-            "forms.used for count={count}"
+        let seeded = format!(
+            "INSERT INTO org_usage (org_id, period_ym, form_submissions, workspace_mail) \
+             VALUES ('{org_id}', '{period}', {count}, 0) \
+             ON CONFLICT (org_id, period_ym) DO UPDATE SET form_submissions = EXCLUDED.form_submissions"
         );
+        execute(ts, &seeded).await;
+        let usage = usage_of(&ts.client, org_id).await;
+        let forms = Capability::FormSubmissionsPerMonth;
+        let forms = usage.meters.iter().find(|m| m.capability == forms);
+        let forms = forms.expect("forms meter");
+        let used = u64::try_from(count).expect("non-negative count");
+        assert_eq!(forms.used, used, "forms.used for count={count}");
         assert_eq!(forms.limit, Some(200), "FREE forms cap");
         assert_eq!(forms.percent, Some(expected_pct), "count={count}");
-        assert_eq!(
-            forms.state, expected_state,
-            "forms meter state for count={count} (cap=200, grace=20)"
-        );
+        // The state of the forms meter (cap=200, grace=20).
+        assert_eq!(forms.state, expected_state, "state for count={count}");
     }
 }
 
 #[tokio::test]
 async fn org_usage_meters_respect_form_grace_and_edu_status_transitions() {
     let smtp = FakeSmtp::start_on(0).await;
-    let ts = Setup::native()
-        .smtp(smtp.settings())
-        .configure(plans_on)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let setup = Setup::native().smtp(smtp.settings()).configure(plans_on);
+    let ts = setup.start().await.init_basic().await;
     let org_id = org_of(&ts).await;
     let admin = ts.client.me().await;
     verify_email(&ts, &admin.id).await;
 
     // 1. Initial FREE org: eduStatus is requestable, 4 meters present.
-    let initial: OrgUsage = ts
-        .client
-        .get(&format!("/org/{org_id}/usage"))
-        .await
-        .ok_json();
-    assert_eq!(
-        initial.edu_status,
-        EduStatus::Requestable,
-        "initial FREE eduStatus"
-    );
+    let initial = usage_of(&ts.client, &org_id).await;
+    let requestable = EduStatus::Requestable;
+    assert_eq!(initial.edu_status, requestable, "initial FREE eduStatus");
     assert_eq!(initial.meters.len(), 4, "four metered capabilities");
 
     // 2. Regression: forms meter respects form_grace.
     assert_form_grace_meters(&ts, &org_id, &initial.period).await;
 
     // 3. Request EDU verification -> eduStatus becomes Pending.
-    ts.client
-        .post(
-            &format!("/org/{org_id}/edu-verification"),
-            &json!({"email": "researcher@snu.ac.kr"}),
-        )
-        .await
-        .check_no_content();
-    let pending: OrgUsage = ts
-        .client
-        .get(&format!("/org/{org_id}/usage"))
-        .await
-        .ok_json();
-    assert_eq!(
-        pending.edu_status,
-        EduStatus::Pending,
-        "pending after request"
-    );
+    let edu = format!("/org/{org_id}/edu-verification");
+    let requested = json!({"email": "researcher@snu.ac.kr"});
+    ts.client.post(&edu, &requested).await.check_no_content();
+    let pending = usage_of(&ts.client, &org_id).await;
+    assert_eq!(pending.edu_status, EduStatus::Pending, "after request");
 
     // 4. Confirm EDU verification -> eduStatus becomes Verified.
     let token = wait_for_edu_token(&smtp, "researcher@snu.ac.kr").await;
@@ -344,60 +242,21 @@ async fn org_usage_meters_respect_form_grace_and_edu_status_transitions() {
         .post("/edu-verification/complete", &json!({"token": token}))
         .await
         .check_no_content();
-    let verified: OrgUsage = ts
-        .client
-        .get(&format!("/org/{org_id}/usage"))
-        .await
-        .ok_json();
+    let verified = usage_of(&ts.client, &org_id).await;
     assert_eq!(verified.tier.as_str(), "edu", "upgraded to edu");
     assert_eq!(verified.edu_status, EduStatus::Verified, "verified status");
-    assert!(
-        verified.edu_verified_at.is_some(),
-        "verified timestamp recorded"
-    );
+    let verified_at = verified.edu_verified_at;
+    assert!(verified_at.is_some(), "verified timestamp recorded");
 
     // 5. Upgrade to TEAM -> eduStatus becomes None.
     let op = operator(&ts, &ts.client).await;
-    grant(
-        &op,
-        &org_id,
-        &json!({"tier": "team", "billingMode": "flat", "reason": "upgrade"}),
-    )
-    .await
-    .check_ok();
-    let upgraded: OrgUsage = op.get(&format!("/org/{org_id}/usage")).await.ok_json();
-    assert_eq!(
-        upgraded.edu_status,
-        EduStatus::None,
-        "TEAM eduStatus is none"
-    );
+    let to_team = json!({"tier": "team", "billingMode": "flat", "reason": "upgrade"});
+    grant(&op, &org_id, &to_team).await.check_ok();
+    let upgraded = usage_of(&op, &org_id).await;
+    assert_eq!(upgraded.edu_status, EduStatus::None, "TEAM has none");
 
     ts.teardown().await;
     smtp.stop().await;
-}
-
-async fn assert_org_members_validation(client: &Client, org_id: &str) {
-    let too_long_q = "a".repeat(201);
-    for (query, param) in [
-        ("perPage=0", "perPage"),
-        ("perPage=1001", "perPage"),
-        ("cursor=not-a-cursor", "cursor"),
-        ("page=0", "page"),
-        ("q=%00", "q"),
-    ] {
-        let resp = client.get(&format!("/org/{org_id}/members?{query}")).await;
-        resp.check_status(StatusCode::BAD_REQUEST);
-        assert_eq!(resp.value()["errors"][0]["parameter"], param, "{query}");
-    }
-    let long_resp = client
-        .get(&format!("/org/{org_id}/members?q={too_long_q}"))
-        .await;
-    long_resp.check_status(StatusCode::BAD_REQUEST);
-    assert_eq!(
-        long_resp.value()["errors"][0]["parameter"],
-        "q",
-        "overlong q rejected"
-    );
 }
 
 #[tokio::test]
@@ -412,40 +271,27 @@ async fn org_members_cursor_pagination_search_and_validation() {
         .register_and_login("member3", "secret-three@example.test", PASSWORD)
         .await;
     let u3 = u3_client.me().await.id;
-    u3_client
-        .patch(
-            "/users/me",
-            &json!({
-                "firstName": "지민",
-                "lastName": "박",
-                "latinFirstName": "Jimin",
-                "latinLastName": "Park",
-                "customName": "50%_team"
-            }),
-        )
-        .await
-        .check_ok();
+    let mut steps = Steps::of(&ts);
+    steps.person("third", &u3_client);
+    steps.name("org", &org_id);
+    steps.name("u3", &u3);
+    let named = r#"third: PATCH /users/me {"firstName": "지민", "lastName": "박",
+    "latinFirstName": "Jimin", "latinLastName": "Park", "customName": "50%_team"} => 200"#;
+    steps.run(named).await;
 
     // Place two members 1 us apart with reversed UUID order so ms truncation would fail.
-    let (smaller, larger) = if u2 < u3 {
-        (u2.clone(), u3.clone())
-    } else {
-        (u3.clone(), u2.clone())
-    };
+    let smaller = u2.clone().min(u3.clone());
+    let larger = u2.max(u3);
     for (uid, ts_sql) in [
         (&u1, "2026-06-01 00:00:00.000000+00"),
         (&larger, "2026-06-01 00:00:00.222221+00"),
         (&smaller, "2026-06-01 00:00:00.222222+00"),
     ] {
-        ts.app
-            .store()
-            .system()
-            .execute_unchecked(&format!(
-                "UPDATE organization_members SET created_at = '{ts_sql}'::timestamptz \
-                 WHERE org_id = '{org_id}' AND user_id = '{uid}'"
-            ))
-            .await
-            .expect("set member created_at");
+        let placed = format!(
+            "UPDATE organization_members SET created_at = '{ts_sql}'::timestamptz \
+             WHERE org_id = '{org_id}' AND user_id = '{uid}'"
+        );
+        execute(&ts, &placed).await;
     }
 
     // Walk cursor pages of size 1.
@@ -467,25 +313,15 @@ async fn org_members_cursor_pagination_search_and_validation() {
     assert_eq!(ids, vec![u1, larger, smaller], "microsecond cursor order");
 
     // Search matches structured Korean/Latin names (both orders) and literal `%_`, never email.
-    for (q, expected) in [
-        ("박지민", vec![u3.as_str()]),
-        ("박%20지민", vec![u3.as_str()]),
-        ("jimin", vec![u3.as_str()]),
-        ("Park%20Jimin", vec![u3.as_str()]),
-        ("Jimin%20Park", vec![u3.as_str()]),
-        ("50%25_", vec![u3.as_str()]),
-        ("secret-three", vec![]),
-    ] {
-        let page: OrgMembersPage = ts
-            .client
-            .get(&format!("/org/{org_id}/members?q={q}"))
-            .await
-            .ok_json();
-        let got: Vec<&str> = page.members.iter().map(|m| m.user_id.as_str()).collect();
-        assert_eq!(got, expected, "q={q}");
-    }
+    let found = "박지민 박%20지민 jimin Park%20Jimin Jimin%20Park 50%25_";
+    let found: Vec<&str> = found.split(' ').collect();
+    let asked = r#"GET /org/{org}/members?q={q} => 200 | /members/*/userId is ["{u3}"]"#;
+    steps.each("q", &found, asked).await;
+    let email = "GET /org/{org}/members?q=secret-three => 200 | /members is []";
+    steps.run(email).await;
 
-    assert_org_members_validation(&ts.client, &org_id).await;
+    steps.name("long", "a".repeat(201));
+    steps.run(REFUSED_MEMBERS).await;
 
     ts.teardown().await;
 }
@@ -506,54 +342,36 @@ async fn seed_pending_org_deletions(
         id: new_id(),
         ..Workspace::default()
     };
-    let org_cancelled = ts
-        .app
-        .store()
-        .create_organization("Cancel Me", &ws)
-        .await
-        .expect("create cancelled org");
-    ts.app
-        .store()
-        .for_org(&org_cancelled)
-        .expect("cancelled org scope")
-        .add_organization_member(admin_id, OrgRole::Admin)
-        .await
-        .expect("add admin to cancelled org");
+    let store = ts.app.store();
+    let org_cancelled = store.create_organization("Cancel Me", &ws).await;
+    let org_cancelled = org_cancelled.expect("create cancelled org");
+    let scope = store.for_org(&org_cancelled).expect("cancelled org scope");
+    let admin = OrgRole::Admin;
+    let added = scope.add_organization_member(admin_id, admin).await;
+    added.expect("add admin to cancelled org");
 
     for (oid, name) in [
         (&org_a, "Delete Alpha"),
         (&org_b, "Delete Beta"),
         (&org_cancelled, "Cancel Me"),
     ] {
-        op.post(
-            &format!("/org/{oid}/deletion"),
-            &json!({"organizationName": name}),
-        )
-        .await
-        .check_ok();
+        let at = format!("/org/{oid}/deletion");
+        let named = json!({"organizationName": name});
+        op.post(&at, &named).await.check_ok();
     }
-    op.delete(&format!("/users/me/organization-deletions/{org_cancelled}"))
-        .await
-        .check_no_content();
+    let cancelled = format!("/users/me/organization-deletions/{org_cancelled}");
+    op.delete(&cancelled).await.check_no_content();
 
-    let (smaller, larger) = if org_a < org_b {
-        (org_a, org_b)
-    } else {
-        (org_b, org_a)
-    };
+    let (smaller, larger) = (org_a.clone().min(org_b.clone()), org_a.max(org_b));
     // Place larger UUID 1 microsecond earlier than smaller UUID.
     for (oid, ts_sql) in [
         (&larger, "2026-08-01 00:00:00.111111+00"),
         (&smaller, "2026-08-01 00:00:00.111112+00"),
     ] {
-        ts.app
-            .store()
-            .system()
-            .execute_unchecked(&format!(
-                "UPDATE organizations SET purge_after = '{ts_sql}'::timestamptz WHERE id = '{oid}'"
-            ))
-            .await
-            .expect("set purge_after");
+        let placed = format!(
+            "UPDATE organizations SET purge_after = '{ts_sql}'::timestamptz WHERE id = '{oid}'"
+        );
+        execute(ts, &placed).await;
     }
     (larger, smaller, org_cancelled)
 }
@@ -564,50 +382,31 @@ async fn assert_erased_requester_omitted(ts: &TestServer, op: &Client) {
         .await;
     let doomed_id = doomed_requester.me().await.id;
     let doomed_stepped = with_password_step_up(ts, &doomed_requester).await;
-    let doomed_ws: UserWorkspace = doomed_stepped
-        .post("/org", &json!({"name": "Erased Requester Org"}))
-        .await
-        .created_json();
-    doomed_stepped
-        .post(
-            &format!("/org/{}/deletion", doomed_ws.org_id),
-            &json!({"organizationName": "Erased Requester Org"}),
-        )
-        .await
-        .check_ok();
-    ts.app
-        .store()
-        .system()
-        .execute_unchecked(&format!(
-            "UPDATE users SET deleted_at = now(), erase_started_at = now(), erased_at = now() \
-             WHERE id = '{doomed_id}'"
-        ))
-        .await
-        .expect("mark requester erased");
-    let raw_after: Value = op
-        .get("/operator/organizations/pending-deletions?limit=50")
-        .await
-        .ok_json();
-    let erased_entry = raw_after["entries"]
-        .as_array()
-        .expect("entries array")
-        .iter()
-        .find(|entry| entry["orgId"] == doomed_ws.org_id)
-        .expect("scheduled org still listed");
-    assert!(
-        erased_entry.get("requestedBy").is_none(),
-        "erased requester must omit requestedBy: {erased_entry}"
+    let named = json!({"name": "Erased Requester Org"});
+    let doomed_ws: UserWorkspace = doomed_stepped.post("/org", &named).await.created_json();
+    let deletion = format!("/org/{}/deletion", doomed_ws.org_id);
+    let named = json!({"organizationName": "Erased Requester Org"});
+    doomed_stepped.post(&deletion, &named).await.check_ok();
+    let erased = format!(
+        "UPDATE users SET deleted_at = now(), erase_started_at = now(), erased_at = now() \
+         WHERE id = '{doomed_id}'"
     );
+    execute(ts, &erased).await;
+    let raw_after: Value = op.get(&format!("{PENDING}?limit=50")).await.ok_json();
+    let entries = raw_after["entries"].as_array().expect("entries array");
+    let doomed = |entry: &&Value| entry["orgId"] == doomed_ws.org_id;
+    let erased_entry = entries.iter().find(doomed);
+    let erased_entry = erased_entry.expect("scheduled org still listed");
+    // An erased requester must omit requestedBy.
+    let requested_by = erased_entry.get("requestedBy");
+    assert!(requested_by.is_none(), "requestedBy stays: {erased_entry}");
 }
 
 #[tokio::test]
 async fn operator_list_pending_org_deletions_pages_and_enforces_auth() {
-    let ts = Setup::local_mode()
-        .configure(|cfg| "open".clone_into(&mut cfg.org_creation))
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let setup = Setup::local_mode();
+    let setup = setup.configure(|cfg| "open".clone_into(&mut cfg.org_creation));
+    let ts = setup.start().await.init_basic().await;
     let org_live = org_of(&ts).await;
     let admin = ts.client.me().await;
     let unstepped = ts.login(&admin.username, PASSWORD).await;
@@ -620,26 +419,21 @@ async fn operator_list_pending_org_deletions_pages_and_enforces_auth() {
     let mut cursor: Option<String> = None;
     loop {
         let url = match &cursor {
-            Some(c) => format!("/operator/organizations/pending-deletions?limit=1&cursor={c}"),
-            None => "/operator/organizations/pending-deletions?limit=1".to_owned(),
+            Some(c) => format!("{PENDING}?limit=1&cursor={c}"),
+            None => format!("{PENDING}?limit=1"),
         };
         let raw: Value = op.get(&url).await.ok_json();
-        assert!(
-            raw.as_object()
-                .expect("page object")
-                .contains_key("nextCursor"),
-            "nextCursor key is always serialized (string or null)"
-        );
+        // The nextCursor key is always serialized (string or null).
+        let page_object = raw.as_object().expect("page object");
+        let keyed = page_object.contains_key("nextCursor");
+        assert!(keyed, "nextCursor key is always serialized");
         let page: PendingOrgDeletionPage = serde_json::from_value(raw).expect("decode page");
         assert!(page.entries.len() <= 1, "limit=1 cap");
         for entry in page.entries {
             assert!(entry.requested_at > 0, "requestedAt positive");
             assert!(entry.purge_due_at > 0, "purgeDueAt positive");
-            assert_eq!(
-                entry.requested_by.as_deref(),
-                Some(admin_id.as_str()),
-                "requestedBy matches requester"
-            );
+            let requester = entry.requested_by.as_deref();
+            assert_eq!(requester, Some(admin_id.as_str()), "the requester");
             seen.push(entry.org_id);
         }
         match page.next_cursor {
@@ -647,47 +441,26 @@ async fn operator_list_pending_org_deletions_pages_and_enforces_auth() {
             None => break,
         }
     }
-    assert_eq!(
-        seen,
-        vec![larger, smaller],
-        "ordered soonest purgeDueAt first; live ({org_live}) and cancelled ({org_cancelled}) excluded"
-    );
+    // Ordered soonest purgeDueAt first; the live and the cancelled one are excluded.
+    let excluded = format!("live ({org_live}) and cancelled ({org_cancelled}) excluded");
+    assert_eq!(seen, vec![larger, smaller], "{excluded}");
 
-    // Parameter validation.
-    for (query, param) in [
-        ("limit=0", "limit"),
-        ("limit=201", "limit"),
-        ("cursor=bad", "cursor"),
-    ] {
-        let resp = op
-            .get(&format!(
-                "/operator/organizations/pending-deletions?{query}"
-            ))
-            .await;
-        resp.check_status(StatusCode::BAD_REQUEST);
-        assert_eq!(resp.value()["errors"][0]["parameter"], param, "{query}");
-    }
-
-    // Auth enforcement: un-stepped-up admin 403, non-admin 403, PAT 403.
-    unstepped
-        .get("/operator/organizations/pending-deletions")
-        .await
-        .check_status(StatusCode::FORBIDDEN);
-    ts.client2
-        .get("/operator/organizations/pending-deletions")
-        .await
-        .check_status(StatusCode::FORBIDDEN);
+    let mut steps = Steps::of(&ts);
+    steps.person("op", &op).person("unstepped", &unstepped);
+    steps.name("pending", PENDING);
+    let asked = r#"
+# Parameter validation.
+op: GET {pending}?limit=0 => 400 | /errors/0/parameter is "limit"
+op: GET {pending}?limit=201 => 400 | /errors/0/parameter is "limit"
+op: GET {pending}?cursor=bad => 400 | /errors/0/parameter is "cursor"
+# Auth enforcement: un-stepped-up admin 403, non-admin 403, PAT 403.
+unstepped, member: GET {pending} => 403"#;
+    steps.run(asked).await;
     let pat = issue_pat(&op, ROOT_WORKSPACE_ID).await;
-    let pat_resp = ts
-        .client_with_token(&pat)
-        .get("/operator/organizations/pending-deletions")
-        .await;
+    let pat_resp = ts.client_with_token(&pat).get(PENDING).await;
     pat_resp.check_status(StatusCode::FORBIDDEN);
-    assert_eq!(
-        pat_resp.error_reason(),
-        "token_forbidden_endpoint",
-        "PAT forbidden on pending-deletions"
-    );
+    let reason = pat_resp.error_reason();
+    assert_eq!(reason, "token_forbidden_endpoint", "PAT forbidden");
 
     assert_erased_requester_omitted(&ts, &op).await;
 
@@ -702,43 +475,25 @@ async fn org_api_tokens_include_owner_identity_for_member_not_on_first_page() {
         .register_and_login("latejoiner", "latejoiner@example.test", PASSWORD)
         .await;
     let member_id = member_client.me().await.id;
-    member_client
-        .patch(
-            "/users/me",
-            &json!({"customName": "Late Joiner", "nameShown": "custom_name"}),
-        )
-        .await
-        .check_ok();
+    let named = json!({"customName": "Late Joiner", "nameShown": "custom_name"});
+    member_client.patch("/users/me", &named).await.check_ok();
 
     let _pat = issue_pat(&member_client, ROOT_WORKSPACE_ID).await;
 
     // Even when the admin only loads page 1 of size 1 (excluding `latejoiner`), the org
     // API-token payload carries `ownerUsername` and `ownerDisplayName` directly.
-    let first_page: OrgMembersPage = ts
-        .client
-        .get(&format!("/org/{org_id}/members?perPage=1"))
-        .await
-        .ok_json();
-    assert!(
-        first_page.members.iter().all(|m| m.user_id != member_id),
-        "latejoiner is not on page 1"
-    );
+    let first_page = format!("/org/{org_id}/members?perPage=1");
+    let first_page: OrgMembersPage = ts.client.get(&first_page).await.ok_json();
+    let absent = first_page.members.iter().all(|m| m.user_id != member_id);
+    assert!(absent, "latejoiner is not on page 1");
 
-    let tokens: Value = ts
-        .client
-        .get(&format!("/org/{org_id}/api-tokens"))
-        .await
-        .ok_json();
+    let tokens = format!("/org/{org_id}/api-tokens");
+    let tokens: Value = ts.client.get(&tokens).await.ok_json();
     let list = tokens.as_array().expect("tokens array");
     assert_eq!(list.len(), 1, "one member token listed");
-    assert_eq!(
-        list[0]["ownerUsername"], "latejoiner",
-        "ownerUsername present directly on token"
-    );
-    assert_eq!(
-        list[0]["ownerDisplayName"], "Late Joiner",
-        "ownerDisplayName present directly on token"
-    );
+    // Both are present directly on the token.
+    assert_eq!(list[0]["ownerUsername"], "latejoiner", "ownerUsername");
+    assert_eq!(list[0]["ownerDisplayName"], "Late Joiner", "shown name");
 
     ts.teardown().await;
 }

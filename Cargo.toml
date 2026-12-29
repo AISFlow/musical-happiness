@@ -246,12 +246,12 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # `crates/collab` uses it. License: MIT.
 #
 # Held to one exact version. Before the library reads an update from a client,
-# `crates/collab/src/scan.rs` walks the same bytes in the library's own framing, to
-# keep from it what it does not survive (a value nested deep ends the process). A
-# newer version may frame differently. When this version is raised: hold scan.rs
-# against the new version's decoder (`impl Decode for Update`, `decode_block`,
-# `ItemContent::decode`, `Any::decode`, the delete set, the variable-length numbers),
-# and run the tests of bytes from anybody again
+# `crates/collab/src/scan/` (with `scan.rs` above it) walks the same bytes in the
+# library's own framing, to keep from it what it does not survive (a value nested
+# deep ends the process). A newer version may frame differently. When this version
+# is raised: hold that walk against the new version's decoder (`impl Decode for
+# Update`, `decode_block`, `ItemContent::decode`, `Any::decode`, the delete set, the
+# variable-length numbers), and run the tests of bytes from anybody again
 # (`cargo test -p fvoci-collab --test untrusted`: random and damaged updates).
 yrs = "=0.28.2"
 # Zstandard, to read compressed answers in the tests (the server's compression has it
