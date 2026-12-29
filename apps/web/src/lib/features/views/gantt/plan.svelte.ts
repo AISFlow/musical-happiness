@@ -47,9 +47,13 @@ export interface PlanSource {
 /** A baseline among a reader's ways of looking at a view. */
 const BASELINE_LOOK = 'gantt-baseline';
 
-/** The baselines the device did not keep, by their keys: they last for the visit. */
+/**
+ * What the device did not do, by the key it would be under, for the visit: the
+ * baselines it did not keep, and `undefined` for one that was cleared and that
+ * it did not let go of.
+ */
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read as a view is opened, never rendered
-const unkept = new Map<string, Baseline>();
+const unkept = new Map<string, Baseline | undefined>();
 
 export class GanttPlan {
   readonly #source: PlanSource;
@@ -70,9 +74,10 @@ export class GanttPlan {
     this.#reader = workspace.me?.id;
     this.#part = `${workspace.info?.id ?? ''}:${boardId}:${source.viewId}`;
     this.#key = lookKey(this.#reader ?? '', BASELINE_LOOK, this.#part);
-    const forVisit = unkept.get(this.#key);
-    this.#lost = forVisit !== undefined;
-    this.#taken = forVisit ?? (this.#reader ? parseBaseline(readStoredJson(this.#key)) : undefined);
+    if (unkept.has(this.#key)) {
+      this.#taken = unkept.get(this.#key);
+      this.#lost = this.#taken !== undefined;
+    } else if (this.#reader) this.#taken = parseBaseline(readStoredJson(this.#key));
   }
 
   // ------------------------------------------------------- critical path
@@ -157,10 +162,10 @@ export class GanttPlan {
     const kept =
       stored !== undefined &&
       keepLook(this.#reader, BASELINE_LOOK, this.#part, JSON.stringify(stored));
-    // One kept before would be back on the next visit in place of this one, or of none.
-    if (!kept) keepLook(this.#reader, BASELINE_LOOK, this.#part, null);
-    if (baseline && !kept) unkept.set(this.#key, baseline);
-    else unkept.delete(this.#key);
+    // One kept before would be back in place of this one, or of none.
+    const gone = !kept && keepLook(this.#reader, BASELINE_LOOK, this.#part, null);
+    if (kept || (gone && !baseline)) unkept.delete(this.#key);
+    else unkept.set(this.#key, baseline);
     this.#taken = baseline;
     this.#lost = baseline !== undefined && !kept;
   }
