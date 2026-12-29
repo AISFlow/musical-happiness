@@ -62,15 +62,14 @@ test('the app starts and requests only hashed, compressed files', async ({ page 
   };
   page.on('response', onResponse);
 
-  try {
-    await page.goto('/');
-    // The board in its frame, then its fonts, and an answer to all that was asked for last.
-    await expect(page.getByTestId('app-shell').getByTestId('board-page')).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
-    await Promise.all((await page.requests()).map((request) => request.response()));
-  } finally {
-    page.off('response', onResponse);
+  await page.goto('/');
+  await expect(page.getByTestId('app-shell')).toBeVisible();
+  // The last of what the app reads once it is idle: the card's dialog, and the fonts.
+  for (const last of ['/BoardCardDialog-', '/faces-d2coding-', '/noto-sans-kr-common-']) {
+    await expect.poll(() => responses.some(({ url }) => url.includes(last))).toBe(true);
   }
+  await Promise.all((await page.requests()).map((request) => request.response()));
+  page.off('response', onResponse);
 
   expect(errors).toEqual([]);
   const assets = responses.filter((response) => response.url.includes('/static/'));

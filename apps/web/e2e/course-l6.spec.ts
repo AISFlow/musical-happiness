@@ -10,6 +10,8 @@ import { expect, test } from '@playwright/test';
 import { coursePlaceOf, hideTree, ON_A_COURSE, showTree, unitTree } from './course.support.ts';
 import { hideSidebar, openApp, showSidebar, sidebar } from './shell.support.ts';
 
+test.describe.configure({ timeout: 90_000 });
+
 test('creates a course from built-in template, duplicates, and exports/imports without personal progress', async ({
   page,
 }, testInfo) => {

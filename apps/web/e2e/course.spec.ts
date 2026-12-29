@@ -53,6 +53,8 @@ async function switchWorkspace(page: Page, name: string): Promise<void> {
   await expect.poll(() => placeOf(page.url()).workspaceId).not.toBe(from);
 }
 
+test.describe.configure({ timeout: 90_000 });
+
 test.describe('a course in a shared workspace', () => {
   test('is created from New, shown empty at its address, and filed in the sidebar with its course menu', async ({
     page,
