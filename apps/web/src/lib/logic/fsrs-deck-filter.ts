@@ -1,4 +1,7 @@
-/** Which cards of a flashcard deck are shown: those of a filter that hold the words searched for. */
+/**
+ * Which cards of a flashcard deck are shown: those of a filter that have the tag picked and
+ * hold the words searched for; and the tags there are to pick.
+ */
 import { foldCase } from './text.ts';
 
 /** `due` is the server's to tell; the others are read off the cards. */
@@ -26,14 +29,45 @@ export const isLeech = (card: Pick<FilteredCard, 'lapses'>): boolean => card.lap
 
 const isHard = (card: FilteredCard): boolean => isLeech(card) || card.difficulty >= HARD_DIFFICULTY;
 
-/** The cards of `filter` whose front, back and tags hold every word of `search`, in their order. */
+/** The leeches of a deck, the most forgotten first, and of those the hardest. */
+export function leechesOf<Card extends FilteredCard>(cards: readonly Card[]): Card[] {
+  return cards.filter(isLeech).sort((a, b) => b.lapses - a.lapses || b.difficulty - a.difficulty);
+}
+
+/** The tags offered beside the filters. */
+export const TOP_TAGS = 8;
+
+export interface TagCount {
+  readonly tag: string;
+  readonly count: number;
+}
+
+/**
+ * The tags most cards have, the most used first and those used alike by name. `picked` is
+ * always among them, however few cards have it: it can only be let go of where it is shown.
+ */
+export function topTags(cards: readonly Pick<FilteredCard, 'tags'>[], picked?: string): TagCount[] {
+  const counts = new Map<string, number>(picked === undefined ? [] : [[picked, 0]]);
+  for (const tag of cards.flatMap((card) => card.tags)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  const all = Array.from(counts, ([tag, count]) => ({ tag, count })).sort(
+    (a, b) => b.count - a.count || a.tag.localeCompare(b.tag),
+  );
+  return all.filter(({ tag }, at) => at < TOP_TAGS || tag === picked);
+}
+
+/**
+ * The cards of `filter` with the tag `tag`, where one is picked, whose front, back and tags
+ * hold every word of `search`, in their order.
+ */
 export function filterDeck<Card extends FilteredCard>(
   cards: readonly Card[],
   filter: DeckFilter,
   search: string,
+  tag?: string,
 ): Card[] {
   const words = foldCase(search).split(/\s+/).filter(Boolean);
   return cards.filter((card) => {
+    if (tag !== undefined && !card.tags.includes(tag)) return false;
     if (filter === 'hard' && !isHard(card)) return false;
     if (filter === 'new' && card.state !== 'new') return false;
     if (words.length === 0) return true;

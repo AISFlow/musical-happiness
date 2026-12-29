@@ -1,9 +1,10 @@
 <!--
   Personal FSRS flashcards deck and review host, loaded lazily inside Today's
-  reviews (`TodayHubReviewsTab.svelte`). Supports All/Due/Hard/New filtering and search
-  with a Markdown export of what is shown (`FsrsDeckToolbar`), keyboard-first Cloze &
-  Q/A review sessions, 1-click live permission-verified source jump, flashcard
-  creation, and bounded Anki `.tsv` import/export.
+  reviews (`TodayHubReviewsTab.svelte`). Supports All/Due/Hard/New filtering, tags and
+  search with a Markdown and a printable export of what is shown (`FsrsDeckToolbar`), the
+  days ahead (`FsrsForecastPanel`), the leeches (`FsrsLeechPanel`), keyboard-first Cloze &
+  Q/A review sessions of the due cards or of the leeches, 1-click live permission-verified
+  source jump, flashcard creation and editing, and bounded Anki `.tsv` import/export.
 -->
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
@@ -16,15 +17,18 @@
   import { FSRS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { dateOfInstant } from '$lib/logic/dates.ts';
-  import { filterDeck, type DeckFilter } from '$lib/logic/fsrs-deck-filter.ts';
+  import { filterDeck, leechesOf, topTags, type DeckFilter } from '$lib/logic/fsrs-deck-filter.ts';
   import { FsrsStore } from '$lib/state/fsrs.svelte.ts';
   import type { FsrsCardView, FsrsSourceJump } from '$lib/state/fsrs-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import CreateFsrsCardDialog from './CreateFsrsCardDialog.svelte';
+  import EditFsrsCardDialog from './EditFsrsCardDialog.svelte';
   import FsrsCardRows from './FsrsCardRows.svelte';
   import FsrsDeckToolbar from './FsrsDeckToolbar.svelte';
+  import FsrsForecastPanel from './FsrsForecastPanel.svelte';
+  import FsrsLeechPanel from './FsrsLeechPanel.svelte';
   import FsrsReviewSession from './FsrsReviewSession.svelte';
   import FsrsTsvDialog from './FsrsTsvDialog.svelte';
 
@@ -48,12 +52,19 @@
   );
   let filter = $state<DeckFilter>('due');
   let search = $state('');
+  let tag = $state<string | undefined>();
   /** The server tells what is due; the other filters are read off the whole deck. */
   const dueOnly = $derived(filter === 'due');
-  let reviewing = $state(false);
+  /** The session under way: of the due cards, or of the leeches alone. */
+  let reviewing = $state<'due' | 'leeches' | undefined>();
   let createOpen = $state(false);
   let tsvOpen = $state(false);
-  let unavailableCardId = $state<string | undefined>(undefined);
+  let editOpen = $state(false);
+  let edited = $state.raw<FsrsCardView | undefined>();
+  let forecastOpen = $state(false);
+  let leechesOpen = $state(false);
+  /** The card whose source could not be opened, and the list it was asked for in. */
+  let unavailable = $state<{ cardId: string; from: 'rows' | 'leeches' } | undefined>();
   let paperNotice = $state('');
   let alive = true;
   let jumpGen = 0;
@@ -64,8 +75,12 @@
     untrack(() => {
       alive = true;
       jumpGen += 1;
-      reviewing = false;
-      unavailableCardId = undefined;
+      reviewing = undefined;
+      // The card being edited and the tag picked are of the workspace left.
+      editOpen = false;
+      edited = undefined;
+      tag = undefined;
+      unavailable = undefined;
       paperNotice = '';
     });
     return () => {
@@ -81,7 +96,7 @@
     const query = { dueOnly, limit: FSRS.listLimitMax };
     untrack(() => {
       jumpGen += 1;
-      unavailableCardId = undefined;
+      unavailable = undefined;
       paperNotice = '';
       void current.load(ws, query);
     });
@@ -98,7 +113,9 @@
     });
   });
 
-  const shown = $derived(filterDeck(store.cards, filter, search));
+  const shown = $derived(filterDeck(store.cards, filter, search, tag));
+  const tags = $derived(topTags(store.cards, tag));
+  const leeches = $derived(leechesOf(store.cards));
   const dueQueue = $derived(store.cards.filter((card) => card.dueAt <= Date.now()));
 
   function handleJump(jump: FsrsSourceJump, targetWs: string): void {
@@ -110,19 +127,24 @@
     onJumpSource(jump, targetWs);
   }
 
-  async function jumpFromCard(card: FsrsCardView): Promise<void> {
+  async function jumpFromCard(card: FsrsCardView, from: 'rows' | 'leeches'): Promise<void> {
     if (!card.source) return;
     const targetWs = workspaceId;
     const gen = ++jumpGen;
-    unavailableCardId = undefined;
+    unavailable = undefined;
     paperNotice = '';
     const jump = await store.resolveSource(targetWs, card.id);
     if (!alive || gen !== jumpGen || workspaceId !== targetWs || !jump) return;
     if (!jump.available) {
-      unavailableCardId = card.id;
+      unavailable = { cardId: card.id, from };
       return;
     }
     handleJump(jump, targetWs);
+  }
+
+  function editCard(card: FsrsCardView): void {
+    edited = card;
+    editOpen = true;
   }
 
   async function removeCard(cardId: string): Promise<void> {
@@ -172,7 +194,7 @@
           class="gap-1.5 roomy:min-h-touch"
           data-testid="fsrs-start-review"
           onclick={() => {
-            reviewing = true;
+            reviewing = 'due';
           }}
         >
           <PlayIcon class="size-3.5" aria-hidden="true" />
@@ -236,21 +258,54 @@
       {store}
       {workspaceId}
       locale={workspace.locale}
-      initialQueue={dueQueue}
+      initialQueue={reviewing === 'leeches' ? leeches : dueQueue}
       onJumpSource={handleJump}
       onReviewed={() => {
         // What the reviews change elsewhere is read once the server has them.
         if (waiting === 0) onChanged?.();
       }}
       onClose={() => {
-        reviewing = false;
+        reviewing = undefined;
         void store.reload();
       }}
     />
   {:else}
+    {#if store.status !== 'failed' && store.totalCount > 0}
+      <FsrsForecastPanel
+        bind:open={forecastOpen}
+        cards={store.cards}
+        total={store.totalCount}
+        {dueOnly}
+        ready={store.status === 'ready'}
+        locale={workspace.locale}
+        timeZone={workspace.regional.timeZone}
+        onReadAll={() => {
+          filter = 'all';
+        }}
+      />
+    {/if}
+    {#if store.status !== 'failed' && leeches.length > 0}
+      <FsrsLeechPanel
+        bind:open={leechesOpen}
+        {leeches}
+        {dueOnly}
+        canEdit={store.canUseFsrs}
+        busyIds={store.busyIds}
+        unavailableId={unavailable?.from === 'leeches' ? unavailable.cardId : undefined}
+        locale={workspace.locale}
+        onJump={(card: FsrsCardView) => void jumpFromCard(card, 'leeches')}
+        onEdit={editCard}
+        onDrill={() => {
+          reviewing = 'leeches';
+        }}
+      />
+    {/if}
+
     <FsrsDeckToolbar
       bind:filter
       bind:search
+      bind:tag
+      {tags}
       {shown}
       loaded={store.cards.length}
       total={dueOnly ? store.dueCount : store.totalCount}
@@ -287,10 +342,12 @@
     {:else}
       <FsrsCardRows
         cards={shown}
-        choice={`${filter}\n${search}`}
+        choice={`${filter}\n${tag ?? ''}\n${search}`}
         busyIds={store.busyIds}
-        unavailableId={unavailableCardId}
-        onJump={(card: FsrsCardView) => void jumpFromCard(card)}
+        unavailableId={unavailable?.from === 'rows' ? unavailable.cardId : undefined}
+        canEdit={store.canUseFsrs}
+        onJump={(card: FsrsCardView) => void jumpFromCard(card, 'rows')}
+        onEdit={editCard}
         onRemove={(cardId: string) => void removeCard(cardId)}
       />
     {/if}
@@ -306,6 +363,8 @@
     onChanged?.();
   }}
 />
+
+<EditFsrsCardDialog bind:open={editOpen} {workspaceId} {store} card={edited} />
 
 <FsrsTsvDialog
   bind:open={tsvOpen}

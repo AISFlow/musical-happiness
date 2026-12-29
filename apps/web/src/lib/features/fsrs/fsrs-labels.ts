@@ -1,8 +1,13 @@
-/** Localized labels for FSRS card kinds, states, ratings, filters, and source anchor kinds. */
+/** Localized labels for FSRS card kinds, states, ratings, filters, and source anchors. */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { DeckFilter } from '$lib/logic/fsrs-deck-filter.ts';
 import type { SessionRating } from '$lib/logic/fsrs-session.ts';
-import type { FsrsCardKind, FsrsSourceKind, FsrsState } from '$lib/state/fsrs-types.ts';
+import type {
+  FsrsCardKind,
+  FsrsSourceAnchor,
+  FsrsSourceKind,
+  FsrsState,
+} from '$lib/state/fsrs-types.ts';
 
 export function cardKindLabel(kind: FsrsCardKind): string {
   return kind === 'cloze' ? m.fsrs_kind_cloze() : m.fsrs_kind_qa();
@@ -36,6 +41,12 @@ export function sourceKindLabel(kind: FsrsSourceKind): string {
     case 'reader':
       return m.fsrs_source_kind_reader();
   }
+}
+
+/** Where a source is: `File · p. 12 · Methods`. */
+export function sourceLabel({ kind, pageNumber, sectionAnchor }: FsrsSourceAnchor): string {
+  const page = pageNumber ? m.fsrs_source_page({ page: pageNumber }) : '';
+  return [sourceKindLabel(kind), page, sectionAnchor ?? ''].filter(Boolean).join(' · ');
 }
 
 export function ratingLabel(rating: SessionRating): string {
