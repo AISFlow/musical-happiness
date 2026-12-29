@@ -25,22 +25,40 @@ pub(crate) const RP: &str = "localhost";
 /// The origin a browser of a test server writes.
 pub(crate) const ORIGIN: &str = "http://localhost:8000";
 
+/// Where the passkeys of an account are, and where it asks the options to make one.
+const PASSKEYS: &str = "/users/me/passkeys";
+const OPTIONS: &str = "/users/me/passkeys/options";
+/// Where nobody signs in with a passkey, and asks the options to.
+const LOGIN: &str = "/login/passkey";
+const LOGIN_OPTIONS: &str = "/login/passkey/options";
+/// Where a session steps up with a passkey, and asks the options to.
+const STEP_UP: &str = "/users/me/step-up/passkey";
+const STEP_UP_OPTIONS: &str = "/users/me/step-up/passkey/options";
+
+/// What configures a server before it starts.
+type Configure = fn(&mut fvoci_server::config::Configuration);
+
 /// A text member of an answer.
 fn text(value: &Value) -> &str {
     value.as_str().expect("a text")
 }
 
+/// The session that an answer goes on under: the one of its cookie.
+fn session_of(ts: &TestServer, answer: &ApiResponse) -> Client {
+    ts.client_with_token(&answer.session_cookie().expect("a session cookie"))
+}
+
+/// The options that `client` is answered at `path`.
+async fn options_at(client: &Client, path: &str) -> Value {
+    client.post_empty(path).await.ok_json()
+}
+
 /// The session of `client` stepped up with the account's password, under its new cookie.
 pub(crate) async fn with_password_step_up(ts: &TestServer, client: &Client) -> Client {
-    let confirmed = client
-        .post("/users/me/password/confirm", &json!({"password": PASSWORD}))
-        .await;
+    let password = json!({"password": PASSWORD});
+    let confirmed = client.post("/users/me/password/confirm", &password).await;
     confirmed.check_no_content();
-    ts.client_with_token(
-        &confirmed
-            .session_cookie()
-            .expect("the session's new cookie"),
-    )
+    session_of(ts, &confirmed)
 }
 
 /// Makes a passkey named `label` on `authenticator` for the account of `client`, whose
@@ -50,53 +68,67 @@ pub(crate) async fn make_passkey(
     authenticator: &mut SoftAuthenticator,
     label: &str,
 ) -> Value {
-    let options: Value = client
-        .post_empty("/users/me/passkeys/options")
-        .await
-        .ok_json();
-    let registration =
-        authenticator.register(text(&options["challenge"]), text(&options["user"]["id"]));
-    client
-        .post(
-            "/users/me/passkeys",
-            &json!({"label": label, "credential": registration}),
-        )
-        .await
-        .created_json()
+    let options = options_at(client, OPTIONS).await;
+    let (challenge, user) = (text(&options["challenge"]), text(&options["user"]["id"]));
+    let registration = authenticator.register(challenge, user);
+    let made = json!({"label": label, "credential": registration});
+    client.post(PASSKEYS, &made).await.created_json()
 }
 
 /// Signs in with `authenticator` from nobody's session: the answer of `loginWithPasskey`.
 pub(crate) async fn sign_in(ts: &TestServer, authenticator: &mut SoftAuthenticator) -> ApiResponse {
-    let options: Value = ts
-        .anonymous()
-        .post_empty("/login/passkey/options")
-        .await
-        .ok_json();
+    let options = options_at(&ts.anonymous(), LOGIN_OPTIONS).await;
     let assertion = authenticator.assert(text(&options["challenge"]));
-    ts.anonymous().post("/login/passkey", &assertion).await
+    ts.anonymous().post(LOGIN, &assertion).await
 }
 
 /// Steps the session of `client` up with `authenticator`: the answer of
 /// `stepUpWithPasskey`.
 pub(crate) async fn step_up(client: &Client, authenticator: &mut SoftAuthenticator) -> ApiResponse {
-    let options: Value = client
-        .post_empty("/users/me/step-up/passkey/options")
-        .await
-        .ok_json();
+    let options = options_at(client, STEP_UP_OPTIONS).await;
     let assertion = authenticator.assert(text(&options["challenge"]));
-    client.post("/users/me/step-up/passkey", &assertion).await
+    client.post(STEP_UP, &assertion).await
+}
+
+/// Checks a refusal: its status and its reason.
+#[track_caller]
+fn check_because(response: &ApiResponse, status: StatusCode, reason: &str) {
+    response.check_status(status);
+    assert_eq!(response.error_reason(), reason, "{}", response.text());
 }
 
 /// Checks the one refusal of an answer that does not hold.
 #[track_caller]
 fn check_refused(response: &ApiResponse) {
-    response.check_bad_request();
-    assert_eq!(
-        response.error_reason(),
-        "passkey_refused",
-        "{}",
-        response.text()
-    );
+    check_because(response, StatusCode::BAD_REQUEST, "passkey_refused");
+}
+
+/// A server that trusts the provider, configured by `configure`, and its first
+/// organization, which signs in through the provider.
+async fn with_provider(fake: &FakeProvider, configure: Configure) -> (TestServer, String) {
+    let setup = Setup::native().trusting_oidc_provider(&fake.certificate_der);
+    let ts = setup.configure(configure).start().await.init_basic().await;
+    let org_id = org_of(&ts).await;
+    set_provider(&ts, &org_id, fake).await;
+    (ts, org_id)
+}
+
+/// Sets the provider of an organization as the first user, who administers it.
+async fn put_provider(
+    ts: &TestServer,
+    org_id: &str,
+    fake: &FakeProvider,
+    [auto_join, enabled]: [bool; 2],
+) {
+    let provider = json!({
+        "issuer": fake.issuer,
+        "clientId": CLIENT_ID,
+        "clientSecret": CLIENT_SECRET,
+        "autoJoin": auto_join,
+        "enabled": enabled,
+    });
+    let path = format!("/org/{org_id}/oidc");
+    ts.client.put(&path, &provider).await.check_ok();
 }
 
 /// An account steps up with its password, makes a passkey, names it and sees it; then
@@ -109,76 +141,50 @@ async fn a_passkey_made_after_a_step_up_signs_in_naming_nothing() {
     let login: Value = ts.anonymous().get("/login-options").await.ok_json();
     assert_eq!(login["passkeys"], json!(true), "{login}");
 
-    let not_stepped = ts.client.post_empty("/users/me/passkeys/options").await;
-    not_stepped.check_forbidden();
-    assert_eq!(not_stepped.error_reason(), "step_up_required");
+    let not_stepped = ts.client.post_empty(OPTIONS).await;
+    check_because(&not_stepped, StatusCode::FORBIDDEN, "step_up_required");
 
     let user1 = with_password_step_up(&ts, &ts.client).await;
     let mut authenticator = SoftAuthenticator::new(RP, ORIGIN);
     let made = make_passkey(&user1, &mut authenticator, "  Laptop  ").await;
     assert_eq!(made["label"], json!("Laptop"));
     assert!(made.get("lastUsedAt").is_none(), "{made}");
-    let refused_second = user1.post_empty("/users/me/passkeys/options").await;
-    refused_second.check_forbidden();
-    assert_eq!(refused_second.error_reason(), "passkey_step_up_required");
+    let second = user1.post_empty(OPTIONS).await;
+    check_because(&second, StatusCode::FORBIDDEN, "passkey_step_up_required");
 
-    let options: Value = ts
-        .anonymous()
-        .post_empty("/login/passkey/options")
-        .await
-        .ok_json();
-    assert_eq!(
-        options["allowCredentials"],
-        json!([]),
-        "the options name no account"
-    );
+    let options = options_at(&ts.anonymous(), LOGIN_OPTIONS).await;
+    // The options name no account.
+    assert_eq!(options["allowCredentials"], json!([]), "no account");
     let signed_in = sign_in(&ts, &mut authenticator).await;
     signed_in.check_no_content();
-    let session = ts.client_with_token(&signed_in.session_cookie().expect("a session cookie"));
+    let session = session_of(&ts, &signed_in);
     assert_eq!(session.me().await.id, user1.me().await.id);
-    let again: Value = session
-        .post_empty("/users/me/passkeys/options")
-        .await
-        .ok_json();
-    assert_eq!(
-        again["excludeCredentials"][0]["id"],
-        json!(authenticator.id())
-    );
+    let again = options_at(&session, OPTIONS).await;
+    let excluded = &again["excludeCredentials"][0]["id"];
+    assert_eq!(*excluded, json!(authenticator.id()));
     assert_eq!(again["rp"]["id"], json!(RP));
-    assert_eq!(
-        again["authenticatorSelection"]["userVerification"],
-        json!("required")
-    );
+    let verification = &again["authenticatorSelection"]["userVerification"];
+    assert_eq!(*verification, json!("required"));
     let stepped: Value = session.get("/users/me/step-up").await.ok_json();
     assert_eq!(stepped["method"], json!("passkey"), "{stepped}");
-    assert_eq!(
-        (stepped["password"].clone(), stepped["passkey"].clone()),
-        (json!(true), json!(true))
-    );
+    let both = (stepped["password"].clone(), stepped["passkey"].clone());
+    assert_eq!(both, (json!(true), json!(true)));
 
-    let listed: Vec<Value> = session.get("/users/me/passkeys").await.ok_json();
+    let listed: Vec<Value> = session.get(PASSKEYS).await.ok_json();
     assert_eq!(listed.len(), 1);
-    assert!(
-        listed[0]["lastUsedAt"].is_i64(),
-        "the use is shown: {listed:?}"
-    );
-    let path = format!("/users/me/passkeys/{}", text(&listed[0]["id"]));
-    session
-        .patch(&path, &json!({"label": "Work laptop"}))
-        .await
-        .check_no_content();
-    session
-        .patch(&path, &json!({"label": "  "}))
-        .await
-        .check_bad_request();
-    let renamed: Vec<Value> = session.get("/users/me/passkeys").await.ok_json();
+    // The use is shown.
+    assert!(listed[0]["lastUsedAt"].is_i64(), "its use: {listed:?}");
+    let path = format!("{PASSKEYS}/{}", text(&listed[0]["id"]));
+    let named = session.patch(&path, &json!({"label": "Work laptop"})).await;
+    named.check_no_content();
+    let blank = session.patch(&path, &json!({"label": "  "})).await;
+    blank.check_bad_request();
+    let renamed: Vec<Value> = session.get(PASSKEYS).await.ok_json();
     assert_eq!(renamed[0]["label"], json!("Work laptop"));
-    let others: Vec<Value> = ts.client2.get("/users/me/passkeys").await.ok_json();
+    let others: Vec<Value> = ts.client2.get(PASSKEYS).await.ok_json();
     assert!(others.is_empty(), "another account sees none");
-    ts.client2
-        .patch(&path, &json!({"label": "Mine"}))
-        .await
-        .check_not_found();
+    let theirs = ts.client2.patch(&path, &json!({"label": "Mine"})).await;
+    theirs.check_not_found();
     ts.teardown().await;
 }
 
@@ -193,23 +199,17 @@ async fn an_answer_that_does_not_hold_is_refused_alike() {
     let mut authenticator = SoftAuthenticator::new(RP, ORIGIN);
     make_passkey(&user1, &mut authenticator, "Phone").await;
 
-    let options: Value = ts
-        .anonymous()
-        .post_empty("/login/passkey/options")
-        .await
-        .ok_json();
+    let options = options_at(&ts.anonymous(), LOGIN_OPTIONS).await;
     let assertion = authenticator.assert(text(&options["challenge"]));
     let (one, another) = (ts.anonymous(), ts.anonymous());
-    let (first, second) = tokio::join!(
-        one.post("/login/passkey", &assertion),
-        another.post("/login/passkey", &assertion),
-    );
+    let (first, second) =
+        tokio::join!(one.post(LOGIN, &assertion), another.post(LOGIN, &assertion));
     let statuses = [first.status, second.status];
-    assert!(
-        statuses.contains(&StatusCode::NO_CONTENT) && statuses.contains(&StatusCode::BAD_REQUEST),
-        "one of the same answer sent at once signs in: {statuses:?}"
-    );
-    check_refused(&ts.anonymous().post("/login/passkey", &assertion).await);
+    let (signed_in, refused) = (StatusCode::NO_CONTENT, StatusCode::BAD_REQUEST);
+    // One of the same answer sent at once signs in.
+    let one_each = statuses.contains(&signed_in) && statuses.contains(&refused);
+    assert!(one_each, "one signs in: {statuses:?}");
+    check_refused(&ts.anonymous().post(LOGIN, &assertion).await);
 
     let mut stranger = SoftAuthenticator::new(RP, ORIGIN);
     stranger.user_handle = authenticator.user_handle.clone();
@@ -217,32 +217,24 @@ async fn an_answer_that_does_not_hold_is_refused_alike() {
     let mut someone_else = SoftAuthenticator::new(RP, ORIGIN);
     let user2 = with_password_step_up(&ts, &ts.client2).await;
     make_passkey(&user2, &mut someone_else, "Key").await;
-    someone_else
-        .user_handle
-        .clone_from(&authenticator.user_handle);
+    let handle = &authenticator.user_handle;
+    someone_else.user_handle.clone_from(handle);
     let other_handle = sign_in(&ts, &mut someone_else).await;
-    let options: Value = ts
-        .anonymous()
-        .post_empty("/login/passkey/options")
-        .await
-        .ok_json();
+    let options = options_at(&ts.anonymous(), LOGIN_OPTIONS).await;
     let mut forged = authenticator.assert(text(&options["challenge"]));
     forged.response.signature = authenticator.assert("b3RoZXI").response.signature;
-    let bad_signature = ts.anonymous().post("/login/passkey", &forged).await;
+    let bad_signature = ts.anonymous().post(LOGIN, &forged).await;
     for refused in [&unknown, &other_handle, &bad_signature] {
         check_refused(refused);
         assert_eq!(refused.problem(), unknown.problem(), "refused alike");
     }
 
+    let credential = &authenticator.credential_id;
     let mut elsewhere = SoftAuthenticator::new(RP, "https://evil.example");
-    elsewhere
-        .credential_id
-        .clone_from(&authenticator.credential_id);
+    elsewhere.credential_id.clone_from(credential);
     check_refused(&sign_in(&ts, &mut elsewhere).await);
     let mut other_party = SoftAuthenticator::new("example.com", ORIGIN);
-    other_party
-        .credential_id
-        .clone_from(&authenticator.credential_id);
+    other_party.credential_id.clone_from(credential);
     check_refused(&sign_in(&ts, &mut other_party).await);
     authenticator.verifies_user = false;
     check_refused(&sign_in(&ts, &mut authenticator).await);
@@ -265,32 +257,19 @@ async fn a_challenge_is_of_its_ceremony_and_its_session() {
     make_passkey(&user1, &mut authenticator, "Phone").await;
     let other = ts.login("user1", PASSWORD).await;
 
-    let login: Value = ts
-        .anonymous()
-        .post_empty("/login/passkey/options")
-        .await
-        .ok_json();
+    let login = options_at(&ts.anonymous(), LOGIN_OPTIONS).await;
     let at_step_up = authenticator.assert(text(&login["challenge"]));
-    check_refused(&other.post("/users/me/step-up/passkey", &at_step_up).await);
+    check_refused(&other.post(STEP_UP, &at_step_up).await);
 
-    let step: Value = other
-        .post_empty("/users/me/step-up/passkey/options")
-        .await
-        .ok_json();
-    assert_eq!(step["allowCredentials"][0]["id"], json!(authenticator.id()));
+    let step = options_at(&other, STEP_UP_OPTIONS).await;
+    let allowed = &step["allowCredentials"][0]["id"];
+    assert_eq!(*allowed, json!(authenticator.id()));
     let at_login = authenticator.assert(text(&step["challenge"]));
-    check_refused(&ts.anonymous().post("/login/passkey", &at_login).await);
+    check_refused(&ts.anonymous().post(LOGIN, &at_login).await);
 
-    let step: Value = other
-        .post_empty("/users/me/step-up/passkey/options")
-        .await
-        .ok_json();
+    let step = options_at(&other, STEP_UP_OPTIONS).await;
     let of_another_session = authenticator.assert(text(&step["challenge"]));
-    check_refused(
-        &user1
-            .post("/users/me/step-up/passkey", &of_another_session)
-            .await,
-    );
+    check_refused(&user1.post(STEP_UP, &of_another_session).await);
     ts.teardown().await;
 }
 
@@ -314,19 +293,15 @@ async fn a_session_steps_up_with_a_passkey() {
     let stepped = step_up(&fresh, &mut authenticator).await;
     stepped.check_no_content();
     // The token the session had steps nothing up: it goes on under a new one.
-    fresh
-        .get("/users/me/step-up")
-        .await
-        .check_status(StatusCode::UNAUTHORIZED);
-    let fresh = ts.client_with_token(&stepped.session_cookie().expect("its new cookie"));
+    let old = fresh.get("/users/me/step-up").await;
+    old.check_status(StatusCode::UNAUTHORIZED);
+    let fresh = session_of(&ts, &stepped);
     let state: Value = fresh.get("/users/me/step-up").await.ok_json();
     assert_eq!(state["method"], json!("passkey"), "{state}");
     fresh.get("/operator/overview").await.check_ok();
 
-    ts.client2
-        .post_empty("/users/me/step-up/passkey/options")
-        .await
-        .check_not_found();
+    let none = ts.client2.post_empty(STEP_UP_OPTIONS).await;
+    none.check_not_found();
     ts.teardown().await;
 }
 
@@ -342,39 +317,30 @@ async fn a_passkey_goes_with_its_sessions_and_never_the_last_way_in() {
     let one = make_passkey(&user2, &mut first, "One").await;
     let stepped = step_up(&user2, &mut first).await;
     stepped.check_no_content();
-    let user2 = ts.client_with_token(&stepped.session_cookie().expect("stepped cookie"));
+    let user2 = session_of(&ts, &stepped);
     let two = make_passkey(&user2, &mut second, "Two").await;
-    let path_of = |passkey: &Value| format!("/users/me/passkeys/{}", text(&passkey["id"]));
+    let path_of = |passkey: &Value| format!("{PASSKEYS}/{}", text(&passkey["id"]));
 
     let not_stepped = ts.login("user2", PASSWORD).await;
     let refused = not_stepped.delete(&path_of(&one)).await;
-    refused.check_forbidden();
-    assert_eq!(refused.error_reason(), "step_up_required");
+    check_because(&refused, StatusCode::FORBIDDEN, "step_up_required");
     ts.client.delete(&path_of(&one)).await.check_forbidden();
-    with_password_step_up(&ts, &ts.client)
-        .await
-        .delete(&path_of(&one))
-        .await
-        .check_not_found();
+    let user1 = with_password_step_up(&ts, &ts.client).await;
+    user1.delete(&path_of(&one)).await.check_not_found();
 
     let signed_in = sign_in(&ts, &mut first).await;
-    let with_one = ts.client_with_token(&signed_in.session_cookie().expect("a cookie"));
+    let with_one = session_of(&ts, &signed_in);
     with_one.get("/users/me").await.check_ok();
     let user2 = with_password_step_up(&ts, &user2).await;
     user2.delete(&path_of(&one)).await.check_no_content();
     with_one.get("/users/me").await.check_unauthorized();
 
     let user_id = user2.me().await.id;
-    ts.app
-        .store()
-        .execute_unchecked(&format!(
-            "UPDATE users SET password_hash = '' WHERE id = '{user_id}'"
-        ))
-        .await
-        .expect("the account has no password");
+    let no_password = format!("UPDATE users SET password_hash = '' WHERE id = '{user_id}'");
+    let updated = ts.app.store().execute_unchecked(&no_password).await;
+    updated.expect("the account has no password");
     let last = user2.delete(&path_of(&two)).await;
-    last.check_status(StatusCode::CONFLICT);
-    assert_eq!(last.error_reason(), "last_sign_in", "{}", last.text());
+    check_because(&last, StatusCode::CONFLICT, "last_sign_in");
     sign_in(&ts, &mut second).await.check_no_content();
     ts.teardown().await;
 }
@@ -384,29 +350,20 @@ async fn a_passkey_goes_with_its_sessions_and_never_the_last_way_in() {
 #[tokio::test]
 async fn a_personal_api_token_opens_no_passkey_or_step_up() {
     let ts = Setup::native().start().await.init_basic().await;
-    let issued: IssuedApiToken = ts
-        .client
-        .post(
-            "/users/me/api-tokens",
-            &json!({"name": "agent", "scope": "write", "workspaceIds": [TEST_WORKSPACE_ID]}),
-        )
-        .await
-        .created_json();
+    let asked = json!({"name": "agent", "scope": "write", "workspaceIds": [TEST_WORKSPACE_ID]});
+    let issued = ts.client.post("/users/me/api-tokens", &asked).await;
+    let issued: IssuedApiToken = issued.created_json();
     let agent = ts.client_with_token(&issued.token);
     for response in [
-        agent.get("/users/me/passkeys").await,
-        agent.post_empty("/users/me/passkeys/options").await,
+        agent.get(PASSKEYS).await,
+        agent.post_empty(OPTIONS).await,
         agent.get("/users/me/step-up").await,
-        agent.post_empty("/users/me/step-up/passkey/options").await,
+        agent.post_empty(STEP_UP_OPTIONS).await,
         agent.get("/users/me/organization-deletions").await,
     ] {
         response.check_forbidden();
-        assert_eq!(
-            response.error_reason(),
-            "token_forbidden_endpoint",
-            "{}",
-            response.path
-        );
+        let reason = response.error_reason();
+        assert_eq!(reason, "token_forbidden_endpoint", "{}", response.path);
     }
     ts.teardown().await;
 }
@@ -415,17 +372,14 @@ async fn a_personal_api_token_opens_no_passkey_or_step_up() {
 /// HTTP) says so, and gives out no challenge.
 #[tokio::test]
 async fn passkeys_are_not_there_where_browsers_make_none() {
-    let ts = Setup::native()
-        .configure(|config| "http://127.0.0.1:8000".clone_into(&mut config.server_url))
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let at_an_address = "http://127.0.0.1:8000";
+    let setup = Setup::native();
+    let setup = setup.configure(|config| at_an_address.clone_into(&mut config.server_url));
+    let ts = setup.start().await.init_basic().await;
     let login: Value = ts.anonymous().get("/login-options").await.ok_json();
     assert_eq!(login["passkeys"], json!(false), "{login}");
-    let refused = ts.anonymous().post_empty("/login/passkey/options").await;
-    refused.check_status(StatusCode::CONFLICT);
-    assert_eq!(refused.error_reason(), "passkeys_unavailable");
+    let refused = ts.anonymous().post_empty(LOGIN_OPTIONS).await;
+    check_because(&refused, StatusCode::CONFLICT, "passkeys_unavailable");
     ts.teardown().await;
 }
 
@@ -435,15 +389,7 @@ async fn passkeys_are_not_there_where_browsers_make_none() {
 #[tokio::test]
 async fn the_last_passkey_stays_when_the_only_oidc_provider_is_off_or_gone() {
     let fake = FakeProvider::start().await;
-    let ts = Setup::native()
-        .trusting_oidc_provider(&fake.certificate_der)
-        .configure(with_key_and_private_addresses)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let org_id = org_of(&ts).await;
-    set_provider(&ts, &org_id, &fake).await;
+    let (ts, org_id) = with_provider(&fake, with_key_and_private_addresses).await;
 
     // A brand-new passwordless OIDC account registers one passkey on its fresh sign-in.
     fake.sign_in_as(Person::new("subject-nopass", "nopass@example.test"));
@@ -451,47 +397,25 @@ async fn the_last_passkey_stays_when_the_only_oidc_provider_is_off_or_gone() {
     let oidc_client = ts.client_with_token(browser.sign_in(&org_id).await.token());
     let mut authenticator = SoftAuthenticator::new(RP, ORIGIN);
     let made = make_passkey(&oidc_client, &mut authenticator, "Only Key").await;
-    let path = format!("/users/me/passkeys/{}", text(&made["id"]));
+    let path = format!("{PASSKEYS}/{}", text(&made["id"]));
     let stepped = step_up(&oidc_client, &mut authenticator).await;
     stepped.check_no_content();
-    let stepped_client = ts.client_with_token(&stepped.session_cookie().expect("cookie"));
+    let stepped_client = session_of(&ts, &stepped);
 
     // Admin disables the OIDC provider: removing the last passkey must be refused.
-    ts.client
-        .put(
-            &format!("/org/{org_id}/oidc"),
-            &json!({
-                "issuer": fake.issuer,
-                "clientId": CLIENT_ID,
-                "clientSecret": CLIENT_SECRET,
-                "autoJoin": true,
-                "enabled": false,
-            }),
-        )
-        .await
-        .check_ok();
+    put_provider(&ts, &org_id, &fake, [true, false]).await;
     let disabled = stepped_client.delete(&path).await;
-    disabled.check_status(StatusCode::CONFLICT);
-    assert_eq!(
-        disabled.error_reason(),
-        "last_sign_in",
-        "{}",
-        disabled.text()
-    );
+    check_because(&disabled, StatusCode::CONFLICT, "last_sign_in");
 
     // Admin deletes the OIDC provider (ending OIDC-origin sessions); signing back in with
     // the passkey and attempting to remove it is still refused with 409 last_sign_in.
-    ts.client
-        .delete(&format!("/org/{org_id}/oidc"))
-        .await
-        .check_no_content();
+    let gone = ts.client.delete(&format!("/org/{org_id}/oidc")).await;
+    gone.check_no_content();
     let passkey_login = sign_in(&ts, &mut authenticator).await;
     passkey_login.check_no_content();
-    let passkey_client =
-        ts.client_with_token(&passkey_login.session_cookie().expect("passkey cookie"));
+    let passkey_client = session_of(&ts, &passkey_login);
     let deleted = passkey_client.delete(&path).await;
-    deleted.check_status(StatusCode::CONFLICT);
-    assert_eq!(deleted.error_reason(), "last_sign_in", "{}", deleted.text());
+    check_because(&deleted, StatusCode::CONFLICT, "last_sign_in");
 
     // Re-enabling a provider of the same issuer restores another way in.
     set_provider(&ts, &org_id, &fake).await;
@@ -507,56 +431,37 @@ async fn the_last_passkey_stays_when_the_only_oidc_provider_is_off_or_gone() {
 #[tokio::test]
 async fn adding_a_second_passkey_requires_passkey_step_up_and_mails_a_notice() {
     let smtp = FakeSmtp::start_on(0).await;
-    let ts = Setup::native()
-        .smtp(smtp.settings())
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let setup = Setup::native().smtp(smtp.settings());
+    let ts = setup.start().await.init_basic().await;
     let user1 = with_password_step_up(&ts, &ts.client).await;
     let mut first = SoftAuthenticator::new(RP, ORIGIN);
     make_passkey(&user1, &mut first, "Primary Key").await;
-    assert!(
-        ts.app.finish_background(Duration::from_secs(10)).await,
-        "passkey notice mail drained"
-    );
+    let drained = ts.app.finish_background(Duration::from_secs(10)).await;
+    assert!(drained, "passkey notice mail drained");
     let messages = smtp.messages().await;
     assert_eq!(messages.len(), 1, "one security notice sent: {messages:?}");
     assert_eq!(messages[0].recipient, "user1@sample.com");
-    assert!(
-        messages[0].decoded.contains("Primary Key"),
-        "notice names the passkey label: {}",
-        messages[0].decoded
-    );
+    // The notice names the passkey's label.
+    let notice = &messages[0].decoded;
+    assert!(notice.contains("Primary Key"), "the label: {notice}");
 
     // Password step-up alone is refused for registering a second passkey.
     let pw_only = with_password_step_up(&ts, &ts.login("user1", PASSWORD).await).await;
-    let refused = pw_only.post_empty("/users/me/passkeys/options").await;
-    refused.check_forbidden();
-    assert_eq!(
-        refused.error_reason(),
-        "passkey_step_up_required",
-        "{}",
-        refused.text()
-    );
+    let refused = pw_only.post_empty(OPTIONS).await;
+    check_because(&refused, StatusCode::FORBIDDEN, "passkey_step_up_required");
 
     // Stepping up with the existing passkey allows registering a second passkey.
     let stepped = step_up(&pw_only, &mut first).await;
     stepped.check_no_content();
-    let keyed = ts.client_with_token(&stepped.session_cookie().expect("cookie"));
+    let keyed = session_of(&ts, &stepped);
     let mut second = SoftAuthenticator::new(RP, ORIGIN);
     make_passkey(&keyed, &mut second, "Backup Key").await;
-    assert!(
-        ts.app.finish_background(Duration::from_secs(10)).await,
-        "second passkey notice mail drained"
-    );
+    let drained = ts.app.finish_background(Duration::from_secs(10)).await;
+    assert!(drained, "second passkey notice mail drained");
     let messages = smtp.messages().await;
     assert_eq!(messages.len(), 2, "second notice sent: {messages:?}");
-    assert!(
-        messages[1].decoded.contains("Backup Key"),
-        "second notice names Backup Key: {}",
-        messages[1].decoded
-    );
+    let notice = &messages[1].decoded;
+    assert!(notice.contains("Backup Key"), "the second label: {notice}");
 
     ts.teardown().await;
     smtp.stop().await;
@@ -568,33 +473,20 @@ async fn adding_a_second_passkey_requires_passkey_step_up_and_mails_a_notice() {
 #[tokio::test]
 async fn passkey_step_up_on_oidc_session_does_not_open_personal_space_over_websocket() {
     let fake = FakeProvider::start().await;
-    let ts = Setup::native()
-        .trusting_oidc_provider(&fake.certificate_der)
-        .configure(with_key_and_private_addresses)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let org_id = org_of(&ts).await;
-    set_provider(&ts, &org_id, &fake).await;
+    let (ts, org_id) = with_provider(&fake, with_key_and_private_addresses).await;
 
     let person = Person::new("subject-ws-wall", "wswall@example.test");
     fake.sign_in_as(person.clone());
     let browser = Browser::new(&ts, &fake);
     let initial = ts.client_with_token(browser.sign_in(&org_id).await.token());
-    let set = initial
-        .put("/users/me/password", &json!({"password": FIRST_PASSWORD}))
-        .await;
+    let password = json!({"password": FIRST_PASSWORD});
+    let set = initial.put("/users/me/password", &password).await;
     set.check_no_content();
-    let set_client = ts.client_with_token(&set.session_cookie().expect("new cookie"));
-    let confirmed = set_client
-        .post(
-            "/users/me/password/confirm",
-            &json!({"password": FIRST_PASSWORD}),
-        )
-        .await;
+    let set_client = session_of(&ts, &set);
+    let confirm = "/users/me/password/confirm";
+    let confirmed = set_client.post(confirm, &password).await;
     confirmed.check_no_content();
-    let confirmed_client = ts.client_with_token(&confirmed.session_cookie().expect("cookie"));
+    let confirmed_client = session_of(&ts, &confirmed);
     let mut authenticator = SoftAuthenticator::new(RP, ORIGIN);
     make_passkey(&confirmed_client, &mut authenticator, "OIDC Key").await;
 
@@ -603,19 +495,14 @@ async fn passkey_step_up_on_oidc_session_does_not_open_personal_space_over_webso
     let oidc_client = ts.client_with_token(browser.sign_in(&org_id).await.token());
     let user_id = oidc_client.me().await.id;
     let (_, own) = workspaces_and_own(&oidc_client).await;
-    assert!(
-        own.password_required,
-        "personal space starts locked: {own:?}"
-    );
+    assert!(own.password_required, "it starts locked: {own:?}");
     let board = board_in_the_space(&ts, &own, &user_id).await;
     let card = card_in_the_space(&ts, &own, &board, &user_id).await;
     let at = (&own, board.as_str());
 
     let mut following = oidc_client.connect_websocket().await;
-    assert!(
-        !told_on(&ts, &mut following, &oidc_client, at).await,
-        "locked before step-up"
-    );
+    let told = told_on(&ts, &mut following, &oidc_client, at).await;
+    assert!(!told, "locked before step-up");
     let mut within = Peer::connect(&oidc_client, 411).await;
     let before_join: Value = within.join(&own.id, &card).await;
     assert_eq!(before_join["type"], json!("docRefused"), "{before_join}");
@@ -623,12 +510,11 @@ async fn passkey_step_up_on_oidc_session_does_not_open_personal_space_over_webso
     // Step up with the passkey: rotates cookie, must NOT flip confirmed_since on live WS.
     let stepped = step_up(&oidc_client, &mut authenticator).await;
     stepped.check_no_content();
-    let stepped_client = ts.client_with_token(&stepped.session_cookie().expect("rotated"));
+    let stepped_client = session_of(&ts, &stepped);
     check_asks_for_the_password(&stepped_client, &format!("/w/{}", own.id)).await;
-    assert!(
-        !told_on(&ts, &mut following, &stepped_client, at).await,
-        "live WS must not follow personal space after passkey step-up"
-    );
+    let told = told_on(&ts, &mut following, &stepped_client, at).await;
+    // The live socket must not follow the personal space after the passkey's step-up.
+    assert!(!told, "the socket stays outside the personal space");
     let after_join: Value = within.join(&own.id, &card).await;
     assert_eq!(after_join["type"], json!("docRefused"), "{after_join}");
     assert_eq!(after_join["reason"], json!("not_found"), "{after_join}");
@@ -644,39 +530,17 @@ async fn passkey_step_up_on_oidc_session_does_not_open_personal_space_over_webso
 #[tokio::test]
 async fn the_last_passkey_stays_when_oidc_provider_does_not_admit_the_user() {
     let fake = FakeProvider::start().await;
-    let ts = Setup::native()
-        .trusting_oidc_provider(&fake.certificate_der)
-        .configure(|config| {
-            with_key_and_private_addresses(config);
-            "open".clone_into(&mut config.org_creation);
-        })
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let org_a = org_of(&ts).await;
-    set_provider(&ts, &org_a, &fake).await;
+    let open: Configure = |config| {
+        with_key_and_private_addresses(config);
+        "open".clone_into(&mut config.org_creation);
+    };
+    let (ts, org_a) = with_provider(&fake, open).await;
 
     // Org B uses the same IdP issuer with enabled=true, autoJoin=false; user is not in B.
-    let org_b_ws: fvoci_model::UserWorkspace = ts
-        .client
-        .post("/org", &json!({"name": "Closed Org B"}))
-        .await
-        .created_json();
-    let org_b = org_b_ws.org_id;
-    ts.client
-        .put(
-            &format!("/org/{org_b}/oidc"),
-            &json!({
-                "issuer": fake.issuer,
-                "clientId": CLIENT_ID,
-                "clientSecret": CLIENT_SECRET,
-                "autoJoin": false,
-                "enabled": true,
-            }),
-        )
-        .await
-        .check_ok();
+    let closed = json!({"name": "Closed Org B"});
+    let org_b = ts.client.post("/org", &closed).await;
+    let org_b = org_b.created_json::<fvoci_model::UserWorkspace>().org_id;
+    put_provider(&ts, &org_b, &fake, [false, true]).await;
 
     fake.sign_in_as(Person::new("subject-closed", "closed@example.test"));
     let browser = Browser::new(&ts, &fake);
@@ -684,65 +548,25 @@ async fn the_last_passkey_stays_when_oidc_provider_does_not_admit_the_user() {
     let user_id = oidc_client.me().await.id;
     let mut authenticator = SoftAuthenticator::new(RP, ORIGIN);
     let made = make_passkey(&oidc_client, &mut authenticator, "Sole Key").await;
-    let path = format!("/users/me/passkeys/{}", text(&made["id"]));
+    let path = format!("{PASSKEYS}/{}", text(&made["id"]));
 
     // Disable Org A's provider: Org B shares the issuer but autoJoin=false & non-member.
-    ts.client
-        .put(
-            &format!("/org/{org_a}/oidc"),
-            &json!({
-                "issuer": fake.issuer,
-                "clientId": CLIENT_ID,
-                "clientSecret": CLIENT_SECRET,
-                "autoJoin": false,
-                "enabled": false,
-            }),
-        )
-        .await
-        .check_ok();
+    put_provider(&ts, &org_a, &fake, [false, false]).await;
     let passkey_login = sign_in(&ts, &mut authenticator).await;
     passkey_login.check_no_content();
-    let pk_client = ts.client_with_token(&passkey_login.session_cookie().expect("cookie"));
+    let pk_client = session_of(&ts, &passkey_login);
     let blocked_by_b = pk_client.delete(&path).await;
-    blocked_by_b.check_status(StatusCode::CONFLICT);
-    assert_eq!(blocked_by_b.error_reason(), "last_sign_in");
+    check_because(&blocked_by_b, StatusCode::CONFLICT, "last_sign_in");
 
     // Re-enable Org A with autoJoin=false, then remove the user from Org A: still refused!
-    ts.client
-        .put(
-            &format!("/org/{org_a}/oidc"),
-            &json!({
-                "issuer": fake.issuer,
-                "clientId": CLIENT_ID,
-                "clientSecret": CLIENT_SECRET,
-                "autoJoin": false,
-                "enabled": true,
-            }),
-        )
-        .await
-        .check_ok();
-    ts.client
-        .delete(&format!("/org/{org_a}/members/{user_id}"))
-        .await
-        .check_no_content();
+    put_provider(&ts, &org_a, &fake, [false, true]).await;
+    let member = format!("/org/{org_a}/members/{user_id}");
+    ts.client.delete(&member).await.check_no_content();
     let blocked_removed = pk_client.delete(&path).await;
-    blocked_removed.check_status(StatusCode::CONFLICT);
-    assert_eq!(blocked_removed.error_reason(), "last_sign_in");
+    check_because(&blocked_removed, StatusCode::CONFLICT, "last_sign_in");
 
     // Turning autoJoin back on in Org A restores OIDC admission, so deletion succeeds.
-    ts.client
-        .put(
-            &format!("/org/{org_a}/oidc"),
-            &json!({
-                "issuer": fake.issuer,
-                "clientId": CLIENT_ID,
-                "clientSecret": CLIENT_SECRET,
-                "autoJoin": true,
-                "enabled": true,
-            }),
-        )
-        .await
-        .check_ok();
+    put_provider(&ts, &org_a, &fake, [true, true]).await;
     pk_client.delete(&path).await.check_no_content();
 
     ts.teardown().await;
@@ -757,14 +581,8 @@ async fn concurrent_first_passkey_registration_under_password_step_up_admits_onl
     let ts = Setup::native().start().await.init_basic().await;
     let stepped = with_password_step_up(&ts, &ts.client).await;
 
-    let opt1: Value = stepped
-        .post_empty("/users/me/passkeys/options")
-        .await
-        .ok_json();
-    let opt2: Value = stepped
-        .post_empty("/users/me/passkeys/options")
-        .await
-        .ok_json();
+    let opt1 = options_at(&stepped, OPTIONS).await;
+    let opt2 = options_at(&stepped, OPTIONS).await;
     let mut auth1 = SoftAuthenticator::new(RP, ORIGIN);
     let mut auth2 = SoftAuthenticator::new(RP, ORIGIN);
     let reg1 = auth1.register(text(&opt1["challenge"]), text(&opt1["user"]["id"]));
@@ -772,28 +590,21 @@ async fn concurrent_first_passkey_registration_under_password_step_up_admits_onl
 
     let body1 = json!({"label": "Race One", "credential": reg1});
     let body2 = json!({"label": "Race Two", "credential": reg2});
-    let (r1, r2) = tokio::join!(
-        stepped.post("/users/me/passkeys", &body1),
-        stepped.post("/users/me/passkeys", &body2),
+    let (one, two) = (
+        stepped.post(PASSKEYS, &body1),
+        stepped.post(PASSKEYS, &body2),
     );
+    let (r1, r2) = tokio::join!(one, two);
     let mut statuses = [r1.status, r2.status];
     statuses.sort();
-    assert_eq!(
-        statuses,
-        [StatusCode::CREATED, StatusCode::FORBIDDEN],
-        "r1={} ({}), r2={} ({})",
-        r1.status,
-        r1.text(),
-        r2.status,
-        r2.text()
-    );
-    let refused = if r1.status == StatusCode::FORBIDDEN {
-        &r1
-    } else {
-        &r2
-    };
+    let told = [&r1, &r2].map(|answer| format!("{} ({})", answer.status, answer.text()));
+    let one_each = [StatusCode::CREATED, StatusCode::FORBIDDEN];
+    assert_eq!(statuses, one_each, "{told:?}");
+    let forbidden = |answer: &&ApiResponse| answer.status == StatusCode::FORBIDDEN;
+    let refused = [&r1, &r2].into_iter().find(forbidden);
+    let refused = refused.expect("one is refused");
     assert_eq!(refused.error_reason(), "passkey_step_up_required");
-    let listed: Vec<Value> = stepped.get("/users/me/passkeys").await.ok_json();
+    let listed: Vec<Value> = stepped.get(PASSKEYS).await.ok_json();
     assert_eq!(listed.len(), 1, "only one passkey stored: {listed:?}");
 
     ts.teardown().await;
