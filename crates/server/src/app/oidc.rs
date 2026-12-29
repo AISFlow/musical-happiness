@@ -400,4 +400,61 @@ mod tests {
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
     }
+
+    /// The modules whose log events are written in a module below them, each with that
+    /// module, from the directory of this crate. The logs are searched by the target of
+    /// an event, which is the path of the module it is written in unless it names one:
+    /// an event below that named none would be logged under the module below, and a
+    /// search for the module above would miss it.
+    const EVENTS_BELOW: [(&str, &str); 5] = [
+        ("src/app/oidc.rs", "src/app/oidc/callback.rs"),
+        ("src/app/invitations.rs", "src/app/invitations/accepting.rs"),
+        ("src/app/blocks.rs", "src/app/blocks/writes.rs"),
+        ("src/collab/place.rs", "src/collab/place/asking.rs"),
+        ("../store/src/lib.rs", "../store/src/reach.rs"),
+    ];
+
+    /// The events of `tracing`, by their levels.
+    const LEVELS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
+
+    /// Read of the sources, as the events of four of the five are written with a database
+    /// or a document at hand. Every word of `tracing` in a module below is an event that
+    /// names the target first, and the target is the one of the module above: a span, an
+    /// attribute or an import of an event's name is refused with an event that names
+    /// none. A module that is split after these is not in the list until it is put there.
+    #[test]
+    fn an_event_written_below_a_module_is_logged_under_it() {
+        assert_eq!(LOG_TARGET, "fvoci_server::app::oidc");
+        let read = |file: &str| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+            std::fs::read_to_string(path).expect("the source is read")
+        };
+        for (above, below) in EVENTS_BELOW {
+            assert!(
+                read(above).contains("\nconst LOG_TARGET: &str = module_path!();\n"),
+                "{above} names its own path as the target of its events"
+            );
+            let source = read(below);
+            let words: Vec<usize> = source
+                .match_indices("tracing::")
+                .map(|(at, _)| at)
+                .collect();
+            assert!(!words.is_empty(), "{below} writes events");
+            assert!(
+                !source.contains("LOG_TARGET: "),
+                "{below} takes the target of {above}, and keeps none of its own"
+            );
+            for at in words {
+                let named = source[at + "tracing::".len()..]
+                    .split_once("!(")
+                    .filter(|(level, _)| LEVELS.contains(level))
+                    .is_some_and(|(_, said)| said.trim_start().starts_with("target: LOG_TARGET,"));
+                assert!(
+                    named,
+                    "{below}:{}: not an event that names the target of {above}",
+                    source[..at].matches('\n').count() + 1
+                );
+            }
+        }
+    }
 }
