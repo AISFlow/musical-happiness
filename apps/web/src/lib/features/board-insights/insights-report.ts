@@ -1,8 +1,8 @@
 /**
  * The insights as a Markdown report: the headline counts as a list, how much
  * is done, the open cards that ask for attention by name, and a table for
- * each of the distribution, the workload, the deadlines and the numbers the
- * board has. What somebody typed (a card's title, which may have come in
+ * each of the distribution, the workload, the deadlines, the cards' aging and
+ * the numbers the board has. What somebody typed (a card's title, which may have come in
  * through an intake form from anybody, a person's name, an option's label, a
  * property's name) is text and never markup: a report pasted elsewhere shows
  * it as it was typed, with no link, image or tag of its own
@@ -10,6 +10,15 @@
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 
+import type { Aging } from './insights-aging.ts';
+import {
+  AGE_MEASURES,
+  bandLabel,
+  bottleneckLines,
+  measureLabel,
+  spreadLine,
+  staleLabel,
+} from './insights-aging-texts.ts';
 import type {
   AssigneeLoad,
   Attention,
@@ -59,6 +68,7 @@ export interface ReportInput {
   distribution?: Distribution | undefined;
   workload?: Workload | undefined;
   horizon?: Horizon | undefined;
+  aging?: Aging | undefined;
   numbers?: NumbersReport | undefined;
 }
 
@@ -177,6 +187,44 @@ function horizonSection(horizon: Horizon, format: Formats): string {
   return parts.join('\n\n');
 }
 
+/** How long the open cards have waited, and the groups that stand still the longest. */
+function agingSection(aging: Aging, format: Formats): string {
+  const { property, groups, doneLeftOut } = aging;
+  const lines = [
+    ...AGE_MEASURES.map((measure) => spreadLine(aging, measure, format)),
+    ...bottleneckLines(aging, format),
+  ];
+  const bands = aging.edited.bands.map(({ id, cardIds }, at) => [
+    bandLabel(id),
+    format.count(cardIds.length),
+    format.count(aging.created.bands[at]?.cardIds.length ?? 0),
+  ]);
+  const parts = [
+    `## ${m.insights_aging()}`,
+    m.insights_aging_lead(),
+    lines.map((line) => `- ${literal(line)}`).join('\n'),
+    markdownTable([m.insights_count(), ...AGE_MEASURES.map(measureLabel)], bands, [1, 2]),
+  ];
+  if (property && groups.length > 0) {
+    const rows = groups.map((group) => [
+      group.label,
+      format.count(group.count),
+      format.days(group.median),
+      format.count(group.stale.length),
+    ]);
+    parts.push(
+      `### ${literal(m.insights_aging_groups({ property: property.name }))}`,
+      markdownTable(
+        [property.name, m.insights_count(), m.insights_aging_median(), staleLabel()],
+        rows,
+        [1, 2, 3],
+      ),
+    );
+  }
+  if (doneLeftOut > 0) parts.push(m.insights_deadlines_done({ count: format.count(doneLeftOut) }));
+  return parts.join('\n\n');
+}
+
 /** The cells of one line of the numbers' table, after its name. */
 export function statCells(stats: NumberStats, format: Formats): string[] {
   const iqr = stats.count === 0 ? '—' : `${format.number(stats.p25)}–${format.number(stats.p75)}`;
@@ -236,6 +284,7 @@ export function markdownReport(input: ReportInput, format: Formats): string {
   if (input.distribution) sections.push(distributionSection(input.distribution, format));
   if (input.workload) sections.push(workloadSection(input.workload, format));
   if (input.horizon) sections.push(horizonSection(input.horizon, format));
+  if (input.aging) sections.push(agingSection(input.aging, format));
   if (input.numbers) sections.push(numbersSection(input.numbers, format));
   return `${sections.join('\n\n')}\n`;
 }

@@ -6,6 +6,8 @@
  * a canvas of one pixel); a background of the surface it was on; a `<title>`. What only
  * the page needs goes: classes, inline styles, focus, roles, `data-`
  * attributes, and the shapes marked `data-export="skip"` (a focus ring).
+ * What the page says beside the chart can go with it (`caption`): written under
+ * the drawing, broken into lines of its width, and whole in the `<desc>`.
  * The control characters XML 1.0 has no place for (a label may hold one) are
  * left out of its words, so that the file always parses.
  *
@@ -13,6 +15,8 @@
  * tried without a browser; `computedResolve` is the browser's.
  */
 import { fileName, saveBlob } from '$lib/save.ts';
+
+import { fitLabel, textWidth } from './insights-chart.ts';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const XMLNS_NS = 'http://www.w3.org/2000/xmlns/';
@@ -67,13 +71,58 @@ function sizeOf(svg: Element): { width: string; height: string } {
   return { width: svg.getAttribute('width') ?? '640', height: svg.getAttribute('height') ?? '360' };
 }
 
+/** The height of a line of the caption, and the room between the chart and its first. */
+const CAPTION_LINE = 20;
+const CAPTION_GAP = 8;
+
+/** `text` in lines no wider than `room`, broken between words; a word wider than a line is cut. */
+function wrapped(text: string, room: number): string[] {
+  const lines: string[] = [];
+  for (const word of text.split(' ')) {
+    const longer = lines.length > 0 ? `${lines.at(-1) ?? ''} ${word}` : word;
+    if (lines.length > 0 && textWidth(longer) <= room) lines[lines.length - 1] = longer;
+    else lines.push(fitLabel(word, room));
+  }
+  return lines;
+}
+
+/**
+ * Writes `lines` under the chart `copy` (drawn `width` by `height`), painted as `paint`,
+ * and whole in its description; gives the height with them.
+ */
+function writeCaption(
+  copy: Element,
+  lines: readonly string[],
+  { width, height }: { width: string; height: string },
+  paint: ReturnType<Resolve>,
+): string {
+  const doc = copy.ownerDocument;
+  const top = Number(height) + CAPTION_GAP;
+  const drawn = lines.flatMap((line) => wrapped(xmlSafe(line), Number(width)));
+  drawn.forEach((line, at) => {
+    const text = doc.createElementNS(SVG_NS, 'text');
+    for (const [name, value] of Object.entries(paint)) if (value) text.setAttribute(name, value);
+    text.setAttribute('text-anchor', 'start');
+    text.setAttribute('x', '0');
+    text.setAttribute('y', String(top + (at + 0.5) * CAPTION_LINE));
+    text.setAttribute('dy', '0.35em');
+    text.textContent = line;
+    copy.append(text);
+  });
+  const whole = doc.createElementNS(SVG_NS, 'desc');
+  whole.textContent = xmlSafe(lines.join('\n'));
+  copy.prepend(whole);
+  return String(top + drawn.length * CAPTION_LINE);
+}
+
 /**
  * The chart `svg` as the text of a file of its own: titled `title`, on a
- * background of `background`, with every shape painted as `resolve` reads it.
+ * background of `background`, with every shape painted as `resolve` reads it,
+ * and the lines of `caption` under it, where there are any.
  */
 export function standaloneSvg(
   svg: SVGSVGElement,
-  options: { title: string; background: string; resolve: Resolve },
+  options: { title: string; background: string; resolve: Resolve; caption?: readonly string[] },
 ): string {
   const copy = svg.cloneNode(true) as SVGSVGElement;
   const originals = [svg, ...svg.querySelectorAll('*')];
@@ -101,12 +150,18 @@ export function standaloneSvg(
       if (xmlSafe(words) !== words) node.nodeValue = xmlSafe(words);
     }
   }
-  const { width, height } = sizeOf(svg);
+  const size = sizeOf(svg);
+  const { width } = size;
+  const caption = options.caption ?? [];
+  const label = svg.querySelector('text') ?? svg;
+  const height =
+    caption.length === 0 ? size.height : writeCaption(copy, caption, size, options.resolve(label));
   // Declared in its own namespace, the serializer writes it once and adds none of its own.
   copy.setAttributeNS(XMLNS_NS, 'xmlns', SVG_NS);
   copy.setAttribute('width', width);
   copy.setAttribute('height', height);
-  if (!copy.getAttribute('viewBox')) copy.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  if (caption.length > 0 || !copy.getAttribute('viewBox'))
+    copy.setAttribute('viewBox', `0 0 ${width} ${height}`);
   const doc = copy.ownerDocument;
   const background = doc.createElementNS(SVG_NS, 'rect');
   background.setAttribute('width', '100%');
@@ -192,20 +247,22 @@ export function computedResolve(): Resolve {
 }
 
 /**
- * Saves the chart `svg` as `<name>.svg`, painted as it is shown on `surface`;
- * gives the name of the file as it is saved (what no file name may hold left out).
+ * Saves the chart `svg` as `<name>.svg`, painted as it is shown on `surface`, with `caption`
+ * under it; gives the name of the file as it is saved (what no file name may hold left out).
  */
 export function saveChartSvg(
   svg: SVGSVGElement,
   title: string,
   name: string,
   surface: Element,
+  caption: readonly string[] = [],
 ): string {
   const { color } = colorReader()(getComputedStyle(surface).backgroundColor);
   const text = standaloneSvg(svg, {
     title,
     background: color === 'none' ? 'white' : color,
     resolve: computedResolve(),
+    caption,
   });
   const saved = fileName(name, '.svg', 'chart');
   saveBlob(new Blob([text], { type: 'image/svg+xml;charset=utf-8' }), saved);

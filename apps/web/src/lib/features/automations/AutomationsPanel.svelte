@@ -4,9 +4,11 @@
   holds), why it is paused, and to change it, read its log or delete it (asked
   first); a new rule; trying the rules on a card. One screen at a time: the
   list, a rule's editor, its log, or the trial, each but the list with a way
-  back. The rules are read as the sheet opens. The switch of one rule sends
-  its changes one after another, each once the one before is answered, so
-  that its last answer is its last change.
+  back. What of the rules may not do what it seems to (two that write the same
+  property, one that waits for what another does) is said over the list, and
+  marked on each rule it is about. The rules are read as the sheet opens. The
+  switch of one rule sends its changes one after another, each once the one
+  before is answered, so that its last answer is its last change.
 -->
 <script lang="ts" module>
   /** Active panels per board, notified when a late write from a closed sheet finishes. */
@@ -57,14 +59,18 @@
     BoardAutomations,
   } from '$lib/state/board-automation-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
+  import { Badge } from '$lib/ui/badge/index.js';
   import { Button } from '$lib/ui/button/index.js';
   import { Switch } from '$lib/ui/switch/index.js';
 
   import DryRunPanel from './DryRunPanel.svelte';
+  import { NOTICE_NAMES } from './notice-texts.ts';
   import { presetsFor } from './presets.ts';
   import { automationProblem } from './problems.ts';
+  import { ruleNotices } from './rule-conflicts.ts';
   import { AUTOMATIONS_MAX, changeOf, namesOf, ruleSummary } from './rule-draft.ts';
   import RuleEditor from './RuleEditor.svelte';
+  import RuleNotices from './RuleNotices.svelte';
   import RuleRuns from './RuleRuns.svelte';
 
   interface Props {
@@ -122,6 +128,13 @@
   });
   const names = $derived(namesOf(properties, personName, context));
   const cards = $derived(board.realCards.map((card) => ({ id: card.id, title: card.title })));
+  const notices = $derived(ruleNotices(rules, properties));
+  /** The kinds of what is said of a rule, each once. */
+  const noticeKinds = (ruleId: string) => [
+    ...new Set(
+      notices.filter(({ ruleIds }) => ruleIds.some((id) => id === ruleId)).map(({ kind }) => kind),
+    ),
+  ];
   const boardKey = $derived(`${workspaceId}:${boardId}`);
 
   async function calls(): Promise<BoardAutomations> {
@@ -225,6 +238,7 @@
 
 {#snippet row(rule: Automation)}
   {@const summary = ruleSummary(rule, names)}
+  {@const kinds = noticeKinds(rule.id)}
   <li class="grid gap-2 rounded-lg border p-3" data-testid="automation-rule" data-rule-id={rule.id}>
     <div class="flex min-w-0 items-center justify-between gap-2">
       <span class="min-w-0 truncate font-medium">{rule.name}</span>
@@ -242,6 +256,15 @@
         {rule.paused === 'ownerLostAccess'
           ? m.automation_paused_owner()
           : m.automation_paused_stale()}
+      </p>
+    {/if}
+    {#if kinds.length > 0}
+      <p class="flex flex-wrap gap-1">
+        {#each kinds as kind (kind)}
+          <Badge variant="outline" data-testid="automation-notice-chip" data-notice={kind}>
+            {NOTICE_NAMES[kind]()}
+          </Badge>
+        {/each}
       </p>
     {/if}
     <dl class="grid gap-1 text-sm">
@@ -294,6 +317,7 @@
 {#if screen.kind === 'edit'}
   <RuleEditor
     rule={screen.rule}
+    {rules}
     {properties}
     people={board.people}
     {personName}
@@ -339,6 +363,11 @@
       {#if loaded && !loadFailed && rules.length === 0 && !failure}
         <p class="text-sm text-muted-foreground">{m.automation_empty()}</p>
       {/if}
+      <RuleNotices
+        {notices}
+        ruleName={(id: string) => rules.find((rule) => rule.id === id)?.name ?? ''}
+        propertyName={names.property}
+      />
       <ul class="grid gap-2">
         {#each rules as rule (rule.id)}
           {@render row(rule)}

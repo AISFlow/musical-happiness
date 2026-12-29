@@ -1,12 +1,12 @@
 <!--
   The insights of a board, loaded on their first opening (the board page's
   `LazyDialog`): the headline counts, how the cards are spread over a
-  property, who has how many, when they are due, and the numbers of a number
-  property. They are counted in the browser from the cards the board has
-  loaded, all of them or those the view shows; nothing is asked of or sent
-  to the server, so every reader of the board has them, one who came by a
-  public link too. A reader who may edit the board can also narrow the view
-  to the cards of a part.
+  property, how long the open ones have waited, who has how many, when they
+  are due, and the numbers of a number property. They are counted in the
+  browser from the cards the board has loaded, all of them or those the view
+  shows; nothing is asked of or sent to the server, so every reader of the
+  board has them, one who came by a public link too. A reader who may edit the
+  board can also narrow the view to the cards of a part.
 
   A part pressed lists its cards under its chart; one of them opens on the
   board (the dialog closes, its entry in the history given to the card). The
@@ -32,6 +32,7 @@
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
 
+  import AgingSection from './AgingSection.svelte';
   import ChoiceButtons from './ChoiceButtons.svelte';
   import DeadlineSection from './DeadlineSection.svelte';
   import DistributionSection from './DistributionSection.svelte';
@@ -41,7 +42,12 @@
   import { narrowedFilter, showsEvery } from './insights-filter.ts';
   import { distributionOf, todayAndWeekEnd } from './insights-math.ts';
   import { markdownReport } from './insights-report.ts';
-  import { InsightsState, type InsightsSource, type SectionId } from './insights-state.svelte.ts';
+  import {
+    InsightsState,
+    type Drill,
+    type InsightsSource,
+    type SectionId,
+  } from './insights-state.svelte.ts';
   import { saveChartSvg } from './insights-svg.ts';
   import { formatsOf, kpiTiles, namesOf } from './insights-texts.ts';
   import KpiStrip from './KpiStrip.svelte';
@@ -130,6 +136,7 @@
         distribution: insights.distribution,
         workload: insights.workload,
         horizon: insights.horizon,
+        aging: insights.aging,
         numbers: insights.numbers,
       },
       format,
@@ -164,30 +171,22 @@
     open = false;
   }
 
-  /** The view's filter narrowed to the part listed, where a filter can say it and the server keeps it. */
-  const narrowed = $derived(
-    drill && drill.filters.length > 0
-      ? narrowedFilter(view.fields.filter, drill.filters)
-      : undefined,
-  );
-
   /**
-   * Whether the view can be narrowed to the part listed: by an editor, to a part a filter
-   * can say whose cards the view shows already, so that the view then shows the cards the
-   * list did. Of the whole board, a card its filter, a quick filter or the search hides is not.
+   * What narrows the view to a part of the cards, where it can be: by an editor, to a part a
+   * filter can say (nested no deeper than the server keeps one) whose cards the view shows
+   * already, so that the view then shows just those cards. Of the whole board, a card its
+   * filter, a quick filter or the search hides is not.
    */
-  const filterable = $derived(
-    board.canEdit &&
-      drill !== undefined &&
-      narrowed !== undefined &&
-      showsEvery(drill.cardIds, viewCards),
-  );
-
-  function filterView(): void {
-    if (!narrowed || !filterable) return;
-    void board.setViewFields(view.id, { filter: narrowed }, 'filter');
-    open = false;
+  function filterTo(part: Pick<Drill, 'cardIds' | 'filters'>): (() => void) | undefined {
+    if (!board.canEdit || part.filters.length === 0) return undefined;
+    const filter = narrowedFilter(view.fields.filter, part.filters);
+    if (!filter || !showsEvery(part.cardIds, viewCards)) return undefined;
+    return () => {
+      void board.setViewFields(view.id, { filter }, 'filter');
+      open = false;
+    };
   }
+  const filterView = $derived(drill && filterTo(drill));
 
   /** Saves the counts and the cards counted as one table, and says the name of its file. */
   function downloadCsv(): void {
@@ -205,6 +204,7 @@
         attention: insights.attention,
         load: insights.load,
         distribution: insights.distribution,
+        aging: insights.aging,
       },
       format,
     );
@@ -213,11 +213,11 @@
     said = m.insights_saved_csv({ name, count: format.count(insights.cards.length) });
   }
 
-  /** Saves a chart, and says the name of the file as it was saved. */
-  function download(svg: SVGSVGElement, title: string): void {
+  /** Saves a chart, with `caption` under it, and says the name of the file as it was saved. */
+  function download(svg: SVGSVGElement, title: string, caption?: readonly string[]): void {
     if (!content) return;
     said = m.insights_saved_svg({
-      name: saveChartSvg(svg, title, `${boardTitle} ${title}`, content),
+      name: saveChartSvg(svg, title, `${boardTitle} ${title}`, content, caption),
     });
   }
 </script>
@@ -227,7 +227,7 @@
     <DrillDown
       title={m.insights_drill_title({ label: drill.label, count: format.count(drillCards.length) })}
       cards={drillCards}
-      onFilter={filterable ? filterView : undefined}
+      onFilter={filterView}
       onOpen={openCard}
       onClose={() => {
         insights.selection = undefined;
@@ -298,6 +298,7 @@
       {/if}
       <DueRiskSection {insights} {format} {drillOf} onDownload={download} onOpen={openCard} />
       <DistributionSection {insights} {format} {drillOf} onDownload={download} />
+      <AgingSection {insights} {format} {drillOf} onDownload={download} onFilter={filterTo} />
       <WorkloadSection {insights} {format} {drillOf} onDownload={download} />
       <DeadlineSection {insights} {format} {drillOf} onDownload={download} />
       {#if insights.numbers && insights.number}
