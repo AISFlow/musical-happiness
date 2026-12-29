@@ -57,15 +57,8 @@ async fn dav_vault_scratch_privacy_rbac_csp_and_diary_isolation() {
 
 async fn verify_scratch_csp_and_isolation(ts: &TestServer, base: &str, alice: &str, bob: &str) {
     let tmp = format!("{base}/SharedWiki/.secret.md.tmp");
-    let put_tmp = send_hdr(
-        ts,
-        "PUT",
-        &tmp,
-        alice,
-        &[("content-type", "text/html; charset=utf-8")],
-        b"<script>alert(1)</script>",
-    )
-    .await;
+    let with = [("content-type", "text/html; charset=utf-8")];
+    let put_tmp = send_hdr(ts, "PUT", &tmp, alice, &with, b"<script>alert(1)</script>").await;
     assert_eq!(put_tmp.status, StatusCode::CREATED, "scratch PUT creates");
 
     let get_tmp = send(ts, "GET", &tmp, alice, &[]).await;
@@ -130,42 +123,14 @@ async fn verify_viewer_scratch_and_empty_dir_rbac(
     alice: &str,
     bob: &str,
 ) {
-    check(
-        ts,
-        "MKCOL",
-        &format!("{base}/ViewerWiki/EmptyDir"),
-        alice,
-        &[],
-        StatusCode::CREATED,
-    )
-    .await;
-    check(
-        ts,
-        "PUT",
-        &format!("{base}/ViewerWiki/.draft.tmp"),
-        bob,
-        b"nope",
-        StatusCode::FORBIDDEN,
-    )
-    .await;
-    check(
-        ts,
-        "MKCOL",
-        &format!("{base}/ViewerWiki/.obsidian"),
-        bob,
-        &[],
-        StatusCode::FORBIDDEN,
-    )
-    .await;
-    check(
-        ts,
-        "DELETE",
-        &format!("{base}/ViewerWiki/EmptyDir"),
-        bob,
-        &[],
-        StatusCode::FORBIDDEN,
-    )
-    .await;
+    let at = format!("{base}/ViewerWiki/EmptyDir");
+    check(ts, "MKCOL", &at, alice, &[], StatusCode::CREATED).await;
+    let at = format!("{base}/ViewerWiki/.draft.tmp");
+    check(ts, "PUT", &at, bob, b"nope", StatusCode::FORBIDDEN).await;
+    let at = format!("{base}/ViewerWiki/.obsidian");
+    check(ts, "MKCOL", &at, bob, &[], StatusCode::FORBIDDEN).await;
+    let at = format!("{base}/ViewerWiki/EmptyDir");
+    check(ts, "DELETE", &at, bob, &[], StatusCode::FORBIDDEN).await;
 }
 
 async fn verify_diary_scratch_404(ts: &TestServer) {

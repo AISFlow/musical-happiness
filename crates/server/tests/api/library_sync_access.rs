@@ -14,13 +14,13 @@ use fvoci_model::{
     Sha256Digest, Workspace, WorkspaceRole, new_id,
 };
 use fvoci_store::Tenant;
-use reqwest::{Method, StatusCode};
+use reqwest::StatusCode;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 use crate::common::{Setup, TEST_WORKSPACE_ID, TestServer};
 use crate::dav_basic::issue_dav_token;
-use crate::library_sync::{sample_batch, sync_req};
+use crate::library_sync::{pushed, read, sample_batch};
 
 async fn set_item_visibility(
     ts: &TestServer,
@@ -74,14 +74,8 @@ async fn annotations_follow_parent_item_visibility_and_paginate() {
     )
     .await;
 
-    let (status, _) = sync_req(
-        &ts.base_url,
-        Method::POST,
-        "/library/sync",
-        &tok.token,
-        Some(&sample_batch(10, "Private Draft")),
-    )
-    .await;
+    let batch = sample_batch(10, "Private Draft");
+    let (status, _) = pushed((&ts.base_url, &tok.token), &batch).await;
     assert_eq!(status, StatusCode::OK);
 
     let alice_anns: LibraryAnnotationsPage = ts
@@ -223,28 +217,17 @@ async fn card_picker_respects_board_visibility_limit_and_diary_isolation() {
         json!({"name": "Bob Zotero", "orgId": org_id, "scopes": ["library_sync"]}),
     )
     .await;
-    let (status, body) = sync_req(
-        &ts.base_url,
-        Method::GET,
-        &format!("/w/{TEST_WORKSPACE_ID}/library/sync/cards?q=Transformer&limit=10"),
-        &bob_tok.token,
-        None,
-    )
-    .await;
+    let as_bob = (ts.base_url.as_str(), bob_tok.token.as_str());
+    let cards = format!("/w/{TEST_WORKSPACE_ID}/library/sync/cards?q=Transformer&limit=10");
+    let (status, body) = read(as_bob, &cards).await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let found: LibrarySyncCardsResponse = serde_json::from_slice(&body).expect("cards");
     assert_eq!(found.cards.len(), 1);
     assert_eq!(found.cards[0].title, "Transformer Literature Review");
     assert_eq!(found.cards[0].board_id, open_board.id);
 
-    let (over_status, _) = sync_req(
-        &ts.base_url,
-        Method::GET,
-        &format!("/w/{TEST_WORKSPACE_ID}/library/sync/cards?q=Transformer&limit=26"),
-        &bob_tok.token,
-        None,
-    )
-    .await;
+    let cards = format!("/w/{TEST_WORKSPACE_ID}/library/sync/cards?q=Transformer&limit=26");
+    let (over_status, _) = read(as_bob, &cards).await;
     assert_eq!(over_status, StatusCode::BAD_REQUEST, "limit > 25 refused");
     assert_personal_diary_excluded_from_card_picker(&ts).await;
 }
@@ -263,14 +246,7 @@ async fn assert_workspace_annotation_pagination(ts: &TestServer, token: &str) {
             "itemVersion": 20
         }]
     });
-    let (status, _) = sync_req(
-        &ts.base_url,
-        Method::POST,
-        "/library/sync",
-        token,
-        Some(&second_ann),
-    )
-    .await;
+    let (status, _) = pushed((&ts.base_url, token), &second_ann).await;
     assert_eq!(status, StatusCode::OK, "sync second annotation");
 
     let page1: LibraryAnnotationsPage = ts
@@ -372,14 +348,8 @@ async fn assert_personal_diary_excluded_from_card_picker(ts: &TestServer) {
         "Diary container must never enter card-picker readable set"
     );
 
-    let (st, body) = sync_req(
-        &ts.base_url,
-        Method::GET,
-        &format!("/w/{personal_ws}/library/sync/cards?q=SecretDiaryToken"),
-        &personal_tok.token,
-        None,
-    )
-    .await;
+    let cards = format!("/w/{personal_ws}/library/sync/cards?q=SecretDiaryToken");
+    let (st, body) = read((&ts.base_url, &personal_tok.token), &cards).await;
     assert_eq!(st, StatusCode::OK, "personal card search succeeds");
     let diary_hits: LibrarySyncCardsResponse = serde_json::from_slice(&body).expect("hits");
     assert!(diary_hits.cards.is_empty(), "diary entries never returned");
@@ -419,22 +389,8 @@ async fn concurrent_opposite_order_batches_never_deadlock() {
                 {"itemKey": "DEAD0001", "annotationKey": "DANN0001", "annotationType": "highlight", "position": {"pageIndex": 0}, "itemVersion": round}
             ]
         });
-        let ((st1, b1), (st2, b2)) = tokio::join!(
-            sync_req(
-                &ts.base_url,
-                Method::POST,
-                "/library/sync",
-                &tok.token,
-                Some(&forward)
-            ),
-            sync_req(
-                &ts.base_url,
-                Method::POST,
-                "/library/sync",
-                &tok.token,
-                Some(&reverse)
-            )
-        );
+        let sync = (ts.base_url.as_str(), tok.token.as_str());
+        let ((st1, b1), (st2, b2)) = tokio::join!(pushed(sync, &forward), pushed(sync, &reverse));
         assert_eq!(
             st1,
             StatusCode::OK,
