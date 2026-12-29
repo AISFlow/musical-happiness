@@ -189,12 +189,14 @@ async fn add_member_a_public_board_through_a_user_that_is_not_yet_a_member() {
     let asked = r"
 member: POST {members} {user2 as editor} => 403
 # Who has not joined reads the members of an open board.
-member: GET {members} => 200 | len 1
+member: GET {members} => 200 | len 1";
+    steps.run(asked).await.json::<Vec<ContainerMember>>();
+    let asked = r"
 # Joining makes an editor, and the existing membership is answered.
 member: POST {ws}/containers/{board}/join => 200 | is {user2 as editor}
 member: POST {members} {user2 as editor} => 200 | is {user2 as editor}
 member: GET {members} => 200 | len 2";
-    steps.run(asked).await;
+    steps.run(asked).await.json::<Vec<ContainerMember>>();
     th.teardown().await;
 }
 

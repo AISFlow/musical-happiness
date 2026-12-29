@@ -439,9 +439,11 @@ POST {ws}/boards/no-such-board/cards {"title": "x"} => 404 | /detail is "board n
         assert_eq!(response.problem_type(), "/problems/bad-request", "{body}");
     }
     steps.name("editor", roles.editor.me().await.id);
+    // An editor creates cards, and the card is stored as answered.
+    let made = r#"editor: POST {cards} {"title": "x"} => 201
+    | made=/ | id=/id | /createdBy is "{editor}""#;
+    steps.run(made).await.json::<Card>();
     let asked = r#"
-# An editor creates cards, and the card is stored as answered.
-editor: POST {cards} {"title": "x"} => 201 | made=/ | id=/id | /createdBy is "{editor}"
 editor: GET {ws}/cards/{id} => 200 | is {made}
 POST {cards} {"boardId": "{unknown}"} => 400 | /detail is "the card names another board than the path"
 POST {cards} {"boardId": "other"} => 400 | /detail is "the card names another board than the path"
@@ -472,8 +474,10 @@ POST {cards} {"icon": "😱😱"} => 400 | /detail is "an icon is at most one gr
 async fn get_cards_permissions_and_malformed_paging() {
     let th = Setup::native().start().await.init_basic().await;
     let roles = board_with_roles(&th).await;
+    let mut steps = steps_of_roles(&th, &roles);
+    let made = r#"POST {cards} {"title": "card"} => 201 | card=/ | id=/id"#;
+    steps.run(made).await.json::<Card>();
     let asked = r#"
-POST {cards} {"title": "card"} => 201 | card=/ | id=/id
 GET {ws}/cards/{id} => 200 | is {card}
 # Every member reads the cards.
 admin, editor, commenter, viewer: GET {cards} => 200 | is [{card}]
@@ -496,7 +500,7 @@ GET {cards}?page=99999999999999999999 => 400 | /detail is "invalid `page` parame
 GET {cards}?page=x&perPage=y => 400 | /detail is "2 things of the request were refused"
   | refuses parameter page invalid, parameter perPage invalid
   | /errors is [{"parameter": "page", "reason": "invalid"}, {"parameter": "perPage", "reason": "invalid"}]"#;
-    steps_of_roles(&th, &roles).run(asked).await;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -694,8 +698,9 @@ async fn get_card_permissions_and_refusals() {
     let roles = board_with_roles(&th).await;
     let board_id = roles.board.id.as_str();
     let mut steps = steps_of_roles(&th, &roles);
+    let made = r#"POST {cards} {"title": "card"} => 201 | card=/ | id=/id"#;
+    steps.run(made).await.json::<Card>();
     let asked = r#"
-POST {cards} {"title": "card"} => 201 | card=/ | id=/id
 GET {ws}/cards/{id} => 200 | is {card}
 # Every member of the board reads the card.
 admin, editor, commenter, viewer: GET {ws}/cards/{id} => 200 | is {card}

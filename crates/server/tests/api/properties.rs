@@ -303,7 +303,7 @@ PATCH {ws}/cards/{card} {"updatedProperties": {values}} => 200"#;
 
     let batched = r#"POST {cards}/batch-patch
     {"cardIds": ["{card}"], "updatedProperties": {"p1": "x"}} => 200 | /0/properties/p1 is "x""#;
-    steps.run(batched).await.json::<Vec<Value>>();
+    steps.run(batched).await;
     th.teardown().await;
 }
 
@@ -391,7 +391,10 @@ async fn assert_refused_date_cases(steps: &mut Steps) {
     ] {
         steps.name("property", property);
         steps.name("properties", json!({property: value}).to_string());
-        steps.run(REFUSED_DATES).await;
+        // Filled here: a step that fails then shows the date it refused, or did not.
+        let asked = steps.filled(REFUSED_DATES);
+        assert_eq!(steps.filled(&asked), asked, "nothing is left to fill");
+        steps.run(&asked).await;
     }
 }
 

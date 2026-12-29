@@ -376,13 +376,13 @@ cust: PUT /org/{org}/ai {"enabled": true, "provider": "opencode", "opencodePlan"
 cust: POST {place}/boards {"title": "Queue", "visibility": "private",
     "cardProperties": [{"id": "prop-summary", "name": "Summary", "type": "text"}]}
     => 201 | board=/id"#;
-    steps.run(queued).await.json::<Value>();
+    steps.run(queued).await;
     let mut card_ids = Vec::new();
     let card = r#"cust: POST {place}/boards/{board}/cards
     {"title": "Card {n}", "bodyMarkdown": "Something to sum up."} => 201 | card=/id"#;
     for n in 0..5 {
         steps.name("n", n.to_string());
-        steps.run(card).await.json::<Value>();
+        steps.run(card).await;
         card_ids.push(steps.named("card").to_owned());
     }
 

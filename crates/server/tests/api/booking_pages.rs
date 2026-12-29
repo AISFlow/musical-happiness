@@ -54,13 +54,10 @@ async fn fixture() -> (TestServer, Steps) {
     let board = r#"POST {ws}/boards {"workspaceId": "{workspace}", "visibility": "open",
     "title": "Secret board title", "cardProperties": [{due}, {who}]} => 201 | board=/id"#;
     steps.run(board).await.json::<Container>();
-    let page = "POST {ws}/boards/{board}/booking-pages {every day} => 201
-    | id=/id | token=/token";
+    let page = "POST {ws}/boards/{board}/booking-pages {every day} => 201";
     let page = steps.run(page).await.value();
-    assert!(
-        page["token"].is_string(),
-        "what the address ends in is a string"
-    );
+    name_text(&mut steps, "id", &page["id"]);
+    name_text(&mut steps, "token", &page["token"]);
     steps.name("page", steps.filled("{ws}/booking-pages/{id}"));
     steps.name("book", steps.filled("/book/{token}"));
     (ts, steps)
@@ -73,6 +70,13 @@ pub(crate) fn claim(name: &str, start: &Value) -> Value {
         "email": format!("{name}@example.com"),
         "note": "About the midterm",
     })
+}
+
+/// Names in the steps an identifier or a token as it was answered, which is text: a
+/// check that names what is at a pointer would name a number as well.
+#[track_caller]
+fn name_text(steps: &mut Steps, name: &str, answered: &Value) {
+    steps.name(name, answered.as_str().expect("a text"));
 }
 
 /// Names in the steps what each of the guests books its slot with, by the guest's name.
@@ -129,7 +133,10 @@ GET {ws}/boards/{board}/cards => 200"#;
     let asked = r#"
 # The slot is no longer offered.
 nobody: GET {book} => 200 | /slots no {"start": {first}}
-GET {page}/slots => 200 | len 1 | /0/guestEmail is "ada@example.com" | slot=/0/id
+GET {page}/slots => 200 | len 1 | /0/guestEmail is "ada@example.com""#;
+    let slots = steps.run(asked).await.value();
+    name_text(&mut steps, "slot", &slots[0]["id"]);
+    let asked = r#"
 POST {page}/slots/{slot}/cancel => 200 | /status is "cancelled"
 nobody: POST {book}/slots {bea} => 200"#;
     steps.run(asked).await;
@@ -228,7 +235,11 @@ POST {members} {"userId": "{host}", "role": "editor"} => 200
 member: POST {pages} {every day} => 403
 member: GET {ws}/booking-pages => 200 | is []
 PUT {members}/{host} {"role": "admin"} => 200
-member: POST {pages} {every day} => 201 | page=/id | token=/token
+member: POST {pages} {every day} => 201"#;
+    let page = steps.run(asked).await.value();
+    name_text(&mut steps, "page", &page["id"]);
+    name_text(&mut steps, "token", &page["token"]);
+    let asked = r#"
 nobody: GET /book/{token} => 200 | /slots/1/start number | start=/slots/1/start
 # The host made an editor again: the page is theirs no more to change, and its
 # address neither reads nor books.
@@ -258,8 +269,10 @@ async fn booking_confirmation_mail_omits_root_link_and_carries_fvoci_sender() {
     let board = r#"POST {root}/boards {"workspaceId": "{rootid}", "visibility": "open",
     "title": "{title}", "cardProperties": [{due}, {who}]} => 201 | board=/id"#;
     steps.run(board).await.json::<Container>();
+    let page = "POST {root}/boards/{board}/booking-pages {every day} => 201";
+    let page = steps.run(page).await.value();
+    name_text(&mut steps, "token", &page["token"]);
     let asked = r#"
-POST {root}/boards/{board}/booking-pages {every day} => 201 | token=/token
 nobody: GET /book/{token} => 200 | start=/slots/1/start
 nobody: POST /book/{token}/slots {"slotStart": {start}, "name": "ada",
     "email": "ada@example.com", "note": "About the midterm"} => 200"#;
@@ -332,11 +345,14 @@ async fn a_page_keeps_minutes_free_around_a_booking_and_a_day_to_its_most() {
     let starts = of_the_day(&before);
     let guests = [("ada", 10), ("bea", 11), ("cyd", 20), ("dee", 30)];
     name_claims(&mut steps, &guests.map(|(name, at)| (name, &starts[at])));
-    let asked = r#"
-nobody: POST {book}/slots {ada} => 200 | booked=/id
-# The booking as its host has it.
-GET {page}/slots => 200 | /0/id is "{booked}""#;
-    steps.run(asked).await;
+    let booked = "nobody: POST {book}/slots {ada} => 200";
+    let booked = steps.run(booked).await.value();
+    let hosted = steps.run("GET {page}/slots => 200").await.value();
+    assert!(booked["id"].is_string(), "a booking's identifier is text");
+    assert_eq!(
+        hosted[0]["id"], booked["id"],
+        "the booking as its host has it"
+    );
 
     let left = of_the_day(&offered(&mut steps).await);
     let gone = starts.iter().filter(|start| !left.contains(start));

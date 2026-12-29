@@ -84,7 +84,7 @@ fn placed(ws: &str, container: String, block: String) -> Place {
 
 /// Lets the user `user_id` into the container of `place` with `role`.
 async fn let_in(admin: &Client, place: &Place, user_id: &str, role: &str) {
-    let members = format!("{ROOT_WS}/containers/{}/members", place.container);
+    let members = format!("{}/containers/{}/members", place.ws, place.container);
     let member = json!({"userId": user_id, "role": role});
     admin.post(&members, &member).await.check_ok();
 }

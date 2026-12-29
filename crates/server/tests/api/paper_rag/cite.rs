@@ -219,7 +219,7 @@ async fn backlinks_follow_the_body_through_saves_the_trash_and_editing_together(
     assert_eq!(cited_by(alice, &item).await, [card_id.as_str()]);
 
     steps.name("body", cites("no citation").to_string());
-    steps.run(SAVED).await.json::<Value>();
+    steps.run(SAVED).await;
     let links = backlinks(alice, &item).await;
     assert!(links.is_empty(), "the stale edge is gone");
     let body = cites("again [@Vaswani2017Attention, p. 3]");
