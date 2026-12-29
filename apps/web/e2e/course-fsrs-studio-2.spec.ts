@@ -6,7 +6,7 @@
  * - today's units, one course of them shown alone.
  * All of it on a desktop and on a phone of 390 by 844.
  */
-import { readFile } from 'node:fs/promises';
+import { text } from 'node:stream/consumers';
 
 import { expect, test, type Page } from '@playwright/test';
 
@@ -165,7 +165,8 @@ async function savesSheets(page: Page): Promise<void> {
     await page.getByTestId(`fsrs-export-sheet-${mode}`).click();
     const download = await waiting;
     expect(download.suggestedFilename()).toBe(`FVOCI ${mode} sheet 2026-12-02.html`);
-    return readFile(await download.path(), 'utf8');
+    // Not by its path: the browser may be on another machine, as CI's WebKit is.
+    return text(await download.createReadStream());
   };
   const all = await saved('study');
   await page.locator('[data-tag="geo"]').click();
