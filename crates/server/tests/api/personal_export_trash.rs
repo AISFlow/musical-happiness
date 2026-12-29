@@ -100,6 +100,18 @@ async fn trash_container(client: &Client, container_id: &str) {
     trash_at(client, &format!("{TEST_WS}/containers/{container_id}")).await;
 }
 
+/// A board the client makes in the test workspace: its identifier.
+async fn a_board(client: &Client, title: &str, visibility: &str) -> String {
+    let board = json!({"title": title, "visibility": visibility});
+    id_of(&made(client, &format!("{TEST_WS}/boards"), &board).await)
+}
+
+/// A card the client makes on a board of the test workspace, as it is answered.
+async fn a_card(client: &Client, board: &str, title: &str) -> Value {
+    let cards = format!("{TEST_WS}/boards/{board}/cards");
+    made(client, &cards, &json!({"title": title})).await
+}
+
 /// A card, a page, a journal entry and a comment each of the two members wrote, in
 /// live containers, deleted by their writers: each one's archive holds theirs, marked
 /// as in the trash, under the live container's title, and none of the other's.
@@ -109,8 +121,7 @@ async fn blocks_in_the_trash_are_in_their_writers_archive_alone() {
     let a = &confirm_password(&ts, &ts.client).await;
     let b = &confirm_password(&ts, &ts.client2).await;
     let (a_id, b_id) = (a.me().await.id, b.me().await.id);
-    let board = json!({"title": "Shared Board", "visibility": "open"});
-    let board = id_of(&made(b, &format!("{TEST_WS}/boards"), &board).await);
+    let board = a_board(b, "Shared Board", "open").await;
     let_edit(b, &board, &a_id).await;
     let cards = format!("{TEST_WS}/boards/{board}/cards");
     let live = id_of(&made(b, &cards, &json!({"title": "Live card"})).await);
@@ -198,8 +209,7 @@ async fn a_container_in_the_trash_holds_its_makers_writing_alone() {
     let a = &confirm_password(&ts, &ts.client).await;
     let b = &confirm_password(&ts, &ts.client2).await;
     let b_id = b.me().await.id;
-    let board = json!({"title": "Board of A", "visibility": "open"});
-    let board = id_of(&made(a, &format!("{TEST_WS}/boards"), &board).await);
+    let board = a_board(a, "Board of A", "open").await;
     let_edit(a, &board, &b_id).await;
     let cards = format!("{TEST_WS}/boards/{board}/cards");
     made(a, &cards, &json!({"title": "Card by A"})).await;
@@ -386,23 +396,11 @@ async fn a_trip_in_the_trash_is_in_the_archive_of_who_made_it() {
 async fn what_the_trash_was_emptied_of_is_in_no_archive() {
     let ts = Setup::native().start().await.init_basic().await;
     let a = &confirm_password(&ts, &ts.client).await;
-    let gone = json!({"title": "Board gone for good", "visibility": "open"});
-    let gone = id_of(&made(a, &format!("{TEST_WS}/boards"), &gone).await);
-    made(
-        a,
-        &format!("{TEST_WS}/boards/{gone}/cards"),
-        &json!({"title": "Card gone"}),
-    )
-    .await;
+    let gone = a_board(a, "Board gone for good", "open").await;
+    a_card(a, &gone, "Card gone").await;
     trash_container(a, &gone).await;
-    let kept = json!({"title": "Kept Board", "visibility": "open"});
-    let kept = id_of(&made(a, &format!("{TEST_WS}/boards"), &kept).await);
-    let card = made(
-        a,
-        &format!("{TEST_WS}/boards/{kept}/cards"),
-        &json!({"title": "Card emptied"}),
-    )
-    .await;
+    let kept = a_board(a, "Kept Board", "open").await;
+    let card = a_card(a, &kept, "Card emptied").await;
     trash_cards(a, &kept, &[&id_of(&card)]).await;
     assert!(
         everything(&archive(a).await).contains("Card emptied"),
@@ -437,14 +435,8 @@ async fn what_the_trash_was_emptied_of_is_in_no_archive() {
 async fn a_container_removed_from_the_trash_while_it_is_written_is_held_in_part() {
     let ts = Setup::native().start().await.init_basic().await;
     let a = confirm_password(&ts, &ts.client).await;
-    let board = json!({"title": "Board purged midway", "visibility": "open"});
-    let board = id_of(&made(&a, &format!("{TEST_WS}/boards"), &board).await);
-    made(
-        &a,
-        &format!("{TEST_WS}/boards/{board}/cards"),
-        &json!({"title": "Card purged"}),
-    )
-    .await;
+    let board = a_board(&a, "Board purged midway", "open").await;
+    a_card(&a, &board, "Card purged").await;
     trash_container(&a, &board).await;
 
     let (waiting, go) = ts.app.pause_personal_export(&board, BlockType::Card, 1);
@@ -544,17 +536,9 @@ async fn a_withheld_trashed_board_of_another_leaves_no_empty_entry() {
     let a = &confirm_password(&ts, &ts.client).await;
     let b = &confirm_password(&ts, &ts.client2).await;
     let a_id = a.me().await.id;
-    let board = json!({"title": "Private Board of B", "visibility": "open"});
-    let board = id_of(&made(b, &format!("{TEST_WS}/boards"), &board).await);
+    let board = a_board(b, "Private Board of B", "open").await;
     let_edit(b, &board, &a_id).await;
-    let card = id_of(
-        &made(
-            a,
-            &format!("{TEST_WS}/boards/{board}/cards"),
-            &json!({"title": "Card by A"}),
-        )
-        .await,
-    );
+    let card = id_of(&a_card(a, &board, "Card by A").await);
     b.patch(
         &format!("{TEST_WS}/cards/{card}"),
         &json!({"title": "Rewritten by B"}),

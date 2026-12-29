@@ -8,7 +8,9 @@
 use fvoci_model::{BlockType, ContainerMember, ContainerRole};
 use serde_json::{Value, json};
 
-use super::{in_trash, titles, trash_at, trash_cards, trash_counted, trashed, trashed_rows};
+use super::{
+    a_board, a_card, in_trash, titles, trash_at, trash_cards, trash_counted, trashed, trashed_rows,
+};
 use crate::common::{Client, Setup, TEST_WS};
 use crate::personal_export_kinds::{archive, doc, id_of, json_entry, made};
 use crate::personal_export_own::{everything, holds_only, let_edit, record_in_course};
@@ -64,14 +66,7 @@ async fn restore_preserves_last_editor_of_trashed_blocks_for_export() {
     let b = &confirm_password(&ts, &ts.client2).await;
     let b_id = b.me().await.id;
 
-    let board = id_of(
-        &made(
-            a,
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "Restore Board", "visibility": "open"}),
-        )
-        .await,
-    );
+    let board = a_board(a, "Restore Board", "open").await;
     let_edit(a, &board, &b_id).await;
     let cards = format!("{TEST_WS}/boards/{board}/cards");
 
@@ -130,14 +125,7 @@ async fn restore_preserves_last_editor_of_trashed_containers_for_export() {
     let b = &confirm_password(&ts, &ts.client2).await;
     let b_id = b.me().await.id;
 
-    let renamed = id_of(
-        &made(
-            a,
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "A original board", "visibility": "open"}),
-        )
-        .await,
-    );
+    let renamed = a_board(a, "A original board", "open").await;
     let_admin(a, &renamed, &b_id).await;
     b.patch(
         &format!("{TEST_WS}/containers/{renamed}"),
@@ -149,14 +137,7 @@ async fn restore_preserves_last_editor_of_trashed_containers_for_export() {
     restore_container(a, &renamed).await;
     trash_at(a, &format!("{TEST_WS}/containers/{renamed}")).await;
 
-    let untouched = id_of(
-        &made(
-            a,
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "A untouched board", "visibility": "open"}),
-        )
-        .await,
-    );
+    let untouched = a_board(a, "A untouched board", "open").await;
     let_admin(a, &untouched, &b_id).await;
     trash_at(b, &format!("{TEST_WS}/containers/{untouched}")).await;
     restore_container(b, &untouched).await;
@@ -194,23 +175,9 @@ async fn revoking_live_container_grant_before_trash_read_withholds_cached_title(
     let b = confirm_password(&ts, &ts.client2).await;
     let a_id = a.me().await.id;
 
-    let board = id_of(
-        &made(
-            &b,
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "Cached Secret Board", "visibility": "private"}),
-        )
-        .await,
-    );
+    let board = a_board(&b, "Cached Secret Board", "private").await;
     let_edit(&b, &board, &a_id).await;
-    let card = id_of(
-        &made(
-            &a,
-            &format!("{TEST_WS}/boards/{board}/cards"),
-            &json!({"title": "A trashed card"}),
-        )
-        .await,
-    );
+    let card = id_of(&a_card(&a, &board, "A trashed card").await);
     trash_cards(&a, &board, &[&card]).await;
 
     // A has no live blocks in B's board, so pause #1 hits inside `write_trashed` right
@@ -360,21 +327,9 @@ async fn trashed_block_edited_by_other_in_live_readable_board_is_withheld() {
     let b = &confirm_password(&ts, &ts.client2).await;
     let a_id = a.me().await.id;
 
-    let board = id_of(
-        &made(
-            b,
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "Open Live Board", "visibility": "open"}),
-        )
-        .await,
-    );
+    let board = a_board(b, "Open Live Board", "open").await;
     let_edit(b, &board, &a_id).await;
-    let card_json = made(
-        a,
-        &format!("{TEST_WS}/boards/{board}/cards"),
-        &json!({"title": "A original live card"}),
-    )
-    .await;
+    let card_json = a_card(a, &board, "A original live card").await;
     let card_id = id_of(&card_json);
     b.patch(
         &format!("{TEST_WS}/cards/{card_id}"),
@@ -416,59 +371,16 @@ async fn restoring_trashed_card_and_board_mid_walk_marks_partial() {
     let ts = Setup::native().start().await.init_basic().await;
     let a = confirm_password(&ts, &ts.client).await;
 
-    let b1 = id_of(
-        &made(
-            &a,
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "Board One", "visibility": "open"}),
-        )
-        .await,
-    );
-    made(
-        &a,
-        &format!("{TEST_WS}/boards/{b1}/cards"),
-        &json!({"title": "Live keep"}),
-    )
-    .await;
-    let trashed_card = id_of(
-        &made(
-            &a,
-            &format!("{TEST_WS}/boards/{b1}/cards"),
-            &json!({"title": "Restored mid-walk card"}),
-        )
-        .await,
-    );
+    let b1 = a_board(&a, "Board One", "open").await;
+    a_card(&a, &b1, "Live keep").await;
+    let trashed_card = id_of(&a_card(&a, &b1, "Restored mid-walk card").await);
     trash_cards(&a, &b1, &[&trashed_card]).await;
 
-    let b2 = id_of(
-        &made(
-            &a,
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "Board Two", "visibility": "open"}),
-        )
-        .await,
-    );
-    made(
-        &a,
-        &format!("{TEST_WS}/boards/{b2}/cards"),
-        &json!({"title": "Pause marker"}),
-    )
-    .await;
+    let b2 = a_board(&a, "Board Two", "open").await;
+    a_card(&a, &b2, "Pause marker").await;
 
-    let trashed_board = id_of(
-        &made(
-            &a,
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "Restored mid-walk board", "visibility": "open"}),
-        )
-        .await,
-    );
-    made(
-        &a,
-        &format!("{TEST_WS}/boards/{trashed_board}/cards"),
-        &json!({"title": "Restored board card"}),
-    )
-    .await;
+    let trashed_board = a_board(&a, "Restored mid-walk board", "open").await;
+    a_card(&a, &trashed_board, "Restored board card").await;
     trash_at(&a, &format!("{TEST_WS}/containers/{trashed_board}")).await;
 
     let (waiting, go) = ts.app.pause_personal_export(&b2, BlockType::Card, 1);
@@ -508,34 +420,10 @@ async fn restoring_trashed_board_before_holds_in_trash_marks_partial() {
     let ts = Setup::native().start().await.init_basic().await;
     let a = confirm_password(&ts, &ts.client).await;
 
-    let first = id_of(
-        &made(
-            &a,
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "First Trashed Board", "visibility": "open"}),
-        )
-        .await,
-    );
-    made(
-        &a,
-        &format!("{TEST_WS}/boards/{first}/cards"),
-        &json!({"title": "Card in first"}),
-    )
-    .await;
-    let second = id_of(
-        &made(
-            &a,
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "Second Trashed Board", "visibility": "open"}),
-        )
-        .await,
-    );
-    made(
-        &a,
-        &format!("{TEST_WS}/boards/{second}/cards"),
-        &json!({"title": "Card in second"}),
-    )
-    .await;
+    let first = a_board(&a, "First Trashed Board", "open").await;
+    a_card(&a, &first, "Card in first").await;
+    let second = a_board(&a, "Second Trashed Board", "open").await;
+    a_card(&a, &second, "Card in second").await;
     trash_at(&a, &format!("{TEST_WS}/containers/{first}")).await;
     trash_at(&a, &format!("{TEST_WS}/containers/{second}")).await;
 
@@ -568,30 +456,9 @@ async fn restoring_trashed_board_before_holds_in_trash_marks_partial() {
 async fn mid_run_trashed_card_crossing_still_exports_trashed_inline_comments() {
     let ts = Setup::native().start().await.init_basic().await;
     let a = confirm_password(&ts, &ts.client).await;
-    let board = id_of(
-        &made(
-            &a,
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "Crossing Inline Board", "visibility": "open"}),
-        )
-        .await,
-    );
-    let card_one = id_of(
-        &made(
-            &a,
-            &format!("{TEST_WS}/boards/{board}/cards"),
-            &json!({"title": "Kept trashed card"}),
-        )
-        .await,
-    );
-    let card_two = id_of(
-        &made(
-            &a,
-            &format!("{TEST_WS}/boards/{board}/cards"),
-            &json!({"title": "Restored mid-walk card"}),
-        )
-        .await,
-    );
+    let board = a_board(&a, "Crossing Inline Board", "open").await;
+    let card_one = id_of(&a_card(&a, &board, "Kept trashed card").await);
+    let card_two = id_of(&a_card(&a, &board, "Restored mid-walk card").await);
     made(
         &a,
         &format!("{TEST_WS}/blocks/{card_one}/inline-threads"),
