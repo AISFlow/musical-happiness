@@ -3,6 +3,7 @@
  * 3-minute soft-landing tips (`Wave 29W`).
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
+import type { ContainerKind } from '$lib/logic/wire.ts';
 import type { ImportCounts } from '$lib/state/import-types.ts';
 import type {
   BridgeSourcePillKey,
@@ -129,6 +130,10 @@ export function pillForBridgeKey(
   return detected === 'fvoci' ? current : detected;
 }
 
+/** What a new space is called; no import makes a trip. */
+export const kindLabelOf = (kind: ContainerKind): string =>
+  moduleLabelOf(kind === 'trip' ? 'board' : kind);
+
 export function moduleLabelOf(mod: MigrationTargetModule): string {
   switch (mod) {
     case 'board':
@@ -182,6 +187,24 @@ export function summaryCountBadges(
   }
   if ((counts.units ?? 0) > 0) {
     items.push({ key: 'units', label: m.shell_import_count_units({ count: counts.units ?? 0 }) });
+  }
+  if ((counts.entries ?? 0) > 0) {
+    items.push({
+      key: 'entries',
+      label: m.shell_import_count_entries({ count: counts.entries ?? 0 }),
+    });
+  }
+  if ((counts.journals ?? 0) > 0) {
+    items.push({
+      key: 'journals',
+      label: m.shell_import_count_journals({ count: counts.journals ?? 0 }),
+    });
+  }
+  if ((counts.journalEntries ?? 0) > 0) {
+    items.push({
+      key: 'journalEntries',
+      label: m.shell_import_count_journal_entries({ count: counts.journalEntries ?? 0 }),
+    });
   }
   if (counts.comments > 0) {
     items.push({

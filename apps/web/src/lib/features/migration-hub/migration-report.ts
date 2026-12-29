@@ -1,0 +1,151 @@
+/**
+ * What an import did, as a file to check it by or to keep: a report in Markdown, or its figures
+ * and lines as a CSV a spreadsheet opens. Both are made here, of what the import answered, and
+ * saved on the reader's own device.
+ *
+ * Nothing of a diary is written in either but that there is one and how many entries it got:
+ * not its name or address, nor, where an import has one, what the notices say (a notice names
+ * the entry it is about).
+ */
+import { m } from '$lib/i18n/paraglide/messages.js';
+import { getLocale } from '$lib/i18n/paraglide/runtime.js';
+import { csvText } from '$lib/logic/csv.ts';
+import { markdownTable } from '$lib/logic/table-export.ts';
+import { markdownText } from '$lib/logic/view-markdown.ts';
+import type { ImportWarning } from '$lib/state/import-types.ts';
+import type {
+  CommitMigrationResponse,
+  CreatedMigrationContainer,
+} from '$lib/state/migration-types.ts';
+import { warningLine } from '$lib/state/spreadsheet-warning-words.ts';
+
+import { kindLabelOf, summaryCountBadges } from './concept-bridge.ts';
+import { countNotices, noticeLines } from './migration-scorecard.ts';
+
+/** A line of the checklist, and whether the reader ticked it. */
+export interface Check {
+  readonly text: string;
+  readonly done: boolean;
+}
+
+export interface ReportFacts {
+  readonly result: CommitMigrationResponse;
+  readonly workspaceName: string;
+  /** The address a new space opens at. */
+  readonly addressOf: (container: CreatedMigrationContainer) => string;
+  readonly checks: readonly Check[];
+  readonly writtenAt: Date;
+}
+
+/** What was left out of the import, and what was changed on its way in. */
+export const noticesOf = ({ summary }: CommitMigrationResponse): readonly ImportWarning[] => [
+  ...summary.skipped,
+  ...summary.warnings,
+];
+
+/** Whether the import wrote into a diary: a new one, or entries of one there already. */
+function holdsDiary({ summary, createdContainers }: CommitMigrationResponse): boolean {
+  return (
+    summary.format === 'dayone' ||
+    (summary.imported.entries ?? 0) > 0 ||
+    createdContainers.some((container) => container.kind === 'diary')
+  );
+}
+
+/** The facts as both files write them, in the order they do. */
+function linesOf({ result, workspaceName, addressOf, writtenAt }: ReportFacts) {
+  const { summary, createdContainers } = result;
+  const notices = noticesOf(result);
+  const secret = holdsDiary(result);
+  const when = new Intl.DateTimeFormat(getLocale(), { dateStyle: 'long', timeStyle: 'long' });
+  const counts = new Map<string, number | undefined>(Object.entries(summary.imported));
+  const omitted = summary.warningsOmitted ?? 0;
+  const left = { count: summary.membersLeftOut, workspace: workspaceName };
+  return {
+    about: [
+      [m.migrate_report_source(), result.sourceProduct],
+      [m.migrate_report_workspace(), workspaceName],
+      [m.migrate_report_made(), when.format(writtenAt)],
+    ] as const,
+    spaces: createdContainers.map((container) =>
+      container.kind === 'diary'
+        ? ([m.migrate_report_private(), kindLabelOf('diary'), ''] as const)
+        : ([container.title, kindLabelOf(container.kind), addressOf(container)] as const),
+    ),
+    imported: summaryCountBadges(summary.imported).map(
+      ({ key, label }) => [label, counts.get(key) ?? 0] as const,
+    ),
+    noticeKinds: noticeLines(countNotices(notices)),
+    /** What each notice says; none where that would tell of a diary. */
+    notices: secret
+      ? []
+      : notices.map(({ item, reason, spreadsheetWarning }) =>
+          spreadsheetWarning
+            ? (['', warningLine(spreadsheetWarning)] as const)
+            : ([item, reason] as const),
+        ),
+    remarks: [
+      ...(secret && notices.length > 0 ? [m.migrate_report_private_notices()] : []),
+      ...(omitted > 0 ? [m.shell_import_warnings_omitted({ count: omitted })] : []),
+      ...(left.count > 0 ? [m.shell_import_left_out(left)] : []),
+    ],
+  };
+}
+
+const inline = (text: string): string => markdownText(text, ' ');
+
+export function reportMarkdown(facts: ReportFacts): string {
+  const { about, spaces, imported, noticeKinds, notices, remarks } = linesOf(facts);
+  const list = (lines: readonly string[]): string => lines.map((line) => `- ${line}`).join('\n');
+  const table = (heading: readonly string[], rows: readonly (readonly string[])[]): string =>
+    rows.length > 0 ? markdownTable([heading, ...rows]) : '';
+  const section = (title: string, ...parts: readonly string[]): string => {
+    const filled = parts.filter((part) => part !== '');
+    return [`## ${title}`, ...(filled.length > 0 ? filled : [m.migrate_report_none()])].join(
+      '\n\n',
+    );
+  };
+  return `${[
+    `# ${m.migrate_report_title()}`,
+    list(about.map(([name, value]) => `${name}: ${inline(value)}`)),
+    section(
+      m.migrate_report_spaces(),
+      table([m.migrate_report_name(), m.migrate_report_kind(), m.migrate_report_address()], spaces),
+    ),
+    section(m.migrate_report_imported(), list(imported.map(([label]) => label))),
+    section(
+      m.migrate_report_notices(),
+      list(noticeKinds.map(({ text }) => text)),
+      table([m.migrate_report_name(), m.migrate_report_detail()], notices),
+      list(remarks.map(inline)),
+    ),
+    section(
+      m.migrate_report_checks(),
+      facts.checks.map(({ text, done }) => `- [${done ? 'x' : ' '}] ${inline(text)}`).join('\n'),
+    ),
+  ].join('\n\n')}\n`;
+}
+
+export function reportCsv(facts: ReportFacts): string {
+  const { about, spaces, imported, noticeKinds, notices, remarks } = linesOf(facts);
+  return csvText([
+    [
+      m.migrate_report_section(),
+      m.migrate_report_name(),
+      m.migrate_report_kind(),
+      m.migrate_report_detail(),
+    ],
+    ...about.map(([name, value]) => [m.migrate_report_title(), name, '', value]),
+    ...spaces.map(([name, kind, address]) => [m.migrate_report_spaces(), name, kind, address]),
+    ...imported.map(([label, count]) => [m.migrate_report_imported(), label, '', count]),
+    ...noticeKinds.map(({ text, count }) => [m.migrate_report_notices(), text, '', count]),
+    ...notices.map(([item, detail]) => [m.migrate_report_notices(), item, '', detail]),
+    ...remarks.map((remark) => [m.migrate_report_notices(), '', '', remark]),
+    ...facts.checks.map(({ text, done }) => [
+      m.migrate_report_checks(),
+      text,
+      '',
+      done ? m.migrate_report_done() : m.migrate_report_open(),
+    ]),
+  ]);
+}

@@ -64,7 +64,7 @@ export function headingsOf(
 }
 
 /** How many characters a text has, as code points (a syllable is one), line breaks not counted. */
-function characterCount(text: string): number {
+export function characterCount(text: string): number {
   let count = 0;
   for (let index = 0; index < text.length; index += 1) {
     const code = text.charCodeAt(index);

@@ -1,0 +1,31 @@
+/**
+ * How long the reader means a document open in the studio to be (studio-budget.ts). It is the
+ * open document's, so that it is there again as the panel is opened again or another tab was
+ * shown between. Where it is not kept on this browser (a diary, the own space, storage off or
+ * full) it lasts as long as the document is open, and `kept` says so for the panel to tell.
+ */
+import { budgetKey, keepBudget, readBudget, type Budget } from './studio-budget.ts';
+import type { DraftPlace } from './studio-drafts.ts';
+
+export class StudioGoal {
+  budget = $state.raw<Budget>();
+  kept = $state(true);
+  readonly #place: DraftPlace | undefined;
+
+  /** `place` is where it is kept: none for a document nothing is kept of. */
+  constructor(place: DraftPlace | undefined) {
+    this.#place = place;
+    if (place) this.budget = readBudget(place);
+  }
+
+  set(budget: Budget | undefined): void {
+    this.budget = budget;
+    this.kept = this.#place !== undefined && keepBudget(this.#place, budget);
+  }
+
+  /** Another tab of this browser changed what is kept: the same goal is shown here. */
+  follow(key: string | null): void {
+    if (this.#place && this.kept && key === budgetKey(this.#place))
+      this.budget = readBudget(this.#place);
+  }
+}
