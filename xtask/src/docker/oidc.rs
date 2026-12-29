@@ -15,20 +15,21 @@
 
 mod authority;
 mod browser;
+mod credentials;
 mod journey;
 mod keycloak;
 mod signin;
 mod wiring;
+mod work;
 
+pub(super) use credentials::Credentials;
 pub(super) use keycloak::remove as remove_keycloak;
 
 use std::fmt;
-use std::fs;
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Result, ensure};
 
 use super::Trial;
 use crate::steps::say;
@@ -36,6 +37,7 @@ use authority::Authority;
 use browser::Route;
 use keycloak::Keycloak;
 use wiring::Wired;
+use work::Work;
 
 /// The folder of the step in the trial's folder, which the take-down removes.
 const FOLDER: &str = "oidc";
@@ -65,190 +67,6 @@ impl fmt::Debug for Realm {
             .debug_struct("Realm")
             .field("name", &self.name)
             .finish_non_exhaustive()
-    }
-}
-
-/// The secrets of the step, made anew for each trial: a client secret and a password in
-/// each realm.
-pub(super) struct Credentials {
-    realms: [Realm; 2],
-}
-
-impl fmt::Debug for Credentials {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("Credentials")
-            .finish_non_exhaustive()
-    }
-}
-
-impl Credentials {
-    /// New secrets from the system's random source.
-    pub(super) fn new() -> Result<Self> {
-        let realm = |name, client_id| -> Result<Realm> {
-            Ok(Realm {
-                name,
-                client_id,
-                client_secret: super::hex(&super::random::<24>()?),
-                username: "trial-person",
-                password: super::hex(&super::random::<16>()?),
-            })
-        };
-        Ok(Self {
-            realms: [
-                realm("fvoci-a", "fvoci-client-a")?,
-                realm("fvoci-b", "fvoci-client-b")?,
-            ],
-        })
-    }
-
-    /// What must be found nowhere in the installation.
-    pub(super) fn secrets(&self) -> Vec<String> {
-        self.realms
-            .iter()
-            .flat_map(|realm| [realm.client_secret.clone(), realm.password.clone()])
-            .collect()
-    }
-
-    #[cfg(test)]
-    pub(super) fn for_tests() -> Self {
-        let realm = |name, client_id| Realm {
-            name,
-            client_id,
-            client_secret: "a-secret-value".to_owned(),
-            username: "trial-person",
-            password: "a-secret-value".to_owned(),
-        };
-        Self {
-            realms: [realm("fvoci-a", "client-a"), realm("fvoci-b", "client-b")],
-        }
-    }
-
-    /// The realm the provider is set to first.
-    fn first(&self) -> &Realm {
-        &self.realms[0]
-    }
-
-    /// The realm the provider moves to.
-    fn second(&self) -> &Realm {
-        &self.realms[1]
-    }
-}
-
-/// The files of the step, under the trial's folder, and who owns them: Keycloak runs as
-/// the owner, in the group root as its image is made for, so that what only the owner
-/// reads is read.
-#[derive(Debug)]
-struct Work {
-    root: PathBuf,
-    uid: u32,
-    gid: u32,
-}
-
-impl Work {
-    fn new(directory: &Path) -> Result<Self> {
-        let root = folder(directory);
-        for name in ["pki", "import", "browsers"] {
-            let path = root.join(name);
-            fs::create_dir_all(&path).with_context(|| format!("creating {}", path.display()))?;
-        }
-        let owner = fs::metadata(&root).with_context(|| format!("reading {}", root.display()))?;
-        let work = Self {
-            root,
-            uid: owner.uid(),
-            gid: owner.gid(),
-        };
-        work.open_folders()?;
-        Ok(work)
-    }
-
-    /// The certificate authority and the certificate it gave Keycloak.
-    fn pki(&self) -> PathBuf {
-        self.root.join("pki")
-    }
-
-    /// The realms Keycloak imports at its start.
-    fn import(&self) -> PathBuf {
-        self.root.join("import")
-    }
-
-    /// The cookie jars of the browsers.
-    fn browsers(&self) -> PathBuf {
-        self.root.join("browsers")
-    }
-
-    /// The user Keycloak runs as: the owner of the files, never root.
-    fn keycloak_user(&self) -> String {
-        match self.uid {
-            0 => "1000:0".to_owned(),
-            uid => format!("{uid}:0"),
-        }
-    }
-
-    /// The mode of a file only Keycloak's user may read: the owner's; where the owner is
-    /// root, the group's too, which Keycloak is in (`1000:0`) when root's group is 0, and
-    /// anyone's when it is not.
-    fn secret_mode(&self) -> u32 {
-        match (self.uid, self.gid) {
-            (0, 0) => 0o640,
-            (0, _) => 0o644,
-            _ => 0o600,
-        }
-    }
-
-    /// The mode of the folders of the step, whatever the umask left them: where the
-    /// owner is root, open enough for Keycloak's user (`1000:0`) to walk them to the
-    /// files it mounts; otherwise closed to everyone but the owner, which is the user
-    /// Keycloak runs as.
-    fn folder_mode(&self) -> u32 {
-        if self.uid == 0 { 0o755 } else { 0o700 }
-    }
-
-    /// Makes the folders of the step traversable as [`Work::folder_mode`] says: a umask
-    /// of `077` leaves them `0700`, which Keycloak's user, no root, cannot walk.
-    fn open_folders(&self) -> Result<()> {
-        let mode = self.folder_mode();
-        for path in [
-            self.root.clone(),
-            self.root.join("pki"),
-            self.root.join("import"),
-            self.root.join("browsers"),
-        ] {
-            fs::set_permissions(&path, fs::Permissions::from_mode(mode))
-                .with_context(|| format!("opening {}", path.display()))?;
-        }
-        Ok(())
-    }
-
-    /// Writes a file Keycloak reads and the others of the machine do not, as far as
-    /// the owner allows.
-    fn write_for_keycloak(&self, path: &Path, text: &str) -> Result<()> {
-        use std::io::Write as _;
-
-        let mode = self.secret_mode();
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(mode)
-            .open(path)
-            .with_context(|| format!("writing {}", path.display()))?;
-        // The umask closes the file under the mode it was opened with: the mode is set
-        // apart from it, so that Keycloak's user reads the file where the owner is root.
-        file.set_permissions(fs::Permissions::from_mode(mode))
-            .with_context(|| format!("writing {}", path.display()))?;
-        file.write_all(text.as_bytes())
-            .with_context(|| format!("writing {}", path.display()))
-    }
-}
-
-impl Drop for Work {
-    /// The files of the step go with it: the key, the realms with their secrets, the
-    /// cookies. What a killed run leaves is found by [`clean_leftovers`].
-    ///
-    /// [`clean_leftovers`]: super::clean_leftovers
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -341,6 +159,9 @@ pub(super) fn single_sign_on(trial: &Trial, directory: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+
     use super::*;
 
     #[test]
