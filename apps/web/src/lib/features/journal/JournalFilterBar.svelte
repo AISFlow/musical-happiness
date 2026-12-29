@@ -98,7 +98,7 @@
           loaded: view.journal.entries.length,
         })}
       {/if}
-      {#if view.bodies.reading}
+      {#if view.reading}
         {m.journal_filter_reading()}
       {:else if view.active > 0 && view.journal.hasMore}
         {m.journal_filter_partial()}

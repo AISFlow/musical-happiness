@@ -23,6 +23,7 @@ import { whileHere } from '$lib/state/here.ts';
 import type { JournalEntryStore } from '$lib/state/journal-entry.svelte.ts';
 import type { JournalEntryDetail, Journals } from '$lib/state/journal-types.ts';
 import type { JournalStore } from '$lib/state/journal.svelte.ts';
+import { suggestingIn } from '$lib/state/suggesting.svelte.ts';
 import { Trash } from '$lib/state/trash.svelte.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -175,7 +176,7 @@ export class EntryTemplates {
    * Puts a template at the end of the entry's body and the caret in its first blank: the
    * reader's own change, one step of its undo. What is written stays, a rule between; an
    * empty line at its end gives way. False where the body takes none now: it only reads, its
-   * Markdown source is shown in its place, a suggestion cannot hold it, or the entry was left.
+   * Markdown source is shown in its place, it is suggested in, or the entry was left.
    * Where the reader's first write joins the journal, `join` does, and the body opens after it.
    */
   async add(
@@ -202,7 +203,9 @@ export class EntryTemplates {
       }
     }
     const editor = held();
-    if (isLeft() || !canWrite(editor) || editor.view.dom.closest('[hidden]')) return false;
+    // An empty body gets no rule, which a suggestion refuses: it would take the template in pieces.
+    if (isLeft() || suggestingIn.has(entry.entryId)) return false;
+    if (!canWrite(editor) || editor.view.dom.closest('[hidden]')) return false;
     const before = editor.state.doc;
     dispatchIsolatedHistory(editor.view, ({ doc, schema, tr }) => {
       const last = doc.lastChild;

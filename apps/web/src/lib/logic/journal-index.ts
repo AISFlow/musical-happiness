@@ -81,10 +81,17 @@ function outOfFences(text: string): string {
 /** `text` without its code spans: from a run of backticks to the next as long. */
 function outOfSpans(text: string): string {
   const runs = [...text.matchAll(/`+/g)];
-  const lengths = runs.map(([run]) => run.length);
+  /** The next run as long as each, found from the last one back: a text may have a million. */
+  const closing = runs.map(() => -1);
+  const nearest = new Map<number, number>();
+  for (let at = runs.length - 1; at >= 0; at -= 1) {
+    const length = runs[at]?.[0].length ?? 0;
+    closing[at] = nearest.get(length) ?? -1;
+    nearest.set(length, at);
+  }
   let [kept, from] = ['', 0];
   for (let at = 0; at < runs.length; at += 1) {
-    const end = lengths.indexOf(lengths[at] ?? 0, at + 1);
+    const end = closing[at] ?? -1;
     const [open, close] = [runs[at], runs[end]];
     if (!open || !close) continue;
     kept += text.slice(from, open.index) + GAP;

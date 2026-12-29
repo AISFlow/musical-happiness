@@ -147,6 +147,39 @@ it('misses the text of the open entry like any other, and asks for it again', as
   expect(screen.getByTestId('journal-export-md')).toBeEnabled();
 });
 
+it('waits for the title of what a text links to, and asks for it again', async () => {
+  let answer = deferred();
+  const { reads, store } = await notebook([PRIMER], (_, { workspace: { backend } }) => {
+    const resolve = backend.references.resolve.bind(backend.references);
+    vi.spyOn(backend.references, 'resolve').mockImplementation(async (...asked) => {
+      await answer.promise;
+      return resolve(...asked);
+    });
+  });
+  const node = { type: 'reference', attrs: { id: store.entries[0]?.id ?? '' } };
+  const linking = { type: 'doc', content: [{ type: 'paragraph', content: [node] }] };
+  await store.createEntry({ title: 'By title', body: text('[[Primer order]]') });
+  await store.createEntry({ title: 'By link', body: linking });
+  await fireEvent.click(await screen.findByRole('button', { name: 'Primer order 1' }));
+  await waitFor(() => {
+    expect(reads.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  // Every text is here, and the entry that links to it would still be missing in the file.
+  expect(screen.getByTestId('journal-filter-count')).toHaveTextContent(/Reading entries/);
+  expect(screen.getByTestId('journal-export-md')).toBeDisabled();
+  answer.reject(new BackendError(503));
+  const again = await screen.findByRole('button', { name: 'Try again' });
+  expect(screen.getByTestId('journal-filter-count')).not.toHaveTextContent(/Reading entries/);
+  expect(screen.getByTestId('journal-export-md')).toBeDisabled();
+  answer = deferred();
+  answer.resolve(undefined);
+  await fireEvent.click(again);
+  await screen.findByRole('button', { name: 'Primer order 2' });
+  expect(titles().toSorted()).toEqual(['By link', 'By title']);
+  expect(screen.getByTestId('journal-export-md')).toBeEnabled();
+});
+
 it('asks for no more texts when it is shown again while some are on their way', async () => {
   const drafts = Array.from({ length: 8 }, () => ({ body: text('#gel') }));
   const answer = deferred();

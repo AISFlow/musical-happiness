@@ -25,6 +25,7 @@ describe('mentionsInText', () => {
     ['a number or a heading is no tag', '#12 # Title ##x a#b &#39; \\#no', []],
     ['a tag longer than an entry takes', `#${'a'.repeat(41)}`, []],
     ['a code span, and one never closed', '`#a` ``#b ` #c`` `#d', ['d']],
+    ['code spans by the length of their marks', '``#a`#b``#c ```#d``#e`#f', ['c', 'd', 'e', 'f']],
     ['a fenced block', '#a\n```sh\n#b [[B]]\n```\n#c\n~~~\n#d', ['a', 'c']],
     ['a code span of three backticks opens no block', '```#a```\n#b', ['b']],
     ['addresses', 'https://x.org/p?q=#frag [see](#results) #real', ['real']],

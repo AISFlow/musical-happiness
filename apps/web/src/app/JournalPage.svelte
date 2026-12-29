@@ -192,7 +192,11 @@
   ): Promise<void> {
     if (adding === entry) return;
     adding = entry;
-    const join = () => store.writeJoined(() => Promise.resolve());
+    // A join that is refused leaves it to the write after it to say so: that one asks again here.
+    const join = () =>
+      store.writeJoined(async () => {
+        if (store.joinsOnWrite) await workspace.backend.joinContainer(store.journalId);
+      });
     try {
       const isAdded = await templates.add(entry, template, store.joinsOnWrite ? join : undefined);
       if (!entry.isClosed) notice = isAdded ? undefined : m.journal_template_not_added();

@@ -58,15 +58,35 @@ export class JournalView {
         .length,
   );
 
+  /** The titles of what the texts link to, by which a reference finds it: still asked for, or unanswered. */
+  readonly #titles = $derived.by(() => {
+    const titles = referenceTitles(this.journal.workspace);
+    const ids = this.journal.entries.flatMap((entry) => this.bodies.of(entry)?.ids ?? []);
+    return {
+      reading: ids.some((id) => titles.of(id) === undefined),
+      unanswered: ids.filter((id) => titles.isUnanswered(id)),
+    };
+  });
+
   /** The entries shown are those of the filter: none of another month, and none still to be found. */
   readonly isSettled = $derived.by(() => {
     const { query, tags, references } = this.filter;
     const readsTexts = query.trim() !== '' || tags.length + references.length > 0;
-    return this.journal.entriesStatus === 'ready' && (this.bodies.isDone || !readsTexts);
+    const { reading, unanswered } = this.#titles;
+    return (
+      this.journal.entriesStatus === 'ready' &&
+      (this.bodies.isDone || !readsTexts) &&
+      ((!reading && unanswered.length === 0) || references.length === 0)
+    );
   });
-  /** Something could not be read: texts, or the entries themselves. */
+  /** What the entries are found by is still on its way. */
+  readonly reading = $derived.by(() => this.bodies.reading || this.#titles.reading);
+  /** Something could not be read: texts, titles they link to, or the entries themselves. */
   readonly failed = $derived.by(
-    () => this.bodies.failed || this.journal.entriesStatus === 'failed',
+    () =>
+      this.bodies.failed ||
+      this.#titles.unanswered.length > 0 ||
+      this.journal.entriesStatus === 'failed',
   );
 
   readonly #rankedTags = $derived(rankedFacets(this.#indexed.map(({ tags }) => tags)));
@@ -113,6 +133,8 @@ export class JournalView {
   /** Reads again what could not be read. */
   retry(): void {
     this.bodies.retry();
+    const titles = referenceTitles(this.journal.workspace);
+    for (const id of this.#titles.unanswered) void titles.seen(id);
     if (this.journal.entriesStatus === 'failed') void this.journal.reloadEntries();
   }
 

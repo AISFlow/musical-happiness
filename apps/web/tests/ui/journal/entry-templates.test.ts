@@ -2,11 +2,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { Editor, Extension } from '@tiptap/core';
 import { Plugin } from '@tiptap/pm/state';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { bodyExtensions } from '$lib/editor/extensions.ts';
 import { toStoredDoc, type DocNode } from '$lib/editor/schema.ts';
 import { JournalStore } from '$lib/state/journal.svelte.ts';
+import { BackendError } from '$lib/state/problems.ts';
+import { suggestingIn } from '$lib/state/suggesting.svelte.ts';
 
 import { EntryTemplates } from '../../../src/app/journal-page-tools.ts';
 import JournalPage from '../../../src/app/JournalPage.svelte';
@@ -86,6 +88,16 @@ it('says that it did not go in a body that takes no change, is another entry’s
   }
 });
 
+it('does not go in a body that is suggested in, though that is empty and gets no rule', async () => {
+  const { editor, templates } = held({ type: 'doc', content: [PARAGRAPH] });
+  onTestFinished(() => {
+    suggestingIn.clear();
+  });
+  suggestingIn.add('e1');
+  expect(await templates.add(E1, 'log')).toBe(false);
+  expect(blocks(editor)).toEqual(['paragraph']);
+});
+
 it('joins first where a first write does, and goes in once the body opens, unless it was left', async () => {
   const { editor, templates } = held(text('Bands'), false);
   const entry = { ...E1 };
@@ -108,15 +120,20 @@ it('joins first where a first write does, and goes in once the body opens, unles
   expect(blocks(editor)).toEqual(written);
 });
 
-/** The page of a journal with one entry open, for who may or may not edit it. */
-async function page(canEdit: boolean) {
-  const { workspace, world } = setup();
+/** The page of a journal with one entry open, for who may edit it, may not, or joins by writing. */
+async function page(who: 'editor' | 'reader' | 'joiner') {
+  const { other, workspace, world } = setup();
   await workspace.load();
-  const api = await workspace.backend.journals?.();
+  const api = await (who === 'joiner' ? other : workspace.backend).journals?.();
   if (!api) throw new Error('expected journals api');
-  const { id: journalId } = await api.createJournal(world.workspace.id, { title: 'Bench log' });
+  const { id: journalId } = await api.createJournal(world.workspace.id, {
+    title: 'Bench log',
+    visibility: 'open',
+  });
   const { id: entryId } = await api.createEntry(journalId, { title: 'Gel run' });
-  vi.spyOn(JournalStore.prototype, 'canEdit', 'get').mockReturnValue(canEdit);
+  if (who !== 'joiner') {
+    vi.spyOn(JournalStore.prototype, 'canEdit', 'get').mockReturnValue(who === 'editor');
+  }
   const route = { kind: 'journal', workspaceId: world.workspace.id, journalId, entryId };
   const pages = { route, href: () => '#', go: vi.fn(), openJournalEntry: vi.fn() };
   const router = pages as unknown as Router;
@@ -126,12 +143,12 @@ async function page(canEdit: boolean) {
 }
 
 it('is not offered to who may only read', async () => {
-  await page(false);
+  await page('reader');
   expect(screen.queryByTestId('journal-template-open')).toBeNull();
 });
 
 it('goes in once however often it is asked for, and says so when it did not', async () => {
-  await page(true);
+  await page('editor');
   const answer = deferred<boolean>();
   const add = vi.spyOn(EntryTemplates.prototype, 'add').mockReturnValue(answer.promise);
   const opener = screen.getByRole('button', { name: 'Add a template' });
@@ -151,8 +168,21 @@ it('goes in once however often it is asked for, and says so when it did not', as
   expect(opener).not.toHaveAttribute('aria-disabled');
 });
 
+it('stops where joining is refused, and says why', async () => {
+  const { workspace } = await page('joiner');
+  const refusal = new BackendError(409);
+  vi.spyOn(workspace.backend, 'joinContainer').mockRejectedValue(refusal);
+  const report = vi.spyOn(workspace, 'report').mockReturnValue(undefined);
+  await fireEvent.click(screen.getByRole('button', { name: 'Add a template' }));
+  await fireEvent.click(await screen.findByRole('button', { name: /Daily research log/ }));
+  await waitFor(() => {
+    expect(report).toHaveBeenCalledWith('save', refusal);
+  });
+  expect(screen.queryByText(/The template wasn't added/)).toBeNull();
+});
+
 it('says so when what puts it in fails', async () => {
-  const { workspace } = await page(true);
+  const { workspace } = await page('editor');
   const report = vi.spyOn(workspace, 'report').mockReturnValue(undefined);
   const error = new Error('no such module');
   vi.spyOn(EntryTemplates.prototype, 'add').mockRejectedValue(error);
