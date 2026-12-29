@@ -2,6 +2,8 @@ use super::measure::measure_source;
 use super::*;
 use crate::files::testing::{scratch, write};
 
+mod kept;
+
 const CODE: &str = "crates/a/src/lib.rs";
 
 fn file(name: &str, lines: usize) -> Length {
@@ -195,66 +197,6 @@ fn code_in_a_file_that_is_not_measured_is_refused() {
 }
 
 #[test]
-fn code_kept_by_a_path_under_a_directory_of_tests_is_refused() {
-    for path in [
-        "tests/foo.rs",
-        "sub/tests/bar.rs",
-        "../tests/baz.rs",
-        r"sub\tests\bar.rs",
-    ] {
-        let problems = refused(CODE, &format!("#[path = {path:?}]\nmod ledger;"));
-        assert_eq!(problems.len(), 1, "{path}: {problems:?}");
-        assert!(
-            problems[0].starts_with("crates/a/src/lib.rs:2: the module ledger is kept in")
-                && problems[0].contains("under a directory `tests`"),
-            "{path}: {problems:?}"
-        );
-    }
-    assert_eq!(
-        refused(
-            "crates/a/src/app/tests.rs",
-            "#[cfg(not(test))]\n#[path = \"tests/foo.rs\"]\nmod foo;"
-        )
-        .len(),
-        1,
-        "nor from the file of a test module, by a module that is not of tests itself"
-    );
-    for (file, source, what) in [
-        (
-            CODE,
-            "#[cfg(test)]\n#[path = \"tests/foo.rs\"]\nmod tests;",
-            "the test module",
-        ),
-        (
-            CODE,
-            "#[cfg(all(test, unix))]\n#[path = \"sub/tests/bar.rs\"]\nmod scenes;",
-            "a module of tests under another name",
-        ),
-        (
-            CODE,
-            "#[path = \"contests/foo.rs\"]\nmod one;\n#[path = \"tests_of/foo.rs\"]\nmod other;",
-            "a directory of another name",
-        ),
-        (
-            "crates/a/tests/api/main.rs",
-            "#[path = \"../tests/common.rs\"]\nmod common;",
-            "the tests of a crate",
-        ),
-        (
-            "crates/a/examples/fake.rs",
-            "#[path = \"../tests/api/fake.rs\"]\nmod fake;",
-            "an example of a crate, which no release holds",
-        ),
-    ] {
-        assert_eq!(refused(file, source), Vec::<String>::new(), "{what}");
-    }
-    assert!(
-        !is_example_file("crates/a/src/examples/fake.rs") && !is_example_file(CODE),
-        "a directory `examples` inside src is code"
-    );
-}
-
-#[test]
 fn every_member_of_the_workspace_is_measured() {
     let manifest = std::fs::read_to_string(crate::workspace_root().join("Cargo.toml"))
         .expect("the manifest is readable");
@@ -308,6 +250,11 @@ trait tests {}
         ),
         Vec::<String>::new(),
         "a test module, inline or in its file"
+    );
+    assert_eq!(
+        refused(CODE, "#[cfg(any(test, unix))] mod tests {}\nmod r#tests {}").len(),
+        2,
+        "nor by a condition that holds without `test`, nor as a raw name"
     );
     assert_eq!(
         refused("crates/a/tests/api/main.rs", "mod tests; fn tests() {}"),

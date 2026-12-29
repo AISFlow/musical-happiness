@@ -7,7 +7,9 @@ use syn::ext::IdentExt as _;
 use syn::spanned::Spanned as _;
 use syn::visit::{self, Visit};
 
-use super::{Length, Measured, Subject, TEST_MODULE, is_example_file, is_test_file};
+use super::{
+    Length, Measured, Subject, TEST_MODULE, has_test_limits, is_example_file, is_test_file,
+};
 use crate::files;
 
 /// The length of the file `file` and of the functions written in it.
@@ -24,10 +26,11 @@ use crate::files;
 /// one likes; code that is in a file the measure does not open (`include!`, a module
 /// kept by `#[path]` in a file that is no `.rs`); and, outside the test directory of a
 /// crate, what would take the limit of tests without being tests: a module named
-/// `tests` that is not `#[cfg(test)]`, another module kept in a file `tests.rs`, a module
-/// that is not `#[cfg(test)]` kept by `#[path]` under a directory `tests` (but for the
-/// examples of a crate, which no release holds), and a function, a type or a trait named
-/// `tests`.
+/// `tests` that is not `#[cfg(test)]`, another module kept in a file `tests.rs`, code kept
+/// by `#[path]` among the tests or the examples (see [`Meter::refuse_kept`]), and a
+/// function, a type or a trait named `tests`. A `#[path]` is read inside `#[cfg_attr(…)]`
+/// as well, and a module is `#[cfg(test)]` only if its condition cannot hold without
+/// `test` ([`holds_only_in_tests`]).
 ///
 /// # Errors
 ///
@@ -46,6 +49,7 @@ pub(crate) fn measure_source(file: &str, source: &str) -> Result<Measured> {
     let mut meter = Meter {
         file,
         test_names_are_free: is_test_file(file) && !file.ends_with("/tests.rs"),
+        in_tests: has_test_limits(file),
         is_example: is_example_file(file),
         around: Vec::new(),
         measured: Measured {
@@ -66,6 +70,10 @@ struct Meter<'a> {
     /// Whether the file is in the test directory of a crate, where everything has the
     /// limits of tests and the name `tests` decides nothing.
     test_names_are_free: bool,
+    /// Whether what is being read is compiled for tests alone: all of a file that has
+    /// the limits of tests, as the module that keeps it is one of tests or is refused
+    /// where it is declared, and what is inside a `#[cfg(test)]` module of another file.
+    in_tests: bool,
     /// Whether the file is an example of a crate, whose modules may be kept in the test
     /// directory of the crate as the tests' own are: no release holds either.
     is_example: bool,
@@ -100,7 +108,7 @@ impl Meter<'_> {
 
     /// Refuses the name of the test module on something that is no test module.
     fn keep_for_tests(&mut self, what: &str, name: &proc_macro2::Ident) {
-        if name == TEST_MODULE && !self.test_names_are_free {
+        if name.unraw() == TEST_MODULE && !self.test_names_are_free {
             self.measured.refused.push(format!(
                 "{}:{}: a {what} is named `{TEST_MODULE}`: the name is kept for the \
                  #[cfg(test)] module, whose functions get the limit of tests",
@@ -108,6 +116,52 @@ impl Meter<'_> {
                 name.span().start().line
             ));
         }
+    }
+
+    /// Refuses a file that a `#[path]` keeps the module `module` in, if the measure
+    /// does not open it or would measure code in it as tests.
+    ///
+    /// A file under a directory `tests` has the limits of tests, and an example of a
+    /// crate may keep its modules there, so code is kept neither under such a directory
+    /// nor among the examples: only what is compiled for tests alone is (a
+    /// `#[cfg(test)]` module, what is inside one, a file chosen by
+    /// `#[cfg_attr(test, …)]`), and what the tests and the examples of a crate keep
+    /// themselves. Where the file is, is asked of [`target_of`], not of the path as it
+    /// is written: `tests/../ledger.rs` is beside the file that names it.
+    fn refuse_kept(&mut self, module: &syn::ItemMod, kept: &KeptIn) {
+        let name = &module.ident;
+        let kept_in = &kept.path;
+        let file_name = kept_in.rsplit(['/', '\\']).next().unwrap_or(kept_in);
+        let target = target_of(self.file, kept_in);
+        let is_code = !(kept.for_tests || self.in_tests || self.is_example);
+        let problem = if !files::is_rust(file_name) {
+            format!("is kept in {kept_in}, which is no .rs file and is not measured")
+        } else if file_name == "tests.rs"
+            && !(kept.for_tests && name.unraw() == TEST_MODULE)
+            && !self.test_names_are_free
+        {
+            format!(
+                "is kept in a file named tests.rs, which has the limits of tests: the name \
+                 is kept for the #[cfg(test)] module `{TEST_MODULE}`"
+            )
+        } else if is_code && has_test_limits(&target) {
+            format!(
+                "is kept in {kept_in}, under a directory `{TEST_MODULE}`, whose files have \
+                 the limits of tests: only a #[cfg(test)] module is kept there"
+            )
+        } else if is_code && is_example_file(&target) {
+            format!(
+                "is kept in {kept_in}, among the examples of a crate, which may keep their \
+                 modules among its tests: only an example or a #[cfg(test)] module is kept \
+                 there"
+            )
+        } else {
+            return;
+        };
+        let line = name.span().start().line;
+        self.measured
+            .refused
+            .push(format!("{}:{line}: the module {name} {problem}", self.file));
     }
 }
 
@@ -141,45 +195,20 @@ impl<'ast> Visit<'ast> for Meter<'_> {
     }
 
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
-        let of_tests = node.attrs.iter().any(is_cfg_test);
+        let of_tests = is_for_tests(&node.attrs);
         if !of_tests {
             self.keep_for_tests("module that is not #[cfg(test)]", &node.ident);
         }
-        if let Some(kept_in) = node.attrs.iter().find_map(files::path_attribute) {
-            let line = node.ident.span().start().line;
-            let mut parts = kept_in.rsplit(['/', '\\']);
-            let file_name = parts.next().unwrap_or(&kept_in);
-            let under_tests = parts.any(|directory| directory == TEST_MODULE);
-            if std::path::Path::new(file_name)
-                .extension()
-                .is_none_or(|extension| extension != "rs")
-            {
-                self.measured.refused.push(format!(
-                    "{}:{line}: the module {} is kept in {kept_in}, which is no .rs file and \
-                     is not measured",
-                    self.file, node.ident
-                ));
-            } else if file_name == "tests.rs"
-                && !(of_tests && node.ident == TEST_MODULE)
-                && !self.test_names_are_free
-            {
-                self.measured.refused.push(format!(
-                    "{}:{line}: the module {} is kept in a file named tests.rs, which has the \
-                     limits of tests: the name is kept for the #[cfg(test)] module `{TEST_MODULE}`",
-                    self.file, node.ident
-                ));
-            } else if under_tests && !of_tests && !self.test_names_are_free && !self.is_example {
-                self.measured.refused.push(format!(
-                    "{}:{line}: the module {} is kept in {kept_in}, under a directory \
-                     `{TEST_MODULE}`, whose files have the limits of tests: only a #[cfg(test)] \
-                     module is kept there",
-                    self.file, node.ident
-                ));
-            }
+        for mut kept in kept_paths(&node.attrs) {
+            kept.for_tests |= of_tests;
+            self.refuse_kept(node, &kept);
         }
+        let around = self.in_tests;
+        self.in_tests = around || of_tests;
         self.inside(node.ident.unraw().to_string(), |meter| {
             visit::visit_item_mod(meter, node);
         });
+        self.in_tests = around;
     }
 
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
@@ -245,26 +274,115 @@ impl<'ast> Visit<'ast> for Meter<'_> {
     }
 }
 
-/// Whether an attribute is `#[cfg(test)]`, or a `cfg` that asks for `test` among other
-/// things (`all(test, unix)`). A `test` inside `not(…)` does not count.
-fn is_cfg_test(attribute: &syn::Attribute) -> bool {
-    fn asks_for_test(tokens: TokenStream) -> bool {
-        let mut negated = false;
-        tokens.into_iter().any(|tree| match tree {
-            TokenTree::Ident(word) => {
-                negated = word == "not";
-                word == "test"
-            }
-            TokenTree::Group(group) => {
-                !std::mem::take(&mut negated) && asks_for_test(group.stream())
-            }
-            TokenTree::Punct(_) | TokenTree::Literal(_) => false,
-        })
+/// Whether the attributes of a module keep it for tests alone: one of them is a
+/// `#[cfg(…)]` whose condition holds only where tests are compiled.
+fn is_for_tests(attributes: &[syn::Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.path().is_ident("cfg")
+            && attribute
+                .parse_args::<syn::Meta>()
+                .is_ok_and(|condition| holds_only_in_tests(&condition))
+    })
+}
+
+/// Whether a `cfg` condition cannot hold without `test`: `test` itself, or an `all(…)`
+/// that has such a member. What `any(…)` and `not(…)` hold is not looked into:
+/// `any(test, unix)` holds in a release for Unix as well.
+fn holds_only_in_tests(condition: &syn::Meta) -> bool {
+    match condition {
+        syn::Meta::Path(path) => path.is_ident("test"),
+        syn::Meta::List(list) if list.path.is_ident("all") => {
+            members_of(list).iter().flatten().any(holds_only_in_tests)
+        }
+        syn::Meta::List(_) | syn::Meta::NameValue(_) => false,
     }
-    match &attribute.meta {
-        syn::Meta::List(list) if list.path.is_ident("cfg") => asks_for_test(list.tokens.clone()),
-        _ => false,
+}
+
+/// What `all(…)` or `cfg_attr(…)` has between its parentheses, comma by comma. Each
+/// member is read alone, and one that is not what an attribute holds (`true`, which a
+/// condition may be) is `None`: no `test` and no `path`, and it hides none after it.
+fn members_of(list: &syn::MetaList) -> Vec<Option<syn::Meta>> {
+    let trees: Vec<TokenTree> = list.tokens.clone().into_iter().collect();
+    trees
+        .split(|tree| matches!(tree, TokenTree::Punct(mark) if mark.as_char() == ','))
+        .map(|member| syn::parse2(member.iter().cloned().collect()).ok())
+        .collect()
+}
+
+/// A file that a module is kept in by `#[path]`.
+struct KeptIn {
+    path: String,
+    /// Whether the file is read only where tests are compiled: the module is
+    /// `#[cfg(test)]`, or a `#[cfg_attr(test, …)]` chooses the file.
+    for_tests: bool,
+}
+
+/// The files that the attributes of a module keep it in: the `#[path]` written on it,
+/// and each one inside a `#[cfg_attr(…)]`, which chooses a file for some builds.
+fn kept_paths(attributes: &[syn::Attribute]) -> Vec<KeptIn> {
+    fn kept_by(meta: &syn::Meta) -> Vec<KeptIn> {
+        match meta {
+            syn::Meta::NameValue(syn::MetaNameValue {
+                path,
+                value:
+                    syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(text),
+                        ..
+                    }),
+                ..
+            }) if path.is_ident("path") => vec![KeptIn {
+                path: text.value(),
+                for_tests: false,
+            }],
+            syn::Meta::List(list) if list.path.is_ident("cfg_attr") => {
+                let mut members = members_of(list).into_iter();
+                let for_tests = members
+                    .next()
+                    .flatten()
+                    .is_some_and(|condition| holds_only_in_tests(&condition));
+                members
+                    .flatten()
+                    .flat_map(|member| kept_by(&member))
+                    .map(|kept| KeptIn {
+                        for_tests: kept.for_tests || for_tests,
+                        ..kept
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
     }
+    attributes
+        .iter()
+        .flat_map(|attribute| kept_by(&attribute.meta))
+        .collect()
+}
+
+/// The file that the `#[path]` `kept_in`, written in the file `file`, names: the path
+/// read from the directory of `file`, with every `.` and every `name/..` taken out, as
+/// no directory of the sources is a link. The compiler reads a `#[path]` inside an
+/// inline module from a directory below that one, named after the module; the measure
+/// does not, as a module named `tests` is one of tests or is refused by its name.
+fn target_of(file: &str, kept_in: &str) -> String {
+    let (directory, _) = file.rsplit_once('/').unwrap_or_default();
+    let mut parts: Vec<&str> = if kept_in.starts_with(['/', '\\']) {
+        Vec::new()
+    } else {
+        directory
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .collect()
+    };
+    for part in kept_in.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    parts.join("/")
 }
 
 /// Every name among `tokens`, at any depth, in the order they are written.

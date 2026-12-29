@@ -86,8 +86,9 @@ fn is_beside_src(file: &str, named: &str) -> bool {
 /// that directory holds is named `tests`, and the step refuses one of that name that is
 /// not `#[cfg(test)]`, in the file that declares it. A `#[path]` keeps a module where it
 /// likes, so the step refuses one that keeps code under a directory `tests`, this one or
-/// a crate's, as well: only a module that is `#[cfg(test)]` is kept there, or one of the
-/// tests and the examples of a crate.
+/// a crate's, as well: only what is compiled for tests alone is kept there, or a module
+/// of the tests and the examples of a crate. As an example may keep its modules there,
+/// code is not kept by `#[path]` among the examples of a crate either.
 fn has_test_limits(file: &str) -> bool {
     let (directories, _) = file.rsplit_once('/').unwrap_or_default();
     is_test_file(file) || directories.split('/').any(|part| part == TEST_MODULE)
