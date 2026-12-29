@@ -13,6 +13,7 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { focusRevealed } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { isComposing } from '$lib/keys.ts';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { coverPane } from '$lib/layout/over-pane.svelte.ts';
   import { clampWidth, paneWidths, roomMax, TREE_WIDTH } from '$lib/layout/pane-widths.svelte.ts';
@@ -140,7 +141,8 @@
     );
 
   function onkeydown(event: KeyboardEvent): void {
-    if (!drawerOut || event.defaultPrevented || !panel) return;
+    // An input method takes its keys first: Escape there gives up a word, not the drawer.
+    if (!drawerOut || event.defaultPrevented || !panel || isComposing(event)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       void closeDrawer();

@@ -21,11 +21,13 @@
     label: string;
     hint: string;
     disabled?: boolean;
+    /** What was picked is still being done: no press opens it, and it keeps the focus. */
+    busy?: boolean;
     variant?: 'ghost' | 'outline';
     onPick: (template: JournalTemplate) => void;
   }
 
-  let { label, hint, disabled = false, variant = 'ghost', onPick }: Props = $props();
+  let { label, hint, disabled = false, busy = false, variant = 'ghost', onPick }: Props = $props();
 
   let open = $state(false);
   let picked: JournalTemplate | undefined;
@@ -35,10 +37,12 @@
   {label}
   {variant}
   {disabled}
+  class="aria-disabled:opacity-50"
   aria-haspopup="dialog"
+  aria-disabled={busy || undefined}
   data-testid="journal-template-open"
   onclick={() => {
-    open = true;
+    if (!busy) open = true;
   }}
 >
   <LayoutTemplateIcon class="size-4" aria-hidden="true" />

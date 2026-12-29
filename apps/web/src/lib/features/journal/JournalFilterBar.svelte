@@ -67,7 +67,11 @@
 
   {#if view.failed}
     <div class="flex items-center justify-between gap-2 text-xs" role="alert">
-      <span class="min-w-0">{m.journal_filter_reading_failed()}</span>
+      <span class="min-w-0">
+        {view.journal.entriesStatus === 'failed'
+          ? m.journal_filter_entries_failed()
+          : m.journal_filter_reading_failed()}
+      </span>
       <Button
         variant="outline"
         size="sm"

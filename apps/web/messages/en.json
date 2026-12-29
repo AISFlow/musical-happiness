@@ -5492,6 +5492,7 @@
   "journal_dossier_csv_title": "Title",
   "journal_dossier_csv_sealed": "Sealed revisions",
   "journal_dossier_csv_updated": "Updated",
+  "journal_filter_entries_failed": "Entries couldn't be loaded, so the list may be out of date.",
   "journal_entry_sealed_count": "Sealed revisions: {count}",
   "operator_secret_title": "Secret modules",
   "operator_secret_description": "Only the server's operator turns these on or off. No plan turns them on, and an organization they are off for is told nothing of them.",

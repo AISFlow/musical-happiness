@@ -34,7 +34,7 @@ export class JournalBodies {
   /** Texts are being asked for: who comes back meanwhile waits for those, and asks for no more. */
   #isAsking = false;
 
-  /** The open entry's text, which its own store keeps fresh. */
+  /** The open entry's text, which its own store keeps fresh; none while that has not come, or did not. */
   readonly #open = $derived.by(() => {
     const open = this.#journal.openEntry;
     if (open?.status !== 'ready' || open.missing) return undefined;
@@ -44,9 +44,7 @@ export class JournalBodies {
   readonly #unread = $derived.by(() =>
     this.#journal.entries.filter(
       ({ id, hasBody, updatedAt }) =>
-        hasBody &&
-        id !== this.#journal.openEntry?.entryId &&
-        (this.#read.get(id)?.updatedAt ?? -1) < updatedAt,
+        hasBody && id !== this.#open?.id && (this.#read.get(id)?.updatedAt ?? -1) < updatedAt,
     ),
   );
   readonly #waiting = $derived.by(() =>
@@ -88,13 +86,23 @@ export class JournalBodies {
       const answers = await Promise.allSettled(asked.map((entry) => this.#readOne(entry)));
       for (const [index, { id, updatedAt }] of asked.entries()) {
         const answer = answers[index];
-        if (answer?.status === 'fulfilled') this.#read.set(id, answer.value);
-        else this.#failed.set(id, updatedAt);
+        if (answer?.status === 'fulfilled') {
+          this.#read.set(id, answer.value);
+          continue;
+        }
+        this.#failed.set(id, updatedAt);
+        this.#tell(answer?.reason);
       }
       // Who follows has heard by then that nothing waits, and asks anew for what changes later.
       await tick();
     }
     this.#isAsking = false;
+  }
+
+  /** What is no matter of trying again: a session that is over signs out, and a fault of ours is logged. */
+  #tell(error: unknown): void {
+    if (!isBackendError(error)) console.error(error);
+    else if (error.status === 401) this.#journal.workspace.report('load', error);
   }
 
   async #readOne({ id, updatedAt }: JournalEntrySummary): Promise<Read> {

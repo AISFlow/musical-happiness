@@ -51,8 +51,8 @@ export interface Facet extends Named {
 
 /** What opens or closes a fenced block; backticks with more of them after are a code span. */
 const FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
-/** An address written out, and where a Markdown link goes. */
-const ADDRESS = /\b[a-z][a-z\d+.-]{1,20}:\/\/\S+|\]\([^()\s]*\)/gi;
+/** An address written out, and where a Markdown link goes, which `<…>` may hold. */
+const ADDRESS = /\b[a-z][a-z\d+.-]{1,20}:\/\/[^\s<>]+|\]\((?:<[^<>\n]*>|[^()\s]*)\)/gi;
 /** The same outside brackets: a title may hold an address, and is matched first to stay whole. */
 const TITLE_OR_ADDRESS = new RegExp(`(\\[\\[[^[\\]\\n]*\\]\\])|${ADDRESS.source}`, 'gi');
 const HASHTAG = /(?<![\p{L}\p{N}\p{M}_/&#\\])#([\p{L}\p{N}\p{M}_-]+(?:\/[\p{L}\p{N}\p{M}_-]+)*)/gu;
@@ -101,17 +101,12 @@ export function mentionsInText(text: string): Pick<Mentions, 'tags' | 'titles'> 
     TITLE_OR_ADDRESS,
     (_, title: string | undefined) => title ?? GAP,
   );
-  const links = titleLinksIn(read);
-  let [prose, from] = ['', 0];
-  for (const link of links) {
-    prose += read.slice(from, link.from) + GAP;
-    from = link.to;
-  }
-  prose += read.slice(from);
-  const tags = Array.from(prose.replace(ADDRESS, GAP).matchAll(HASHTAG), ([, tag = '']) =>
-    folded(tag),
-  ).filter((tag) => LETTER.test(tag) && Array.from(tag).length <= JOURNAL.tagMaxChars);
-  return { tags, titles: links.map(({ title }) => title) };
+  // Brackets that name no title are no prose either: `[[#Results]]` is a heading of this text.
+  const prose = read.replace(TITLE_OR_ADDRESS, GAP);
+  const tags = Array.from(prose.matchAll(HASHTAG), ([, tag = '']) => folded(tag)).filter(
+    (tag) => LETTER.test(tag) && Array.from(tag).length <= JOURNAL.tagMaxChars,
+  );
+  return { tags, titles: titleLinksIn(read).map(({ title }) => title) };
 }
 
 /** Text that is not the body's own words: code, a link's, and a suggestion not taken yet. */

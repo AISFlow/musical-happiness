@@ -1,6 +1,7 @@
 <!--
   Reverse-chronological journal timeline rail: date-grouped multi-entry list,
-  new-entry quick action, month jump input, tag filter chips, and keyset load-more.
+  new-entry quick action, month jump input, tag filter chips, and keyset load-more. A journal's
+  own screen gives `filters` in place of the tag chips, and a `footer` below the entries.
 -->
 <script lang="ts">
   import CheckSquareIcon from '@lucide/svelte/icons/check-square';
@@ -15,6 +16,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import { formatEntryTime, groupEntriesByDay } from './journal-helpers.ts';
+  import './journal-wide.css';
 
   interface Props {
     entries: readonly JournalEntrySummary[];
@@ -86,7 +88,10 @@
   }
 </script>
 
-<div class="flex h-full min-h-0 flex-col" data-testid="journal-timeline">
+<div
+  class="flex h-full min-h-0 flex-col overflow-y-auto overscroll-contain"
+  data-testid="journal-timeline"
+>
   <div class="grid shrink-0 grid-cols-1 gap-2 border-b p-3">
     {#if canEdit && onCreate}
       <div class="flex items-center gap-1.5">
@@ -170,7 +175,7 @@
     {/if}
   </div>
 
-  <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+  <div class="journal-entries flex-1 overflow-y-auto p-2">
     {#if status === 'loading' && entries.length === 0}
       <div class="grid gap-2 p-2" role="status" data-testid="journal-timeline-loading">
         <span class="sr-only">{m.app_loading()}</span>

@@ -30,6 +30,8 @@ describe('mentionsInText', () => {
     ['addresses', 'https://x.org/p?q=#frag [see](#results) #real', ['real']],
     ['titles in an address or a link', 'https://x.org/[[C]] [y](a/[[C]]) [[D]]', [], ['D']],
     ['an address in a title', '[[See https://x.org/a]] #b', ['b'], ['See https://x.org/a']],
+    ['an address or a link in angle brackets', '[a](<b c #no>) <https://x.org/#no>#yes', ['yes']],
+    ['a link to a heading of its own text', '[[#Results]] ![[#Notes]] #x', ['x']],
     ['links by title', '[[Protocol A#Step 2|step]] ![[Embed]] #x', ['x'], ['Protocol A']],
   ])('%s', (_, written, tags, titles = []) => {
     expect(mentionsInText(written)).toEqual({ tags, titles });

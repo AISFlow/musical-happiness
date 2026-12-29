@@ -116,9 +116,17 @@
   }
 }
 
-/* All chips asked for, or a low screen: they scroll in their part, and the entries keep theirs. */
+/* All chips asked for: they scroll in their part. */
 .journal-facets {
   max-height: max(5rem, 30svh);
   overflow-y: auto;
-  overscroll-behavior: contain;
+}
+
+/*
+ * What stands above and below the entries may be higher than a low screen (a phone on its side):
+ * they keep this much, and the rail around them scrolls. Neither they nor the chips hold a scroll
+ * back at their end, or a finger on them would never move the rail.
+ */
+.journal-entries {
+  min-height: 12rem;
 }

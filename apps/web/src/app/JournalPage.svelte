@@ -182,17 +182,24 @@
     }
   }
 
+  /** The entry a template is on its way into: that waits for who joins by it, and one press adds one. */
+  let adding = $state.raw<JournalEntryStore>();
+
   async function addTemplate(
     store: JournalStore,
     entry: JournalEntryStore,
     template: JournalTemplate,
   ): Promise<void> {
+    if (adding === entry) return;
+    adding = entry;
     const join = () => store.writeJoined(() => Promise.resolve());
     try {
       const isAdded = await templates.add(entry, template, store.joinsOnWrite ? join : undefined);
       if (!entry.isClosed) notice = isAdded ? undefined : m.journal_template_not_added();
     } catch (error) {
       workspace.report('save', error);
+    } finally {
+      if (adding === entry) adding = undefined;
     }
   }
 
@@ -309,6 +316,7 @@
             <JournalTemplatePicker
               label={m.journal_template_add()}
               hint={m.journal_template_add_hint()}
+              busy={adding === entry}
               onPick={(template: JournalTemplate) => void addTemplate(store, entry, template)}
             />
           {/if}

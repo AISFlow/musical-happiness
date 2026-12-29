@@ -13,6 +13,8 @@ import JournalPage from '../../../src/app/JournalPage.svelte';
 import type { Router } from '../../../src/app/router.svelte.ts';
 import { setup, text } from '../../state/support.ts';
 
+import { deferred } from './support.ts';
+
 // The undo scrolls to the caret, which jsdom has no place for.
 Range.prototype.getClientRects = () => document.createElement('i').getClientRects();
 Range.prototype.getBoundingClientRect = () => new DOMRect();
@@ -126,6 +128,27 @@ async function page(canEdit: boolean) {
 it('is not offered to who may only read', async () => {
   await page(false);
   expect(screen.queryByTestId('journal-template-open')).toBeNull();
+});
+
+it('goes in once however often it is asked for, and says so when it did not', async () => {
+  await page(true);
+  const answer = deferred<boolean>();
+  const add = vi.spyOn(EntryTemplates.prototype, 'add').mockReturnValue(answer.promise);
+  const opener = screen.getByRole('button', { name: 'Add a template' });
+  await fireEvent.click(opener);
+  await fireEvent.click(await screen.findByRole('button', { name: /Daily research log/ }));
+  await waitFor(() => {
+    expect(add).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  await fireEvent.click(opener);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  // Not disabled: the focus is on it, and would be lost.
+  expect(opener).toHaveAttribute('aria-disabled', 'true');
+  expect(opener).toBeEnabled();
+  answer.resolve(false);
+  expect(await screen.findByText(/The template wasn't added/)).toBeVisible();
+  expect(opener).not.toHaveAttribute('aria-disabled');
 });
 
 it('says so when what puts it in fails', async () => {

@@ -123,6 +123,30 @@ it('reads a few texts at a time, past one that fails, and that one again when as
   expect(screen.getByTestId('journal-export-md')).toBeEnabled();
 });
 
+it('misses the text of the open entry like any other, and asks for it again', async () => {
+  let isOver = true;
+  const report = vi.fn();
+  await notebook([GEL, PRIMER], (api, store) => {
+    vi.spyOn(store.workspace, 'report').mockImplementation(report);
+    const gel = store.entries[1]?.id;
+    const read = api.getEntry.bind(api);
+    vi.spyOn(api, 'getEntry').mockImplementation((journalId, entryId) =>
+      entryId === gel && isOver ? Promise.reject(new BackendError(401)) : read(journalId, entryId),
+    );
+    store.showEntry(gel);
+  });
+  await fireEvent.click(await screen.findByRole('button', { name: '#gel 1' }));
+  expect(screen.getByRole('alert')).toHaveTextContent(/^Some entries couldn't be read/);
+  expect(screen.getByTestId('journal-export-md')).toBeDisabled();
+  // That the session is over is told by the reading of the texts too, not by the open entry alone.
+  expect(report).toHaveBeenCalledTimes(2);
+  isOver = false;
+  await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await screen.findByRole('button', { name: '#gel 2' });
+  expect(titles()).toEqual(['Primer order', 'Gel run']);
+  expect(screen.getByTestId('journal-export-md')).toBeEnabled();
+});
+
 it('asks for no more texts when it is shown again while some are on their way', async () => {
   const drafts = Array.from({ length: 8 }, () => ({ body: text('#gel') }));
   const answer = deferred();

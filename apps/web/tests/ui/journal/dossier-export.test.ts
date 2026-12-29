@@ -1,9 +1,10 @@
 /** The entries of a journal's timeline saved as a file, from the press on (journal-dossier-save.ts). */
 import { fireEvent, screen, waitFor } from '@testing-library/svelte';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import * as Y from 'yjs';
 
 import { setFileSource } from '$lib/editor/files.ts';
+import { TEXTS_AT_ONCE } from '$lib/features/journal/journal-bodies.svelte.ts';
 import type { JournalEntriesPage } from '$lib/state/journal-types.ts';
 import { BackendError } from '$lib/state/problems.ts';
 
@@ -62,6 +63,9 @@ it('writes the open entry as it stands here, before the server has stored it', a
 
 it('links to pictures and files where they are, and says so of one that is gone', async () => {
   const before = setFileSource({ url: (id) => `/files/${id}` });
+  onTestFinished(() => {
+    setFileSource(before);
+  });
   const file1 = new File(['x'], 'gel (1).png', { type: 'image/png' });
   const { api, store, workspace } = await notebook([PRIMER]);
   const { fileId } = await workspace.backend.upload(store.journalId, file1);
@@ -81,7 +85,6 @@ it('links to pictures and files where they are, and says so of one that is gone'
   const address = new URL(`/files/${fileId}`, location.href).href;
   expect(dossier).toContain(`[Lane 3](${address})\n\n[gel (1).png](${address})\n\n`);
   expect(dossier).not.toContain('attachments/');
-  setFileSource(before);
 });
 
 it('is not offered while the entries of another month are on their way, or did not come', async () => {
@@ -95,11 +98,66 @@ it('is not offered while the entries of another month are on their way, or did n
     expect(screen.getByTestId('journal-export-md')).toBeDisabled();
   });
   answer.reject(new BackendError(503));
+  expect(await screen.findByText(/^Entries couldn't be loaded/)).toBeVisible();
+  expect(screen.getByTestId('journal-export-md')).toBeDisabled();
   await fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
   expect(report).toHaveBeenCalledOnce();
   await waitFor(() => {
     expect(screen.queryAllByTestId('journal-timeline-item')).toEqual([]);
   });
+});
+
+it('reads a few texts at a time, and writes those before it reads on', async () => {
+  const { reads, workspace } = await notebook(Array.from({ length: 6 }, () => GEL));
+  await screen.findByRole('button', { name: '#gel 6' });
+  const answer = deferred();
+  const learn = vi.spyOn(workspace, 'learnUsers').mockReturnValueOnce(answer.promise);
+  reads.mockClear();
+  await press('md');
+  await waitFor(() => {
+    expect(learn).toHaveBeenCalled();
+  });
+  expect(reads).toHaveBeenCalledTimes(TEXTS_AT_ONCE);
+  answer.resolve(undefined);
+  expect(await file()).toContain('- Entries: 6');
+});
+
+it('names who a text mentions, and says that they are unknown only when the server does', async () => {
+  const { store, workspace } = await notebook([]);
+  const { backend, users } = workspace;
+  const { fileVersions } = backend;
+  if (!fileVersions || !users[0]) throw new Error('expected files and a person');
+  const user = { ...users[0], id: crypto.randomUUID(), displayName: 'Jo' };
+  const mention = { type: 'paragraph', content: [{ type: 'mention', attrs: { userId: user.id } }] };
+  const { fileId } = await backend.upload(store.journalId, new File(['x'], 'gel.png'));
+  const content = [mention, { type: 'file', attrs: { fileId } }];
+  await store.createEntry({ title: 'Checked', body: { type: 'doc', content } });
+  const down = new BackendError(503);
+  const people = vi.spyOn(backend, 'usersById').mockRejectedValue(down);
+  const files = vi.spyOn(fileVersions, 'listFiles').mockRejectedValue(down);
+  const report = vi.spyOn(workspace, 'report').mockReturnValue(undefined);
+  const next = async (format: 'md' | 'csv'): Promise<string> => {
+    saved.length = 0;
+    await press(format);
+    return file();
+  };
+  // A row of the index names neither, and a long title leaves its date whole.
+  if (store.journal) store.journal = { ...store.journal, title: '실험'.repeat(60) };
+  expect(await next('csv')).toContain('"Checked"');
+  expect(saved[0]?.name).toMatch(/[실험] - \d{4}-\d\d-\d\d\.csv$/);
+
+  files.mockResolvedValue([]);
+  saved.length = 0;
+  await press('md');
+  await waitFor(() => {
+    expect(report).toHaveBeenCalledWith('load', down);
+  });
+  expect(saved).toEqual([]);
+  people.mockResolvedValue([]);
+  expect(await next('md')).toContain('@Unknown user');
+  // Let in since, though the visit has it that they are left out.
+  people.mockResolvedValue([user]);
+  expect(await next('md')).toContain('@Jo');
 });
 
 it('saves nothing when a text cannot be read', async () => {

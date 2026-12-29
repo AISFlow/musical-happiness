@@ -160,10 +160,10 @@ export function journalTrashCopy(days: number | null): string {
     : m.journal_trash_retention({ days });
 }
 
-/** The open entry's body, for a template to go in: its editor, once its room has made one. */
 /** How long a body may take to open for writing once its reader has joined, in milliseconds. */
 const OPENS_WITHIN = 5000;
 
+/** The open entry's body, for a template to go in: its editor, once its room has made one. */
 export class EntryTemplates {
   #held: { entryId: string; editor: Editor } | undefined;
 

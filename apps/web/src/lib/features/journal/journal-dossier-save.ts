@@ -22,7 +22,7 @@ import {
   type DossierFile,
 } from '$lib/logic/journal-dossier.ts';
 import { indexEntry, mentionsIn, type EntryFilter } from '$lib/logic/journal-index.ts';
-import { fileName, saveBlob } from '$lib/save.ts';
+import { fromTitle, markedName, saveBlob } from '$lib/save.ts';
 import type { JournalEntryDetail, JournalEntrySummary } from '$lib/state/journal-types.ts';
 import type { JournalStore } from '$lib/state/journal.svelte.ts';
 import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
@@ -76,6 +76,36 @@ function openText({ openEntry }: JournalStore): Pick<Read, 'id' | 'body'> | unde
   return { id: openEntry.entryId, body };
 }
 
+/**
+ * Learns what people are called, or fails: `learnUsers` keeps it to itself when nobody answers, and
+ * they would read like someone the server leaves out, who is unknown to the reader for good.
+ */
+type LearnPeople = (userIds: readonly string[]) => Promise<void>;
+
+function peopleOf({ workspace }: JournalStore): LearnPeople {
+  const visit = workspace.info;
+  const leftOut = new Set<string>();
+  const unnamed = (ids: readonly string[]): string[] =>
+    workspace.info === visit ? ids.filter((id) => !leftOut.has(id) && !workspace.user(id)) : [];
+  return async (userIds) => {
+    await workspace.learnUsers(userIds);
+    const asked = unnamed(userIds);
+    if (!visit || asked.length === 0) return;
+    const found = await workspace.backend.usersById(visit.id, asked);
+    const known = new Set(found.map(({ id }) => id));
+    for (const id of asked) if (!known.has(id)) leftOut.add(id);
+    // Someone left out before, and let in since, is asked for again only as a member.
+    await workspace.learnUsers([...known], { members: true });
+    if (unnamed(userIds).length > 0) throw new Error('what a person is called has no answer');
+  };
+}
+
+/** What only a text needs, not a row of the index: that is not kept from its reader for want of it. */
+interface TextNames {
+  readonly fileNames: FileNames;
+  readonly learnPeople: LearnPeople;
+}
+
 /** What the texts name, as the reader may see it, and what their files are called. */
 interface Names {
   readonly copy: CopyNames;
@@ -85,14 +115,14 @@ interface Names {
 async function namesFor(
   { workspace }: JournalStore,
   read: readonly Read[],
-  fileNames: FileNames,
+  inTexts: TextNames | undefined,
 ): Promise<Names> {
   const titles = referenceTitles(workspace);
   const blocks = read.flatMap(({ body }) => body?.content ?? []);
   const { ids } = mentionsIn(blocks);
   const [files] = await Promise.all([
-    fileNames(blocks),
-    workspace.learnUsers(
+    inTexts?.fileNames(blocks),
+    inTexts?.learnPeople(
       read.flatMap(({ createdBy, body }) => [createdBy, ...mentionedIn(body)]).filter(Boolean),
     ),
     Promise.all(ids.map((id) => titles.seen(id))),
@@ -112,7 +142,7 @@ async function namesFor(
       attachments: buildAttachmentLookup([]),
     },
     fileOf: (id) => {
-      const name = files.get(id);
+      const name = files?.get(id);
       return name === undefined
         ? { name: m.file_block_missing(), href: undefined }
         : { name, href: whole(fileUrl(id)) };
@@ -162,7 +192,10 @@ async function writtenEntries(
 ): Promise<DossierEntry[] | undefined> {
   const open = openText(journal);
   const api = await journal.api();
-  const fileNames = fileNamesOf(journal);
+  const inTexts =
+    format === 'md'
+      ? { fileNames: fileNamesOf(journal), learnPeople: peopleOf(journal) }
+      : undefined;
   const written: DossierEntry[] = [];
   const asked = entries.toReversed();
   for (let from = 0; from < asked.length; from += TEXTS_AT_ONCE) {
@@ -174,7 +207,7 @@ async function writtenEntries(
       }),
     );
     if (!isShown()) return undefined;
-    const names = await namesFor(journal, read, fileNames);
+    const names = await namesFor(journal, read, inTexts);
     if (!isShown()) return undefined;
     written.push(...read.map((entry) => writtenEntry(journal, entry, names, format)));
   }
@@ -249,5 +282,10 @@ export async function saveDossier(format: DossierFormat, request: DossierRequest
   if (!entries) return;
   const title = journal.journal?.title.trim() || m.journal_untitled();
   const file = format === 'md' ? markdownFile(request, title, entries) : csvFile(entries);
-  saveBlob(file, fileName(`${title} - ${date}`, `.${format}`, 'journal'));
+  // A long title is cut, and not the date after it.
+  const name = `${fromTitle(title) ?? 'journal'}.${format}`;
+  saveBlob(
+    file,
+    markedName(name, (stem) => `${stem} - ${date}`),
+  );
 }

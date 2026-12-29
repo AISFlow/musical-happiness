@@ -5492,6 +5492,7 @@
   "journal_dossier_csv_title": "제목",
   "journal_dossier_csv_sealed": "봉인된 버전",
   "journal_dossier_csv_updated": "수정한 때",
+  "journal_filter_entries_failed": "기록을 불러오지 못해 목록이 최신이 아닐 수 있습니다.",
   "journal_entry_sealed_count": "봉인된 버전 {count}개",
   "operator_secret_title": "비밀 모듈",
   "operator_secret_description": "서버 운영자만 켜고 끕니다. 요금제로는 켜지지 않고, 꺼진 조직에는 모듈이 있다는 것도 알리지 않습니다.",
