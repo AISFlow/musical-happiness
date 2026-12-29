@@ -2,19 +2,11 @@
 //! templates and courses from templates (including the built-in course template with day
 //! shifting), authorization/guest/SSO/cross-org isolation, and course Prometheus metrics.
 
-use std::collections::HashMap;
-
 use fvoci_model::DuplicateAs;
-use fvoci_model::{
-    AmountUnit, Container, ContainerKind, ContainerMember, ContainerVisibility,
-    ContainersAndBlocks, CourseScheduleView, UnitNode, UnitProgress, WorkspaceRole,
-};
 use fvoci_server::app::Device;
 use serde_json::{Value, json};
 
-use crate::common::{
-    Client, PASSWORD, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer,
-};
+use crate::common::{PASSWORD, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::export::import;
 use crate::fake_oidc::FakeProvider;
 use crate::files::{upload, uploaded_id};
@@ -25,348 +17,70 @@ use crate::references::made;
 use crate::references_shared::references_in;
 use crate::references_to::body_naming;
 use crate::sso::{Passwords, admin_through_provider, require_sso};
+use crate::steps::Steps;
 
 /// 2026-12-31 20:00 UTC: the last evening of 2026 in UTC, and 2027-01-01 in Seoul.
 const NEW_YEARS_EVE: i64 = 1_798_747_200_000;
 
-const TEMPLATE_MARKS: [&str; 5] = [
-    "onboarding",
-    "templateKey",
-    "templateLanguage",
-    "templateBaseDate",
-    "templateSchedule",
-];
+/// A course that is no template, and has no mark of one.
+const NO_TEMPLATE: &str = r#"/kind is "course" | /isTemplate not true | /isBuiltin not true
+  | /properties lacks onboarding | /properties lacks templateKey | /properties lacks templateLanguage
+  | /properties lacks templateBaseDate | /properties lacks templateSchedule"#;
 
-type OutlineRow = (
-    String,
-    String,
-    Option<u32>,
-    Option<AmountUnit>,
-    Option<String>,
-);
-
-async fn create_course(client: &Client, ws: &str, course_type: &str, title: &str) -> String {
-    let made = client
-        .post(
-            &format!("{ws}/courses"),
-            &json!({"visibility": course_type, "title": title, "description": "Study plan", "icon": "🎓"}),
-        )
-        .await;
-    made.check_created();
-    made.value()["id"].as_str().expect("course id").to_owned()
+/// Names `builtin` the built-in course template in English, or by its key, in the templates of
+/// a workspace. `listed` is who asks for them and where, as in `member: GET {ws}`.
+async fn name_the_builtin(steps: &mut Steps, listed: &str) {
+    let listed: Vec<Value> = steps
+        .run(&format!("{listed}/templates => 200"))
+        .await
+        .ok_json();
+    let mut courses = listed.iter().filter(|listed| {
+        listed["isBuiltin"] == true
+            && listed["kind"] == "course"
+            && listed["properties"]["templateKey"] == "course-study-plan"
+    });
+    let builtin = courses.next().expect("the built-in course template");
+    steps.name("builtin", crate::diaries::text_of(builtin, "id"));
 }
 
-async fn create_unit(client: &Client, ws: &str, course: &str, payload: &Value) -> String {
-    let made = client
-        .post(&format!("{ws}/courses/{course}/units"), payload)
-        .await;
-    made.check_created();
-    made.value()["id"].as_str().expect("unit id").to_owned()
-}
-
-async fn write_unit_body(client: &Client, ws: &str, course: &str, unit: &str, body: &Value) {
-    let path = format!("{ws}/courses/{course}/units/{unit}");
-    let read_at = client.get(&path).await.value()["updatedAt"].clone();
-    client
-        .patch(&path, &json!({"readAt": read_at, "body": body}))
-        .await
-        .check_ok();
-}
-
-async fn unit_tree(client: &Client, ws: &str, course: &str) -> Vec<UnitNode> {
-    client
-        .get(&format!("{ws}/courses/{course}/units"))
-        .await
-        .ok_json()
-}
-
-async fn unit_body(client: &Client, ws: &str, course: &str, unit: &str) -> Value {
-    client
-        .get(&format!("{ws}/courses/{course}/units/{unit}"))
-        .await
-        .ok_json::<Value>()["body"]
-        .clone()
-}
-
-fn titled_outline(tree: &[UnitNode]) -> Vec<OutlineRow> {
-    let titles: HashMap<&str, &str> = tree
-        .iter()
-        .map(|node| (node.id.as_str(), node.title.as_str()))
-        .collect();
-    tree.iter()
-        .map(|node| {
-            let parent = titles
-                .get(node.parent_id.as_str())
-                .copied()
-                .unwrap_or("")
-                .to_owned();
-            (
-                node.title.clone(),
-                parent,
-                node.amount,
-                node.amount_unit,
-                node.scheduled_date.clone(),
-            )
-        })
-        .collect()
-}
-
-fn node_id<'a>(tree: &'a [UnitNode], title: &str) -> &'a str {
-    tree.iter()
-        .find(|node| node.title == title)
-        .unwrap_or_else(|| panic!("node titled {title}"))
-        .id
-        .as_str()
-}
-
-struct RichCourse {
-    id: String,
-    u1: String,
-    u2: String,
-    pic: String,
-    doc: String,
-}
-
-async fn seed_rich_course_personal_and_shared_state(ts: &TestServer, course: &str, u1: &str) {
-    let client = &ts.client;
-    client
-        .put(
-            &format!("{TEST_WS}/courses/{course}/schedule"),
-            &json!({"startDate": "2026-12-01", "targetDate": "2026-12-10", "studyDays": 31}),
-        )
-        .await
-        .check_ok();
-    client
-        .post(
-            &format!("{TEST_WS}/courses/{course}/units/{u1}/comments"),
-            &json!({"body": body_naming("private discussion", &[])}),
-        )
-        .await
-        .check_created();
-    client
-        .post(
-            &format!("{TEST_WS}/containers/{course}/public-link"),
-            &json!({"enabled": true}),
-        )
-        .await
-        .check_ok();
-    let other_id = ts.client2.me().await.id;
-    client
-        .post(
-            &format!("{TEST_WS}/containers/{course}/members"),
-            &json!({"containerId": course, "userId": other_id, "role": "editor"}),
-        )
-        .await
-        .check_ok();
-    client
-        .put(
-            &format!("{TEST_WS}/courses/{course}/units/{u1}/progress"),
-            &json!({"completed": true, "lastPosition": "chapter-1-mark"}),
-        )
-        .await
-        .check_ok();
-    client
-        .put(
-            &format!("{TEST_WS}/courses/{course}/units/{u1}/schedule"),
-            &json!({"plannedDate": "2026-12-09"}),
-        )
-        .await
-        .check_ok();
-}
-
-async fn seed_rich_course(ts: &TestServer, external_card: &str) -> RichCourse {
-    let client = &ts.client;
-    let course = create_course(client, TEST_WS, "open", "Rust Systems").await;
-    let ch1 = create_unit(
-        client,
-        TEST_WS,
-        &course,
-        &json!({"kind": "chapter", "title": "Chapter 1"}),
-    )
-    .await;
-    let u1 = create_unit(
-        client,
-        TEST_WS,
-        &course,
-        &json!({
-            "parentId": ch1, "title": "Ownership",
-            "amount": 45, "amountUnit": "minutes", "scheduledDate": "2026-12-02"
-        }),
-    )
-    .await;
-    let u2 = create_unit(
-        client,
-        TEST_WS,
-        &course,
-        &json!({
-            "parentId": ch1, "title": "Borrowing",
-            "amount": 20, "amountUnit": "pages", "scheduledDate": "2026-12-04"
-        }),
-    )
-    .await;
-    let trashed = create_unit(
-        client,
-        TEST_WS,
-        &course,
-        &json!({"parentId": ch1, "title": "Trashed unit"}),
-    )
-    .await;
-    client
-        .delete(&format!("{TEST_WS}/courses/{course}/units/{trashed}"))
-        .await
-        .check_no_content();
-
-    let pic = uploaded_id(&upload(client, &course, "diagram.png", b"png-bytes\n").await);
-    let doc = uploaded_id(&upload(client, &course, "notes.pdf", b"%PDF-notes\n").await);
-    write_unit_body(
-        client,
-        TEST_WS,
-        &course,
-        &u2,
-        &json!({"type": "doc", "content": [
-            {"type": "image", "attrs": {"fileId": pic}},
-            {"type": "file", "attrs": {"fileId": doc}},
-        ]}),
-    )
-    .await;
-    write_unit_body(
-        client,
-        TEST_WS,
-        &course,
-        &u1,
-        &body_naming("see", &[&u2, external_card, &u1]),
-    )
-    .await;
-    seed_rich_course_personal_and_shared_state(ts, &course, &u1).await;
-    RichCourse {
-        id: course,
-        u1,
-        u2,
-        pic,
-        doc,
+/// A course `c` of a chapter `chapter` with units `u1` and `u2` below it and one in the
+/// trash, whose bodies have an image, a file and references; with a schedule, a comment, a
+/// public link, a member, and the progress and the plan of the first user.
+async fn a_rich_course(steps: &mut Steps, ts: &TestServer, external_card: &str) {
+    let asked = r#"
+POST {ws}/courses {"visibility": "open", "title": "Rust Systems", "description": "Study plan", "icon": "🎓"} => 201 | c=/id
+POST {ws}/courses/{c}/units {"kind": "chapter", "title": "Chapter 1"} => 201 | chapter=/id
+POST {ws}/courses/{c}/units {"parentId": "{chapter}", "title": "Ownership", "amount": 45, "amountUnit": "minutes",
+  "scheduledDate": "2026-12-02"} => 201 | u1=/id | read-1=/updatedAt
+POST {ws}/courses/{c}/units {"parentId": "{chapter}", "title": "Borrowing", "amount": 20, "amountUnit": "pages",
+  "scheduledDate": "2026-12-04"} => 201 | u2=/id | read-2=/updatedAt
+POST {ws}/courses/{c}/units {"parentId": "{chapter}", "title": "Trashed unit"} => 201 | trashed=/id
+DELETE {ws}/courses/{c}/units/{trashed} => 204
+PUT {ws}/courses/{c}/schedule {"startDate": "2026-12-01", "targetDate": "2026-12-10", "studyDays": 31} => 200
+POST {ws}/courses/{c}/units/{u1}/comments {"body": {says private discussion}} => 201
+POST {ws}/containers/{c}/public-link {"enabled": true} => 200
+POST {ws}/containers/{c}/members {"containerId": "{c}", "userId": "{member}", "role": "editor"} => 200
+PUT {ws}/courses/{c}/units/{u1}/progress {"completed": true, "lastPosition": "chapter-1-mark"} => 200
+PUT {ws}/courses/{c}/units/{u1}/schedule {"plannedDate": "2026-12-09"} => 200"#;
+    steps.run(asked).await;
+    let course = steps.named("c").to_owned();
+    for (name, file, bytes) in [
+        ("pic", "diagram.png", &b"png-bytes\n"[..]),
+        ("doc", "notes.pdf", b"%PDF-notes\n"),
+    ] {
+        let uploaded = uploaded_id(&upload(&ts.client, &course, file, bytes).await);
+        steps.name(name, uploaded);
     }
-}
-
-async fn verify_copied_course_personal_excluded(ts: &TestServer, copy_id: &str, copy_u1: &str) {
-    let client = &ts.client;
-    let schedule_view: CourseScheduleView = client
-        .get(&format!("{TEST_WS}/courses/{copy_id}/schedule"))
-        .await
-        .ok_json();
-    let sched = schedule_view.schedule.expect("shared schedule copied");
-    assert_eq!(sched.start_date, "2026-12-01", "copied schedule startDate");
-    assert_eq!(
-        sched.target_date, "2026-12-10",
-        "copied schedule targetDate"
-    );
-    assert_eq!(sched.study_days, 31, "copied schedule studyDays");
-    assert!(
-        schedule_view
-            .units
-            .iter()
-            .all(|u| u.my_planned_date.is_none() && !u.completed),
-        "no personal plannedDate or completion copied"
-    );
-
-    let progress: Vec<UnitProgress> = client
-        .get(&format!("{TEST_WS}/courses/{copy_id}/progress"))
-        .await
-        .ok_json();
-    assert_eq!(progress, [], "personal progress excluded");
-    let comments: Vec<Value> = client
-        .get(&format!(
-            "{TEST_WS}/courses/{copy_id}/units/{copy_u1}/comments"
-        ))
-        .await
-        .ok_json();
-    assert_eq!(comments, Vec::<Value>::new(), "comments excluded");
-    let sharing = client
-        .get(&format!("{TEST_WS}/containers/{copy_id}/public-link"))
-        .await
-        .value();
-    assert_eq!(sharing["enabled"], json!(false), "sharing not copied");
-    let members: Vec<ContainerMember> = client
-        .get(&format!("{TEST_WS}/containers/{copy_id}/members"))
-        .await
-        .ok_json();
-    assert_eq!(members.len(), 1, "only copier is a member");
-    assert_eq!(
-        ts.app
-            .store()
-            .body_versions(copy_u1)
-            .await
-            .expect("versions"),
-        [],
-        "body versions excluded"
-    );
-}
-
-async fn verify_copied_course(
-    ts: &TestServer,
-    src: &RichCourse,
-    copy: &Container,
-    external_card: &str,
-) {
-    let client = &ts.client;
-    assert_eq!(copy.kind, ContainerKind::Course, "copy kind");
-    assert_eq!(
-        copy.visibility,
-        ContainerVisibility::Private,
-        "copy is private"
-    );
-    assert_eq!(copy.title, "Rust Systems copy", "copy title");
-    assert_eq!(copy.description, "Study plan", "copy description");
-    assert_eq!(copy.icon, "🎓", "copy icon");
-
-    let source_tree = unit_tree(client, TEST_WS, &src.id).await;
-    let copy_tree = unit_tree(client, TEST_WS, &copy.id).await;
-    assert_eq!(
-        titled_outline(&copy_tree),
-        titled_outline(&source_tree),
-        "outline and amounts preserved"
-    );
-    assert_eq!(copy_tree.len(), 3, "trashed unit is excluded");
-    let (copy_u1, copy_u2) = (
-        node_id(&copy_tree, "Ownership"),
-        node_id(&copy_tree, "Borrowing"),
-    );
-    assert_ne!(copy_u1, src.u1, "u1 gets new id");
-    assert_ne!(copy_u2, src.u2, "u2 gets new id");
-
-    let refs = references_in(&unit_body(client, TEST_WS, &copy.id, copy_u1).await);
-    assert_eq!(
-        refs,
-        [
-            copy_u2.to_owned(),
-            external_card.to_owned(),
-            copy_u1.to_owned()
-        ],
-        "internal refs remapped and external ref preserved"
-    );
-
-    let body2 = unit_body(client, TEST_WS, &copy.id, copy_u2).await;
-    for (idx, (orig, bytes)) in [
-        (&src.pic, &b"png-bytes\n"[..]),
-        (&src.doc, &b"%PDF-notes\n"[..]),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let copied_file = body2["content"][idx]["attrs"]["fileId"]
-            .as_str()
-            .expect("copied fileId");
-        assert_ne!(copied_file, orig, "copied file gets new id");
-        let fetched = client
-            .get(&format!(
-                "{TEST_WS}/containers/{}/files/{copied_file}",
-                copy.id
-            ))
-            .await;
-        fetched.check_ok();
-        assert_eq!(fetched.body, bytes, "copied file bytes match");
-    }
-
-    verify_copied_course_personal_excluded(ts, &copy.id, copy_u1).await;
+    let (u1, u2) = (steps.named("u1"), steps.named("u2"));
+    let naming = body_naming("see", &[u2, external_card, u1]);
+    steps.name("naming", naming.to_string());
+    let asked = r#"
+GET {ws}/courses/{c}/units/{u1} => 200 | read-1=/updatedAt
+GET {ws}/courses/{c}/units/{u2} => 200 | read-2=/updatedAt
+PATCH {ws}/courses/{c}/units/{u1} {"readAt": {read-1}, "body": {naming}} => 200
+PATCH {ws}/courses/{c}/units/{u2} {"readAt": {read-2}, "body": {"type": "doc", "content": [
+  {"type": "image", "attrs": {"fileId": "{pic}"}}, {"type": "file", "attrs": {"fileId": "{doc}"}}]}} => 200"#;
+    steps.run(asked).await;
 }
 
 #[tokio::test]
@@ -374,456 +88,208 @@ async fn course_duplication_copies_structure_amounts_schedule_files_and_refs_wit
 {
     let ts = Setup::local_mode().start().await.init_basic().await;
     let elsewhere = made(&ts.client, TEST_WS, "open", "elsewhere").await;
-    let src = seed_rich_course(&ts, &elsewhere.card).await;
-
-    let copied: ContainersAndBlocks = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/containers/{}/duplicate", src.id),
-            &json!({}),
-        )
-        .await
-        .created_json();
-    verify_copied_course(&ts, &src, &copied.containers[0], &elsewhere.card).await;
+    let mut steps = Steps::of(&ts);
+    steps.identify("member").await;
+    a_rich_course(&mut steps, &ts, &elsewhere.card).await;
+    // The structure and the amounts, with the shared schedule; and the files of its own.
+    let asked = r#"
+POST {ws}/containers/{c}/duplicate {} => 201 | copy=/containers/0/id | /containers/0 has {"kind": "course",
+  "visibility": "private", "title": "Rust Systems copy", "description": "Study plan", "icon": "🎓"}
+GET {ws}/courses/{copy}/units => 200 | /*/title is ["Chapter 1", "Ownership", "Borrowing"] | chapter-2=/0/id
+  | /*/amount is [null, 45, 20] | /*/amountUnit is [null, "minutes", "pages"]
+  | /*/scheduledDate is [null, "2026-12-02", "2026-12-04"] | /0/parentId is "" | /0/id not "{chapter}"
+  | /1/id not "{u1}" | /2/id not "{u2}" | copy-1=/1/id | copy-2=/2/id
+  | /1/parentId is "{chapter-2}" | /2/parentId is "{chapter-2}"
+GET {ws}/courses/{copy}/units/{copy-2} => 200 | /body/content/0/attrs/fileId not "{pic}"
+  | /body/content/1/attrs/fileId not "{doc}" | pic-2=/body/content/0/attrs/fileId | doc-2=/body/content/1/attrs/fileId"#;
+    steps.run(asked).await;
+    for (file, bytes) in [("pic-2", "png-bytes\n"), ("doc-2", "%PDF-notes\n")] {
+        steps.name("file", steps.named(file).to_owned());
+        let copied = steps.ask("GET {ws}/containers/{copy}/files/{file}").await;
+        copied.check_ok();
+        assert_eq!(copied.text(), bytes, "the bytes of {file}");
+    }
+    // References within the course are to its copy, and those out of it are kept.
+    let one = steps
+        .run("GET {ws}/courses/{copy}/units/{copy-1} => 200")
+        .await;
+    let referred = references_in(&one.value()["body"]);
+    let copies = [
+        steps.named("copy-2"),
+        &elsewhere.card,
+        steps.named("copy-1"),
+    ];
+    assert_eq!(referred, copies);
+    // Nothing of a person, no discussion, no link, no member and no version is copied.
+    let asked = r#"
+GET {ws}/courses/{copy}/schedule => 200
+  | /schedule has {"startDate": "2026-12-01", "targetDate": "2026-12-10", "studyDays": 31}
+  | /units/*/myPlannedDate is [null, null] | /units/*/completed is [false, false]
+GET {ws}/courses/{copy}/progress => 200 | is []
+GET {ws}/courses/{copy}/units/{copy-1}/comments => 200 | is []
+GET {ws}/containers/{copy}/public-link => 200 | /enabled is false
+GET {ws}/containers/{copy}/members => 200 | len 1"#;
+    steps.run(asked).await;
+    let versions = ts.app.store().body_versions(steps.named("copy-1")).await;
+    assert_eq!(versions.expect("versions"), [], "body versions excluded");
     ts.teardown().await;
 }
 
-async fn verify_builtin_course_template_copy(ts: &TestServer) {
-    let client = &ts.client;
-    let builtin_ko = client
-        .get(&format!("{ROOT_WS}/templates"))
-        .await
-        .ok_json::<Vec<Container>>()
-        .into_iter()
-        .find(|c| {
-            c.is_builtin
-                && c.kind == ContainerKind::Course
-                && c.properties["templateKey"] == "course-study-plan"
-        })
-        .expect("built-in Korean course template");
-
-    let user = client.me().await;
-    let (utc_copy, _) = ts
-        .app
-        .duplicate_container_at(
-            &builtin_ko.id,
-            &user.id,
-            ROOT_WORKSPACE_ID,
-            DuplicateAs::Copy,
-            &Device::default(),
-            NEW_YEARS_EVE,
-        )
-        .await
-        .expect("built-in course template copied");
-    let copy_course = &utc_copy.containers[0];
-    assert_eq!(copy_course.kind, ContainerKind::Course, "copy is course");
-    assert!(!copy_course.is_template, "copy is not a template");
-    assert!(!copy_course.is_builtin, "copy is not built-in");
-    for mark in TEMPLATE_MARKS {
-        assert!(
-            !copy_course.properties.contains_key(mark),
-            "mark {mark} stripped"
-        );
-    }
-
-    let sched: CourseScheduleView = client
-        .get(&format!("{ROOT_WS}/courses/{}/schedule", copy_course.id))
-        .await
-        .ok_json();
-    let s = sched.schedule.expect("built-in schedule materialized");
-    assert_eq!(s.start_date, "2026-12-31", "UTC shifted startDate");
-    assert_eq!(s.target_date, "2027-01-13", "UTC shifted targetDate");
-    assert_eq!(s.study_days, 31, "weekday studyDays preserved");
-    assert_eq!(
-        sched.units[0].scheduled_date.as_deref(),
-        Some("2026-12-31"),
-        "first unit scheduledDate shifted"
-    );
-    assert_eq!(sched.units.len(), 5, "five units from template");
-
-    let tree = unit_tree(client, ROOT_WS, &copy_course.id).await;
-    let practice_id = node_id(&tree, "실전 연습 문제 풀기");
-    let concepts_id = node_id(&tree, "핵심 개념 정리");
-    let u4_refs = references_in(&unit_body(client, ROOT_WS, &copy_course.id, practice_id).await);
-    assert_eq!(
-        u4_refs,
-        [concepts_id.to_owned()],
-        "practice unit references copied concepts unit"
-    );
-
-    client
-        .patch("/users/me/settings", &json!({"timeZone": "Asia/Seoul"}))
-        .await
-        .check_ok();
-    let (seoul_copy, _) = ts
-        .app
-        .duplicate_container_at(
-            &builtin_ko.id,
-            &user.id,
-            ROOT_WORKSPACE_ID,
-            DuplicateAs::Copy,
-            &Device::default(),
-            NEW_YEARS_EVE,
-        )
-        .await
-        .expect("seoul copy");
-    let seoul_sched: CourseScheduleView = client
-        .get(&format!(
-            "{ROOT_WS}/courses/{}/schedule",
-            seoul_copy.containers[0].id
-        ))
-        .await
-        .ok_json();
-    assert_eq!(
-        seoul_sched.schedule.expect("seoul schedule").start_date,
-        "2027-01-01",
-        "Seoul timezone shifts one extra day across midnight"
-    );
-}
-
-async fn verify_user_course_template_round_trip(client: &Client) {
-    let src = create_course(client, ROOT_WS, "open", "Linear Algebra").await;
-    let u = create_unit(
-        client,
-        ROOT_WS,
-        &src,
-        &json!({"title": "Vectors", "amount": 30, "amountUnit": "minutes", "scheduledDate": "2026-12-05"}),
-    )
-    .await;
-    client
-        .put(
-            &format!("{ROOT_WS}/courses/{src}/schedule"),
-            &json!({"startDate": "2026-12-01", "targetDate": "2026-12-20", "studyDays": 31}),
-        )
-        .await
-        .check_ok();
-    client
-        .put(
-            &format!("{ROOT_WS}/courses/{src}/units/{u}/progress"),
-            &json!({"completed": true, "lastPosition": "p.12"}),
-        )
-        .await
-        .check_ok();
-
-    let tpl: ContainersAndBlocks = client
-        .post(
-            &format!("{ROOT_WS}/containers/{src}/duplicate?asTemplate=true"),
-            &json!({}),
-        )
-        .await
-        .created_json();
-    let tpl_course = &tpl.containers[0];
-    assert!(tpl_course.is_template, "marked as template");
-    assert_eq!(tpl_course.kind, ContainerKind::Course, "template is course");
-    assert_eq!(tpl_course.title, "New course template", "en default title");
-
-    let listed: Vec<Container> = client.get(&format!("{ROOT_WS}/templates")).await.ok_json();
-    assert!(
-        listed.iter().any(|c| c.id == tpl_course.id),
-        "course template listed by GET /templates"
-    );
-    let live_courses: Vec<Container> = client.get(&format!("{ROOT_WS}/courses")).await.ok_json();
-    assert!(
-        !live_courses.iter().any(|c| c.id == tpl_course.id),
-        "course template excluded from GET /courses"
-    );
-    let today: Value = client
-        .get(&format!("{ROOT_WS}/learning/today"))
-        .await
-        .ok_json();
-    assert!(
-        !today.to_string().contains(&tpl_course.id),
-        "course template excluded from GET /learning/today"
-    );
-    let from_tpl: ContainersAndBlocks = client
-        .post(
-            &format!("{ROOT_WS}/containers/{}/duplicate", tpl_course.id),
-            &json!({}),
-        )
-        .await
-        .created_json();
-    let made = &from_tpl.containers[0];
-    assert!(!made.is_template, "copy is live course");
-    assert_eq!(made.title, "New course template", "copy keeps title");
-    let sched: CourseScheduleView = client
-        .get(&format!("{ROOT_WS}/courses/{}/schedule", made.id))
-        .await
-        .ok_json();
-    assert_eq!(
-        sched.schedule.expect("schedule preserved").target_date,
-        "2026-12-20",
-        "schedule targetDate preserved"
-    );
-    let progress: Vec<UnitProgress> = client
-        .get(&format!("{ROOT_WS}/courses/{}/progress", made.id))
-        .await
-        .ok_json();
-    assert_eq!(
-        progress,
-        [],
-        "course from template has no personal progress"
-    );
-
-    client
-        .patch("/users/me/settings", &json!({"language": "ko"}))
-        .await
-        .check_ok();
-    let ko_tpl: ContainersAndBlocks = client
-        .post(
-            &format!("{ROOT_WS}/containers/{src}/duplicate?asTemplate=true"),
-            &json!({}),
-        )
-        .await
-        .created_json();
-    assert_eq!(
-        ko_tpl.containers[0].title, "새 학습 템플릿",
-        "Korean template default title"
-    );
+/// A course of the first user as a template and back: the template is in the list of
+/// templates alone, is titled in the language of who makes it, and keeps the schedule and
+/// nobody's progress.
+async fn verify_user_course_template_round_trip(steps: &mut Steps) {
+    let asked = r#"
+POST {root}/courses {"visibility": "open", "title": "Linear Algebra"} => 201 | c=/id
+POST {root}/courses/{c}/units {"title": "Vectors", "amount": 30, "amountUnit": "minutes",
+  "scheduledDate": "2026-12-05"} => 201 | u=/id
+PUT {root}/courses/{c}/schedule {"startDate": "2026-12-01", "targetDate": "2026-12-20", "studyDays": 31} => 200
+PUT {root}/courses/{c}/units/{u}/progress {"completed": true, "lastPosition": "p.12"} => 200
+POST {root}/containers/{c}/duplicate?asTemplate=true {} => 201 | t=/containers/0/id
+  | /containers/0 has {"isTemplate": true, "kind": "course", "title": "New course template"}
+GET {root}/templates => 200 | some {"id": "{t}"}
+GET {root}/courses => 200 | some {"id": "{c}"} | no {"id": "{t}"}
+GET {root}/learning/today => 200 | without {t}
+POST {root}/containers/{t}/duplicate {} => 201 | made=/containers/0/id
+  | /containers/0/isTemplate not true | /containers/0/title is "New course template"
+GET {root}/courses/{made}/schedule => 200 | /schedule/targetDate is "2026-12-20"
+GET {root}/courses/{made}/progress => 200 | is []
+PATCH /users/me/settings {"language": "ko"} => 200
+POST {root}/containers/{c}/duplicate?asTemplate=true {} => 201 | /containers/0/title is "새 학습 템플릿""#;
+    steps.run(asked).await;
 }
 
 #[tokio::test]
 async fn course_template_round_trip_and_builtin_course_template_day_shift_and_unmarking() {
-    let ts = Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await;
-    verify_user_course_template_round_trip(&ts.client).await;
-    verify_builtin_course_template_copy(&ts).await;
-    ts.teardown().await;
-}
+    let setup = Setup::native().with_templates();
+    let ts = setup.start().await.init_basic().await;
+    let mut steps = Steps::of(&ts);
+    verify_user_course_template_round_trip(&mut steps).await;
 
-async fn verify_guest_outsider_and_sso_refusals(
-    ts: &TestServer,
-    provider: &FakeProvider,
-    open_course: &str,
-    priv_course: &str,
-) {
-    let guest = ts.add_user("course_guest").await;
-    let guest_id = guest.me().await.id;
-    ts.app
-        .store()
-        .execute_unchecked(&format!(
-            "UPDATE workspace_members SET role = '{}' WHERE user_id = '{guest_id}' \
-             AND workspace_id = '{TEST_WORKSPACE_ID}'",
-            WorkspaceRole::Guest.as_str()
+    // The built-in template (in Korean, as the user is now) copied on New Year's Eve in UTC,
+    // and on New Year's Day in Seoul: its schedule and its units move to that day.
+    name_the_builtin(&mut steps, "GET {root}").await;
+    let user = ts.client.me().await.id;
+    let device = Device::default();
+    let copied = async |builtin: &str| {
+        let (to, copy) = (ROOT_WORKSPACE_ID, DuplicateAs::Copy);
+        let app = &ts.app;
+        let copied = app.duplicate_container_at(builtin, &user, to, copy, &device, NEW_YEARS_EVE);
+        copied.await.expect("copied").0.containers[0].id.clone()
+    };
+    steps.name("copy", copied(steps.named("builtin")).await);
+    steps
+        .run(&format!(
+            "GET {{root}}/containers/{{copy}} => 200 | {NO_TEMPLATE}"
         ))
-        .await
-        .expect("guest role");
-    ts.client
-        .post(
-            &format!("{TEST_WS}/containers/{priv_course}/members"),
-            &json!({"containerId": priv_course, "userId": guest_id, "role": "viewer"}),
-        )
-        .await
-        .check_ok();
-    guest
-        .post(
-            &format!("{TEST_WS}/containers/{priv_course}/duplicate"),
-            &json!({}),
-        )
-        .await
-        .check_not_found();
-
-    let outsider = ts.add_user("course_outsider").await;
-    let outsider_own = own_workspace(&outsider).await.id;
-    outsider
-        .post(
-            &format!("/w/{outsider_own}/containers/{open_course}/duplicate"),
-            &json!({}),
-        )
-        .await
-        .check_not_found();
-
-    let org_id = org_of(ts).await;
-    set_provider(ts, &org_id, provider).await;
-    let sso_admin = admin_through_provider(ts, provider, &org_id).await;
-    require_sso(&sso_admin, &org_id, provider, Passwords::Refused)
-        .await
-        .check_ok();
-    ts.client
-        .post(
-            &format!("{TEST_WS}/containers/{open_course}/duplicate"),
-            &json!({}),
-        )
-        .await
-        .check_unauthorized();
+        .await;
+    let asked = r#"
+GET {root}/courses/{copy}/schedule => 200 | /units len 5 | /units/0/scheduledDate is "2026-12-31"
+  | /schedule has {"startDate": "2026-12-31", "targetDate": "2027-01-13", "studyDays": 31}
+GET {root}/courses/{copy}/units => 200"#;
+    let units: Value = steps.run(asked).await.value();
+    let titled = |title: &str| {
+        let mut units = units.as_array().expect("units").iter();
+        let unit = units.find(|unit| unit["title"] == title);
+        crate::diaries::text_of(unit.expect("a unit of that title"), "id")
+    };
+    steps.name("practice", titled("실전 연습 문제 풀기"));
+    let practice = steps
+        .run("GET {root}/courses/{copy}/units/{practice} => 200")
+        .await;
+    let referred = references_in(&practice.value()["body"]);
+    assert_eq!(referred, [titled("핵심 개념 정리")], "the copy's own unit");
+    steps
+        .run(r#"PATCH /users/me/settings {"timeZone": "Asia/Seoul"} => 200"#)
+        .await;
+    steps.name("seoul", copied(steps.named("builtin")).await);
+    let next_day =
+        r#"GET {root}/courses/{seoul}/schedule => 200 | /schedule/startDate is "2027-01-01""#;
+    steps.run(next_day).await;
+    ts.teardown().await;
 }
 
 #[tokio::test]
 async fn course_duplication_permissions_own_space_guest_sso_and_cross_org_isolation() {
     let provider = FakeProvider::start().await;
-    let ts = Setup::native()
-        .with_templates()
-        .trusting_oidc_provider(&provider.certificate_der)
-        .configure(|cfg| {
-            with_key_and_private_addresses(cfg);
-            "open".clone_into(&mut cfg.org_creation);
-        })
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let owner = &ts.client;
-    let member = &ts.client2;
-    let member_id = member.me().await.id;
-
-    // Shared workspace: open course readable by unjoined member, but duplication requires membership (403); private 404.
-    let open_course = create_course(owner, TEST_WS, "open", "Open Study").await;
-    let priv_course = create_course(owner, TEST_WS, "private", "Private Study").await;
-    member
-        .post(
-            &format!("{TEST_WS}/containers/{open_course}/duplicate"),
-            &json!({}),
-        )
-        .await
-        .check_forbidden();
-    member
-        .post(
-            &format!("{TEST_WS}/containers/{open_course}/join"),
-            &json!({}),
-        )
-        .await
-        .check_ok();
-    member
-        .post(
-            &format!("{TEST_WS}/containers/{open_course}/duplicate"),
-            &json!({}),
-        )
-        .await
-        .check_created();
-    member
-        .post(
-            &format!("{TEST_WS}/containers/{priv_course}/duplicate"),
-            &json!({}),
-        )
-        .await
-        .check_not_found();
-
-    owner
-        .post(
-            &format!("{TEST_WS}/containers/{priv_course}/members"),
-            &json!({"containerId": priv_course, "userId": member_id, "role": "viewer"}),
-        )
-        .await
-        .check_ok();
-    member
-        .post(
-            &format!("{TEST_WS}/containers/{priv_course}/duplicate"),
-            &json!({}),
-        )
-        .await
-        .check_created();
-
-    let own_ws = format!("/w/{}", own_workspace(owner).await.id);
-    let own_course = create_course(owner, &own_ws, "private", "My Study").await;
-    owner
-        .post(
-            &format!("{own_ws}/containers/{own_course}/duplicate"),
-            &json!({}),
-        )
-        .await
-        .check_created();
-    let builtin = owner
-        .get(&format!("{own_ws}/templates"))
-        .await
-        .ok_json::<Vec<Container>>()
-        .into_iter()
-        .find(|c| c.is_builtin && c.kind == ContainerKind::Course)
-        .expect("built-in course template in own space");
-    owner
-        .post(
-            &format!("{own_ws}/containers/{}/duplicate", builtin.id),
-            &json!({}),
-        )
-        .await
-        .check_created();
-
-    verify_guest_outsider_and_sso_refusals(&ts, &provider, &open_course, &priv_course).await;
-    ts.teardown().await;
-}
-
-async fn exercise_course_metric_events(client: &Client) {
-    let course = create_course(client, TEST_WS, "open", "Metrics Course").await;
-    let unit = create_unit(client, TEST_WS, &course, &json!({"title": "Unit 1"})).await;
-
-    let builtin = client
-        .get(&format!("{TEST_WS}/templates"))
-        .await
-        .ok_json::<Vec<Container>>()
-        .into_iter()
-        .find(|c| c.is_builtin && c.kind == ContainerKind::Course)
-        .expect("built-in course template");
-    client
-        .post(
-            &format!("{TEST_WS}/containers/{}/duplicate", builtin.id),
-            &json!({}),
-        )
-        .await
-        .check_created();
-    client
-        .post(
-            &format!("{TEST_WS}/containers/{course}/duplicate"),
-            &json!({}),
-        )
-        .await
-        .check_created();
-
-    let exported = client
-        .get(&format!("{TEST_WS}/containers/{course}/archive/export"))
-        .await;
-    exported.check_ok();
-    import(client, TEST_WORKSPACE_ID, &exported.body)
-        .await
-        .check_ok();
-
-    for completed in [true, false] {
-        client
-            .put(
-                &format!("{TEST_WS}/courses/{course}/units/{unit}/progress"),
-                &json!({"completed": completed}),
-            )
-            .await
-            .check_ok();
+    let setup = Setup::native().with_templates();
+    let setup = setup.trusting_oidc_provider(&provider.certificate_der);
+    let setup = setup.configure(|config| {
+        with_key_and_private_addresses(config);
+        "open".clone_into(&mut config.org_creation);
+    });
+    let ts = setup.start().await.init_basic().await;
+    let mut steps = Steps::of(&ts);
+    steps.identify("member").await;
+    steps.new_guest(&ts, "course_guest").await;
+    steps.new_person(&ts, "course_outsider").await;
+    for (name, who) in [("own", ""), ("outsiders-own", "course_outsider")] {
+        let own = own_workspace(steps.client(who)).await.id;
+        steps.name(name, format!("/w/{own}"));
     }
-    client
-        .put(
-            &format!("{TEST_WS}/courses/{course}/schedule"),
-            &json!({
-                "startDate": "2026-12-01", "targetDate": "2026-12-10",
-                "studyDays": 31, "autoAssign": true
-            }),
-        )
-        .await
-        .check_ok();
-    client
-        .post(
-            &format!("{TEST_WS}/courses/{course}/schedule/redistribute"),
-            &json!({"fromDate": "2026-12-02", "targetDate": "2026-12-12", "studyDays": 31}),
-        )
-        .await
-        .check_ok();
-    client
-        .post(
-            &format!("{TEST_WS}/courses/{course}/my-schedule/redistribute"),
-            &json!({"fromDate": "2026-12-03", "targetDate": "2026-12-12", "studyDays": 31}),
-        )
-        .await
-        .check_ok();
+    // Shared workspace: open course readable by unjoined member, but duplication requires
+    // membership (403); private 404, and a viewer's to copy, but no guest's. The owner copies
+    // what is in their own space and the built-in template there. Whoever is outside of the
+    // organization finds nothing.
+    let asked = r#"
+POST {ws}/courses {"visibility": "open", "title": "Open Study"} => 201 | open=/id
+POST {ws}/courses {"visibility": "private", "title": "Private Study"} => 201 | private=/id
+member: POST {ws}/containers/{open}/duplicate {} => 403
+member: POST {ws}/containers/{open}/join {} => 200
+member: POST {ws}/containers/{open}/duplicate {} => 201
+member: POST {ws}/containers/{private}/duplicate {} => 404
+POST {ws}/containers/{private}/members {"containerId": "{private}", "userId": "{member}", "role": "viewer"} => 200
+member: POST {ws}/containers/{private}/duplicate {} => 201
+POST {ws}/containers/{private}/members {"containerId": "{private}", "userId": "{course_guest}", "role": "viewer"} => 200
+course_guest: GET {ws}/containers/{private} => 200
+course_guest: POST {ws}/containers/{private}/duplicate {} => 404
+course_outsider: POST {outsiders-own}/containers/{open}/duplicate {} => 404
+POST {own}/courses {"visibility": "private", "title": "My Study"} => 201 | mine=/id
+POST {own}/containers/{mine}/duplicate {} => 201"#;
+    steps.run(asked).await;
+    name_the_builtin(&mut steps, "GET {own}").await;
+    steps
+        .run("POST {own}/containers/{builtin}/duplicate {} => 201")
+        .await;
+
+    // Once the organization asks for its provider, a session by password copies nothing.
+    let org_id = org_of(&ts).await;
+    set_provider(&ts, &org_id, &provider).await;
+    let sso_admin = admin_through_provider(&ts, &provider, &org_id).await;
+    let required = require_sso(&sso_admin, &org_id, &provider, Passwords::Refused).await;
+    required.check_ok();
+    steps
+        .run("POST {ws}/containers/{open}/duplicate {} => 401")
+        .await;
+    ts.teardown().await;
 }
 
 #[tokio::test]
 async fn course_metrics_record_creations_copies_completions_and_schedule_redistributions() {
-    let ts = Setup::native()
-        .with_templates()
-        .metrics_at("127.0.0.1:0")
-        .start()
-        .await
-        .init_basic()
-        .await;
-    exercise_course_metric_events(&ts.client).await;
-
+    let setup = Setup::native().with_templates().metrics_at("127.0.0.1:0");
+    let ts = setup.start().await.init_basic().await;
+    let mut steps = Steps::of(&ts);
+    name_the_builtin(&mut steps, "GET {ws}").await;
+    let asked = r#"
+POST {ws}/courses {"visibility": "open", "title": "Metrics Course"} => 201 | c=/id
+POST {ws}/courses/{c}/units {"title": "Unit 1"} => 201 | u=/id
+POST {ws}/containers/{builtin}/duplicate {} => 201
+POST {ws}/containers/{c}/duplicate {} => 201"#;
+    steps.run(asked).await;
+    let exported = steps.ask("GET {ws}/containers/{c}/archive/export").await;
+    exported.check_ok();
+    let imported = import(&ts.client, TEST_WORKSPACE_ID, &exported.body).await;
+    imported.check_ok();
+    let asked = r#"
+PUT {ws}/courses/{c}/units/{u}/progress {"completed": true} => 200
+PUT {ws}/courses/{c}/units/{u}/progress {"completed": false} => 200
+PUT {ws}/courses/{c}/schedule {"startDate": "2026-12-01", "targetDate": "2026-12-10", "studyDays": 31,
+  "autoAssign": true} => 200
+POST {ws}/courses/{c}/schedule/redistribute {"fromDate": "2026-12-02", "targetDate": "2026-12-12",
+  "studyDays": 31} => 200
+POST {ws}/courses/{c}/my-schedule/redistribute {"fromDate": "2026-12-03", "targetDate": "2026-12-12",
+  "studyDays": 31} => 200"#;
+    steps.run(asked).await;
     let body = scrape(&ts).await;
     for expected in [
         r#"fvoci_courses_created_total{source="blank"} 1"#,
@@ -842,10 +308,7 @@ async fn course_metrics_record_creations_copies_completions_and_schedule_redistr
         assert!(body.contains(expected), "missing `{expected}` in:\n{body}");
     }
     for forbidden in ["org_id=", "course_id=", "user_id="] {
-        assert!(
-            !body.contains(forbidden),
-            "high-cardinality label `{forbidden}` found"
-        );
+        assert!(!body.contains(forbidden), "label `{forbidden}` found");
     }
     ts.teardown().await;
 }
@@ -857,40 +320,25 @@ async fn course_metrics_record_creations_copies_completions_and_schedule_redistr
 #[tokio::test]
 async fn a_course_copied_to_another_workspace_takes_no_template_schedule_it_was_given() {
     let ts = Setup::native().start().await.init_basic().await;
-    let (client, store) = (&ts.client, ts.app.store());
-    let user_id = client.me().await.id;
-    let own_id = own_workspace(client).await.id;
+    let mut steps = Steps::of(&ts);
+    let (store, user_id) = (ts.app.store(), ts.client.me().await.id);
+    steps.name("own", own_workspace(&ts.client).await.id);
     let example = json!({"startDate": "2026-01-05", "targetDate": "2026-02-27", "studyDays": 31});
     for given in [json!("next week"), example] {
-        let course = create_course(client, TEST_WS, "private", "Given a schedule").await;
-        let mut stored = store.get_container(&course).await.expect("the course");
-        stored
-            .properties
-            .insert("templateSchedule".to_owned(), given.clone());
-        store
-            .insert_container(&mut stored, &user_id)
-            .await
-            .expect("given one");
-
-        let copied: Value = client
-            .post(
-                &format!("{TEST_WS}/containers/{course}/copy-to-workspace"),
-                &json!({"targetWorkspaceId": own_id}),
-            )
-            .await
-            .created_json();
-        let copy: Container =
-            serde_json::from_value(copied["container"].clone()).expect("the copy");
-        let marks = &copy.properties;
-        assert!(
-            !marks.contains_key("templateSchedule"),
-            "no mark: {marks:?}"
-        );
-        let schedule: CourseScheduleView = client
-            .get(&format!("/w/{own_id}/courses/{}/schedule", copy.id))
-            .await
-            .ok_json();
-        assert_eq!(schedule.schedule, None, "no schedule from {given}");
+        let course = r#"POST {ws}/courses {"visibility": "private", "title": "Given a schedule"} => 201 | c=/id"#;
+        steps.run(course).await;
+        let stored = store.get_container(steps.named("c")).await;
+        let mut stored = stored.expect("the course");
+        let mark = "templateSchedule".to_owned();
+        stored.properties.insert(mark, given);
+        let inserted = store.insert_container(&mut stored, &user_id).await;
+        inserted.expect("given one");
+        let asked = r#"
+GET {ws}/containers/{c} => 200 | /properties/templateSchedule not null
+POST {ws}/containers/{c}/copy-to-workspace {"targetWorkspaceId": "{own}"} => 201 | copy=/container/id
+  | without templateSchedule
+GET /w/{own}/courses/{copy}/schedule => 200 | /schedule is null"#;
+        steps.run(asked).await;
     }
     ts.teardown().await;
 }
@@ -900,77 +348,33 @@ async fn a_course_copied_to_another_workspace_takes_no_template_schedule_it_was_
 /// org 2 CAN list and duplicate the built-in course template into its own workspace.
 #[tokio::test]
 async fn course_duplication_cross_org_isolation_and_builtin_templates() {
-    let ts = Setup::native()
-        .on_an_empty_database()
-        .with_templates()
-        .configure(|cfg| "open".clone_into(&mut cfg.org_creation))
-        .start()
-        .await;
-    for (username, org_name) in [("course_alpha", "Alpha Org"), ("course_beta", "Beta Org")] {
-        ts.anonymous()
-            .post(
-                "/register",
-                &json!({
-                    "username": username,
-                    "email": format!("{username}@example.com"),
-                    "password": PASSWORD,
-                    "organizationName": org_name,
-                }),
-            )
-            .await
-            .check_created();
+    let setup = Setup::native().on_an_empty_database().with_templates();
+    let setup = setup.configure(|config| "open".clone_into(&mut config.org_creation));
+    let ts = setup.start().await;
+    let mut steps = Steps::asked_by(&ts.anonymous());
+    for who in ["alpha", "beta"] {
+        steps.name("who", who);
+        let asked = r#"
+POST /register {"username": "{who}", "email": "{who}@example.com", "password": "{password}",
+  "organizationName": "{who} Org"} => 201"#;
+        steps.run(asked).await;
+        let client = ts.login(who, PASSWORD).await;
+        let first = &workspaces_and_own(&client).await.0[0].id;
+        steps.name(who, format!("/w/{first}"));
+        steps.person(who, &client);
     }
-    let alpha = ts.login("course_alpha", PASSWORD).await;
-    let beta = ts.login("course_beta", PASSWORD).await;
-    let alpha_ws = format!("/w/{}", workspaces_and_own(&alpha).await.0[0].id);
-    let beta_ws = format!("/w/{}", workspaces_and_own(&beta).await.0[0].id);
-
-    let open_course = create_course(&alpha, &alpha_ws, "open", "Alpha Open Course").await;
-    let user_tpl: ContainersAndBlocks = alpha
-        .post(
-            &format!("{alpha_ws}/containers/{open_course}/duplicate?asTemplate=true"),
-            &json!({}),
-        )
-        .await
-        .created_json();
-    let user_tpl_id = &user_tpl.containers[0].id;
-
-    for target in [&open_course, user_tpl_id] {
-        beta.post(
-            &format!("{beta_ws}/containers/{target}/duplicate"),
-            &json!({}),
-        )
-        .await
-        .check_not_found();
-    }
-    beta.get(&format!(
-        "{beta_ws}/containers/{open_course}/archive/export"
-    ))
-    .await
-    .check_not_found();
-
-    let builtin = beta
-        .get(&format!("{beta_ws}/templates"))
-        .await
-        .ok_json::<Vec<Container>>()
-        .into_iter()
-        .find(|c| c.is_builtin && c.kind == ContainerKind::Course)
-        .expect("org 2 lists built-in course template under RLS");
-    let copied: ContainersAndBlocks = beta
-        .post(
-            &format!("{beta_ws}/containers/{}/duplicate", builtin.id),
-            &json!({}),
-        )
-        .await
-        .created_json();
-    let made = &copied.containers[0];
-    assert_eq!(made.kind, ContainerKind::Course, "org 2 built-in copy kind");
-    let sched: CourseScheduleView = beta
-        .get(&format!("{beta_ws}/courses/{}/schedule", made.id))
-        .await
-        .ok_json();
-    assert!(sched.schedule.is_some(), "org 2 built-in schedule copied");
-    assert_eq!(sched.units.len(), 5, "org 2 built-in five units copied");
+    let asked = r#"
+alpha: POST {alpha}/courses {"visibility": "open", "title": "Alpha Open Course"} => 201 | c=/id
+alpha: POST {alpha}/containers/{c}/duplicate?asTemplate=true {} => 201 | t=/containers/0/id
+beta: POST {beta}/containers/{c}/duplicate {} => 404
+beta: POST {beta}/containers/{t}/duplicate {} => 404
+beta: GET {beta}/containers/{c}/archive/export => 404"#;
+    steps.run(asked).await;
+    name_the_builtin(&mut steps, "beta: GET {beta}").await;
+    let asked = r#"
+beta: POST {beta}/containers/{builtin}/duplicate {} => 201 | copy=/containers/0/id | /containers/0/kind is "course"
+beta: GET {beta}/courses/{copy}/schedule => 200 | /schedule not null | /units len 5"#;
+    steps.run(asked).await;
     ts.teardown().await;
 }
 
@@ -980,60 +384,35 @@ async fn course_duplication_cross_org_isolation_and_builtin_templates() {
 /// template.
 #[tokio::test]
 async fn the_builtin_course_template_copied_to_another_workspace_starts_on_the_day_it_was_copied() {
-    let ts = Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let client = &ts.client;
-    let own_id = own_workspace(client).await.id;
-    let builtin = client
-        .get(&format!("{TEST_WS}/templates"))
-        .await
-        .ok_json::<Vec<Container>>()
-        .into_iter()
-        .find(|c| c.is_builtin && c.kind == ContainerKind::Course)
-        .expect("the built-in course template");
-    let today_utc = || {
-        fvoci_model::DiaryDate::of_utc_millis(fvoci_server::auth::now_millis())
-            .expect("today")
-            .to_string()
+    let setup = Setup::native().with_templates();
+    let ts = setup.start().await.init_basic().await;
+    let mut steps = Steps::of(&ts);
+    steps.name("own", own_workspace(&ts.client).await.id);
+    name_the_builtin(&mut steps, "GET {ws}").await;
+    let today = || {
+        let today = fvoci_model::DiaryDate::of_utc_millis(fvoci_server::auth::now_millis());
+        today.expect("today").to_string()
     };
-    let before = today_utc();
-    let copied: Value = client
-        .post(
-            &format!("{TEST_WS}/containers/{}/copy-to-workspace", builtin.id),
-            &json!({"targetWorkspaceId": own_id}),
-        )
-        .await
-        .created_json();
-    let after = today_utc();
-    let copy: Container = serde_json::from_value(copied["container"].clone()).expect("the copy");
-    assert_eq!(copy.kind, ContainerKind::Course, "a course");
-    assert!(!copy.is_template && !copy.is_builtin, "no template");
-    for mark in TEMPLATE_MARKS {
-        assert!(!copy.properties.contains_key(mark), "mark {mark} stripped");
-    }
-    let schedule: CourseScheduleView = client
-        .get(&format!("/w/{own_id}/courses/{}/schedule", copy.id))
-        .await
-        .ok_json();
-    let started = schedule
-        .schedule
-        .expect("the template's schedule, moved to today")
-        .start_date;
+    let before = today();
+    let asked = r#"
+POST {ws}/containers/{builtin}/copy-to-workspace {"targetWorkspaceId": "{own}"} => 201 | copy=/container/id"#;
+    steps.run(asked).await;
+    let after = today();
+    steps
+        .run(&format!(
+            "GET /w/{{own}}/containers/{{copy}} => 200 | {NO_TEMPLATE}"
+        ))
+        .await;
+    steps
+        .run("GET /w/{own}/courses/{copy}/schedule => 200 | started=/schedule/startDate")
+        .await;
+    let started = steps.named("started");
     assert!(
-        started == before || started == after,
-        "starts today ({before}), not on {started}"
+        [before, after].iter().any(|day| day == started),
+        "starts on {started}"
     );
-    assert_eq!(
-        schedule
-            .units
-            .first()
-            .and_then(|unit| unit.scheduled_date.as_deref()),
-        Some(started.as_str()),
-        "its first unit is of the day it starts"
-    );
+    let first =
+        r#"GET /w/{own}/courses/{copy}/schedule => 200 | /units/0/scheduledDate is "{started}""#;
+    steps.run(first).await;
     ts.teardown().await;
 }

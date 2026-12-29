@@ -10,7 +10,7 @@ use fvoci_store::{Erasing, ErasureInitiator, SignupLookup};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::common::{Client, PASSWORD, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::common::{Client, PASSWORD, Setup, TEST_WORKSPACE_ID, TestServer};
 use crate::email_verification::{
     SIGNUP_PASSWORD, complete_elsewhere, link_token, registration, verifying,
 };
@@ -18,247 +18,89 @@ use crate::fake_oidc::{FakeProvider, Person};
 use crate::fake_smtp::FakeSmtp;
 use crate::notifications::{OWNER, board_with_owner, card_with, give, mentioning};
 use crate::oidc::{Browser, org_of, server_for, set_provider};
+use crate::steps::Steps;
 
-/// Confirms the session's password (`POST /users/me/password/confirm`) and returns a
-/// client carrying the rotated session token.
-async fn confirm_password(ts: &TestServer, client: &Client) -> Client {
-    let confirmed = client
-        .post("/users/me/password/confirm", &json!({"password": PASSWORD}))
-        .await;
-    confirmed.check_no_content();
-    let cookie = confirmed
-        .session_cookie()
-        .expect("password confirmation rotates the session cookie");
-    ts.client_with_token(&cookie)
+/// The people of the server, of whom the first is its operator and gave their password
+/// once more: `me` and `member` are their identifiers, and `S` and `M` the paths of the
+/// operator's routes about them.
+async fn with_an_operator(ts: &TestServer) -> Steps {
+    let mut steps = Steps::of(ts);
+    steps.identify("member").await;
+    steps.name("me", ts.client.me().await.id);
+    steps.name("S", steps.filled("/operator/users/{me}"));
+    steps.name("M", steps.filled("/operator/users/{member}"));
+    steps.confirm_password(ts, "").await;
+    steps
+}
+
+async fn a_server() -> TestServer {
+    Setup::native().start().await.init_basic().await
 }
 
 /// Every `/api/v1/operator/*` endpoint requires BOTH `users.is_admin == true` AND recent
 /// `POST /users/me/password/confirm` step-up; missing/blank `reason` is refused with 400 and logged.
 #[tokio::test]
 async fn operator_endpoints_require_admin_step_up_and_non_empty_reason() {
-    let ts = Setup::native().start().await.init_basic().await;
-
-    let user2_confirmed = confirm_password(&ts, &ts.client2).await;
-    let non_admin = user2_confirmed.get("/operator/overview").await;
-    non_admin.check_forbidden();
-    assert_eq!(non_admin.error_reason(), "admin_required");
-
-    let no_step_up = ts.client.get("/operator/overview").await;
-    no_step_up.check_forbidden();
-    assert_eq!(no_step_up.error_reason(), "password_confirmation_required");
-
-    let search_no_step_up = ts
-        .client
-        .post(
-            "/operator/users/search",
-            &json!({"query": "user2", "reason": "check"}),
-        )
-        .await;
-    search_no_step_up.check_forbidden();
-    assert_eq!(
-        search_no_step_up.error_reason(),
-        "password_confirmation_required"
-    );
-
-    let operator = confirm_password(&ts, &ts.client).await;
-    let overview: Value = operator.get("/operator/overview").await.ok_json();
-    assert_eq!(overview["activeUserCount"], json!(2));
-    assert_eq!(overview["sharedOrganizationCount"], json!(1));
-
-    let bad_search = operator
-        .post(
-            "/operator/users/search",
-            &json!({"query": "user2", "reason": "   "}),
-        )
-        .await;
-    bad_search.check_bad_request();
-
-    let audit: Value = operator.get("/operator/registers/audit").await.ok_json();
-    let entries = audit["entries"].as_array().expect("audit entries array");
-    assert!(
-        entries
-            .iter()
-            .any(|e| e["action"] == "users_search" && e["outcome"] == "refused"),
-        "refused blank-reason attempt must be logged: {audit}"
-    );
+    let ts = a_server().await;
+    let mut steps = Steps::of(&ts);
+    steps.confirm_password(&ts, "member").await;
+    let asked = r#"
+member: GET /operator/overview => 403 | because admin_required
+GET /operator/overview => 403 | because password_confirmation_required
+POST /operator/users/search {"query": "user2", "reason": "check"} => 403
+  | because password_confirmation_required"#;
+    steps.run(asked).await;
+    steps.confirm_password(&ts, "").await;
+    let asked = r#"
+GET /operator/overview => 200 | has {"activeUserCount": 2, "sharedOrganizationCount": 1}
+POST /operator/users/search {"query": "user2", "reason": "   "} => 400
+GET /operator/registers/audit => 200 | /entries some {"action": "users_search", "outcome": "refused"}"#;
+    steps.run(asked).await;
     ts.teardown().await;
-}
-
-/// Seeds shared board content and a private diary entry in `user2`'s personal space,
-/// returning `(personal_org_id, personal_ws_id)`.
-async fn seed_board_and_personal_diary(ts: &TestServer) -> (String, String) {
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
-    ts.client
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards", board.id),
-            &json!({"title": "CUSTOMER_CARD_SECRET_777"}),
-        )
-        .await
-        .check_created();
-
-    let workspaces: Vec<UserWorkspace> = ts.client2.get("/users/me/workspaces").await.ok_json();
-    let personal_ws = workspaces
-        .iter()
-        .find(|w| w.kind == fvoci_model::OrgKind::Personal)
-        .expect("user2 has a personal space");
-    let diary: Value = ts
-        .client2
-        .post(
-            &format!("/w/{}/diaries", personal_ws.id),
-            &json!({"title": "SECRET_DIARY_TITLE_999"}),
-        )
-        .await
-        .created_json();
-    let diary_id = diary["id"].as_str().expect("diary id");
-    ts.client2
-        .post(
-            &format!("/w/{}/diaries/{diary_id}/entries", personal_ws.id),
-            &json!({"date": "2026-12-01", "place": "SECRET_DIARY_ENTRY_999"}),
-        )
-        .await
-        .check_created();
-    (personal_ws.org_id.clone(), personal_ws.id.clone())
-}
-
-fn assert_no_private_leak(label: &str, text: &str, personal_org: &str, personal_ws: &str) {
-    for secret in [
-        personal_org,
-        personal_ws,
-        "SECRET_DIARY_TITLE_999",
-        "SECRET_DIARY_ENTRY_999",
-        "CUSTOMER_CARD_SECRET_777",
-    ] {
-        assert!(!text.contains(secret), "{label} leaked {secret}: {text}");
-    }
 }
 
 /// Operator user search, operator personal-data package, and self-service personal-data
 /// export NEVER expose personal spaces, diary titles/entries, or customer board content.
+/// An inspection signs off the search and the package with its note.
 #[tokio::test]
 async fn operator_and_self_packages_never_leak_personal_space_or_customer_content() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let user2_id = ts.client2.me().await.id;
-    let (personal_org, personal_ws) = seed_board_and_personal_diary(&ts).await;
-    let operator = confirm_password(&ts, &ts.client).await;
-
-    let search: Value = operator
-        .post(
-            "/operator/users/search",
-            &json!({"query": "user2", "reason": "PIPA Art 35 lookup"}),
-        )
-        .await
-        .ok_json();
-    assert_no_private_leak(
-        "operator search",
-        &search.to_string(),
-        &personal_org,
-        &personal_ws,
-    );
-
-    let op_pkg: Value = operator
-        .post(
-            &format!("/operator/users/{user2_id}/personal-data-package"),
-            &json!({"reason": "PIPA Art 35 data subject access request"}),
-        )
-        .await
-        .ok_json();
-    assert_no_private_leak(
-        "operator package",
-        &op_pkg.to_string(),
-        &personal_org,
-        &personal_ws,
-    );
-    assert_eq!(op_pkg["account"]["id"], json!(user2_id));
-    assert_eq!(op_pkg["organizations"].as_array().map(Vec::len), Some(1));
-
-    let self_pkg: Value = ts.client2.get("/users/me/personal-data").await.ok_json();
-    assert_no_private_leak(
-        "self package",
-        &self_pkg.to_string(),
-        &personal_org,
-        &personal_ws,
-    );
-
-    let uninspected: Value = operator
-        .get("/operator/registers/audit?uninspectedOnly=true")
-        .await
-        .ok_json();
-    let newest_id = uninspected["entries"][0]["id"]
-        .as_str()
-        .expect("newest uninspected audit entry id")
-        .to_owned();
-    let inspected: Value = operator
-        .post(
-            "/operator/registers/audit/inspect",
-            &json!({"upToId": newest_id, "note": "Monthly inspection sign-off"}),
-        )
-        .await
-        .ok_json();
+    let ts = a_server().await;
+    let mut steps = with_an_operator(&ts).await;
+    let own = crate::own_space::own_workspace(&ts.client2).await;
+    steps.name("own", own.id);
+    steps.name("own-org", own.org_id);
+    let asked = r#"
+POST {ws}/boards {"visibility": "open"} => 201 | b=/id
+POST {ws}/boards/{b}/cards {"title": "CUSTOMER_CARD_SECRET_777"} => 201
+member: POST /w/{own}/diaries {"title": "SECRET_DIARY_TITLE_999"} => 201 | d=/id
+member: POST /w/{own}/diaries/{d}/entries {"date": "2026-12-01", "place": "SECRET_DIARY_ENTRY_999"} => 201"#;
+    steps.run(asked).await;
+    let private = "\n  | without {own} | without {own-org} | without SECRET_DIARY_TITLE_999
+  | without SECRET_DIARY_ENTRY_999 | without CUSTOMER_CARD_SECRET_777";
+    for step in [
+        r#"POST /operator/users/search {"query": "user2", "reason": "PIPA Art 35 lookup"} => 200"#,
+        r#"POST {M}/personal-data-package {"reason": "PIPA Art 35 data subject access request"} => 200
+  | /account/id is "{member}" | /organizations len 1"#,
+        "member: GET /users/me/personal-data => 200",
+    ] {
+        steps.run(&format!("{step}{private}")).await;
+    }
+    // Unknown field ("reason") on inspect request must be rejected with 400 (deny_unknown_fields).
+    let asked = r#"
+GET /operator/registers/audit?uninspectedOnly=true => 200 | newest=/entries/0/id
+POST /operator/registers/audit/inspect {"upToId": "{newest}", "note": "Monthly inspection sign-off"} => 200"#;
+    let inspected: Value = steps.run(asked).await.value();
+    let count = inspected["inspectedCount"].as_u64().unwrap_or(0);
     assert!(
-        inspected["inspectedCount"].as_u64().unwrap_or(0) >= 2,
+        count >= 2,
         "at least search + package inspected: {inspected}"
     );
-    let after_inspect: Value = operator.get("/operator/registers/audit").await.ok_json();
-    assert!(
-        after_inspect["entries"]
-            .as_array()
-            .expect("entries")
-            .iter()
-            .any(|e| e["action"] == "inspect_audit_log"
-                && e["reason"] == "Monthly inspection sign-off"),
-        "custom inspection note must be stored on inspect_audit_log entry: {after_inspect}"
-    );
-    // Unknown field ("reason") on inspect request must be rejected with 400 (deny_unknown_fields).
-    operator
-        .post(
-            "/operator/registers/audit/inspect",
-            &json!({"upToId": newest_id, "reason": "wrong field name"}),
-        )
-        .await
-        .check_bad_request();
+    let asked = r#"
+GET /operator/registers/audit => 200
+  | /entries some {"action": "inspect_audit_log", "reason": "Monthly inspection sign-off"}
+POST /operator/registers/audit/inspect {"upToId": "{newest}", "reason": "wrong field name"} => 400"#;
+    steps.run(asked).await;
     ts.teardown().await;
-}
-
-async fn assert_suspended_subject_boundaries(
-    fresh: &Client,
-    token_client: &Client,
-    board_id: &str,
-) {
-    fresh.get("/users/me/personal-data").await.check_ok();
-    fresh.get("/users/me/deletion").await.check_ok();
-    fresh
-        .post("/users/me/consent", &json!({"confirmedAge": true}))
-        .await
-        .check_ok();
-
-    for blocked in [
-        fresh.get("/users/me/workspaces").await,
-        fresh.get(&format!("{TEST_WS}/containers/{board_id}")).await,
-        token_client.get(&format!("{TEST_WS}/boards")).await,
-        token_client
-            .post(
-                "/mcp",
-                &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}),
-            )
-            .await,
-    ] {
-        blocked.check_forbidden();
-        assert_eq!(
-            blocked.error_reason(),
-            "processing_suspended",
-            "suspended user must receive processing_suspended"
-        );
-    }
-
-    let ws_handshake = fresh.try_connect_websocket(&[]).await;
-    assert_eq!(
-        ws_handshake.expect_err("WS blocked while suspended"),
-        StatusCode::FORBIDDEN,
-        "suspended user WS handshake must be 403"
-    );
-    fresh.post("/logout", &json!({})).await.check_no_content();
 }
 
 /// Suspending processing under PIPA Article 37 ends active sessions and blocks workspace/container
@@ -266,169 +108,89 @@ async fn assert_suspended_subject_boundaries(
 /// allowing data-subject rights (`getMe`, `getMyPersonalData`, `reconsent`, `deletion`, `logout`).
 #[tokio::test]
 async fn processing_suspension_blocks_work_and_preserves_subject_rights() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let user2_id = ts.client2.me().await.id;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
-
-    let issued: IssuedApiToken = ts
-        .client2
-        .post(
-            "/users/me/api-tokens",
-            &json!({
-                "name": "mcp-agent",
-                "scope": "write",
-                "workspaceIds": [TEST_WORKSPACE_ID]
-            }),
-        )
-        .await
-        .created_json();
-    let token_client = ts.client_with_token(&issued.token);
-    token_client
-        .get(&format!("{TEST_WS}/boards"))
-        .await
-        .check_ok();
-
-    let operator = confirm_password(&ts, &ts.client).await;
-    let suspended: Value = operator
-        .post(
-            &format!("/operator/users/{user2_id}/suspension"),
-            &json!({"suspended": true, "reason": "PIPA Art 37 suspension request"}),
-        )
-        .await
-        .ok_json();
-    assert!(suspended["processingSuspendedAt"].is_i64(), "{suspended}");
-    ts.client2.get("/users/me").await.check_unauthorized();
-
-    let fresh = ts.login("user2", PASSWORD).await;
-    let me: Value = fresh.get("/users/me").await.ok_json();
-    assert!(me["processingSuspendedAt"].is_i64(), "{me}");
-    let other_view: Value = operator
-        .get(&format!("{TEST_WS}/users/{user2_id}"))
-        .await
-        .ok_json();
-    assert!(
-        other_view.get("processingSuspendedAt").is_none(),
-        "{other_view}"
-    );
-
-    assert_suspended_subject_boundaries(&fresh, &token_client, &board.id).await;
-
-    let resumed: Value = operator
-        .post(
-            &format!("/operator/users/{user2_id}/suspension"),
-            &json!({"suspended": false, "reason": "PIPA Art 37 suspension lifted"}),
-        )
-        .await
-        .ok_json();
-    assert!(resumed.get("processingSuspendedAt").is_none(), "{resumed}");
-
-    let restored = ts.login("user2", PASSWORD).await;
-    restored.get("/users/me/workspaces").await.check_ok();
-    token_client
-        .get(&format!("{TEST_WS}/boards"))
-        .await
-        .check_ok();
+    let ts = a_server().await;
+    let new = json!({"name": "mcp-agent", "scope": "write", "workspaceIds": [TEST_WORKSPACE_ID]});
+    let issued = ts.client2.post("/users/me/api-tokens", &new).await;
+    let issued: IssuedApiToken = issued.created_json();
+    let mut steps = with_an_operator(&ts).await;
+    steps.person("agent", &ts.client_with_token(&issued.token));
+    let asked = r#"
+POST {ws}/boards {"visibility": "open"} => 201 | b=/id
+agent: GET {ws}/boards => 200
+POST {M}/suspension {"suspended": true, "reason": "PIPA Art 37 suspension request"} => 200
+  | /processingSuspendedAt number
+member: GET /users/me => 401"#;
+    steps.run(asked).await;
+    steps.person("member", &ts.login("user2", PASSWORD).await);
+    let asked = r#"
+member: GET /users/me => 200 | /processingSuspendedAt number
+GET {ws}/users/{member} => 200 | lacks processingSuspendedAt
+member: GET /users/me/personal-data => 200
+member: GET /users/me/deletion => 200
+member: POST /users/me/consent {"confirmedAge": true} => 200
+member: GET /users/me/workspaces => 403 | because processing_suspended
+member: GET {ws}/containers/{b} => 403 | because processing_suspended
+agent: GET {ws}/boards => 403 | because processing_suspended
+agent: POST /mcp {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}} => 403
+  | because processing_suspended"#;
+    steps.run(asked).await;
+    let handshake = steps.client("member").try_connect_websocket(&[]).await;
+    let refused = handshake.expect_err("no websocket while suspended");
+    assert_eq!(refused, StatusCode::FORBIDDEN);
+    let asked = r#"
+member: POST /logout {} => 204
+POST {M}/suspension {"suspended": false, "reason": "PIPA Art 37 suspension lifted"} => 200
+  | lacks processingSuspendedAt"#;
+    steps.run(asked).await;
+    steps.person("member", &ts.login("user2", PASSWORD).await);
+    let asked = r"
+member: GET /users/me/workspaces => 200
+agent: GET {ws}/boards => 200";
+    steps.run(asked).await;
     ts.teardown().await;
+}
+
+/// The operator publishes the policies of June 2026.
+const PUBLISH: &str = r#"PUT /operator/policies {"termsVersion": "2026-06", "privacyVersion": "2026-06",
+  "reason": "Publish Korean PIPA 2026 policy revision"} => 200 | has {june} | /policyUpdatedAt number"#;
+
+/// What a policy of June 2026 is named by, and the consent to all of it.
+fn name_the_policies(steps: &mut Steps) {
+    steps.name(
+        "june",
+        r#"{"termsVersion": "2026-06", "privacyVersion": "2026-06"}"#,
+    );
+    let consent = r#""acceptedTerms": true, "acceptedPrivacy": true, "confirmedAge": true"#;
+    steps.name("consent", consent);
 }
 
 /// Updating instance policy versions exposes them in `GET /client-config`, requires
 /// consent on new invitations, and records consent history on both invite-accept and re-consent.
 #[tokio::test]
 async fn policy_versions_enforce_consent_and_record_history() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let operator = confirm_password(&ts, &ts.client).await;
-
-    let updated: Value = operator
-        .put(
-            "/operator/policies",
-            &json!({
-                "termsVersion": "2026-06",
-                "privacyVersion": "2026-06",
-                "reason": "Publish Korean PIPA 2026 policy revision"
-            }),
-        )
-        .await
-        .ok_json();
-    assert_eq!(updated["termsVersion"], json!("2026-06"));
-    assert_eq!(updated["privacyVersion"], json!("2026-06"));
-    assert!(updated["policyUpdatedAt"].is_i64());
-
-    let cfg: Value = ts.anonymous().get("/client-config").await.ok_json();
-    assert_eq!(cfg["termsVersion"], json!("2026-06"));
-    assert_eq!(cfg["privacyVersion"], json!("2026-06"));
-
-    let invite_token = ts.member_link().await;
-    ts.anonymous()
-        .post(
-            "/invitations/accept",
-            &json!({
-                "token": invite_token,
-                "account": {"username": "consent_user", "email": "consent@sample.com", "password": PASSWORD}
-            }),
-        )
-        .await
-        .check_bad_request();
-
-    ts.anonymous()
-        .post(
-            "/invitations/accept",
-            &json!({
-                "token": invite_token,
-                "account": {
-                    "username": "consent_user",
-                    "email": "consent@sample.com",
-                    "password": PASSWORD,
-                    "acceptedTerms": true,
-                    "acceptedPrivacy": true,
-                    "confirmedAge": true
-                }
-            }),
-        )
-        .await
-        .check_ok();
-
-    let newcomer = ts.login("consent_user", PASSWORD).await;
-    let me: Value = newcomer.get("/users/me").await.ok_json();
-    assert_eq!(me["termsVersion"], json!("2026-06"));
-    assert_eq!(me["privacyVersion"], json!("2026-06"));
-    assert!(
-        me["termsAcceptedAt"].is_i64()
-            && me["privacyAcceptedAt"].is_i64()
-            && me["ageConfirmedAt"].is_i64()
-    );
-    let pkg: Value = newcomer.get("/users/me/personal-data").await.ok_json();
-    assert_eq!(pkg["consents"][0]["source"], json!("invite_accept"));
-
-    let reconsented: Value = ts
-        .client2
-        .post(
-            "/users/me/consent",
-            &json!({"acceptedTerms": true, "acceptedPrivacy": true, "confirmedAge": true}),
-        )
-        .await
-        .ok_json();
-    assert_eq!(reconsented["termsVersion"], json!("2026-06"));
-    assert_eq!(reconsented["privacyVersion"], json!("2026-06"));
-    let pkg2: Value = ts.client2.get("/users/me/personal-data").await.ok_json();
-    assert_eq!(pkg2["consents"][0]["source"], json!("reconsent"));
-    let consent_count_before = pkg2["consents"].as_array().expect("consents").len();
-
-    // Idempotent re-consent with the exact same active versions must not append a duplicate row.
-    ts.client2
-        .post(
-            "/users/me/consent",
-            &json!({"acceptedTerms": true, "acceptedPrivacy": true, "confirmedAge": true}),
-        )
-        .await
-        .check_ok();
-    let pkg2_again: Value = ts.client2.get("/users/me/personal-data").await.ok_json();
-    assert_eq!(
-        pkg2_again["consents"].as_array().expect("consents").len(),
-        consent_count_before,
-        "identical re-consent must be idempotent without duplicating user_consent_log rows"
-    );
+    let ts = a_server().await;
+    let mut steps = with_an_operator(&ts).await;
+    name_the_policies(&mut steps);
+    steps.run(PUBLISH).await;
+    steps.name_redacted("link", ts.member_link().await);
+    let asked = r#"
+nobody: POST /invitations/accept {"token": "{link}", "account": {"username": "consent_user",
+  "email": "consent@sample.com", "password": "{password}"}} => 400
+nobody: POST /invitations/accept {"token": "{link}", "account": {"username": "consent_user",
+  "email": "consent@sample.com", "password": "{password}", {consent}}} => 200"#;
+    steps.run(asked).await;
+    steps.person("newcomer", &ts.login("consent_user", PASSWORD).await);
+    // Re-consent with the exact same active versions must not append a duplicate row.
+    let asked = r#"
+nobody: GET /client-config => 200 | has {june}
+newcomer: GET /users/me => 200 | has {june} | /termsAcceptedAt number | /privacyAcceptedAt number
+  | /ageConfirmedAt number
+newcomer: GET /users/me/personal-data => 200 | /consents/0/source is "invite_accept"
+member: POST /users/me/consent {{consent}} => 200 | has {june}
+member: GET /users/me/personal-data => 200 | /consents/0/source is "reconsent" | consents=/consents
+member: POST /users/me/consent {{consent}} => 200
+member: GET /users/me/personal-data => 200 | /consents is {consents}"#;
+    steps.run(asked).await;
     ts.teardown().await;
 }
 
@@ -439,79 +201,28 @@ async fn policy_versions_enforce_consent_and_record_history() {
 #[tokio::test]
 async fn a_consent_given_through_a_mailed_link_is_recorded_at_the_invitation() {
     let smtp = FakeSmtp::start_on(0).await;
-    let ts = Setup::native()
-        .smtp(smtp.settings())
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let operator = confirm_password(&ts, &ts.client).await;
-    operator
-        .put(
-            "/operator/policies",
-            &json!({"termsVersion": "2026-06", "privacyVersion": "2026-06", "reason": "publish"}),
-        )
-        .await
-        .check_ok();
-    // The operator's session is the one its password confirmation rotated.
-    let workspace = crate::common::ROOT_WORKSPACE_ID;
-    let board: fvoci_model::Container = operator
-        .post(
-            &format!("/w/{workspace}/boards"),
-            &fvoci_model::Container {
-                workspace_id: workspace.to_owned(),
-                visibility: ContainerVisibility::Open,
-                ..fvoci_model::Container::default()
-            },
-        )
-        .await
-        .created_json();
-    let links = format!("/w/{workspace}/invitations");
-    let link: fvoci_model::Invitation = operator
-        .post(
-            &links,
-            &json!({"role": "guest", "containerId": board.id, "containerRole": "viewer"}),
-        )
-        .await
-        .created_json();
-    operator
-        .post(
-            &format!("{links}/mail"),
-            &json!({"token": link.token, "recipients": ["mailed@sample.com"]}),
-        )
-        .await
-        .check_no_content();
-    let token = crate::invitation_mail::invite_tokens(&smtp.received(1).await[0]).remove(0);
-    ts.anonymous()
-        .post(
-            "/invitations/accept",
-            &json!({
-                "token": token,
-                "account": {
-                    "username": "mailed_user",
-                    "email": "mailed@sample.com",
-                    "password": PASSWORD,
-                    "acceptedTerms": true,
-                    "acceptedPrivacy": true,
-                    "confirmedAge": true
-                }
-            }),
-        )
-        .await
-        .check_ok();
-
-    let mailed = ts.login("mailed_user", PASSWORD).await;
-    let pkg: Value = mailed.get("/users/me/personal-data").await.ok_json();
-    assert_eq!(
-        pkg["consents"][0]["source"],
-        json!("invite_accept"),
-        "{pkg}"
-    );
-    assert_eq!(
-        pkg["collectionNotice"]["sources"][0]["kind"],
-        json!("invitation"),
-        "{pkg}"
-    );
+    let setup = Setup::native().smtp(smtp.settings());
+    let ts = setup.start().await.init_basic().await;
+    let mut steps = with_an_operator(&ts).await;
+    name_the_policies(&mut steps);
+    steps.run(PUBLISH).await;
+    let asked = r#"
+POST {root}/boards {"visibility": "open"} => 201 | b=/id
+POST {root}/invitations {"role": "guest", "containerId": "{b}", "containerRole": "viewer"} => 201
+  | link=/token
+POST {root}/invitations/mail {"token": "{link}", "recipients": ["mailed@sample.com"]} => 204"#;
+    steps.run(asked).await;
+    let mailed = crate::invitation_mail::invite_tokens(&smtp.received(1).await[0]).remove(0);
+    steps.name_redacted("mailed", mailed);
+    let asked = r#"
+nobody: POST /invitations/accept {"token": "{mailed}", "account": {"username": "mailed_user",
+  "email": "mailed@sample.com", "password": "{password}", {consent}}} => 200"#;
+    steps.run(asked).await;
+    steps.person("mailed", &ts.login("mailed_user", PASSWORD).await);
+    let asked = r#"
+mailed: GET /users/me/personal-data => 200 | /consents/0/source is "invite_accept"
+  | /collectionNotice/sources/0/kind is "invitation""#;
+    steps.run(asked).await;
     ts.teardown().await;
     smtp.stop().await;
 }
@@ -520,82 +231,33 @@ async fn a_consent_given_through_a_mailed_link_is_recorded_at_the_invitation() {
 /// destruction register (never copies free-form operator reason containing PII).
 #[tokio::test]
 async fn operator_verify_email_and_erasure_write_statutory_registers() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let user2_id = ts.client2.me().await.id;
-    let operator = confirm_password(&ts, &ts.client).await;
-
-    operator
-        .post(
-            &format!("/operator/users/{user2_id}/verify-email"),
-            &json!({"reason": "Support manual email confirmation"}),
-        )
-        .await
-        .check_no_content();
-    let reason_with_pii = "PIPA Art 36 erasure for victim.secret@example.org per ticket #42";
-    operator
-        .post(
-            &format!("/operator/users/{user2_id}/erase"),
-            &json!({"reason": reason_with_pii}),
-        )
-        .await
-        .check_no_content();
-
-    let destructions: Value = operator
-        .get("/operator/registers/destructions")
-        .await
-        .ok_json();
-    let dest_text = destructions.to_string();
-    for forbidden in [
-        "user2",
-        "user2@sample.com",
-        "victim.secret@example.org",
-        "ticket #42",
-    ] {
-        assert!(
-            !dest_text.contains(forbidden),
-            "destruction register leaked {forbidden:?}: {dest_text}"
-        );
-    }
-    let entries = destructions["entries"].as_array().expect("entries");
+    let ts = a_server().await;
+    let mut steps = with_an_operator(&ts).await;
+    let reason = "PIPA Art 36 erasure for victim.secret@example.org per ticket #42";
+    steps.name("with-pii", reason);
+    let asked = r#"
+POST {M}/verify-email {"reason": "Support manual email confirmation"} => 204
+POST {M}/erase {"reason": "{with-pii}"} => 204
+GET /operator/registers/destructions => 200 | without user2 | without victim.secret@example.org
+  | without ticket #42"#;
+    let destroyed: Value = steps.run(asked).await.value();
+    let entries = destroyed["entries"].as_array().expect("entries");
+    let mut erased = entries.iter().filter(|entry| {
+        entry["kind"] == "account_erased_operator"
+            && entry["actorChannel"] == "web_admin"
+            && entry["reason"] == "operator_erasure"
+    });
+    let hashed = |entry: &Value| entry["subjectRef"].to_string().starts_with("\"sha256:");
     assert!(
-        entries.iter().any(|e| {
-            e["kind"] == "account_erased_operator"
-                && e["actorChannel"] == "web_admin"
-                && e["reason"] == "operator_erasure"
-                && e["subjectRef"]
-                    .as_str()
-                    .is_some_and(|s| s.starts_with("sha256:"))
-        }),
-        "expected operator erasure entry with fixed canonical reason: {destructions}"
+        erased.any(hashed),
+        "its fixed canonical reason: {destroyed}"
     );
-
-    let privileges: Value = operator
-        .get("/operator/registers/privileges")
-        .await
-        .ok_json();
-    let priv_entries = privileges["entries"].as_array().expect("privilege entries");
-    assert!(
-        priv_entries
-            .iter()
-            .any(|e| e["actorChannel"] == "bootstrap" && e["granted"] == json!(true)),
-        "expected bootstrap privilege grant: {privileges}"
-    );
-
     // Operator audit log keeps the free-form justification AND records list_privilege_register.
-    let audit: Value = operator.get("/operator/registers/audit").await.ok_json();
-    let audit_entries = audit["entries"].as_array().expect("audit entries");
-    assert!(
-        audit_entries
-            .iter()
-            .any(|e| e["action"] == "erase_account" && e["reason"] == reason_with_pii),
-        "operator_audit_log keeps operator justification: {audit}"
-    );
-    assert!(
-        audit_entries
-            .iter()
-            .any(|e| e["action"] == "list_privilege_register" && e["outcome"] == "succeeded"),
-        "GET /operator/registers/privileges must write list_privilege_register audit: {audit}"
-    );
+    let asked = r#"
+GET /operator/registers/privileges => 200 | /entries some {"actorChannel": "bootstrap", "granted": true}
+GET /operator/registers/audit => 200 | /entries some {"action": "erase_account", "reason": "{with-pii}"}
+  | /entries some {"action": "list_privilege_register", "outcome": "succeeded"}"#;
+    steps.run(asked).await;
     ts.teardown().await;
 }
 
@@ -606,72 +268,26 @@ async fn operator_verify_email_and_erasure_write_statutory_registers() {
 #[tokio::test]
 async fn unix_socket_and_release_sso_write_statutory_audit_registers() {
     let socket = crate::admin::socket::socket_path();
-    let ts = Setup::native()
-        .admin_socket(&socket)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let user2_id = ts.client2.me().await.id;
-    let workspaces: Vec<UserWorkspace> = ts.client.get("/users/me/workspaces").await.ok_json();
-    let shared_org_id = workspaces
+    let setup = Setup::native().admin_socket(&socket);
+    let ts = setup.start().await.init_basic().await;
+    let path = "/api/v1/admin/users/user2/admin";
+    let made = crate::admin::socket::socket_request(&socket, "POST", path, "").await;
+    made.check_no_content();
+    let mut steps = with_an_operator(&ts).await;
+    let workspaces: Vec<UserWorkspace> = steps.ask("GET /users/me/workspaces").await.ok_json();
+    let mut shared = workspaces
         .iter()
-        .find(|w| w.kind == fvoci_model::OrgKind::Shared)
-        .expect("shared org")
-        .org_id
-        .clone();
-
-    let res = crate::admin::socket::socket_request(
-        &socket,
-        "POST",
-        "/api/v1/admin/users/user2/admin",
-        "",
-    )
-    .await;
-    res.check_no_content();
-
-    let operator = confirm_password(&ts, &ts.client).await;
-    operator
-        .post(
-            &format!("/operator/orgs/{shared_org_id}/release-sso"),
-            &json!({"reason": "Emergency IdP outage recovery"}),
-        )
-        .await
-        .check_no_content();
-
-    let audit: Value = operator.get("/operator/registers/audit").await.ok_json();
-    let audit_entries = audit["entries"].as_array().expect("audit entries");
-    assert!(
-        audit_entries
-            .iter()
-            .any(|e| e["actorChannel"] == "unix_socket"
-                && e["action"] == "make_admin"
-                && e["outcome"] == "succeeded"),
-        "unix socket make_admin logged: {audit}"
-    );
-    assert!(
-        audit_entries
-            .iter()
-            .any(|e| e["actorChannel"] == "web_admin"
-                && e["action"] == "release_sso"
-                && e["targetOrgId"] == json!(shared_org_id)
-                && e["outcome"] == "succeeded"),
-        "web operator release_sso logged: {audit}"
-    );
-
-    let privs: Value = operator
-        .get("/operator/registers/privileges")
-        .await
-        .ok_json();
-    let priv_entries = privs["entries"].as_array().expect("privilege entries");
-    assert!(
-        priv_entries
-            .iter()
-            .any(|e| e["actorChannel"] == "unix_socket"
-                && e["targetUserId"] == json!(user2_id)
-                && e["granted"] == json!(true)),
-        "unix socket admin privilege grant logged: {privs}"
-    );
+        .filter(|w| w.kind == fvoci_model::OrgKind::Shared);
+    steps.name("org", &*shared.next().expect("the organization").org_id);
+    let asked = r#"
+POST /operator/orgs/{org}/release-sso {"reason": "Emergency IdP outage recovery"} => 204
+GET /operator/registers/audit => 200
+  | /entries some {"actorChannel": "unix_socket", "action": "make_admin", "outcome": "succeeded"}
+  | /entries some {"actorChannel": "web_admin", "action": "release_sso", "targetOrgId": "{org}",
+  "outcome": "succeeded"}
+GET /operator/registers/privileges => 200
+  | /entries some {"actorChannel": "unix_socket", "targetUserId": "{member}", "granted": true}"#;
+    steps.run(asked).await;
     ts.teardown().await;
 }
 
@@ -681,81 +297,30 @@ async fn unix_socket_and_release_sso_write_statutory_audit_registers() {
 /// remaining unsuspended administrator is still refused.
 #[tokio::test]
 async fn sole_instance_admin_suspension_refused_until_second_active_admin_exists() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let admin1_id = ts.client.me().await.id;
-    let user2_id = ts.client2.me().await.id;
-    let operator1 = confirm_password(&ts, &ts.client).await;
-
-    let self_suspend = operator1
-        .post(
-            &format!("/operator/users/{admin1_id}/suspension"),
-            &json!({"suspended": true, "reason": "Attempt sole admin lockout"}),
-        )
+    let ts = a_server().await;
+    let mut steps = with_an_operator(&ts).await;
+    let asked = r#"
+POST {S}/suspension {"suspended": true, "reason": "Attempt sole admin lockout"} => 409 | because last_admin
+GET /operator/registers/audit => 200
+  | /entries some {"action": "suspend_processing", "outcome": "refused", "subjectUserId": "{me}"}"#;
+    steps.run(asked).await;
+    let (administrator, why, from) = (InstanceRole::Administrator, "add backup admin", "127.0.0.1");
+    let (member, me) = (steps.named("member"), steps.named("me"));
+    let store = ts.app.store();
+    let made = store
+        .set_user_admin_with_audit(member, administrator, me, why, from)
         .await;
-    self_suspend.check_status(StatusCode::CONFLICT);
-    assert_eq!(self_suspend.error_reason(), "last_admin");
-
-    let audit: Value = operator1.get("/operator/registers/audit").await.ok_json();
-    assert!(
-        audit["entries"]
-            .as_array()
-            .expect("entries")
-            .iter()
-            .any(|e| e["action"] == "suspend_processing"
-                && e["outcome"] == "refused"
-                && e["subjectUserId"] == json!(admin1_id)),
-        "refused sole-admin suspension must be audited: {audit}"
-    );
-
-    // Promote user2 to instance administrator.
-    ts.app
-        .store()
-        .set_user_admin_with_audit(
-            &user2_id,
-            InstanceRole::Administrator,
-            &admin1_id,
-            "add backup admin",
-            "127.0.0.1",
-        )
-        .await
-        .expect("promote user2");
-
-    // Suspending user2 succeeds because admin1 remains active and unsuspended.
-    operator1
-        .post(
-            &format!("/operator/users/{user2_id}/suspension"),
-            &json!({"suspended": true, "reason": "Suspend backup admin"}),
-        )
-        .await
-        .check_ok();
-
-    // While user2 is suspended, admin1 is again the last active unsuspended admin.
-    let still_last = operator1
-        .post(
-            &format!("/operator/users/{admin1_id}/suspension"),
-            &json!({"suspended": true, "reason": "Still sole active admin"}),
-        )
-        .await;
-    still_last.check_status(StatusCode::CONFLICT);
-    assert_eq!(still_last.error_reason(), "last_admin");
-
-    // Resume user2; now user2 can suspend admin1 cleanly.
-    operator1
-        .post(
-            &format!("/operator/users/{user2_id}/suspension"),
-            &json!({"suspended": false, "reason": "Resume backup admin"}),
-        )
-        .await
-        .check_ok();
-    let user2_fresh = ts.login("user2", PASSWORD).await;
-    let operator2 = confirm_password(&ts, &user2_fresh).await;
-    operator2
-        .post(
-            &format!("/operator/users/{admin1_id}/suspension"),
-            &json!({"suspended": true, "reason": "Suspend admin1 while admin2 active"}),
-        )
-        .await
-        .check_ok();
+    made.expect("promote user2");
+    let asked = r#"
+POST {M}/suspension {"suspended": true, "reason": "Suspend backup admin"} => 200
+POST {S}/suspension {"suspended": true, "reason": "Still sole active admin"} => 409 | because last_admin
+POST {M}/suspension {"suspended": false, "reason": "Resume backup admin"} => 200"#;
+    steps.run(asked).await;
+    steps.person("member", &ts.login("user2", PASSWORD).await);
+    steps.confirm_password(&ts, "member").await;
+    let asked = r#"
+member: POST {S}/suspension {"suspended": true, "reason": "Suspend admin1 while admin2 active"} => 200"#;
+    steps.run(asked).await;
     ts.teardown().await;
 }
 
@@ -768,67 +333,68 @@ async fn suspended_user_blocked_on_oidc_start_and_notifications() {
     let ts = server_for(&fake).await;
     let org_id = org_of(&ts).await;
     set_provider(&ts, &org_id, &fake).await;
-    let user2_id = ts.client2.me().await.id;
-
     let board = board_with_owner(&ts, ContainerVisibility::Open).await;
+    let mut steps = with_an_operator(&ts).await;
+    let user2_id = steps.named("member").to_owned();
     give(&ts, &board.id, &user2_id, "editor").await;
-
-    let operator = confirm_password(&ts, &ts.client).await;
-    operator
-        .post(
-            &format!("/operator/users/{user2_id}/suspension"),
-            &json!({"suspended": true, "reason": "PIPA Art 37 suspension"}),
-        )
-        .await
-        .check_ok();
-
-    // Suspended user logs in to get a fresh session cookie and attempts OIDC link start.
-    let login = ts
-        .anonymous()
-        .post(
-            "/login",
-            &json!({"email": "user2@sample.com", "password": PASSWORD}),
+    steps
+        .run(
+            r#"POST {M}/suspension {"suspended": true, "reason": "PIPA Art 37 suspension"} => 200"#,
         )
         .await;
+
+    // Suspended user logs in to get a fresh session cookie and attempts OIDC link start.
+    let account = json!({"email": "user2@sample.com", "password": PASSWORD});
+    let login = ts.anonymous().post("/login", &account).await;
     login.check_no_content();
     let cookie = login.session_cookie().expect("session cookie");
-    let oidc_start = Client::send(
-        ts.anonymous()
-            .request(Method::POST, &format!("/auth/oidc/start?org={org_id}"))
-            .header("Cookie", format!("fvoci_session={cookie}"))
-            .json(&json!({"linkPassword": PASSWORD})),
-    )
-    .await;
-    oidc_start.check_forbidden();
-    assert_eq!(oidc_start.error_reason(), "processing_suspended");
+    let start = format!("/auth/oidc/start?org={org_id}");
+    let start = ts.anonymous().request(Method::POST, &start);
+    let start = start.header("Cookie", format!("fvoci_session={cookie}"));
+    let started = Client::send(start.json(&json!({"linkPassword": PASSWORD}))).await;
+    steps.check("the start", &started, "403 | because processing_suspended");
 
-    // While user2 is suspended, user1 mentions and assigns user2 on a card, and notifications tend.
-    let card = card_with(&operator, &board.id, &mentioning(&[&user2_id])).await;
-    operator
-        .patch(
-            &format!("{TEST_WS}/cards/{}", card.id),
-            &json!({"updatedProperties": { OWNER: user2_id }}),
-        )
-        .await
-        .check_ok();
+    // While user2 is suspended, user1 mentions and assigns user2 on a card, and
+    // notifications tend: none of it is told when the suspension is lifted.
+    let operator = steps.client("");
+    let card = card_with(operator, &board.id, &mentioning(&[&user2_id])).await;
+    steps.name("card", card.id);
+    steps.name("owner", OWNER);
+    let assign = r#"PATCH {ws}/cards/{card} {"updatedProperties": {"{owner}": "{member}"}} => 200"#;
+    steps.run(assign).await;
     fvoci_server::app::tend_notifications(&ts.app).await;
-
-    // Resume user2 and verify zero notifications were queued/delivered during suspension.
-    operator
-        .post(
-            &format!("/operator/users/{user2_id}/suspension"),
-            &json!({"suspended": false, "reason": "Lift suspension"}),
-        )
-        .await
-        .check_ok();
-    let resumed = ts.login("user2", PASSWORD).await;
-    let notifs: Vec<Value> = resumed.get("/notifications").await.ok_json();
-    assert!(
-        notifs.is_empty(),
-        "suspended user must not receive notifications while suspended: {notifs:?}"
-    );
+    steps
+        .run(r#"POST {M}/suspension {"suspended": false, "reason": "Lift suspension"} => 200"#)
+        .await;
+    steps.person("member", &ts.login("user2", PASSWORD).await);
+    steps.run("member: GET /notifications => 200 | is []").await;
     ts.teardown().await;
     fake.stop();
+}
+
+/// Registers `username` with `more`, confirms the address by the mailed link, and lets
+/// them ask as `who`; answers the workspace they are in.
+async fn registered(
+    steps: &mut Steps,
+    th: &TestServer,
+    smtp: &FakeSmtp,
+    who: &str,
+    more: &Value,
+) -> String {
+    let mut request = registration(who, "en");
+    for (name, value) in more.as_object().expect("members") {
+        request[name] = value.clone();
+    }
+    let asked = th.anonymous().post("/register", &request).await;
+    asked.check_status(StatusCode::ACCEPTED);
+    let link = link_token(&smtp.received(1).await[0]);
+    let confirmed = complete_elsewhere(th, &link, SIGNUP_PASSWORD).await;
+    confirmed.check_ok();
+    steps.goes_on(th, who, &confirmed);
+    confirmed.value()["workspaceId"]
+        .as_str()
+        .expect("a workspace")
+        .to_owned()
 }
 
 /// Pending email-verification signup persists `age_confirmed` explicitly so signing up with
@@ -838,35 +404,14 @@ async fn suspended_user_blocked_on_oidc_start_and_notifications() {
 async fn email_verification_signup_preserves_false_age_confirmed() {
     let smtp = FakeSmtp::start_on(0).await;
     let th = verifying(&smtp).await;
-
-    let mut req = registration("age_opt_user", "en");
-    req["acceptedTerms"] = json!(true);
-    req["acceptedPrivacy"] = json!(true);
-    req["confirmedAge"] = json!(false);
-    th.anonymous()
-        .post("/register", &req)
-        .await
-        .check_status(StatusCode::ACCEPTED);
-
-    let token = link_token(&smtp.received(1).await[0]);
-    let confirmed = complete_elsewhere(&th, &token, SIGNUP_PASSWORD).await;
-    confirmed.check_ok();
-    let client = th.client_with_token(&confirmed.session_cookie().expect("session"));
-
-    let me: Value = client.get("/users/me").await.ok_json();
-    assert!(me["termsAcceptedAt"].is_i64(), "terms recorded: {me}");
-    assert!(me["privacyAcceptedAt"].is_i64(), "privacy recorded: {me}");
-    assert!(
-        me.get("ageConfirmedAt").is_none(),
-        "ageConfirmedAt must NOT be fabricated when confirmedAge=false: {me}"
-    );
-
-    let pkg: Value = client.get("/users/me/personal-data").await.ok_json();
-    assert_eq!(
-        pkg["consents"][0]["ageConfirmed"],
-        json!(false),
-        "user_consent_log.age_confirmed must be false: {pkg}"
-    );
+    let mut steps = Steps::of(&th);
+    let consent = json!({"acceptedTerms": true, "acceptedPrivacy": true, "confirmedAge": false});
+    registered(&mut steps, &th, &smtp, "age_opt_user", &consent).await;
+    let asked = r"
+age_opt_user: GET /users/me => 200 | /termsAcceptedAt number | /privacyAcceptedAt number
+  | lacks ageConfirmedAt
+age_opt_user: GET /users/me/personal-data => 200 | /consents/0/ageConfirmed is false";
+    steps.run(asked).await;
     th.teardown().await;
     smtp.stop().await;
 }
@@ -876,104 +421,43 @@ async fn email_verification_signup_preserves_false_age_confirmed() {
 /// operator kind, channel, actor, and canonical reason in `privacy_destruction_log`.
 #[tokio::test]
 async fn operator_erasure_crash_recovery_preserves_initiator_in_destruction_register() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let admin_id = ts.client.me().await.id;
-    let user2_id = ts.client2.me().await.id;
-    let now = fvoci_server::auth::now_millis();
-
-    let initiator = ErasureInitiator::operator_web(&admin_id);
-    ts.app
-        .store()
-        .system()
-        .begin_account_erasure_with_initiator(&user2_id, now, Erasing::AtOnce, &initiator)
-        .await
-        .expect("begin erasure persisted initiator");
-
+    let ts = a_server().await;
+    let mut steps = with_an_operator(&ts).await;
+    let (now, store) = (fvoci_server::auth::now_millis(), ts.app.store().system());
+    let initiator = ErasureInitiator::operator_web(steps.named("me"));
+    let (erased, at_once) = (steps.named("member"), Erasing::AtOnce);
+    let begun = store
+        .begin_account_erasure_with_initiator(erased, now, at_once, &initiator)
+        .await;
+    begun.expect("begin erasure persisted initiator");
     // Simulate process restart + housekeeping recovery without in-memory operator context.
     ts.app.erase_due_accounts().await;
-
-    let operator = confirm_password(&ts, &ts.client).await;
-    let destructions: Value = operator
-        .get("/operator/registers/destructions")
-        .await
-        .ok_json();
-    let entries = destructions["entries"].as_array().expect("entries");
-    assert!(
-        entries.iter().any(|e| {
-            e["kind"] == "account_erased_operator"
-                && e["actorChannel"] == "web_admin"
-                && e["actorUserId"] == json!(admin_id)
-                && e["reason"] == "operator_erasure"
-        }),
-        "crash recovery must preserve operator erasure initiator: {destructions}"
-    );
+    let asked = r#"
+GET /operator/registers/destructions => 200 | /entries some {"kind": "account_erased_operator",
+  "actorChannel": "web_admin", "actorUserId": "{me}", "reason": "operator_erasure"}"#;
+    steps.run(asked).await;
     ts.teardown().await;
 }
 
-async fn bootstrap_verifying_operator_with_invite(
-    th: &TestServer,
-    smtp: &FakeSmtp,
-) -> (Client, String) {
-    th.anonymous()
-        .post("/register", &registration("op_ada", "en"))
-        .await
-        .check_status(StatusCode::ACCEPTED);
-    let ada_token = link_token(&smtp.received(1).await[0]);
-    let ada_confirmed = complete_elsewhere(th, &ada_token, SIGNUP_PASSWORD).await;
-    ada_confirmed.check_ok();
-    let ada = th.client_with_token(&ada_confirmed.session_cookie().expect("ada session"));
-    let ws_id = ada_confirmed.value()["workspaceId"]
-        .as_str()
-        .expect("workspaceId")
-        .to_owned();
-    let invite: fvoci_model::Invitation = ada
-        .post(
-            &format!("/w/{ws_id}/invitations"),
-            &json!({"role": "member"}),
-        )
-        .await
-        .created_json();
-    let step_up = ada
-        .post(
-            "/users/me/password/confirm",
-            &json!({"password": SIGNUP_PASSWORD}),
-        )
-        .await;
-    step_up.check_no_content();
-    let operator = th.client_with_token(&step_up.session_cookie().expect("rotated cookie"));
-    (operator, invite.token.expect("invite token"))
+/// Accepts the invitation of the steps as `bob_pending`, whose signup waits for its
+/// address to be confirmed, and names the signup.
+async fn a_pending_signup(steps: &mut Steps, th: &TestServer, name: &str) {
+    let account = json!({"username": "bob_pending", "email": format!("{name}@example.test"),
+        "password": SIGNUP_PASSWORD});
+    let accepted = json!({"token": steps.named("invite"), "account": account});
+    let accepted = th.anonymous().post("/invitations/accept", &accepted).await;
+    accepted.check_status(StatusCode::ACCEPTED);
+    steps.name(name, waiting(th).await);
 }
 
-async fn accept_pending_invite(
-    th: &TestServer,
-    smtp: &FakeSmtp,
-    invite_token: &str,
-    username: &str,
-    email: &str,
-    expected_mail_count: usize,
-) -> fvoci_store::Signup {
-    th.anonymous()
-        .post(
-            "/invitations/accept",
-            &json!({
-                "token": invite_token,
-                "account": {
-                    "username": username,
-                    "email": email,
-                    "password": SIGNUP_PASSWORD,
-                }
-            }),
-        )
-        .await
-        .check_status(StatusCode::ACCEPTED);
-    smtp.received(expected_mail_count).await;
-    let now = fvoci_server::auth::now_millis();
-    th.app
-        .store()
-        .live_signup(SignupLookup::Username(username), now)
-        .await
-        .expect("lookup pending signup")
-        .expect("pending signup exists")
+/// The signup of `bob_pending` that waits.
+async fn waiting(th: &TestServer) -> String {
+    let (who, now) = (
+        SignupLookup::Username("bob_pending"),
+        fvoci_server::auth::now_millis(),
+    );
+    let signup = th.app.store().live_signup(who, now).await;
+    signup.expect("looked up").expect("a signup that waits").id
 }
 
 /// `POST /operator/users/{id}/verify-email` binds pending signup confirmation directly to
@@ -983,93 +467,49 @@ async fn accept_pending_invite(
 async fn operator_verify_email_binds_pending_signup_by_exact_id() {
     let smtp = FakeSmtp::start_on(0).await;
     let th = verifying(&smtp).await;
-    let (operator, invite_token) = bootstrap_verifying_operator_with_invite(&th, &smtp).await;
+    let mut steps = Steps::of(&th);
+    let workspace = registered(&mut steps, &th, &smtp, "ada", &json!({})).await;
+    steps.name("workspace", workspace);
+    steps
+        .run(r#"ada: POST /w/{workspace}/invitations {"role": "member"} => 201 | invite=/token"#)
+        .await;
+    let password = json!({"password": SIGNUP_PASSWORD});
+    let confirmed = steps
+        .client("ada")
+        .post("/users/me/password/confirm", &password)
+        .await;
+    confirmed.check_no_content();
+    steps.goes_on(&th, "ada", &confirmed);
 
-    let signup_a = accept_pending_invite(
-        &th,
-        &smtp,
-        &invite_token,
-        "bob_pending",
-        "bob1@example.test",
-        2,
-    )
-    .await;
-    // Expire signup_a and let a new registrant take the username under a different signup ID.
-    th.app
-        .store()
-        .system()
-        .execute_unchecked(&format!(
-            "UPDATE signups SET expires_at = {} WHERE id = '{}'",
-            fvoci_store::testing::time_sql(1),
-            signup_a.id
-        ))
-        .await
-        .expect("expire signup a");
-    let signup_b = accept_pending_invite(
-        &th,
-        &smtp,
-        &invite_token,
-        "bob_pending",
-        "bob2@example.test",
-        3,
-    )
-    .await;
-    assert_ne!(signup_a.id, signup_b.id, "replaced signup gets a new ID");
-    let now = fvoci_server::auth::now_millis();
+    // The first signup expires, and a new registrant takes the username under another ID.
+    a_pending_signup(&mut steps, &th, "bob1").await;
+    smtp.received(2).await;
+    let (long_ago, first) = (fvoci_store::testing::time_sql(1), steps.named("bob1"));
+    let expire = format!("UPDATE signups SET expires_at = {long_ago} WHERE id = '{first}'");
+    let expired = th.app.store().system().execute_unchecked(&expire).await;
+    assert_eq!(expired.expect("expired"), 1);
+    a_pending_signup(&mut steps, &th, "bob2").await;
+    smtp.received(3).await;
+    assert_ne!(steps.named("bob1"), steps.named("bob2"), "a new signup");
 
-    // Confirming with stale signup_a.id MUST return 404 and leave signup_b unconfirmed.
-    operator
-        .post(
-            &format!("/operator/users/{}/verify-email", signup_a.id),
-            &json!({"reason": "Confirm stale signup ID"}),
-        )
-        .await
-        .check_not_found();
-    assert!(
-        th.app
-            .store()
-            .live_signup(SignupLookup::Username("bob_pending"), now)
-            .await
-            .expect("lookup b still waiting")
-            .is_some_and(|s| s.id == signup_b.id),
-        "signup_b must remain untouched when stale signup_a.id is requested"
-    );
-    assert!(
-        th.app
-            .store()
-            .get_user_by_username("bob_pending")
-            .await
-            .is_err_and(|e| e.is_not_found()),
-        "no user created from stale signup ID"
-    );
+    // Confirming the stale one is 404, makes nobody and leaves the new one waiting.
+    let stale = r#"ada: POST /operator/users/{bob1}/verify-email {"reason": "Confirm stale signup ID"} => 404"#;
+    steps.run(stale).await;
+    assert_eq!(waiting(&th).await, steps.named("bob2"));
+    let nobody = th.app.store().get_user_by_username("bob_pending").await;
+    assert!(nobody.is_err_and(|error| error.is_not_found()));
 
-    // Confirming with exact signup_b.id succeeds and records the created user_id in audit log.
-    operator
-        .post(
-            &format!("/operator/users/{}/verify-email", signup_b.id),
-            &json!({"reason": "Confirm exact pending signup"}),
-        )
-        .await
-        .check_no_content();
-    let created_user = th
-        .app
-        .store()
-        .get_user_by_username("bob_pending")
-        .await
-        .expect("bob_pending created");
-    assert_eq!(created_user.email, "bob2@example.test");
-
-    let audit: Value = operator.get("/operator/registers/audit").await.ok_json();
-    assert!(
-        audit["entries"]
-            .as_array()
-            .expect("entries")
-            .iter()
-            .any(|e| e["action"] == "verify_email"
-                && e["outcome"] == "succeeded"
-                && e["subjectUserId"] == json!(created_user.id)),
-        "operator_audit_log must bind subjectUserId to created account ID: {audit}"
-    );
+    // Confirming the exact one makes the account, whose identifier the audit log has.
+    let exact = r#"ada: POST /operator/users/{bob2}/verify-email {"reason": "Confirm exact signup"} => 204"#;
+    steps.run(exact).await;
+    let made = th.app.store().get_user_by_username("bob_pending").await;
+    let made = made.expect("bob_pending is there");
+    assert_eq!(made.email, "bob2@example.test");
+    steps.name("made", made.id);
+    let asked = r#"
+ada: GET /operator/registers/audit => 200
+  | /entries some {"action": "verify_email", "outcome": "succeeded", "subjectUserId": "{made}"}"#;
+    steps.run(asked).await;
     th.teardown().await;
     smtp.stop().await;
 }
@@ -1081,80 +521,18 @@ async fn operator_verify_email_binds_pending_signup_by_exact_id() {
 /// demoting or erasing the suspended `admin2` succeeds.
 #[tokio::test]
 async fn suspended_second_admin_blocks_active_admin_demotion_deletion_and_erasure() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let admin1 = ts.client.me().await;
-    let admin2 = ts.client2.me().await;
-
-    // Promote user2 to instance administrator, then suspend user2 via web operator.
-    ts.client
-        .put(
-            &format!("/users/{}/admin", admin2.id),
-            &json!({"isAdmin": true}),
-        )
-        .await
-        .check_ok();
-    let operator = confirm_password(&ts, &ts.client).await;
-    operator
-        .post(
-            &format!("/operator/users/{}/suspension", admin2.id),
-            &json!({"suspended": true, "reason": "PIPA Art 37 suspension"}),
-        )
-        .await
-        .check_ok();
-
-    // admin1 cannot demote self, self-delete, or self-erase while admin2 is suspended.
-    let demote_self = operator
-        .put(
-            &format!("/users/{}/admin", admin1.id),
-            &json!({"isAdmin": false}),
-        )
-        .await;
-    demote_self.check_status(StatusCode::CONFLICT);
-    assert_eq!(demote_self.error_reason(), "last_admin");
-
-    let delete_self = operator
-        .post(
-            "/users/me/deletion",
-            &json!({"username": admin1.username, "password": PASSWORD}),
-        )
-        .await;
-    delete_self.check_status(StatusCode::CONFLICT);
-    assert_eq!(delete_self.error_reason(), "last_admin");
-
-    let erase_self = operator
-        .post(
-            &format!("/operator/users/{}/erase", admin1.id),
-            &json!({"reason": "Attempt self erasure while second admin is suspended"}),
-        )
-        .await;
-    erase_self.check_status(StatusCode::CONFLICT);
-    assert_eq!(erase_self.error_reason(), "last_admin");
-
-    // Demoting the suspended admin2 succeeds because admin1 remains an active admin.
-    operator
-        .put(
-            &format!("/users/{}/admin", admin2.id),
-            &json!({"isAdmin": false}),
-        )
-        .await
-        .check_ok();
-
-    // Re-grant admin to admin2 (while suspended) and erase admin2: succeeds because admin1 is active.
-    operator
-        .put(
-            &format!("/users/{}/admin", admin2.id),
-            &json!({"isAdmin": true}),
-        )
-        .await
-        .check_ok();
-    operator
-        .post(
-            &format!("/operator/users/{}/erase", admin2.id),
-            &json!({"reason": "Erase suspended second admin"}),
-        )
-        .await
-        .check_no_content();
-
+    let ts = a_server().await;
+    let mut steps = with_an_operator(&ts).await;
+    let asked = r#"
+PUT /users/{member}/admin {"isAdmin": true} => 200
+POST {M}/suspension {"suspended": true, "reason": "PIPA Art 37 suspension"} => 200
+PUT /users/{me}/admin {"isAdmin": false} => 409 | because last_admin
+POST /users/me/deletion {"username": "user1", "password": "{password}"} => 409 | because last_admin
+POST {S}/erase {"reason": "Attempt self erasure"} => 409 | because last_admin
+PUT /users/{member}/admin {"isAdmin": false} => 200
+PUT /users/{member}/admin {"isAdmin": true} => 200
+POST {M}/erase {"reason": "Erase suspended second admin"} => 204"#;
+    steps.run(asked).await;
     ts.teardown().await;
 }
 
@@ -1167,57 +545,31 @@ async fn suspended_oidc_user_can_sign_in_for_data_rights_without_auto_join() {
     let ts = server_for(&fake).await;
     let org_id = org_of(&ts).await;
     set_provider(&ts, &org_id, &fake).await;
-
-    // Sign in as a new OIDC-only user into the organization (auto_join = true).
+    // A new OIDC-only user signs in into the organization (auto_join = true), is taken out
+    // of it, so that they have no membership there, and is suspended.
     fake.sign_in_as(Person::new("oidc-suspended-sub", "oidc_susp@example.com"));
     let browser = Browser::new(&ts, &fake);
-    let initial_token = browser.sign_in(&org_id).await.token().to_owned();
-    let oidc_user = ts.client_with_token(&initial_token).me().await;
-
-    // Remove the user from the organization so they have no membership there, then suspend them.
-    ts.client
-        .delete(&format!("/org/{org_id}/members/{}", oidc_user.id))
-        .await
-        .check_no_content();
-    let operator = confirm_password(&ts, &ts.client).await;
-    operator
-        .post(
-            &format!("/operator/users/{}/suspension", oidc_user.id),
-            &json!({"suspended": true, "reason": "PIPA Art 37 suspension"}),
-        )
-        .await
-        .check_ok();
-
-    // Sign in again through the organization's OIDC provider (auto_join = true).
-    let resumed_token = browser.sign_in(&org_id).await.token().to_owned();
-    let suspended_client = ts.client_with_token(&resumed_token);
-
-    // Data-subject personal-data inspection succeeds.
-    suspended_client
-        .get("/users/me/personal-data")
-        .await
-        .check_ok();
-
-    // Suspended user must NOT have been auto-joined back into the organization.
-    let role_in_org = ts
-        .app
-        .store()
-        .org_role_of_user(&oidc_user.id, &org_id)
-        .await
-        .expect("org_role_of_user");
-    assert!(
-        role_in_org.is_none(),
-        "suspended OIDC user must not auto-join org: {role_in_org:?}"
-    );
-
-    // Self-deletion also remains accessible to the suspended OIDC user.
-    suspended_client
-        .post(
-            "/users/me/deletion",
-            &json!({"username": oidc_user.username, "password": ""}),
-        )
-        .await
-        .check_ok();
-
+    let by_provider = async || {
+        let signed_in = browser.sign_in(&org_id).await;
+        ts.client_with_token(signed_in.token())
+    };
+    let user = by_provider().await.me().await;
+    let mut steps = with_an_operator(&ts).await;
+    steps.name("org", &*org_id);
+    steps.name("user", &*user.id);
+    steps.name("username", user.username);
+    let asked = r#"
+DELETE /org/{org}/members/{user} => 204
+POST /operator/users/{user}/suspension {"suspended": true, "reason": "PIPA Art 37 suspension"} => 200"#;
+    steps.run(asked).await;
+    steps.person("by provider", &by_provider().await);
+    steps
+        .run("by provider: GET /users/me/personal-data => 200")
+        .await;
+    let role = ts.app.store().org_role_of_user(&user.id, &org_id).await;
+    assert_eq!(role.expect("read"), None, "a suspended user joins nothing");
+    let asked = r#"
+by provider: POST /users/me/deletion {"username": "{username}", "password": ""} => 200"#;
+    steps.run(asked).await;
     ts.teardown().await;
 }

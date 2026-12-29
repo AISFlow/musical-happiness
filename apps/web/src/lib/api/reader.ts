@@ -8,6 +8,7 @@ import type {
   HighlightColor,
   NewReaderHighlight,
   ReaderApi,
+  ReaderCardText,
   ReaderFeed,
   ReaderFeedList,
   ReaderHighlight,
@@ -235,8 +236,9 @@ export class ServerReader implements ReaderApi {
     workspaceId: string,
     { itemId, highlightId }: Place,
     cardKind: FsrsCardKind,
+    text: ReaderCardText = {},
   ): Promise<ReaderHighlightCard> {
-    const json: Schemas['CreateHighlightCard'] = { cardKind };
+    const json: Schemas['CreateHighlightCard'] = { cardKind, ...text };
     return this.#ask(
       '/reader/items/{readerItemId}/highlights/{highlightId}/fsrs-card',
       { workspaceId, readerItemId: itemId, highlightId },

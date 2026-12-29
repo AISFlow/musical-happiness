@@ -15,7 +15,6 @@ import { scrollTo } from './scroll.support.ts';
 import { ON_A_CARD, placeOf, viewIdOf } from './address.ts';
 import {
   announcer,
-  boardPage,
   card,
   cardsBox,
   choose,
@@ -40,11 +39,14 @@ import {
   touch,
   undo,
 } from './kanban.support.ts';
-import { screensDir } from './screens.ts';
+import { camera } from './screens.ts';
+import { dev } from './shell.support.ts';
 
 const TASKS = ['Project schedule', 'Status board'] as const;
 const PLANNED = ['Build', 'Write the help pages', 'Test', 'Launch'];
 const IN_PROGRESS = ['Design the screens'];
+/** "Planned" with the card of "In progress" brought to its second place. */
+const PLANNED_WITH_DESIGN = ['Build', ...IN_PROGRESS, 'Write the help pages', 'Test', 'Launch'];
 
 /** Opens the menu of a card and chooses a line. */
 async function cardMenu(page: Page, title: string, action: string): Promise<void> {
@@ -86,17 +88,9 @@ test.describe('columns and cards', () => {
     page,
   }, info) => {
     await openView(page, info, 'Customer contacts', 'By stage');
-    await page.evaluate(
-      async ({ boardId, viewId }) => {
-        const { backend } = (
-          window as unknown as {
-            fvociDev: {
-              backend: {
-                patchView(boardId: string, viewId: string, patch: object): Promise<unknown>;
-              };
-            };
-          }
-        ).fvociDev;
+    const handle = await dev(page);
+    await handle.evaluate(
+      async ({ backend }, { boardId, viewId }) => {
         await backend.patchView(boardId, viewId, { updatedFields: { groupBy: '' } });
       },
       { boardId: placeOf(page.url()).boardId, viewId: viewIdOf(page.url()) },
@@ -146,9 +140,7 @@ test.describe('dragging cards with a mouse', () => {
     await page.mouse.up();
     await expectNoDrag(page);
 
-    await expect
-      .poll(() => titlesIn(page, 'Planned'))
-      .toEqual(['Build', 'Design the screens', 'Write the help pages', 'Test', 'Launch']);
+    await expect.poll(() => titlesIn(page, 'Planned')).toEqual(PLANNED_WITH_DESIGN);
     expect(await titlesIn(page, 'In progress')).toEqual([]);
     // The drop did not open the card.
     await expect(dialog(page)).toBeHidden();
@@ -432,13 +424,8 @@ test.describe('dragging with a finger', () => {
     await expectNoDrag(page);
     expect(await buzzes()).toEqual([15]);
 
-    await page.evaluate(() =>
-      (
-        window as unknown as {
-          fvociDev: { workspace: { changeSettings(patch: object): Promise<void> } };
-        }
-      ).fvociDev.workspace.changeSettings({ haptics: false }),
-    );
+    const handle = await dev(page);
+    await handle.evaluate(({ workspace }) => workspace.changeSettings({ haptics: false }));
     await expect(kanban(page)).toHaveAttribute('data-haptics', 'false');
     await finger.rest(card(page, 'Test'));
     await finger.up();
@@ -466,13 +453,7 @@ test.describe('the keyboard', () => {
     await expect(announcer(page)).toHaveText(
       'Dropped Design the screens in Planned, position 2 of 5.',
     );
-    expect(await titlesIn(page, 'Planned')).toEqual([
-      'Build',
-      'Design the screens',
-      'Write the help pages',
-      'Test',
-      'Launch',
-    ]);
+    expect(await titlesIn(page, 'Planned')).toEqual(PLANNED_WITH_DESIGN);
     // The focus is on the card where it now is.
     await expect(card(page, 'Design the screens')).toBeFocused();
 
@@ -553,21 +534,11 @@ test.describe('a sorted view', () => {
     expect(after).toHaveLength(3);
     expect(after.filter((title) => title !== 'Design review')).toEqual(before);
     // Where the card stands is where the board store's order of the view puts it.
-    const expected = await page.evaluate((id) => {
-      const { workspace } = (
-        window as unknown as {
-          fvociDev: {
-            workspace: {
-              board: {
-                orderedViews: { id: string }[];
-                view(id: string): object;
-                cardsOf(view: object): { title: string }[];
-              };
-            };
-          };
-        }
-      ).fvociDev;
-      return workspace.board.cardsOf(workspace.board.view(id)).map((shown) => shown.title);
+    const handle = await dev(page);
+    const expected = await handle.evaluate(({ workspace: { board } }, id) => {
+      const view = board?.view(id);
+      if (!view) throw new Error('no view');
+      return board?.cardsOf(view).map((shown) => shown.title) ?? [];
     }, viewIdOf(page.url()));
     expect(after).toEqual(expected.filter((title) => after.includes(title)));
   });
@@ -809,30 +780,14 @@ test.describe('a pane that fits one column', () => {
     await openView(page, info, ...TASKS);
     await fitPane(page, NARROW);
     // Enough cards in a column for it to scroll.
-    await page.evaluate(async (boardId) => {
-      const { backend } = (
-        window as unknown as {
-          fvociDev: {
-            backend: {
-              cards(
-                boardId: string,
-              ): Promise<
-                { id: string; title: string; fields: { properties: Record<string, unknown> } }[]
-              >;
-              createCard(boardId: string, draft: object): Promise<unknown>;
-            };
-          };
-        }
-      ).fvociDev;
-      const model = (await backend.cards(boardId)).find(
-        (shown) => shown.title === 'Design the screens',
-      );
-      for (let count = 1; count <= 14; count += 1) {
-        await backend.createCard(boardId, {
-          title: `Filler ${count}`,
-          properties: model?.fields.properties,
-        });
-      }
+    const handle = await dev(page);
+    await handle.evaluate(async ({ backend }, boardId) => {
+      const cards = await backend.cards(boardId);
+      const model = cards.find((shown) => shown.title === 'Design the screens');
+      if (!model) throw new Error('no card to copy');
+      const { properties } = model.fields;
+      for (let count = 1; count <= 14; count += 1)
+        await backend.createCard(boardId, { title: `Filler ${count}`, properties });
     }, placeOf(page.url()).boardId);
     await expect(column(page, 'In progress').locator('[data-card]')).toHaveCount(15);
 
@@ -994,34 +949,22 @@ test.describe('a board the reader may only look at', () => {
 test.describe('screens', () => {
   test.skip(!process.env.FVOCI_SCREENS, 'pictures are taken only when asked for');
 
-  const STAGE: Record<string, string> = {
-    mobile: 'compact',
-    middle: 'medium',
-    desktop: 'expanded',
-  };
-
   for (const scheme of ['light', 'dark'] as const) {
     test(`the board, ${scheme}`, async ({ page }, info) => {
-      const stage = STAGE[info.project.name] ?? 'expanded';
-      await page.emulateMedia({ colorScheme: scheme });
+      const shoot = await camera(page, 'kanban', scheme);
       await openView(page, info, ...TASKS);
       await columnMenu(page, 'Done', 'hide');
       // Back to the first column: the menu of the hidden one was at the far end.
       await kanban(page).evaluate((element) => {
         element.scrollLeft = 0;
       });
-      await expect(boardPage(page)).toBeVisible();
       await expect.poll(() => inView(page, 'Planned')).toBe(true);
-      await page.screenshot({ path: `${screensDir('kanban')}/board-${stage}-${scheme}.png` });
+      await shoot('board');
 
       await cardMenu(page, 'Write the help pages', 'select');
       await page.getByRole('button', { name: 'Card menu: Build' }).click();
       await expect(page.locator('[data-action="move"]')).toBeVisible();
-      // The menu fades in: the picture waits for it.
-      await page.evaluate(() =>
-        Promise.all(document.getAnimations().map((animation) => animation.finished)),
-      );
-      await page.screenshot({ path: `${screensDir('kanban')}/card-menu-${stage}-${scheme}.png` });
+      await shoot('card-menu');
       await page.keyboard.press('Escape');
 
       if (oneColumn(info)) return;
@@ -1030,7 +973,7 @@ test.describe('screens', () => {
       await page.keyboard.press('Space');
       await page.keyboard.press('ArrowLeft');
       await expect(notice(page)).toBeVisible();
-      await page.screenshot({ path: `${screensDir('kanban')}/sorted-drag-${stage}-${scheme}.png` });
+      await shoot('sorted-drag');
     });
   }
 });

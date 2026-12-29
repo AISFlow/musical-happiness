@@ -1,11 +1,15 @@
 <!--
-  A card in the list of the reader's work: done or not, its title (a link to it on its board),
-  its board, status, day and people, and the button that makes it the reader's. A phone has
-  them on two or three lines, a wide page in columns. Who may not edit the board sees the same without
-  what changes it.
+  A card in the list of the reader's work: chosen or not (a square) and done or not (a circle),
+  its title (a link to it on its board), its board, status, day and people, and the buttons that
+  put it in the plan of today, start a focus on it and make it the reader's. A phone has them on
+  two or three lines, a wide page in columns. Who may not edit the board sees the same without
+  what changes it; a card done is not one to plan.
 -->
 <script lang="ts">
+  import CalendarCheckIcon from '@lucide/svelte/icons/calendar-check';
   import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
+  import CalendarPlusIcon from '@lucide/svelte/icons/calendar-plus';
+  import TimerIcon from '@lucide/svelte/icons/timer';
   import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
   import UserCheckIcon from '@lucide/svelte/icons/user-check';
   import UserMinusIcon from '@lucide/svelte/icons/user-minus';
@@ -20,7 +24,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { DisplayContext } from '$lib/logic/format.ts';
   import { claimOf, DUE_PRESETS, type WorkClaim } from '$lib/logic/my-work-actions.ts';
-  import { dueWindow, type WorkItem, type WorkReader } from '$lib/logic/my-work.ts';
+  import { dueWindow, isOnToday, type WorkItem, type WorkReader } from '$lib/logic/my-work.ts';
   import { rescheduleDay } from '$lib/logic/today-reschedule.ts';
   import { cardIcon } from '$lib/logic/wire.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -34,10 +38,15 @@
     reader: WorkReader;
     context: DisplayContext;
     saving: boolean;
+    chosen: boolean;
+    /** Cards are being changed together, and which are chosen stands until they are. */
+    busy: boolean;
+    /** In the reader's plan of today. */
+    planned: boolean;
     actions: WorkActions;
   }
 
-  let { item, reader, context, saving, actions }: Props = $props();
+  let { item, reader, context, saving, chosen, busy, planned, actions }: Props = $props();
 
   const CLAIM_ICONS: Record<WorkClaim, typeof UserPlusIcon> = {
     claim: UserPlusIcon,
@@ -97,7 +106,26 @@
   <span class="truncate">{day ?? m.my_work_due_none()}</span>
 {/snippet}
 
-<div class="row" class:done aria-busy={saving} data-testid="my-work-row" data-card={card.id}>
+<div
+  class={['row', { done, chosen }]}
+  aria-busy={saving}
+  data-testid="my-work-row"
+  data-card={card.id}
+>
+  <div class="choose">
+    <Checkbox
+      bind:checked={
+        () => chosen,
+        () => {
+          actions.choose(item);
+        }
+      }
+      aria-disabled={busy ? 'true' : undefined}
+      class="aria-disabled:opacity-50"
+      aria-label={m.bulk_select_card({ title })}
+      data-testid="my-work-choose"
+    />
+  </div>
   <div class="tick">
     {#if on.rule}
       <Checkbox
@@ -109,7 +137,7 @@
         }
         disabled={!on.canEdit}
         aria-disabled={waiting}
-        class="aria-disabled:opacity-50"
+        class="rounded-full aria-disabled:opacity-50"
         aria-label={m.my_work_done({ title })}
         data-testid="my-work-done"
       />
@@ -181,32 +209,65 @@
       {#if people.length > 3}<span>+{people.length - 3}</span>{/if}
       {#if people.length === 1}<span class="name truncate">{people[0]?.name}</span>{/if}
     </span>
-  </div>
-  <div class="claim">
-    {#if claim}
-      {@const Icon = CLAIM_ICONS[claim]}
-      <IconButton
-        variant="quiet"
-        label={claimLabel(claim, on.people[0]?.name ?? '', people[0]?.name ?? '')}
-        aria-disabled={waiting}
-        class="aria-disabled:opacity-50"
-        data-testid="my-work-claim"
-        data-claim={claim}
-        onclick={() => {
-          actions.claim(item);
-        }}
-      >
-        <Icon aria-hidden="true" />
-      </IconButton>
-    {/if}
+    <div class="own">
+      {#if !done && actions.plan && (planned || isOnToday(item, reader))}
+        <!-- Of what Today can name alone. Planned, it says so and does nothing more: the plan
+          itself is changed there. -->
+        <IconButton
+          variant="quiet"
+          label={planned ? m.my_work_planned({ title }) : m.my_work_plan({ title })}
+          aria-disabled={planned ? 'true' : undefined}
+          class={planned ? 'text-primary' : undefined}
+          data-testid="my-work-plan"
+          data-planned={planned}
+          onclick={() => {
+            if (!planned) actions.plan?.(item);
+          }}
+        >
+          {#if planned}<CalendarCheckIcon aria-hidden="true" />{:else}<CalendarPlusIcon
+              aria-hidden="true"
+            />{/if}
+        </IconButton>
+      {/if}
+      {#if !done && actions.focus}
+        <IconButton
+          variant="quiet"
+          label={m.today_plan_focus({ title })}
+          data-testid="my-work-focus"
+          onclick={() => {
+            actions.focus?.(item);
+          }}
+        >
+          <TimerIcon aria-hidden="true" />
+        </IconButton>
+      {/if}
+      {#if claim}
+        {@const Icon = CLAIM_ICONS[claim]}
+        <IconButton
+          variant="quiet"
+          label={claimLabel(claim, on.people[0]?.name ?? '', people[0]?.name ?? '')}
+          aria-disabled={waiting}
+          class="aria-disabled:opacity-50"
+          data-testid="my-work-claim"
+          data-claim={claim}
+          onclick={() => {
+            actions.claim(item);
+          }}
+        >
+          <Icon aria-hidden="true" />
+        </IconButton>
+      {/if}
+    </div>
   </div>
 </div>
 
 <style>
   .row {
     display: grid;
-    grid-template-columns: 1.25rem minmax(0, 1fr) auto;
-    grid-template-areas: 'tick title claim' 'tick facts claim';
+    --choose: 1.25rem;
+    --own: 6.5rem;
+    grid-template-columns: 1.25rem minmax(0, 1fr);
+    grid-template-areas: 'choose title' 'tick facts';
     align-items: center;
     column-gap: 0.625rem;
     padding: 0.5rem 0.75rem;
@@ -218,8 +279,23 @@
     background: color-mix(in oklab, var(--muted) 50%, transparent);
   }
 
+  .chosen,
+  .chosen:hover {
+    background: color-mix(in oklab, var(--primary) 8%, transparent);
+  }
+
+  .choose {
+    grid-area: choose;
+  }
+
   .tick {
     grid-area: tick;
+  }
+
+  /* Under a finger the two boxes, side by side, are as far apart as a press on each is wide. */
+  :global([data-density='comfortable']) .row {
+    --choose: 2.125rem;
+    --own: 8.5rem;
   }
 
   .title {
@@ -246,12 +322,13 @@
     text-decoration: line-through;
   }
 
-  .claim {
-    grid-area: claim;
-    min-width: 2rem;
+  .own {
+    display: flex;
+    justify-content: flex-end;
+    margin-inline-start: auto;
   }
 
-  /* Where there is no room for all, the day and the people go to a line of their own. */
+  /* Where there is no room for all, the day, the people and the buttons go to further lines. */
   .facts {
     display: flex;
     flex-flow: row wrap;
@@ -316,13 +393,13 @@
   /* One line in columns once the list is wide: every row's facts under the last one's. */
   @container work (min-width: 60rem) {
     .row {
-      grid-template-columns: 1.25rem minmax(0, 1fr) 40rem 2.75rem;
-      grid-template-areas: 'tick title facts claim';
+      grid-template-columns: var(--choose) 1.25rem minmax(0, 1fr) 42rem;
+      grid-template-areas: 'choose tick title facts';
     }
 
     .facts {
       display: grid;
-      grid-template-columns: 12rem 8.5rem 9.5rem minmax(0, 1fr);
+      grid-template-columns: 10rem 7.5rem 9.5rem minmax(0, 1fr) var(--own);
     }
 
     .facts > span:empty {
@@ -338,6 +415,17 @@
       clip-path: none;
       width: auto;
       height: auto;
+    }
+  }
+
+  /* Room for whole names on a wide screen. */
+  @container work (min-width: 84rem) {
+    .row {
+      grid-template-columns: var(--choose) 1.25rem minmax(0, 1fr) 54rem;
+    }
+
+    .facts {
+      grid-template-columns: 15rem 11rem 10rem minmax(0, 1fr) var(--own);
     }
   }
 </style>

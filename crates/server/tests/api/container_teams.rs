@@ -1,530 +1,291 @@
 //! Team grants reach the board and its discovery paths, and disappear at the source.
 
-use crate::boards::{board_with_admin, new_board};
-use crate::common::{ROOT_WORKSPACE_ID, Setup, TestServer};
-use crate::references::{HIDDEN, check_as_nothing, made, named, resolved};
-use fvoci_model::{
-    AuditAction, Container, ContainerMember, ContainerRole, ContainerVisibility, Team,
-};
-use reqwest::StatusCode;
-use serde_json::json;
+use fvoci_model::{AuditAction, Container, ContainerMember, ContainerRole, ContainerVisibility};
+use serde_json::{Value, json};
 
-async fn group(th: &TestServer, user: &str, name: &str) -> Team {
-    let team: Team = th
-        .client
-        .post(
-            &format!("/w/{ROOT_WORKSPACE_ID}/teams"),
-            &json!({"name":name}),
-        )
-        .await
-        .ok_json();
-    th.client
-        .put(
-            &format!("/w/{ROOT_WORKSPACE_ID}/teams/{}/members/{user}", team.id),
-            &json!({}),
-        )
-        .await
-        .check_no_content();
-    team
+use crate::board_broadcasts::WorkspaceSocket;
+use crate::boards::{board_with_admin, new_board};
+use crate::common::{ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer};
+use crate::references::{HIDDEN, check_as_nothing, made, named, resolved};
+use crate::steps::Steps;
+
+/// A server and its steps, which know the first user as `{owner}`.
+async fn started(setup: Setup) -> (TestServer, Steps) {
+    let ts = setup.start().await.init_basic().await;
+    let mut steps = Steps::of(&ts);
+    steps.identify("member").await;
+    steps.name("owner", ts.client.me().await.id);
+    (ts, steps)
+}
+
+fn a_board(visibility: ContainerVisibility) -> Container {
+    new_board(ROOT_WORKSPACE_ID, visibility, "Inherited design")
+}
+
+fn a_template(visibility: ContainerVisibility) -> Container {
+    Container {
+        is_template: true,
+        ..a_board(visibility)
+    }
+}
+
+/// Stores the board, whose one administrator is `admin`: `{board}`, at `{path}`.
+async fn board_of(ts: &TestServer, steps: &mut Steps, admin: &str, board: Container) {
+    let board = board_with_admin(ts, board, steps.named(admin)).await;
+    steps.name("path", format!("{ROOT_WS}/containers/{}", board.id));
+    steps.name("board", board.id);
+}
+
+async fn private_board(ts: &TestServer, steps: &mut Steps, admin: &str) {
+    board_of(ts, steps, admin, a_board(ContainerVisibility::Private)).await;
+}
+
+/// A private board of the first user, and a team of the second, `{team}`, that is an editor
+/// of it by `{assigned}`.
+async fn board_of_a_team(ts: &TestServer, steps: &mut Steps) {
+    private_board(ts, steps, "owner").await;
+    team_of(steps, "member").await;
+    let asked = r#"
+PUT {assigned} {"role": "editor"} => 204"#;
+    steps.run(asked).await;
+}
+
+/// A team with `who` in it: `{team}`, on the board by `{assigned}`.
+async fn team_of(steps: &mut Steps, who: &str) {
+    let team = r#"POST {root}/teams {"name": "Of NAME"} => 200 | team=/id
+PUT {root}/teams/{team}/members/{NAME} {} => 204"#;
+    steps.run(&team.replace("NAME", who)).await;
+    steps.name("assigned", steps.filled("{path}/teams/{team}"));
+}
+
+/// What the second user is of the board, as they read it.
+async fn its_membership(steps: &Steps) -> ContainerMember {
+    let members = steps.ask("member: GET {path}/members").await;
+    let members: Vec<ContainerMember> = members.ok_json();
+    let mut members = members.into_iter();
+    let member = members.find(|member| member.user_id == steps.named("member"));
+    member.expect("the team's member is among the board's")
 }
 
 #[tokio::test]
 async fn team_roles_open_edit_find_and_export_a_board_then_end_when_removed() {
-    let th = Setup::native().start().await.init_basic().await;
-    let owner = th.client.me().await.id;
-    let user = th.client2.me().await.id;
-    let board = board_with_admin(
-        &th,
-        new_board(
-            ROOT_WORKSPACE_ID,
-            ContainerVisibility::Private,
-            "Inherited design",
-        ),
-        &owner,
-    )
-    .await;
-    let path = format!("/w/{ROOT_WORKSPACE_ID}/containers/{}", board.id);
-    let team = group(&th, &user, "Design").await;
-    let assignment = format!("{path}/teams/{}", team.id);
-    th.client2
-        .get(&path)
-        .await
-        .check_status(StatusCode::NOT_FOUND);
-    th.client
-        .put(&assignment, &json!({"role":"admin"}))
-        .await
-        .check_status(StatusCode::BAD_REQUEST);
-    th.client
-        .put(&assignment, &json!({"role":"editor"}))
-        .await
-        .check_no_content();
-    th.client2.get(&path).await.check_ok();
-    th.client2
-        .patch(&path, &json!({"title":"Inherited edit"}))
-        .await
-        .check_ok();
-    th.client2
-        .put(&assignment, &json!({"role":"viewer"}))
-        .await
-        .check_status(StatusCode::FORBIDDEN);
-    let members: Vec<ContainerMember> = th.client2.get(&format!("{path}/members")).await.ok_json();
-    let membership = members
-        .iter()
-        .find(|m| m.user_id == user)
-        .expect("the team's member is among the board's");
-    assert!(membership.synthetic);
+    let (ts, mut steps) = started(Setup::native()).await;
+    private_board(&ts, &mut steps, "owner").await;
+    team_of(&mut steps, "member").await;
+    let asked = r#"
+member: GET {path} => 404
+PUT {assigned} {"role": "admin"} => 400
+PUT {assigned} {"role": "editor"} => 204
+member: GET {path} => 200
+member: PATCH {path} {"title": "Inherited edit"} => 200
+member: PUT {assigned} {"role": "viewer"} => 403"#;
+    steps.run(asked).await;
+    let membership = its_membership(&steps).await;
+    assert!(membership.synthetic, "of the team alone");
     assert_eq!(membership.role, ContainerRole::Editor);
     assert_eq!(membership.effective_role(), ContainerRole::Editor);
-    for suffix in ["/boards", "/boards/search?q=Inherited"] {
-        let listed: Vec<Container> = th
-            .client2
-            .get(&format!("/w/{ROOT_WORKSPACE_ID}{suffix}"))
-            .await
-            .ok_json();
-        assert!(
-            listed.iter().any(|b| b.id == board.id),
-            "{suffix}: team board is discoverable"
-        );
-    }
-    th.client2
-        .get(&format!("{path}/archive/export"))
-        .await
-        .check_ok();
-    th.client
-        .delete(&format!(
-            "/w/{ROOT_WORKSPACE_ID}/teams/{}/members/{user}",
-            team.id
-        ))
-        .await
-        .check_no_content();
-    th.client2
-        .get(&path)
-        .await
-        .check_status(StatusCode::NOT_FOUND);
-    th.client2
-        .get(&format!("{path}/archive/export"))
-        .await
-        .check_status(StatusCode::NOT_FOUND);
-    th.teardown().await;
+    let asked = r#"
+member: GET {root}/boards => 200 | some {"id": "{board}"}
+member: GET {root}/boards/search?q=Inherited => 200 | some {"id": "{board}"}
+member: GET {path}/archive/export => 200
+DELETE {root}/teams/{team}/members/{member} => 204
+member: GET {path} => 404
+member: GET {path}/archive/export => 404"#;
+    steps.run(asked).await;
+    ts.teardown().await;
 }
 
 #[tokio::test]
 async fn the_highest_direct_or_team_role_survives_until_its_source_ends() {
-    let th = Setup::native().start().await.init_basic().await;
-    let owner = th.client.me().await.id;
-    let user = th.client2.me().await.id;
-    let board = board_with_admin(
-        &th,
-        new_board(ROOT_WORKSPACE_ID, ContainerVisibility::Private, "Roles"),
-        &owner,
-    )
-    .await;
-    let path = format!("/w/{ROOT_WORKSPACE_ID}/containers/{}", board.id);
-    let first = group(&th, &user, "Readers").await;
-    let second = group(&th, &user, "Editors").await;
-    for (team, role) in [(&first, "commenter"), (&second, "editor")] {
-        th.client
-            .put(&format!("{path}/teams/{}", team.id), &json!({"role":role}))
-            .await
-            .check_no_content();
-    }
-    th.client
-        .post(
-            &format!("{path}/members"),
-            &json!({"userId":user,"role":"viewer"}),
-        )
-        .await
-        .check_ok();
-    assert!(
-        th.app
-            .container_grant(&user, &board.id)
-            .await
-            .unwrap()
-            .reads()
-    );
-    th.client2
-        .patch(&path, &json!({"title":"Can edit"}))
-        .await
-        .check_ok();
-    th.client
-        .delete(&format!("/w/{ROOT_WORKSPACE_ID}/teams/{}", second.id))
-        .await
-        .check_no_content();
-    th.client2
-        .patch(&path, &json!({"title":"Cannot edit"}))
-        .await
-        .check_status(StatusCode::FORBIDDEN);
-    let members: Vec<ContainerMember> = th.client2.get(&format!("{path}/members")).await.ok_json();
-    let member = members.iter().find(|m| m.user_id == user).unwrap();
-    assert_eq!(
-        member.role,
-        ContainerRole::Viewer,
-        "direct role stays separate"
-    );
-    assert_eq!(member.effective_role(), ContainerRole::Commenter);
-    th.client
-        .delete(&format!("{path}/teams/{}", first.id))
-        .await
-        .check_no_content();
-    th.client2.get(&path).await.check_ok();
-    th.client
-        .delete(&format!("{path}/members/{user}"))
-        .await
-        .check_no_content();
-    th.client2
-        .get(&path)
-        .await
-        .check_status(StatusCode::NOT_FOUND);
-    th.teardown().await;
+    let (ts, mut steps) = started(Setup::native()).await;
+    private_board(&ts, &mut steps, "owner").await;
+    let asked = r#"
+POST {root}/teams {"name": "Readers"} => 200 | readers=/id
+PUT {root}/teams/{readers}/members/{member} {} => 204
+POST {root}/teams {"name": "Editors"} => 200 | editors=/id
+PUT {root}/teams/{editors}/members/{member} {} => 204
+PUT {path}/teams/{readers} {"role": "commenter"} => 204
+PUT {path}/teams/{editors} {"role": "editor"} => 204
+POST {path}/members {"userId": "{member}", "role": "viewer"} => 200"#;
+    steps.run(asked).await;
+    let (user, board) = (steps.named("member"), steps.named("board"));
+    let grant = ts.app.container_grant(user, board).await;
+    assert!(grant.expect("a grant").reads());
+    let asked = r#"
+member: PATCH {path} {"title": "Can edit"} => 200
+DELETE {root}/teams/{editors} => 204
+member: PATCH {path} {"title": "Cannot edit"} => 403"#;
+    steps.run(asked).await;
+    let membership = its_membership(&steps).await;
+    let role = membership.role;
+    assert_eq!(role, ContainerRole::Viewer, "direct role stays separate");
+    assert_eq!(membership.effective_role(), ContainerRole::Commenter);
+    let asked = r"
+DELETE {path}/teams/{readers} => 204
+member: GET {path} => 200
+DELETE {path}/members/{member} => 204
+member: GET {path} => 404";
+    steps.run(asked).await;
+    ts.teardown().await;
+}
+
+/// Who the workspace's record says was added to the board by `action`, with who did it.
+async fn recorded(ts: &TestServer, steps: &Steps, action: AuditAction) -> Vec<(String, String)> {
+    let records = ts.app.store().get_audit_log(ROOT_WORKSPACE_ID).await;
+    let mut records = records.expect("the record");
+    records.retain(|record| record.target_id == steps.named("board") && record.action == action);
+    let who = records.into_iter().map(|record| {
+        let actor = record.actor.person_id().map(str::to_owned);
+        (actor.unwrap_or_default(), record.subject_id)
+    });
+    who.collect()
 }
 
 #[tokio::test]
 async fn a_manager_cannot_gain_reading_through_a_team_without_a_record() {
-    let th = Setup::native().start().await.init_basic().await;
-    let manager = th.client.me().await.id;
-    let owner = th.client2.me().await.id;
-    let board = board_with_admin(
-        &th,
-        new_board(ROOT_WORKSPACE_ID, ContainerVisibility::Private, "Managed"),
-        &owner,
-    )
-    .await;
-    let path = format!("/w/{ROOT_WORKSPACE_ID}/containers/{}", board.id);
-    let colleague = th.stranger().await;
-    let others = group(&th, &colleague, "Other readers").await;
-    let assignment = format!("{path}/teams/{}", others.id);
-    for _ in 0..2 {
-        th.client
-            .put(&assignment, &json!({"role":"viewer"}))
-            .await
-            .check_no_content();
-    }
-    let records = th
-        .app
-        .store()
-        .get_audit_log(ROOT_WORKSPACE_ID)
-        .await
-        .unwrap();
-    let added = records
-        .iter()
-        .filter(|r| r.target_id == board.id && r.action == AuditAction::AddedToContainer)
-        .collect::<Vec<_>>();
+    let (ts, mut steps) = started(Setup::native()).await;
+    private_board(&ts, &mut steps, "member").await;
+    steps.name("colleague", ts.stranger().await);
+    team_of(&mut steps, "colleague").await;
+    let asked = r#"
+PUT {assigned} {"role": "viewer"} => 204
+PUT {assigned} {"role": "viewer"} => 204"#;
+    steps.run(asked).await;
+    let by_the_manager = (
+        steps.named("owner").to_owned(),
+        steps.named("colleague").to_owned(),
+    );
     assert_eq!(
-        added.len(),
-        1,
+        recorded(&ts, &steps, AuditAction::AddedToContainer).await,
+        [by_the_manager],
         "an idempotent assignment records the new access once"
     );
-    assert_eq!(added[0].actor.person_id(), Some(manager.as_str()));
-    assert_eq!(added[0].subject_id, colleague);
-    let team = group(&th, &manager, "Managers").await;
-    th.client
-        .put(
-            &format!("{path}/teams/{}", team.id),
-            &json!({"role":"viewer"}),
-        )
-        .await
-        .check_no_content();
-    let records = th
-        .app
-        .store()
-        .get_audit_log(ROOT_WORKSPACE_ID)
-        .await
-        .unwrap();
-    assert_eq!(
-        records
-            .iter()
-            .filter(|r| r.target_id == board.id && r.action == AuditAction::SelfAddedToContainer)
-            .count(),
-        1
-    );
-    th.client
-        .delete(&format!(
-            "/w/{ROOT_WORKSPACE_ID}/teams/{}/members/{manager}",
-            team.id
-        ))
-        .await
-        .check_no_content();
-    assert!(
-        th.app
-            .container_grant(&manager, &board.id)
-            .await
-            .unwrap()
-            .manages_only()
-    );
-    th.client
-        .put(
-            &format!("/w/{ROOT_WORKSPACE_ID}/teams/{}/members/{manager}", team.id),
-            &json!({}),
-        )
-        .await
-        .check_no_content();
-    let records = th
-        .app
-        .store()
-        .get_audit_log(ROOT_WORKSPACE_ID)
-        .await
-        .unwrap();
-    assert_eq!(
-        records
-            .iter()
-            .filter(|r| r.target_id == board.id && r.action == AuditAction::SelfAddedToContainer)
-            .count(),
-        2
-    );
-    th.teardown().await;
+    team_of(&mut steps, "owner").await;
+    steps
+        .run(r#"PUT {assigned} {"role": "viewer"} => 204"#)
+        .await;
+    let own = AuditAction::SelfAddedToContainer;
+    assert_eq!(recorded(&ts, &steps, own).await.len(), 1);
+    steps
+        .run("DELETE {root}/teams/{team}/members/{owner} => 204")
+        .await;
+    let (manager, board) = (steps.named("owner"), steps.named("board"));
+    let grant = ts.app.container_grant(manager, board).await;
+    assert!(grant.expect("a grant").manages_only());
+    steps
+        .run("PUT {root}/teams/{team}/members/{owner} {} => 204")
+        .await;
+    assert_eq!(recorded(&ts, &steps, own).await.len(), 2);
+    ts.teardown().await;
 }
 
 #[tokio::test]
 async fn losing_the_last_team_role_ends_subscriptions_and_live_board_messages() {
-    use crate::board_broadcasts::WorkspaceSocket;
-    use fvoci_model::{Block, BlockType, Subscription, new_id};
-    let th = Setup::native().start().await.init_basic().await;
-    let owner = th.client.me().await.id;
-    let user = th.client2.me().await.id;
-    let board = board_with_admin(
-        &th,
-        new_board(ROOT_WORKSPACE_ID, ContainerVisibility::Private, "Signals"),
-        &owner,
-    )
-    .await;
-    let path = format!("/w/{ROOT_WORKSPACE_ID}/containers/{}", board.id);
-    let team = group(&th, &user, "Listeners").await;
-    th.client
-        .put(
-            &format!("{path}/teams/{}", team.id),
-            &json!({"role":"editor"}),
-        )
-        .await
-        .check_no_content();
-    let mut block = Block {
-        id: new_id(),
-        container_id: board.id.clone(),
-        block_type: BlockType::Card,
-        ..Block::default()
-    };
-    th.app
-        .store()
-        .insert_block(&mut block, &owner)
-        .await
-        .unwrap();
-    th.client2
-        .post(
-            &format!("/w/{ROOT_WORKSPACE_ID}/subscriptions"),
-            &json!({"blockType":"card", "blockId":block.id, "userId":user}),
-        )
-        .await
-        .check_created();
-    let mut socket = WorkspaceSocket::subscribe(&th, &th.client2, ROOT_WORKSPACE_ID, &user).await;
-    th.client
-        .patch(&path, &json!({"title":"Heard"}))
-        .await
-        .check_ok();
-    socket
-        .expect("containerChanged", "/container/title", "Heard")
+    let (ts, mut steps) = started(Setup::native()).await;
+    board_of_a_team(&ts, &mut steps).await;
+    let asked = r#"
+POST {root}/boards/{board}/cards {"title": "Heard of"} => 201 | card=/id
+member: POST {root}/subscriptions {"blockType": "card", "blockId": "{card}", "userId": "{member}"} => 201"#;
+    steps.run(asked).await;
+    let user = steps.named("member").to_owned();
+    let mut socket = WorkspaceSocket::subscribe(&ts, &ts.client2, ROOT_WORKSPACE_ID, &user).await;
+    steps.run(r#"PATCH {path} {"title": "Heard"} => 200"#).await;
+    let title = "/container/title";
+    socket.expect("containerChanged", title, "Heard").await;
+    steps
+        .run("DELETE {root}/teams/{team}/members/{member} => 204")
         .await;
-    th.client
-        .delete(&format!(
-            "/w/{ROOT_WORKSPACE_ID}/teams/{}/members/{user}",
-            team.id
-        ))
-        .await
-        .check_no_content();
-    socket
-        .expect("containerMemberRemoved", "/member/userId", &user)
-        .await;
+    let removed = "containerMemberRemoved";
+    socket.expect(removed, "/member/userId", &user).await;
     socket.drain().await;
-    th.client
-        .patch(&path, &json!({"title":"Not heard"}))
-        .await
-        .check_ok();
+    steps
+        .run(r#"PATCH {path} {"title": "Not heard"} => 200"#)
+        .await;
     assert!(
         socket.drain().await.is_empty(),
         "a workspace subscription no longer receives this board"
     );
-    let subscriptions: Vec<Subscription> = th
-        .client2
-        .get(&format!("/w/{ROOT_WORKSPACE_ID}/subscriptions/{user}"))
-        .await
-        .ok_json();
-    assert!(
-        subscriptions.is_empty(),
-        "stored card subscriptions are gone too"
-    );
-    th.teardown().await;
+    // The stored card subscriptions are gone too.
+    steps
+        .run("member: GET {root}/subscriptions/{member} => 200 | is []")
+        .await;
+    ts.teardown().await;
 }
 
 #[tokio::test]
 async fn workspace_demotion_or_departure_revokes_team_access_without_restoring_it() {
-    for departure in [false, true] {
-        let th = Setup::native().start().await.init_basic().await;
-        let owner = th.client.me().await.id;
-        let user = th.client2.me().await.id;
-        let board = board_with_admin(
-            &th,
-            new_board(ROOT_WORKSPACE_ID, ContainerVisibility::Private, "Revoked"),
-            &owner,
-        )
-        .await;
-        let path = format!("/w/{ROOT_WORKSPACE_ID}/containers/{}", board.id);
-        let team = group(&th, &user, "Former members").await;
-        th.client
-            .put(
-                &format!("{path}/teams/{}", team.id),
-                &json!({"role":"editor"}),
-            )
-            .await
-            .check_no_content();
-        let membership = format!("/w/{ROOT_WORKSPACE_ID}/members/{user}");
-        if departure {
-            th.client.delete(&membership).await.check_no_content();
-        } else {
-            th.client
-                .put(&membership, &json!({"role":"guest"}))
-                .await
-                .check_ok();
-        }
-        th.client2
-            .get(&path)
-            .await
-            .check_status(StatusCode::NOT_FOUND);
-        th.client2
-            .get(&format!("{path}/teams"))
-            .await
-            .check_status(StatusCode::NOT_FOUND);
-        th.client2
-            .post(
-                "/invitations/accept",
-                &json!({"token":th.member_link().await}),
-            )
-            .await
-            .check_ok();
-        th.client2
-            .get(&path)
-            .await
-            .check_status(StatusCode::NOT_FOUND);
-        th.teardown().await;
+    for ends in [
+        "DELETE {root}/members/{member} => 204",
+        r#"PUT {root}/members/{member} {"role": "guest"} => 200"#,
+    ] {
+        let (ts, mut steps) = started(Setup::native()).await;
+        board_of_a_team(&ts, &mut steps).await;
+        steps.run(ends).await;
+        steps.name_redacted("link", ts.member_link().await);
+        let asked = r#"
+member: GET {path} => 404
+member: GET {path}/teams => 404
+member: POST /invitations/accept {"token": "{link}"} => 200
+member: GET {path} => 404"#;
+        steps.run(asked).await;
+        ts.teardown().await;
     }
 }
 
 #[tokio::test]
 async fn a_private_template_is_listed_while_a_team_role_grants_it() {
-    let th = Setup::native().start().await.init_basic().await;
-    let manager = th.client.me().await.id;
-    let owner = th.client2.me().await.id;
-    let mut template = new_board(
-        ROOT_WORKSPACE_ID,
-        ContainerVisibility::Private,
-        "Team template",
-    );
-    template.is_template = true;
-    let board = board_with_admin(&th, template, &owner).await;
-    // The ordinary workspace member administers the board and can assign a team.
-    let team = group(&th, &owner, "Template authors").await;
-    let assignment = format!(
-        "/w/{ROOT_WORKSPACE_ID}/containers/{}/teams/{}",
-        board.id, team.id
-    );
-    th.client2
-        .put(&assignment, &json!({"role":"editor"}))
-        .await
-        .check_no_content();
-    // Give the direct admin role to the manager, then remove the owner's direct role.
-    th.client2
-        .post(
-            &format!("/w/{ROOT_WORKSPACE_ID}/containers/{}/members", board.id),
-            &json!({"userId": manager, "role": "admin"}),
-        )
-        .await
-        .check_ok();
-    th.client
-        .delete(&format!(
-            "/w/{ROOT_WORKSPACE_ID}/containers/{}/members/{owner}",
-            board.id
-        ))
-        .await
-        .check_no_content();
-    let path = format!("/w/{ROOT_WORKSPACE_ID}/templates");
-    let listed: Vec<Container> = th.client2.get(&path).await.ok_json();
-    assert!(
-        listed.iter().any(|b| b.id == board.id),
-        "a team-only template is discoverable"
-    );
-    th.client.delete(&assignment).await.check_no_content();
-    let listed: Vec<Container> = th.client2.get(&path).await.ok_json();
-    assert!(
-        !listed.iter().any(|b| b.id == board.id),
-        "revoked template is gone"
-    );
-    th.teardown().await;
+    let (ts, mut steps) = started(Setup::native()).await;
+    let template = a_template(ContainerVisibility::Private);
+    board_of(&ts, &mut steps, "member", template).await;
+    team_of(&mut steps, "member").await;
+    let asked = r#"
+# The ordinary workspace member administers the board and can assign a team, gives the direct
+# admin role to the manager, and loses their own.
+member: PUT {assigned} {"role": "editor"} => 204
+member: POST {path}/members {"userId": "{owner}", "role": "admin"} => 200
+DELETE {path}/members/{member} => 204
+member: GET {root}/templates => 200 | some {"id": "{board}"}
+DELETE {assigned} => 204
+member: GET {root}/templates => 200 | no {"id": "{board}"}"#;
+    steps.run(asked).await;
+    ts.teardown().await;
 }
 
 #[tokio::test]
 async fn a_template_turned_private_or_open_says_nothing_of_its_team_readers() {
-    use crate::board_broadcasts::WorkspaceSocket;
-    let th = Setup::native().start().await.init_basic().await;
-    let owner = th.client.me().await.id;
-    let user = th.client2.me().await.id;
-    let template = board_with_admin(
-        &th,
-        Container {
-            is_template: true,
-            ..new_board(
-                ROOT_WORKSPACE_ID,
-                ContainerVisibility::Open,
-                "Team template",
-            )
-        },
-        &owner,
-    )
-    .await;
-    let team = group(&th, &user, "Template editors").await;
-    th.client
-        .put(
-            &format!(
-                "/w/{ROOT_WORKSPACE_ID}/containers/{}/teams/{}",
-                template.id, team.id
-            ),
-            &json!({"role":"editor"}),
-        )
-        .await
-        .check_no_content();
-    let outsider = th.stranger().await;
-    let mut socket = WorkspaceSocket::subscribe(&th, &th.client, ROOT_WORKSPACE_ID, &owner).await;
-    let about = |messages: &[serde_json::Value], action: &str, who: &str| {
-        messages
-            .iter()
-            .filter(|message| {
-                message["type"] == json!(action) && message["member"]["userId"] == json!(who)
-            })
-            .count()
+    let (ts, mut steps) = started(Setup::native()).await;
+    let template = a_template(ContainerVisibility::Open);
+    board_of(&ts, &mut steps, "owner", template).await;
+    team_of(&mut steps, "member").await;
+    steps
+        .run(r#"PUT {assigned} {"role": "editor"} => 204"#)
+        .await;
+    let outsider = ts.stranger().await;
+    let owner = steps.named("owner").to_owned();
+    let mut socket = WorkspaceSocket::subscribe(&ts, &ts.client, ROOT_WORKSPACE_ID, &owner).await;
+    let about = |messages: &[Value], action: &str, who: &str| {
+        let is = |message: &&Value| {
+            message["type"] == json!(action) && message["member"]["userId"] == json!(who)
+        };
+        messages.iter().filter(is).count()
     };
     for (kind, action) in [
         ("private", "containerMemberRemoved"),
         ("open", "containerMemberChanged"),
     ] {
-        th.client
-            .patch(
-                &format!("/w/{ROOT_WORKSPACE_ID}/containers/{}", template.id),
-                &json!({"visibility": kind}),
-            )
-            .await
-            .check_ok();
-        socket
-            .expect("containerChanged", "/container/id", &template.id)
+        steps.name("kind", kind);
+        steps
+            .run(r#"PATCH {path} {"visibility": "{kind}"} => 200"#)
             .await;
+        let (template, user) = (steps.named("board"), steps.named("member"));
+        let id = "/container/id";
+        socket.expect("containerChanged", id, template).await;
         let messages = socket.drain().await;
-        assert_eq!(
-            about(&messages, action, &outsider),
-            1,
-            "who reads it only as a template hears of it: {messages:?}"
-        );
-        assert_eq!(
-            about(&messages, action, &user),
-            0,
-            "a team editor keeps their role when the template becomes {kind}: {messages:?}"
-        );
+        // Who reads it only as a template hears of it; a team editor keeps their role.
+        let told = [&outsider, user].map(|who| about(&messages, action, who));
+        assert_eq!(told, [1, 0], "when it becomes {kind}: {messages:?}");
     }
-    th.teardown().await;
+    ts.teardown().await;
 }
 
 /// A board a person reads through a team is listed to them as their own boards are, and
@@ -537,47 +298,23 @@ async fn a_board_of_a_team_is_listed_only_to_a_session_its_organization_takes() 
     use crate::sso::{Passwords, admin_through_provider, check_sso_required, require_sso};
 
     let fake = FakeProvider::start().await;
-    let th = Setup::local_mode()
+    let setup = Setup::local_mode()
         .trusting_oidc_provider(&fake.certificate_der)
-        .configure(with_key_and_private_addresses)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let org_id = org_of(&th).await;
-    set_provider(&th, &org_id, &fake).await;
-    let owner = th.client.me().await.id;
-    let user = th.client2.me().await.id;
-    let board = board_with_admin(
-        &th,
-        new_board(ROOT_WORKSPACE_ID, ContainerVisibility::Private, "Walled"),
-        &owner,
-    )
-    .await;
-    let team = group(&th, &user, "Walled readers").await;
-    th.client
-        .put(
-            &format!(
-                "/w/{ROOT_WORKSPACE_ID}/containers/{}/teams/{}",
-                board.id, team.id
-            ),
-            &json!({"role":"viewer"}),
-        )
-        .await
-        .check_no_content();
-    let boards = format!("/w/{ROOT_WORKSPACE_ID}/boards");
-    let listed: Vec<Container> = th.client2.get(&boards).await.ok_json();
-    assert!(
-        listed.iter().any(|listed| listed.id == board.id),
-        "the team's board is listed: {listed:?}"
-    );
-
-    let admin = admin_through_provider(&th, &fake, &org_id).await;
-    require_sso(&admin, &org_id, &fake, Passwords::Refused)
-        .await
-        .check_ok();
-    check_sso_required(&th.client2.get(&boards).await, &org_id);
-    th.teardown().await;
+        .configure(with_key_and_private_addresses);
+    let (ts, mut steps) = started(setup).await;
+    let org_id = org_of(&ts).await;
+    set_provider(&ts, &org_id, &fake).await;
+    private_board(&ts, &mut steps, "owner").await;
+    team_of(&mut steps, "member").await;
+    let asked = r#"
+PUT {assigned} {"role": "viewer"} => 204
+member: GET {root}/boards => 200 | some {"id": "{board}"}"#;
+    steps.run(asked).await;
+    let admin = admin_through_provider(&ts, &fake, &org_id).await;
+    let required = require_sso(&admin, &org_id, &fake, Passwords::Refused).await;
+    required.check_ok();
+    check_sso_required(&steps.ask("member: GET {root}/boards").await, &org_id);
+    ts.teardown().await;
     fake.stop();
 }
 
@@ -585,126 +322,49 @@ async fn a_board_of_a_team_is_listed_only_to_a_session_its_organization_takes() 
 /// holds it by name, and no longer once the team is taken off the board.
 #[tokio::test]
 async fn a_team_role_is_told_what_references_name_until_it_is_taken_off() {
-    let th = Setup::native().start().await.init_basic().await;
-    let at = format!("/w/{ROOT_WORKSPACE_ID}");
-    let own = made(&th.client2, &at, "private", "own").await;
-    let private = made(&th.client, &at, "private", HIDDEN).await;
-    let member = th.client2.me().await.id;
-    let team = group(&th, &member, "Readers").await;
-    let on_the_board = format!("{at}/containers/{}/teams/{}", private.board, team.id);
+    let (ts, mut steps) = started(Setup::native()).await;
+    let own = made(&ts.client2, ROOT_WS, "private", "own").await;
+    let private = made(&ts.client, ROOT_WS, "private", HIDDEN).await;
+    steps.name("path", format!("{ROOT_WS}/containers/{}", private.board));
+    team_of(&mut steps, "member").await;
 
-    check_as_nothing(&th.client2, &at, &private.both(), &own.card, "no role").await;
-    th.client
-        .put(&on_the_board, &json!({"role":"viewer"}))
-        .await
-        .check_no_content();
+    let (member, both) = (&ts.client2, private.both());
+    check_as_nothing(member, ROOT_WS, &both, &own.card, "no role").await;
+    steps
+        .run(r#"PUT {assigned} {"role": "viewer"} => 204"#)
+        .await;
     assert_eq!(
-        named(&resolved(&th.client2, &at, &private.both()).await),
+        named(&resolved(member, ROOT_WS, &both).await),
         [private.card.as_str()],
         "the team is on the board and not on the wiki"
     );
-    th.client.delete(&on_the_board).await.check_no_content();
-    check_as_nothing(&th.client2, &at, &private.both(), &own.card, "taken off").await;
-    th.teardown().await;
+    steps.run("DELETE {assigned} => 204").await;
+    check_as_nothing(member, ROOT_WS, &both, &own.card, "taken off").await;
+    ts.teardown().await;
 }
 
 #[tokio::test]
 async fn team_members_record_course_progress_and_appear_in_summary() {
-    let th = Setup::native().start().await.init_basic().await;
-    let at = format!("/w/{ROOT_WORKSPACE_ID}");
-    let owner = th.client.me().await.id;
-    let member = th.client2.me().await.id;
-    let course = th
-        .client
-        .post(
-            &format!("{at}/courses"),
-            &json!({"visibility": "private", "title": "Team Course"}),
-        )
-        .await;
-    course.check_created();
-    let course_id = course.value()["id"].as_str().expect("course id").to_owned();
-    let unit = th
-        .client
-        .post(
-            &format!("{at}/courses/{course_id}/units"),
-            &json!({"title": "U1"}),
-        )
-        .await;
-    unit.check_created();
-    let unit_id = unit.value()["id"].as_str().expect("unit id").to_owned();
-
-    let team = group(&th, &member, "Learners").await;
-    let assigned = format!("{at}/containers/{course_id}/teams/{}", team.id);
-    th.client
-        .put(&assigned, &json!({"role": "viewer"}))
-        .await
-        .check_no_content();
-
-    th.client2
-        .put(
-            &format!("{at}/courses/{course_id}/units/{unit_id}/progress"),
-            &json!({"completed": true}),
-        )
-        .await
-        .check_ok();
-    let summary: fvoci_model::CourseProgressSummary = th
-        .client
-        .get(&format!("{at}/courses/{course_id}/progress/summary"))
-        .await
-        .ok_json();
-    assert_eq!(summary.total_units, 1);
-    assert!(
-        summary
-            .members
-            .iter()
-            .any(|m| m.user_id == member && m.completed_units == 1),
-        "team learner counted in summary: {summary:?}"
-    );
-    assert!(
-        summary
-            .members
-            .iter()
-            .any(|m| m.user_id == owner && m.completed_units == 0),
-        "owner counted in summary: {summary:?}"
-    );
-    assert_eq!(summary.members.len(), 2, "owner + team learner");
-
-    // Holding both a direct role and an inherited team role must not duplicate the member.
-    th.client
-        .post(
-            &format!("{at}/containers/{course_id}/members"),
-            &json!({"userId": member, "role": "viewer"}),
-        )
-        .await
-        .check_ok();
-    let both: fvoci_model::CourseProgressSummary = th
-        .client
-        .get(&format!("{at}/courses/{course_id}/progress/summary"))
-        .await
-        .ok_json();
-    assert_eq!(both.members.len(), 2, "direct + team role deduplicated");
-    assert!(
-        both.members
-            .iter()
-            .any(|m| m.user_id == member && m.completed_units == 1),
-        "deduplicated learner keeps completed count: {both:?}"
-    );
-    th.client
-        .delete(&format!("{at}/containers/{course_id}/members/{member}"))
-        .await
-        .check_no_content();
-
-    th.client.delete(&assigned).await.check_no_content();
-    th.client2
-        .get(&format!("{at}/courses/{course_id}/progress"))
-        .await
-        .check_not_found();
-    let after: fvoci_model::CourseProgressSummary = th
-        .client
-        .get(&format!("{at}/courses/{course_id}/progress/summary"))
-        .await
-        .ok_json();
-    assert_eq!(after.members.len(), 1);
-    assert_eq!(after.members[0].user_id, owner);
-    th.teardown().await;
+    let (ts, mut steps) = started(Setup::native()).await;
+    let asked = r#"
+POST {root}/courses {"visibility": "private", "title": "Team Course"} => 201 | course=/id
+POST {root}/courses/{course}/units {"title": "U1"} => 201 | unit=/id"#;
+    steps.run(asked).await;
+    steps.name("path", steps.filled("{root}/containers/{course}"));
+    team_of(&mut steps, "member").await;
+    let asked = r#"
+PUT {assigned} {"role": "viewer"} => 204
+member: PUT {root}/courses/{course}/units/{unit}/progress {"completed": true} => 200
+GET {root}/courses/{course}/progress/summary => 200 | /totalUnits is 1 | /members len 2
+  | /members some {"userId": "{member}", "completedUnits": 1} | /members some {"userId": "{owner}", "completedUnits": 0}
+# Holding both a direct role and an inherited team role must not duplicate the member.
+POST {path}/members {"userId": "{member}", "role": "viewer"} => 200
+GET {root}/courses/{course}/progress/summary => 200 | /members len 2
+  | /members some {"userId": "{member}", "completedUnits": 1}
+DELETE {path}/members/{member} => 204
+DELETE {assigned} => 204
+member: GET {root}/courses/{course}/progress => 404
+GET {root}/courses/{course}/progress/summary => 200 | /members len 1 | /members/0/userId is "{owner}""#;
+    steps.run(asked).await;
+    ts.teardown().await;
 }

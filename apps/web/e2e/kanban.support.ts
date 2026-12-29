@@ -9,6 +9,7 @@
 import { expect, type CDPSession, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 import { boardPath } from './address.ts';
+import { pressAtRest } from './shell.support.ts';
 import { touchScreen } from './touch.support.ts';
 
 export interface Point {
@@ -208,7 +209,7 @@ export async function expectNoDrag(page: Page): Promise<void> {
 
 /** Chooses a line of the menu that is open: a dropdown, or on a compact page a sheet. */
 export async function choose(page: Page, action: string): Promise<void> {
-  await page.locator(`[data-action="${action}"]`).click();
+  await pressAtRest(page.locator(`[data-action="${action}"]`));
 }
 
 // ------------------------------------------------------------------ mouse

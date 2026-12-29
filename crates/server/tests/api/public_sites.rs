@@ -3,29 +3,53 @@
 //! organization's kill switch, its search as a search of the database, and its copy into
 //! another organization, which holds nothing of the people it came from.
 
-use fvoci_model::{OrgKind, UserWorkspace};
-use reqwest::{Method, StatusCode};
-use serde_json::{Value, json};
+use std::time::Duration;
 
-use crate::common::{
-    ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer, UNKNOWN_ID,
-};
-use crate::content_search::search;
+use reqwest::{Method, StatusCode};
+use serde_json::Value;
+
+use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::files::{upload_in, uploaded_id};
+use crate::own_space::own_workspace;
 use crate::references::made;
+use crate::steps::Steps;
 
 /// A server where an account starts organizations of its own: a reader's elsewhere.
 fn open(config: &mut fvoci_server::config::Configuration) {
     "open".clone_into(&mut config.org_creation);
 }
 
-fn settings(container: &str) -> String {
-    format!("{TEST_WS}/containers/{container}/public-site")
+/// The steps on a server, and in the workspace of its tests a container of each kind made
+/// by the first user: `board` with `card` and `wiki` with `page`. Each has its settings of a
+/// site at `of-board` and `of-wiki`. The first user is `me`, with their `username` and
+/// `email`.
+async fn with_containers(ts: &TestServer, visibility: &str, title: &str) -> Steps {
+    let mut steps = Steps::of(ts);
+    let made = made(&ts.client, TEST_WS, visibility, title).await;
+    let me = ts.client.me().await;
+    let email = ts.email_of(&me.username).await;
+    for (name, value) in [
+        ("board", &made.board),
+        ("card", &made.card),
+        ("wiki", &made.wiki),
+        ("page", &made.page),
+        ("me", &me.id),
+        ("username", &me.username),
+        ("email", &email),
+    ] {
+        steps.name(name, value);
+    }
+    for kind in ["board", "wiki"] {
+        let settings = format!("{TEST_WS}/containers/{}/public-site", steps.named(kind));
+        steps.name(&format!("of-{kind}"), settings);
+    }
+    steps
 }
 
-/// The site's settings as `owner` keeps them.
-async fn publish(owner: &Client, container: &str, site: Value) -> ApiResponse {
-    owner.put(&settings(container), &site).await
+/// An organization of the second user's, which its workspace `theirs` is of, to copy into.
+async fn a_readers_organization(steps: &mut Steps) {
+    let made = r#"member: POST /org {"name": "Readers"} => 201 | theirs=/id"#;
+    steps.run(made).await;
 }
 
 /// The page `/s/...` of the server, as a browser asks for it: status, `X-Robots-Tag`,
@@ -35,26 +59,14 @@ async fn page_of(th: &TestServer, path: &str) -> (StatusCode, String, String) {
     (answer.status, answer.header("x-robots-tag"), answer.text())
 }
 
-/// Checks that `text` names none of `people`; an empty name (no username) names nobody.
-#[track_caller]
-fn names_nobody(text: &str, people: &[&str]) {
-    for person in people.iter().filter(|person| !person.is_empty()) {
-        assert!(!text.contains(person), "{person} is named: {text}");
-    }
-}
-
-/// A page whose body mentions `who`, as `owner` writes it.
-async fn mention_in(owner: &Client, wiki: &str, page: &str, who: &str) {
-    let path = format!("{TEST_WS}/wikis/{wiki}/pages/{page}");
-    let read_at = owner.get(&path).await.value()["updatedAt"].clone();
-    let body = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-        {"type": "text", "text": "Ask about refunds "},
-        {"type": "mention", "attrs": {"userId": who}},
-    ]}]});
-    owner
-        .patch(&path, &json!({"readAt": read_at, "body": body}))
-        .await
-        .check_ok();
+/// The page of the wiki, whose body mentions the first user, as they write it.
+async fn mention_in(steps: &mut Steps) {
+    let asked = r#"
+GET {ws}/wikis/{wiki}/pages/{page} => 200 | read=/updatedAt
+PATCH {ws}/wikis/{wiki}/pages/{page} {"readAt": {read}, "body": {"type": "doc", "content": [{"type": "paragraph",
+  "content": [{"type": "text", "text": "Ask about refunds "}, {"type": "mention", "attrs": {"userId": "{me}"}}]}]}}
+  => 200"#;
+    steps.run(asked).await;
 }
 
 /// A published wiki is read, searched and described to whoever asks, naming nobody; a
@@ -62,102 +74,57 @@ async fn mention_in(owner: &Client, wiki: &str, page: &str, who: &str) {
 #[tokio::test]
 async fn a_published_wiki_is_read_searched_and_described_without_a_session() {
     let th = Setup::local_mode().start().await.init_basic().await;
-    let owner = &th.client;
-    let me = owner.me().await;
-    let mine = made(owner, TEST_WS, "private", "Refund policy").await;
-    mention_in(owner, &mine.wiki, &mine.page, &me.id).await;
-    let site = json!({"slug": "refunds", "enabled": true,
-        "siteTitle": "Help <center>", "siteDescription": "All \"about\" refunds"});
-    let kept: Value = publish(owner, &mine.wiki, site).await.ok_json();
-    assert_eq!(
-        (
-            &kept["slug"],
-            &kept["allowSearch"],
-            &kept["allowTemplateClone"],
-            &kept["allowIndexing"]
-        ),
-        (
-            &json!("refunds"),
-            &json!(true),
-            &json!(false),
-            &json!(false)
-        ),
-        "{kept}"
-    );
-    assert_eq!(owner.get(&settings(&mine.wiki)).await.value(), kept);
-    let people = [me.id.as_str(), me.username.as_str(), me.email.as_str()];
-
-    let anonymous = th.anonymous();
-    let shell = anonymous.get("/public/sites/refunds").await;
-    shell.check_ok();
-    assert_eq!(shell.value()["containerKind"], json!("wiki"));
-    assert_eq!(shell.value()["siteTitle"], json!("Help <center>"));
-    assert_eq!(shell.value()["pages"][0]["id"], json!(mine.page));
-    names_nobody(&shell.text(), &people);
-    let page = anonymous
-        .get(&format!("/public/sites/refunds/pages/{}", mine.page))
-        .await;
-    page.check_ok();
-    assert_eq!(page.value()["title"], json!("Refund policy"));
-    names_nobody(&page.text(), &people);
-    for elsewhere in [&mine.card, &mine.board, UNKNOWN_ID] {
-        let path = format!("/public/sites/refunds/pages/{elsewhere}");
-        anonymous.get(&path).await.check_not_found();
-    }
-    let hits = anonymous.get("/public/sites/refunds/search?q=REFUND").await;
-    assert_eq!(hits.value()[0]["id"], json!(mine.page), "{}", hits.text());
-    let long = "x".repeat(201);
-    for refused in [
-        format!("q={long}"),
-        "q=a&limit=31".to_owned(),
-        "limit=0".to_owned(),
-    ] {
-        let path = format!("/public/sites/refunds/search?{refused}");
-        anonymous.get(&path).await.check_bad_request();
-    }
+    let mut steps = with_containers(&th, "private", "Refund policy").await;
+    mention_in(&mut steps).await;
+    steps.name("long", "x".repeat(201));
+    let asked = r#"
+PUT {of-wiki} {"slug": "refunds", "enabled": true, "siteTitle": "Help <center>",
+  "siteDescription": "All \"about\" refunds"} => 200 | kept=/
+  | has {"slug": "refunds", "allowSearch": true, "allowTemplateClone": false, "allowIndexing": false}
+GET {of-wiki} => 200 | is {kept}
+nobody: GET /public/sites/refunds => 200 | has {"containerKind": "wiki", "siteTitle": "Help <center>"}
+  | /pages/0/id is "{page}"
+  | without {me} | without {username} | without {email}
+nobody: GET /public/sites/refunds/pages/{page} => 200 | /title is "Refund policy"
+  | without {me} | without {username} | without {email}
+nobody: GET /public/sites/refunds/pages/{card} => 404
+nobody: GET /public/sites/refunds/pages/{board} => 404
+nobody: GET /public/sites/refunds/pages/{unknown} => 404
+nobody: GET /public/sites/refunds/search?q=REFUND => 200 | /0/id is "{page}"
+nobody: GET /public/sites/refunds/search?q={long} => 400
+nobody: GET /public/sites/refunds/search?q=a&limit=31 => 400
+nobody: GET /public/sites/refunds/search?limit=0 => 400"#;
+    steps.run(asked).await;
 
     let (status, robots, html) = page_of(&th, "/s/refunds").await;
-    assert_eq!(
-        (status, robots.as_str()),
-        (StatusCode::OK, "noindex, nofollow")
-    );
-    assert!(
-        html.contains("<title>Help &lt;center&gt;</title>"),
-        "{html}"
-    );
-    assert!(
-        html.contains("content=\"All &quot;about&quot; refunds\""),
-        "{html}"
-    );
-    assert!(html.contains("<meta name=\"robots\" content=\"noindex, nofollow\" />"));
-    let (_, _, html) = page_of(&th, &format!("/s/refunds/{}", mine.page)).await;
-    assert!(
-        html.contains("<title>Refund policy · Help &lt;center&gt;</title>"),
-        "{html}"
-    );
+    let told = (status, robots.as_str());
+    assert_eq!(told, (StatusCode::OK, "noindex, nofollow"));
+    for held in [
+        "<title>Help &lt;center&gt;</title>",
+        "content=\"All &quot;about&quot; refunds\"",
+        "<meta name=\"robots\" content=\"noindex, nofollow\" />",
+    ] {
+        assert!(html.contains(held), "{held}: {html}");
+    }
+    let path = steps.filled("/s/refunds/{page}");
+    let (_, _, html) = page_of(&th, &path).await;
+    let title = "<title>Refund policy · Help &lt;center&gt;</title>";
+    assert!(html.contains(title), "{html}");
 
-    let quiet = json!({"slug": "refunds", "enabled": true, "allowSearch": false,
-        "allowIndexing": true});
-    publish(owner, &mine.wiki, quiet).await.check_ok();
-    let path = "/public/sites/refunds/search?q=refund";
-    anonymous.get(path).await.check_not_found();
+    let asked = r#"
+PUT {of-wiki} {"slug": "refunds", "enabled": true, "allowSearch": false, "allowIndexing": true} => 200
+nobody: GET /public/sites/refunds/search?q=refund => 404
+nobody: GET /public/sites/nothing-here => 404"#;
+    steps.run(asked).await;
     let (_, robots, html) = page_of(&th, "/s/refunds").await;
     assert_eq!(robots, "index, follow");
-    assert!(
-        html.contains("<title>Refund policy (its container)</title>"),
-        "{html}"
-    );
-    let (status, _, _) = page_of(&th, "/s/nothing-here").await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    anonymous
-        .get("/public/sites/nothing-here")
-        .await
-        .check_not_found();
+    let title = "<title>Refund policy (its container)</title>";
+    assert!(html.contains(title), "{html}");
     // What is no address reaches no lookup: a NUL, a byte that is no text, a name of
     // the server's own.
-    for slug in ["%00", "%FF%FE", "admin", "a%2Fb"] {
-        let path = format!("/public/sites/{slug}");
-        anonymous.get(&path).await.check_not_found();
+    let absent = "nobody: GET /public/sites/{slug} => 404";
+    for slug in ["nothing-here", "%00", "%FF%FE", "admin", "a%2Fb"] {
+        steps.each("slug", &[slug], absent).await;
         let (status, _, _) = page_of(&th, &format!("/s/{slug}")).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "/s/{slug}");
     }
@@ -168,30 +135,28 @@ async fn a_published_wiki_is_read_searched_and_described_without_a_session() {
 /// it is told how long to wait (429, `Retry-After`), and it still reads the site.
 #[tokio::test]
 async fn an_address_that_searches_a_site_too_often_is_told_to_wait() {
-    let th = Setup::local_mode()
-        .configure(|config| config.search.search_requests_per_second = 1)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let owner = &th.client;
-    let mine = made(owner, TEST_WS, "open", "Handbook").await;
-    let site = json!({"slug": "handbook", "enabled": true});
-    publish(owner, &mine.wiki, site).await.check_ok();
-    let anonymous = th.anonymous();
+    let setup = Setup::local_mode();
+    let setup = setup.configure(|config| config.search.search_requests_per_second = 1);
+    let th = setup.start().await.init_basic().await;
+    let mut steps = with_containers(&th, "open", "Handbook").await;
+    let published = r#"PUT {of-wiki} {"slug": "handbook", "enabled": true} => 200"#;
+    steps.run(published).await;
     // Two at once, then one a second: eight asked one after another meet the limit.
     let mut answers = Vec::new();
     for _ in 0..8 {
-        answers.push(anonymous.get("/public/sites/handbook/search?q=hand").await);
+        answers.push(
+            steps
+                .ask("nobody: GET /public/sites/handbook/search?q=hand")
+                .await,
+        );
     }
     answers[0].check_ok();
     let statuses: Vec<StatusCode> = answers.iter().map(|answer| answer.status).collect();
-    let refused = answers
-        .iter()
-        .find(|answer| answer.status == StatusCode::TOO_MANY_REQUESTS)
-        .unwrap_or_else(|| panic!("no search was held back: {statuses:?}"));
+    let held_back = |answer: &&ApiResponse| answer.status == StatusCode::TOO_MANY_REQUESTS;
+    let refused = answers.iter().find(held_back);
+    let refused = refused.unwrap_or_else(|| panic!("no search was held back: {statuses:?}"));
     assert!(!refused.header("retry-after").is_empty(), "{statuses:?}");
-    anonymous.get("/public/sites/handbook").await.check_ok();
+    steps.run("nobody: GET /public/sites/handbook => 200").await;
     th.teardown().await;
 }
 
@@ -201,33 +166,24 @@ async fn an_address_that_searches_a_site_too_often_is_told_to_wait() {
 /// it again once they are free.
 #[tokio::test]
 async fn a_busy_server_answers_a_search_of_a_site_503_as_it_answers_a_member() {
-    let th = Setup::local_mode()
-        .configure(|config| config.search.timeout = std::time::Duration::from_millis(300))
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let owner = &th.client;
-    let mine = made(owner, TEST_WS, "open", "Handbook").await;
-    let site = json!({"slug": "handbook", "enabled": true});
-    publish(owner, &mine.wiki, site).await.check_ok();
-    let anonymous = th.anonymous();
-    let path = "/public/sites/handbook/search?q=hand";
+    let setup = Setup::local_mode();
+    let setup = setup.configure(|config| config.search.timeout = Duration::from_millis(300));
+    let th = setup.start().await.init_basic().await;
+    let mut steps = with_containers(&th, "open", "Handbook").await;
+    let published = r#"PUT {of-wiki} {"slug": "handbook", "enabled": true} => 200"#;
+    steps.run(published).await;
 
     let held = th.app.hold_searches_of_the_database().await;
     assert!(!held.is_empty(), "the server has searches of the database");
-    let reader = anonymous.get(path).await;
-    let member = search(owner, TEST_WS, "hand").await;
+    let asked = r"
+nobody: GET /public/sites/handbook/search?q=hand => 503 | because search_unavailable
+GET {ws}/search?q=hand => 503 | because search_unavailable";
+    steps.run(asked).await;
     drop(held);
-    let free = anonymous.get(path).await;
+    steps
+        .run("nobody: GET /public/sites/handbook/search?q=hand => 200")
+        .await;
     th.teardown().await;
-
-    for (who, answer) in [("a reader", &reader), ("a member", &member)] {
-        answer.check_status(StatusCode::SERVICE_UNAVAILABLE);
-        let problem = answer.check_problem();
-        assert_eq!(problem["reason"], "search_unavailable", "{who}: {problem}");
-    }
-    free.check_ok();
 }
 
 /// A search of a site that waited its turn while the site was taken down reads nothing:
@@ -236,37 +192,28 @@ async fn a_busy_server_answers_a_search_of_a_site_503_as_it_answers_a_member() {
 /// as an address that opens nothing does.
 #[tokio::test]
 async fn a_search_that_waited_while_its_site_was_taken_down_finds_nothing() {
-    let th = Setup::local_mode()
-        .configure(|config| config.search.timeout = std::time::Duration::from_secs(10))
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let owner = &th.client;
-    let mine = made(owner, TEST_WS, "open", "Handbook").await;
-    let site = json!({"slug": "handbook", "enabled": true, "allowSearch": true});
-    publish(owner, &mine.wiki, site).await.check_ok();
-    let anonymous = th.anonymous();
-    let pages = format!("{TEST_WS}/wikis/{}/pages", mine.wiki);
+    let setup = Setup::local_mode();
+    let setup = setup.configure(|config| config.search.timeout = Duration::from_secs(10));
+    let th = setup.start().await.init_basic().await;
+    let mut steps = with_containers(&th, "open", "Handbook").await;
+    let published =
+        r#"PUT {of-wiki} {"slug": "handbook", "enabled": true, "allowSearch": true} => 200"#;
+    steps.run(published).await;
 
+    let mut searching = steps.clone();
     let held = th.app.hold_searches_of_the_database().await;
     let taken_down = async {
         // The search is let in and waits for a turn of the database meanwhile.
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        let down = json!({"slug": "handbook", "enabled": false});
-        publish(owner, &mine.wiki, down).await.check_ok();
-        let secret = json!({"title": "Hand-off of the secret plan"});
-        owner.post(&pages, &secret).await.check_created();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let asked = r#"
+PUT {of-wiki} {"slug": "handbook", "enabled": false} => 200
+POST {ws}/wikis/{wiki}/pages {"title": "Hand-off of the secret plan"} => 201"#;
+        steps.run(asked).await;
         drop(held);
     };
-    let (answer, ()) = tokio::join!(
-        anonymous.get("/public/sites/handbook/search?q=secret"),
-        taken_down
-    );
+    let search = "nobody: GET /public/sites/handbook/search?q=secret => 404 | without secret plan";
+    tokio::join!(searching.run(search), taken_down);
     th.teardown().await;
-
-    answer.check_status(StatusCode::NOT_FOUND);
-    assert!(!answer.text().contains("secret plan"), "{}", answer.text());
 }
 
 /// An address is four to sixty-four small letters, digits and hyphens, none the server
@@ -275,9 +222,8 @@ async fn a_search_that_waited_while_its_site_was_taken_down_finds_nothing() {
 #[tokio::test]
 async fn an_address_is_checked_and_held_by_one_site() {
     let th = Setup::local_mode().start().await.init_basic().await;
-    let owner = &th.client;
-    let mine = made(owner, TEST_WS, "open", "Docs").await;
-    for slug in [
+    let mut steps = with_containers(&th, "open", "Docs").await;
+    let slugs = [
         "",
         "abc",
         "Docs",
@@ -286,50 +232,20 @@ async fn an_address_is_checked_and_held_by_one_site() {
         "do_cs",
         "admin",
         "well-known",
-    ] {
-        let refused = publish(owner, &mine.board, json!({"slug": slug})).await;
-        refused.check_bad_request();
-        assert_eq!(refused.refused_at(), "/slug", "{slug}: {}", refused.text());
-    }
-    let long = json!({"slug": "docs", "siteTitle": "t".repeat(121)});
-    let refused = publish(owner, &mine.board, long).await;
-    assert_eq!(refused.refused_at(), "/siteTitle", "{}", refused.text());
-    let unknown = json!({"slug": "docs", "nobody": true});
-    publish(owner, &mine.board, unknown)
-        .await
-        .check_bad_request();
-
-    publish(owner, &mine.board, json!({"slug": "docs"}))
-        .await
-        .check_ok();
-    let taken = publish(owner, &mine.wiki, json!({"slug": "docs"})).await;
-    taken.check_status(StatusCode::CONFLICT);
-    assert_eq!(taken.error_reason(), "slug_taken", "{}", taken.text());
-    publish(owner, UNKNOWN_ID, json!({"slug": "else"}))
-        .await
-        .check_not_found();
-
-    let workspaces: Vec<UserWorkspace> = owner.get("/users/me/workspaces").await.ok_json();
-    let own = workspaces
-        .iter()
-        .find(|workspace| workspace.kind == OrgKind::Personal)
-        .expect("a space of one's own");
-    let own_ws = format!("/w/{}", own.id);
-    let board = owner
-        .post(
-            &format!("{own_ws}/boards"),
-            &json!({"visibility": "private"}),
-        )
-        .await
-        .value()["id"]
-        .as_str()
-        .expect("a board")
-        .to_owned();
-    let path = format!("{own_ws}/containers/{board}/public-site");
-    owner
-        .put(&path, &json!({"slug": "my-own", "enabled": true}))
-        .await
-        .check_forbidden();
+    ];
+    let refused = r#"PUT {of-board} {"slug": "{slug}"} => 400 | at /slug"#;
+    steps.each("slug", &slugs, refused).await;
+    steps.name("long", "t".repeat(121));
+    steps.name("own", own_workspace(&th.client).await.id);
+    let asked = r#"
+PUT {of-board} {"slug": "docs", "siteTitle": "{long}"} => 400 | at /siteTitle
+PUT {of-board} {"slug": "docs", "nobody": true} => 400
+PUT {of-board} {"slug": "docs"} => 200
+PUT {of-wiki} {"slug": "docs"} => 409 | because slug_taken
+PUT {ws}/containers/{unknown}/public-site {"slug": "else"} => 404
+POST /w/{own}/boards {"visibility": "private"} => 201 | own-board=/id
+PUT /w/{own}/containers/{own-board}/public-site {"slug": "my-own", "enabled": true} => 403"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -340,88 +256,38 @@ async fn an_address_is_checked_and_held_by_one_site() {
 #[tokio::test]
 async fn the_organizations_public_links_and_the_trash_take_a_site_down() {
     let th = Setup::local_mode().start().await.init_basic().await;
-    let owner = &th.client;
-    let mine = made(owner, TEST_WS, "open", "Roadmap").await;
-    let site = json!({"slug": "roadmap", "enabled": true, "allowTemplateClone": true});
-    publish(owner, &mine.board, site.clone()).await.check_ok();
-    let anonymous = th.anonymous();
-    let shell = anonymous.get("/public/sites/roadmap").await;
-    assert_eq!(
-        shell.value()["cards"][0]["id"],
-        json!(mine.card),
-        "{}",
-        shell.text()
-    );
-    assert_eq!(shell.value()["allowTemplateClone"], json!(true));
-
-    let org = crate::org_admin::org_of(&th).await;
-    let switch = |on: bool| json!({"publicLinks": on});
-    owner
-        .patch(&format!("/org/{org}"), &switch(false))
-        .await
-        .check_ok();
-    let card = format!("/public/sites/roadmap/pages/{}", mine.card);
-    for path in [
-        "/public/sites/roadmap",
-        "/public/sites/roadmap/search?q=road",
-        &card,
-    ] {
-        anonymous.get(path).await.check_not_found();
-    }
+    let mut steps = with_containers(&th, "open", "Roadmap").await;
+    steps.name("org", crate::org_admin::org_of(&th).await);
+    let site = r#"{"slug": "roadmap", "enabled": true, "allowTemplateClone": true}"#;
+    steps.name("site", site);
+    let asked = r#"
+PUT {of-board} {site} => 200
+nobody: GET /public/sites/roadmap => 200 | /cards/0/id is "{card}" | /allowTemplateClone is true
+PATCH /org/{org} {"publicLinks": false} => 200
+nobody: GET /public/sites/roadmap => 404
+nobody: GET /public/sites/roadmap/search?q=road => 404
+nobody: GET /public/sites/roadmap/pages/{card} => 404"#;
+    steps.run(asked).await;
     assert_eq!(page_of(&th, "/s/roadmap").await.0, StatusCode::NOT_FOUND);
-    let workspace = json!({"workspaceId": crate::common::TEST_WORKSPACE_ID});
-    let clone = th
-        .client2
-        .post("/public/sites/roadmap/clone", &workspace)
-        .await;
-    clone.check_not_found();
-    let refused = publish(owner, &mine.board, site.clone()).await;
-    refused.check_forbidden();
-    assert_eq!(refused.error_reason(), "public_links_off");
-    let down = json!({"slug": "roadmap", "enabled": false});
-    publish(owner, &mine.board, down).await.check_ok();
-    owner
-        .patch(&format!("/org/{org}"), &switch(true))
-        .await
-        .check_ok();
-    anonymous
-        .get("/public/sites/roadmap")
-        .await
-        .check_not_found();
-    publish(owner, &mine.board, site.clone()).await.check_ok();
-    anonymous.get("/public/sites/roadmap").await.check_ok();
-
-    let board = format!("{TEST_WS}/containers/{}", mine.board);
-    owner.delete(&board).await.check_no_content();
-    anonymous
-        .get("/public/sites/roadmap")
-        .await
-        .check_not_found();
-    owner
-        .post(&format!("{board}/restore"), &json!({}))
-        .await
-        .check_ok();
-    anonymous
-        .get("/public/sites/roadmap")
-        .await
-        .check_not_found();
     // The site comes back with the board, turned off, at its address.
-    let back = owner.get(&settings(&mine.board)).await.value();
-    assert_eq!(
-        (&back["slug"], &back["enabled"]),
-        (&json!("roadmap"), &json!(false)),
-        "{back}"
-    );
-    publish(owner, &mine.board, site).await.check_ok();
-    anonymous.get("/public/sites/roadmap").await.check_ok();
-    owner
-        .delete(&settings(&mine.board))
-        .await
-        .check_no_content();
-    anonymous
-        .get("/public/sites/roadmap")
-        .await
-        .check_not_found();
+    let asked = r#"
+member: POST /public/sites/roadmap/clone {"workspaceId": "{workspace}"} => 404
+PUT {of-board} {site} => 403 | because public_links_off
+PUT {of-board} {"slug": "roadmap", "enabled": false} => 200
+PATCH /org/{org} {"publicLinks": true} => 200
+nobody: GET /public/sites/roadmap => 404
+PUT {of-board} {site} => 200
+nobody: GET /public/sites/roadmap => 200
+DELETE {ws}/containers/{board} => 204
+nobody: GET /public/sites/roadmap => 404
+POST {ws}/containers/{board}/restore {} => 200
+nobody: GET /public/sites/roadmap => 404
+GET {of-board} => 200 | has {"slug": "roadmap", "enabled": false}
+PUT {of-board} {site} => 200
+nobody: GET /public/sites/roadmap => 200
+DELETE {of-board} => 204
+nobody: GET /public/sites/roadmap => 404"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -431,85 +297,36 @@ async fn the_organizations_public_links_and_the_trash_take_a_site_down() {
 /// the site's own workspace copies it there, beside the container it came from.
 #[tokio::test]
 async fn a_site_is_copied_into_another_organization_without_its_people() {
-    let th = Setup::local_mode()
-        .configure(open)
-        .start()
-        .await
-        .init_basic()
+    let setup = Setup::local_mode().configure(open);
+    let th = setup.start().await.init_basic().await;
+    let mut steps = with_containers(&th, "private", "Onboarding").await;
+    mention_in(&mut steps).await;
+    a_readers_organization(&mut steps).await;
+    steps.identify("member").await;
+    let asked = r#"
+POST {ws}/wikis/{wiki}/pages/{page}/comments {"body": {says a comment}} => 201
+PUT {of-wiki} {"slug": "onboarding", "enabled": true} => 200
+member: POST /public/sites/onboarding/clone {"workspaceId": "{theirs}"} => 404
+PUT {of-wiki} {"slug": "onboarding", "enabled": true, "allowTemplateClone": true} => 200
+nobody: POST /public/sites/onboarding/clone {"workspaceId": "{theirs}"} => 401
+member: POST /public/sites/onboarding/clone {"workspaceId": "{unknown}"} => 404
+member: POST /public/sites/onboarding/clone {"workspaceId": "{theirs}"} => 201 | copy=/container/id
+  | without {me} | without {username} | without {email}
+member: GET /w/{theirs}/wikis/{copy}/pages => 200 | copied=/0/id | ids=/*/id
+  | without {me} | without {username} | without {email}
+member: GET /w/{theirs}/wikis/{copy}/pages/{copied} => 200 | /createdBy is "{member}" | with Ask about refunds
+  | without {me} | without {username} | without {email}
+member: GET /w/{theirs}/wikis/{copy}/pages/{copied}/comments => 200 | is []
+member: GET /w/{theirs}/containers/{copy}/members => 200
+  | without {me} | without {username} | without {email}
+POST /public/sites/onboarding/clone {"workspaceId": "{workspace}"} => 201 | /container/id not "{wiki}"
+  | beside=/container/id"#;
+    steps.run(asked).await;
+    let pages = steps.json("{ids}").as_array().map_or(0, Vec::len);
+    steps.name("pages", pages.to_string());
+    steps
+        .run("GET {ws}/wikis/{beside}/pages => 200 | len {pages}")
         .await;
-    let owner = &th.client;
-    let me = owner.me().await;
-    let mine = made(owner, TEST_WS, "private", "Onboarding").await;
-    mention_in(owner, &mine.wiki, &mine.page, &me.id).await;
-    let said = json!({"body": {"type": "doc", "content": [
-        {"type": "paragraph", "content": [{"type": "text", "text": "a comment"}]},
-    ]}});
-    let comments = format!("{TEST_WS}/wikis/{}/pages/{}/comments", mine.wiki, mine.page);
-    owner.post(&comments, &said).await.check_created();
-    let site = json!({"slug": "onboarding", "enabled": true});
-    publish(owner, &mine.wiki, site).await.check_ok();
-
-    let reader = &th.client2;
-    let theirs: UserWorkspace = reader
-        .post("/org", &json!({"name": "Readers"}))
-        .await
-        .created_json();
-    let into = json!({"workspaceId": theirs.id});
-    let path = "/public/sites/onboarding/clone";
-    reader.post(path, &into).await.check_not_found();
-    let site = json!({"slug": "onboarding", "enabled": true, "allowTemplateClone": true});
-    publish(owner, &mine.wiki, site).await.check_ok();
-    th.anonymous().post(path, &into).await.check_unauthorized();
-    let elsewhere = json!({"workspaceId": UNKNOWN_ID});
-    reader.post(path, &elsewhere).await.check_not_found();
-
-    let copied = reader.post(path, &into).await;
-    copied.check_created();
-    let copy = copied.value()["container"]["id"]
-        .as_str()
-        .expect("a copy")
-        .to_owned();
-    let reader_id = reader.me().await.id;
-    let people = [me.id.as_str(), me.username.as_str(), me.email.as_str()];
-    names_nobody(&copied.text(), &people);
-    let at = format!("/w/{}", theirs.id);
-    let tree = reader.get(&format!("{at}/wikis/{copy}/pages")).await;
-    tree.check_ok();
-    names_nobody(&tree.text(), &people);
-    let page_id = tree.value()[0]["id"].as_str().expect("a page").to_owned();
-    let page = reader
-        .get(&format!("{at}/wikis/{copy}/pages/{page_id}"))
-        .await;
-    assert_eq!(
-        page.value()["createdBy"],
-        json!(reader_id),
-        "{}",
-        page.text()
-    );
-    assert!(page.text().contains("Ask about refunds"), "{}", page.text());
-    names_nobody(&page.text(), &people);
-    let comments = reader
-        .get(&format!("{at}/wikis/{copy}/pages/{page_id}/comments"))
-        .await;
-    assert_eq!(comments.value(), json!([]), "{}", comments.text());
-    let members = reader.get(&format!("{at}/containers/{copy}/members")).await;
-    names_nobody(&members.text(), &people);
-
-    let home = json!({"workspaceId": TEST_WORKSPACE_ID});
-    let beside = owner.post(path, &home).await;
-    beside.check_created();
-    let beside = beside.value()["container"]["id"].clone();
-    assert_ne!(beside, json!(mine.wiki));
-    let pages = owner
-        .get(&format!(
-            "{TEST_WS}/wikis/{}/pages",
-            beside.as_str().unwrap_or_default()
-        ))
-        .await;
-    assert_eq!(
-        pages.value().as_array().map(Vec::len),
-        tree.value().as_array().map(Vec::len)
-    );
     th.teardown().await;
 }
 
@@ -517,83 +334,36 @@ async fn a_site_is_copied_into_another_organization_without_its_people() {
 /// comments, nor the people its person properties name; nor are they shown.
 #[tokio::test]
 async fn a_board_site_is_copied_without_its_people_templates_or_comments() {
-    let th = Setup::local_mode()
-        .configure(open)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let owner = &th.client;
-    let me = owner.me().await;
-    let people = [me.id.as_str(), me.username.as_str(), me.email.as_str()];
-    let mine = made(owner, TEST_WS, "private", "Tasks").await;
-    let person = json!({"updatedCardProperties": [
-        {"id": "owner", "name": "Owner", "type": "person", "options": []},
-    ]});
-    let board = format!("{TEST_WS}/containers/{}", mine.board);
-    owner.patch(&board, &person).await.check_ok();
-    let cards = format!("{TEST_WS}/boards/{}/cards", mine.board);
-    let given = json!({"title": "Given", "properties": {"owner": me.id}});
-    let given = owner.post(&cards, &given).await.value()["id"]
-        .as_str()
-        .expect("a card")
-        .to_owned();
-    let template = json!({"title": "A template", "isTemplate": true});
-    owner.post(&cards, &template).await.check_created();
-    let said = json!({"body": {"type": "doc", "content": [
-        {"type": "paragraph", "content": [{"type": "text", "text": "a comment"}]},
-    ]}});
-    let comments = format!("{cards}/{given}/comments");
-    owner.post(&comments, &said).await.check_created();
-    let site = json!({"slug": "tasks", "enabled": true, "allowTemplateClone": true});
-    publish(owner, &mine.board, site).await.check_ok();
-
-    let shell = th.anonymous().get("/public/sites/tasks").await;
-    shell.check_ok();
-    assert!(!shell.text().contains("A template"), "{}", shell.text());
-    names_nobody(&shell.text(), &people);
-    let hits = th
-        .anonymous()
-        .get("/public/sites/tasks/search?q=given")
-        .await;
-    assert_eq!(hits.value()[0]["id"], json!(given), "{}", hits.text());
-    names_nobody(&hits.text(), &people);
-    let card = format!("/public/sites/tasks/pages/{given}");
-    names_nobody(&th.anonymous().get(&card).await.text(), &people);
-
-    let reader = &th.client2;
-    let theirs: UserWorkspace = reader
-        .post("/org", &json!({"name": "Readers"}))
-        .await
-        .created_json();
-    let into = json!({"workspaceId": theirs.id});
-    let copied = reader.post("/public/sites/tasks/clone", &into).await;
-    copied.check_created();
-    let copy = copied.value()["container"]["id"]
-        .as_str()
-        .expect("a copy")
-        .to_owned();
-    let at = format!("/w/{}", theirs.id);
-    let listed = reader.get(&format!("{at}/boards/{copy}/cards")).await;
-    listed.check_ok();
-    names_nobody(&listed.text(), &people);
-    assert!(!listed.text().contains("A template"), "{}", listed.text());
-    let copied_card = listed
-        .value()
-        .as_array()
-        .expect("cards")
-        .iter()
-        .find(|card| card["title"] == json!("Given"))
-        .and_then(|card| card["id"].as_str())
-        .expect("the card is copied")
-        .to_owned();
-    let path = format!("{at}/boards/{copy}/cards/{copied_card}/comments");
-    let comments = reader.get(&path).await;
-    assert!(
-        !comments.text().contains("a comment"),
-        "{}",
-        comments.text()
-    );
+    let setup = Setup::local_mode().configure(open);
+    let th = setup.start().await.init_basic().await;
+    let mut steps = with_containers(&th, "private", "Tasks").await;
+    a_readers_organization(&mut steps).await;
+    let asked = r#"
+PATCH {ws}/containers/{board} {"updatedCardProperties": [
+  {"id": "owner", "name": "Owner", "type": "person", "options": []}]} => 200
+POST {ws}/boards/{board}/cards {"title": "Given", "properties": {"owner": "{me}"}} => 201 | given=/id
+POST {ws}/boards/{board}/cards {"title": "A template", "isTemplate": true} => 201
+POST {ws}/boards/{board}/cards/{given}/comments {"body": {says a comment}} => 201
+PUT {of-board} {"slug": "tasks", "enabled": true, "allowTemplateClone": true} => 200
+nobody: GET /public/sites/tasks => 200 | without A template
+  | without {me} | without {username} | without {email}
+nobody: GET /public/sites/tasks/search?q=given => 200 | /0/id is "{given}"
+  | without {me} | without {username} | without {email}
+nobody: GET /public/sites/tasks/pages/{given} => 200
+  | without {me} | without {username} | without {email}
+member: POST /public/sites/tasks/clone {"workspaceId": "{theirs}"} => 201 | copy=/container/id"#;
+    steps.run(asked).await;
+    let asked = r"
+member: GET /w/{theirs}/boards/{copy}/cards => 200 | without A template
+  | without {me} | without {username} | without {email}";
+    let listed = steps.run(asked).await.value();
+    let mut cards = listed.as_array().expect("cards").iter();
+    let given = cards.find(|card| card["title"] == "Given");
+    let given = given.expect("the card is copied");
+    steps.name("copied", crate::diaries::text_of(given, "id"));
+    let asked = r"
+member: GET /w/{theirs}/boards/{copy}/cards/{copied}/comments => 200 | without a comment";
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -602,33 +372,16 @@ async fn a_board_site_is_copied_without_its_people_templates_or_comments() {
 #[tokio::test]
 async fn a_reference_to_a_card_template_keeps_no_identifier_on_the_site() {
     let th = Setup::local_mode().start().await.init_basic().await;
-    let owner = &th.client;
-    let mine = made(owner, TEST_WS, "open", "Linked").await;
-    let cards = format!("{TEST_WS}/boards/{}/cards", mine.board);
-    let id_of = |answer: ApiResponse| answer.value()["id"].as_str().expect("a card").to_owned();
-    let template = json!({"title": "A template", "isTemplate": true});
-    let template = id_of(owner.post(&cards, &template).await);
-    let other = id_of(owner.post(&cards, &json!({"title": "Other"})).await);
-    let refer = |id: &str| json!({"type": "reference", "attrs": {"id": id}});
-    let body = json!({"type": "doc", "content": [
-        {"type": "paragraph", "content": [refer(&other), refer(&template)]},
-    ]});
-    let card = json!({"title": "Names both", "body": body});
-    let card = id_of(owner.post(&cards, &card).await);
-    publish(
-        owner,
-        &mine.board,
-        json!({"slug": "linked", "enabled": true}),
-    )
-    .await
-    .check_ok();
-    let page = th
-        .anonymous()
-        .get(&format!("/public/sites/linked/pages/{card}"))
-        .await;
-    page.check_ok();
-    assert!(page.text().contains(&other), "{}", page.text());
-    assert!(!page.text().contains(&template), "{}", page.text());
+    let mut steps = with_containers(&th, "open", "Linked").await;
+    let asked = r#"
+POST {ws}/boards/{board}/cards {"title": "A template", "isTemplate": true} => 201 | template=/id
+POST {ws}/boards/{board}/cards {"title": "Other"} => 201 | other=/id
+POST {ws}/boards/{board}/cards {"title": "Names both", "body": {"type": "doc", "content": [{"type": "paragraph",
+  "content": [{"type": "reference", "attrs": {"id": "{other}"}}, {"type": "reference", "attrs": {"id": "{template}"}}]}
+  ]}} => 201 | both=/id
+PUT {of-board} {"slug": "linked", "enabled": true} => 200
+nobody: GET /public/sites/linked/pages/{both} => 200 | with {other} | without {template}"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -639,82 +392,48 @@ async fn a_reference_to_a_card_template_keeps_no_identifier_on_the_site() {
 /// site's page, missing (404).
 #[tokio::test]
 async fn a_site_serves_and_copies_only_the_files_it_shows() {
-    let th = Setup::local_mode()
-        .configure(open)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let owner = &th.client;
-    let mine = made(owner, TEST_WS, "private", "Assets").await;
-    let upload = |name: &'static str| {
-        let (owner, board) = (owner, &mine.board);
-        async move { uploaded_id(&upload_in(owner, TEST_WORKSPACE_ID, board, name, b"bytes").await) }
+    let setup = Setup::local_mode().configure(open);
+    let th = setup.start().await.init_basic().await;
+    let mut steps = with_containers(&th, "private", "Assets").await;
+    a_readers_organization(&mut steps).await;
+    for name in ["shown.png", "internal.pdf", "loose.txt"] {
+        let board = steps.named("board");
+        let uploaded = upload_in(&th.client, TEST_WORKSPACE_ID, board, name, b"bytes").await;
+        steps.name(name, uploaded_id(&uploaded));
+    }
+    let asked = r#"
+POST {ws}/boards/{board}/cards {"title": "Shows", "body": {"type": "doc", "content": [
+  {"type": "image", "attrs": {"fileId": "{shown.png}"}}]}} => 201 | shows=/id
+POST {ws}/boards/{board}/cards/{shows}/attachments {"fileId": "{internal.pdf}"} => 201
+PUT {of-board} {"slug": "assets", "enabled": true, "allowTemplateClone": true} => 200
+nobody: GET /public/sites/assets/files/{internal.pdf} => 404
+nobody: GET /public/sites/assets/files/{loose.txt} => 404"#;
+    steps.run(asked).await;
+    let robots = async |steps: &Steps, path: &str| {
+        let answer = steps
+            .ask(&format!("nobody: GET /public/sites/{path}"))
+            .await;
+        answer.check_ok();
+        answer.header("x-robots-tag")
     };
-    let shown = upload("shown.png").await;
-    let attached = upload("internal.pdf").await;
-    let loose = upload("loose.txt").await;
-    let image = json!({"type": "image", "attrs": {"fileId": shown}});
-    let cards = format!("{TEST_WS}/boards/{}/cards", mine.board);
-    let card = json!({"title": "Shows", "body": {"type": "doc", "content": [image]}});
-    let card: Value = owner.post(&cards, &card).await.created_json();
-    let card_id = card["id"].as_str().expect("a card");
-    let attachment = json!({"fileId": attached});
-    owner
-        .post(&format!("{cards}/{card_id}/attachments"), &attachment)
-        .await
-        .check_created();
-    let site = json!({"slug": "assets", "enabled": true, "allowTemplateClone": true});
-    publish(owner, &mine.board, site).await.check_ok();
-
-    let anonymous = th.anonymous();
-    let file = |id: &str| format!("/public/sites/assets/files/{id}");
-    let served = anonymous.get(&file(&shown)).await;
-    served.check_ok();
-    assert_eq!(served.header("x-robots-tag"), "noindex, nofollow");
-    for hidden in [&attached, &loose] {
-        anonymous.get(&file(hidden)).await.check_not_found();
-    }
-    let shell = anonymous.get("/public/sites/assets").await;
-    assert_eq!(shell.header("x-robots-tag"), "noindex, nofollow");
-    let (status, _, _) = page_of(&th, &format!("/s/assets/{card_id}")).await;
+    let shown = "assets/files/{shown.png}";
+    assert_eq!(robots(&steps, shown).await, "noindex, nofollow");
+    assert_eq!(robots(&steps, "assets").await, "noindex, nofollow");
+    let (status, _, _) = page_of(&th, &steps.filled("/s/assets/{shows}")).await;
     assert_eq!(status, StatusCode::OK);
-    let (status, _, html) = page_of(&th, &format!("/s/assets/{}", mine.page)).await;
+    let (status, _, html) = page_of(&th, &steps.filled("/s/assets/{page}")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert!(
-        html.contains("<title>Assets (its container)</title>"),
-        "{html}"
-    );
-    let indexed = json!({"slug": "assets", "enabled": true, "allowTemplateClone": true,
-        "allowIndexing": true});
-    publish(owner, &mine.board, indexed).await.check_ok();
-    assert_eq!(
-        anonymous.get(&file(&shown)).await.header("x-robots-tag"),
-        ""
-    );
-    let shell = anonymous.get("/public/sites/assets").await;
-    assert_eq!(shell.header("x-robots-tag"), "noindex, nofollow");
-
-    let reader = &th.client2;
-    let theirs: UserWorkspace = reader
-        .post("/org", &json!({"name": "Readers"}))
-        .await
-        .created_json();
-    let into = json!({"workspaceId": theirs.id});
-    let copied = reader.post("/public/sites/assets/clone", &into).await;
-    copied.check_created();
-    let copy = copied.value()["container"]["id"]
-        .as_str()
-        .expect("a copy")
-        .to_owned();
-    let files = reader
-        .get(&format!("/w/{}/containers/{copy}/files", theirs.id))
-        .await;
-    files.check_ok();
-    assert!(files.text().contains("shown.png"), "{}", files.text());
-    for left in ["internal.pdf", "loose.txt"] {
-        assert!(!files.text().contains(left), "{left}: {}", files.text());
-    }
+    let title = "<title>Assets (its container)</title>";
+    assert!(html.contains(title), "{html}");
+    let asked = r#"
+PUT {of-board} {"slug": "assets", "enabled": true, "allowTemplateClone": true, "allowIndexing": true} => 200"#;
+    steps.run(asked).await;
+    assert_eq!(robots(&steps, shown).await, "");
+    assert_eq!(robots(&steps, "assets").await, "noindex, nofollow");
+    let asked = r#"
+member: POST /public/sites/assets/clone {"workspaceId": "{theirs}"} => 201 | copy=/container/id
+member: GET /w/{theirs}/containers/{copy}/files => 200 | with shown.png | without internal.pdf | without loose.txt"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -724,25 +443,22 @@ async fn a_site_serves_and_copies_only_the_files_it_shows() {
 #[tokio::test]
 async fn copies_of_addresses_that_open_nothing_count_against_the_client() {
     let th = Setup::local_mode().start().await.init_basic().await;
-    let owner = &th.client;
-    let mine = made(owner, TEST_WS, "open", "Guide").await;
-    let site = json!({"slug": "guide", "enabled": true, "allowTemplateClone": true});
-    publish(owner, &mine.wiki, site).await.check_ok();
-    let reader = &th.client2;
-    let nowhere = json!({"workspaceId": ""});
-    for slug in ["guide", "no-such-site"] {
-        let path = format!("/public/sites/{slug}/clone");
-        reader.post(&path, &nowhere).await.check_bad_request();
-    }
-    let into = json!({"workspaceId": TEST_WORKSPACE_ID});
+    let mut steps = with_containers(&th, "open", "Guide").await;
+    let asked = r#"
+PUT {of-wiki} {"slug": "guide", "enabled": true, "allowTemplateClone": true} => 200
+member: POST /public/sites/guide/clone {"workspaceId": ""} => 400
+member: POST /public/sites/no-such-site/clone {"workspaceId": ""} => 400"#;
+    steps.run(asked).await;
     for at in 0..fvoci_server::app::MAX_SHARED_READ_FAILURES {
-        let path = format!("/public/sites/guess-{at}/clone");
-        reader.post(&path, &into).await.check_not_found();
+        steps.name("at", at.to_string());
+        let asked = r#"
+member: POST /public/sites/guess-{at}/clone {"workspaceId": "{workspace}"} => 404"#;
+        steps.run(asked).await;
     }
-    let held = reader.post("/public/sites/guide/clone", &into).await;
-    held.check_status(StatusCode::TOO_MANY_REQUESTS);
-    let read = th.anonymous().get("/public/sites/guide").await;
-    read.check_status(StatusCode::TOO_MANY_REQUESTS);
+    let asked = r#"
+member: POST /public/sites/guide/clone {"workspaceId": "{workspace}"} => 429
+nobody: GET /public/sites/guide => 429"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -752,124 +468,43 @@ async fn copies_of_addresses_that_open_nothing_count_against_the_client() {
 /// or its thread, reaches a reader or the copy, which takes none of the page's threads.
 #[tokio::test]
 async fn a_site_shows_and_copies_its_pages_as_accepted() {
-    let th = Setup::local_mode()
-        .configure(open)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let owner = &th.client;
-    let me = owner.me().await;
-    let mine = made(owner, TEST_WS, "private", "Field guide").await;
-    let (suggestion, thread) = reviewed(owner, &me.id, &mine.wiki, &mine.page).await;
-    let site = json!({"slug": "field-guide", "enabled": true, "allowTemplateClone": true});
-    publish(owner, &mine.wiki, site).await.check_ok();
-    // The words of the page's paragraph, whichever nodes hold them.
-    let said = |page: &Value| -> String {
-        let nodes = page["body"]["content"][0]["content"].as_array();
-        nodes
-            .into_iter()
-            .flatten()
-            .filter_map(|node| node["text"].as_str())
-            .collect()
-    };
-    let review = [
-        suggestion.as_str(),
-        thread.as_str(),
-        me.id.as_str(),
-        "1765000000000",
-        "proposed",
-        "marks",
-    ];
-
-    let page = th
-        .anonymous()
-        .get(&format!("/public/sites/field-guide/pages/{}", mine.page))
-        .await;
-    page.check_ok();
-    assert_eq!(
-        said(&page.value()),
-        "kept withdrawn noted",
-        "{}",
-        page.text()
-    );
-    for gone in review {
-        assert!(
-            !page.text().contains(gone),
-            "{gone} is shown: {}",
-            page.text()
-        );
+    const AS_ACCEPTED: &str = "200 | without {suggestion} | without {thread} | without {me} \
+         | without 1765000000000 | without proposed | without marks";
+    let setup = Setup::local_mode().configure(open);
+    let th = setup.start().await.init_basic().await;
+    let mut steps = with_containers(&th, "private", "Field guide").await;
+    a_readers_organization(&mut steps).await;
+    // The page has a suggested insertion, a suggested deletion (both by the first user) and
+    // the anchor of an inline thread started on it.
+    steps.name("suggestion", fvoci_model::new_id());
+    steps.name("meta", steps.filled("{suggestion}|{me}|1765000000000"));
+    let asked = r#"
+POST {ws}/blocks/{page}/inline-threads {"anchorQuote": "noted", "body": "a note"} => 201 | thread=/id
+GET {ws}/wikis/{wiki}/pages/{page} => 200 | read=/updatedAt
+PATCH {ws}/wikis/{wiki}/pages/{page} {"readAt": {read}, "body": {"type": "doc", "content": [{"type": "paragraph",
+  "content": [{"type": "text", "text": "kept "},
+  {"type": "text", "text": "proposed ", "marks": [{"type": "suggestionInsert", "attrs": {"meta": "{meta}"}}]},
+  {"type": "text", "text": "withdrawn ", "marks": [{"type": "suggestionDelete", "attrs": {"meta": "{meta}"}}]},
+  {"type": "text", "text": "noted", "marks": [{"type": "inlineComment", "attrs": {"threadId": "{thread}"}}]}
+  ]}]}} => 200
+PUT {of-wiki} {"slug": "field-guide", "enabled": true, "allowTemplateClone": true} => 200
+member: POST /public/sites/field-guide/clone {"workspaceId": "{theirs}"} => 201 | copy=/container/id
+member: GET /w/{theirs}/wikis/{copy}/pages => 200 | copied=/0/id
+member: GET /w/{theirs}/blocks/{copied}/inline-threads => 200 | is []"#;
+    steps.run(asked).await;
+    for page in [
+        "nobody: GET /public/sites/field-guide/pages/{page}",
+        "member: GET /w/{theirs}/wikis/{copy}/pages/{copied}",
+    ] {
+        let page = steps.run(&format!("{page} => {AS_ACCEPTED}")).await;
+        // The words of the page's paragraph, whichever nodes hold them.
+        let body = page.value();
+        let nodes = body["body"]["content"][0]["content"].as_array();
+        let words = nodes.into_iter().flatten().map(|node| &node["text"]);
+        let said: String = words.filter_map(Value::as_str).collect();
+        assert_eq!(said, "kept withdrawn noted", "{}", page.text());
     }
-
-    let reader = &th.client2;
-    let theirs: UserWorkspace = reader
-        .post("/org", &json!({"name": "Readers"}))
-        .await
-        .created_json();
-    let into = json!({"workspaceId": theirs.id});
-    let copied = reader.post("/public/sites/field-guide/clone", &into).await;
-    copied.check_created();
-    let copy = copied.value()["container"]["id"]
-        .as_str()
-        .expect("a copy")
-        .to_owned();
-    let at = format!("/w/{}", theirs.id);
-    let tree = reader.get(&format!("{at}/wikis/{copy}/pages")).await;
-    let page_id = tree.value()[0]["id"].as_str().expect("a page").to_owned();
-    let page = reader
-        .get(&format!("{at}/wikis/{copy}/pages/{page_id}"))
-        .await;
-    assert_eq!(
-        said(&page.value()),
-        "kept withdrawn noted",
-        "{}",
-        page.text()
-    );
-    for gone in review {
-        assert!(
-            !page.text().contains(gone),
-            "{gone} is copied: {}",
-            page.text()
-        );
-    }
-    let copied_threads = reader
-        .get(&format!("{at}/blocks/{page_id}/inline-threads"))
-        .await;
-    assert_eq!(
-        copied_threads.value(),
-        json!([]),
-        "{}",
-        copied_threads.text()
-    );
     th.teardown().await;
-}
-
-/// Writes `owner`'s page `page` of `wiki` with a suggested insertion, a suggested deletion
-/// (both by `me`) and the anchor of an inline thread started on it; gives the
-/// suggestion's identifier and the thread's.
-async fn reviewed(owner: &Client, me: &str, wiki: &str, page: &str) -> (String, String) {
-    let threads = format!("{TEST_WS}/blocks/{page}/inline-threads");
-    let thread = owner
-        .post(&threads, &json!({"anchorQuote": "noted", "body": "a note"}))
-        .await;
-    thread.check_created();
-    let thread = thread.value()["id"].as_str().expect("a thread").to_owned();
-    let suggestion = fvoci_model::new_id();
-    let meta = format!("{suggestion}|{me}|1765000000000");
-    let marked = |text: &str, mark: Value| json!({"type": "text", "text": text, "marks": [mark]});
-    let body = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-        {"type": "text", "text": "kept "},
-        marked("proposed ", json!({"type": "suggestionInsert", "attrs": {"meta": meta}})),
-        marked("withdrawn ", json!({"type": "suggestionDelete", "attrs": {"meta": meta}})),
-        marked("noted", json!({"type": "inlineComment", "attrs": {"threadId": thread}})),
-    ]}]});
-    let path = format!("{TEST_WS}/wikis/{wiki}/pages/{page}");
-    let read_at = owner.get(&path).await.value()["updatedAt"].clone();
-    owner
-        .patch(&path, &json!({"readAt": read_at, "body": body}))
-        .await
-        .check_ok();
-    (suggestion, thread)
 }
 
 /// A board's site names no board a two-way relation of it is paired with (29N), as its
@@ -877,51 +512,21 @@ async fn reviewed(owner: &Client, me: &str, wiki: &str, page: &str) -> (String, 
 /// half. The site's copy keeps neither, nor the board's card ID prefix.
 #[tokio::test]
 async fn a_board_site_names_no_board_its_relations_are_paired_with() {
-    let th = Setup::local_mode()
-        .configure(open)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let owner = &th.client;
-    let shown = made(owner, TEST_WS, "private", "Roadmap").await;
-    let hidden = made(owner, TEST_WS, "private", "Plans").await;
-    let board = format!("{TEST_WS}/containers/{}", shown.board);
-    owner
-        .patch(&board, &json!({"cardIdPrefix": "ROAD"}))
-        .await
-        .check_ok();
-    let pair = json!({"updatedCardProperties": [{
-        "id": "plans", "name": "Plans", "type": "relation",
-        "pairedBoardId": hidden.board, "pairedPropertyId": "roadmap",
-    }]});
-    owner.patch(&board, &pair).await.check_ok();
-    let site = json!({"slug": "roadmap", "enabled": true, "allowTemplateClone": true});
-    publish(owner, &shown.board, site).await.check_ok();
-
-    let shell = th.anonymous().get("/public/sites/roadmap").await;
-    shell.check_ok();
-    assert!(!shell.text().contains(&hidden.board), "{}", shell.text());
-    let properties = shell.value()["cardProperties"].clone();
-    let plans = properties
-        .as_array()
-        .and_then(|all| all.iter().find(|one| one["id"] == json!("plans")))
-        .expect("the relation is on the site")
-        .clone();
-    assert_eq!(plans["type"], json!("relation"), "{plans}");
-    assert!(plans["pairedBoardId"].is_null(), "{plans}");
-    assert!(plans["pairedPropertyId"].is_null(), "{plans}");
-
-    let reader = &th.client2;
-    let theirs: UserWorkspace = reader
-        .post("/org", &json!({"name": "Readers"}))
-        .await
-        .created_json();
-    let into = json!({"workspaceId": theirs.id});
-    let copied = reader.post("/public/sites/roadmap/clone", &into).await;
-    copied.check_created();
-    let copy = copied.value()["container"].clone();
-    assert!(copy["cardIdPrefix"].is_null(), "{copy}");
-    assert!(!copy.to_string().contains(&hidden.board), "{copy}");
+    let setup = Setup::local_mode().configure(open);
+    let th = setup.start().await.init_basic().await;
+    let mut steps = with_containers(&th, "private", "Roadmap").await;
+    a_readers_organization(&mut steps).await;
+    let hidden = made(&th.client, TEST_WS, "private", "Plans").await;
+    steps.name("hidden", hidden.board);
+    let asked = r#"
+PATCH {ws}/containers/{board} {"cardIdPrefix": "ROAD"} => 200
+PATCH {ws}/containers/{board} {"updatedCardProperties": [{"id": "plans", "name": "Plans", "type": "relation",
+  "pairedBoardId": "{hidden}", "pairedPropertyId": "roadmap"}]} => 200
+PUT {of-board} {"slug": "roadmap", "enabled": true, "allowTemplateClone": true} => 200
+nobody: GET /public/sites/roadmap => 200 | without {hidden} | /cardProperties some {"id": "plans",
+  "type": "relation"} | without pairedBoardId | without pairedPropertyId
+member: POST /public/sites/roadmap/clone {"workspaceId": "{theirs}"} => 201 | /container/cardIdPrefix is null
+  | without {hidden}"#;
+    steps.run(asked).await;
     th.teardown().await;
 }

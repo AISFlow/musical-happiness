@@ -73,6 +73,20 @@ describe('the chips of a filter', () => {
     expect(chips()).toEqual([]);
   });
 
+  it('stand under a tool whose popover opens at the first click, before its editor is loaded', async () => {
+    await mount(group('and', ALPHA));
+    const tool = document.querySelector('[data-tool="filter"]');
+    if (!tool) throw new Error('no tool of the filter');
+    expect(screen.queryByTestId('filter-editor')).toBeNull();
+    await fireEvent.click(tool);
+    const popover = document.querySelector('[data-presentation="popover"]');
+    expect(popover).not.toBeNull();
+    // Still cold: no test before this one in the file has opened the filter.
+    expect(screen.queryByTestId('filter-editor')).toBeNull();
+    // The editor comes into the popover that is open already.
+    expect(popover).toContainElement(await screen.findByTestId('filter-editor'));
+  });
+
   it('take one condition out in one step of undo, and hand the focus to the next', async () => {
     const { board, stored } = await mount(group('and', TODO, ALPHA));
     await fireEvent.click(clear('Status: To do'));

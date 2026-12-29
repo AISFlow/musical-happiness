@@ -1,11 +1,14 @@
 <!--
   The reader's work across the boards of a workspace (`/w/{workspaceId}/my-work`): four lenses
-  on their cards, in one list, with the actions that need no opening of the card. Only boards
-  are read, and only this workspace's (my-work-store.svelte.ts).
+  on their cards, in one list, with the actions that need no opening of the card, on one or on
+  several chosen together (my-work-triage.svelte.ts). Only boards are read, and only this
+  workspace's (my-work-store.svelte.ts). The reader's own plan of today and focus timer are the
+  page's to give (`WorkDay`).
 -->
 <script lang="ts">
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
   import { onDestroy, tick, untrack } from 'svelte';
+  import { on } from 'svelte/events';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import {
@@ -16,29 +19,45 @@
   import { focusAdrift } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
-  import { displayCalendarDate, type DisplayContext } from '$lib/logic/format.ts';
+  import { displayCalendarDate, displayTime, type DisplayContext } from '$lib/logic/format.ts';
   import { claimPatch, donePatch, duePatch, type WorkPatch } from '$lib/logic/my-work-actions.ts';
+  import type { BatchAction } from '$lib/logic/my-work-batch.ts';
   import type { WorkItem } from '$lib/logic/my-work.ts';
+  import { CARD_BATCH_LIMIT } from '$lib/state/backend.ts';
   import { DeviceToday } from '$lib/state/device-today.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import type { WorkActions } from './my-work-actions-of.ts';
+  import type { WorkActions, WorkDay } from './my-work-actions-of.ts';
   import { WORK_LIMITS } from './my-work-read.ts';
   import { MyWorkStore } from './my-work-store.svelte.ts';
-  import { boardTitle, LENS_EMPTY } from './my-work-texts.ts';
+  import { boardTitle, cardTitle, LENS_EMPTY, runText } from './my-work-texts.ts';
+  import { WorkTriage } from './my-work-triage.svelte.ts';
   import { MyWorkView } from './my-work-view.svelte.ts';
+  import MyWorkBatchBar from './MyWorkBatchBar.svelte';
   import MyWorkControls from './MyWorkControls.svelte';
+  import MyWorkExport from './MyWorkExport.svelte';
   import MyWorkList from './MyWorkList.svelte';
 
-  interface Props {
+  interface Props extends WorkDay {
     workspace: Workspace;
     workspaceId: string;
     hrefOf: (boardId: string, cardId: string) => string;
     onOpenCard: (boardId: string, cardId: string) => void;
   }
 
-  let { workspace, workspaceId, hrefOf, onOpenCard }: Props = $props();
+  let {
+    workspace,
+    workspaceId,
+    hrefOf,
+    onOpenCard,
+    isPlannedToday,
+    onPlanToday,
+    onFocusCard,
+  }: Props = $props();
+
+  /** How long what came of a press is said, in milliseconds. */
+  const SAID_MS = 8000;
 
   // The screen is made anew for another workspace or reader (`MyWorkPage` keys it).
   // svelte-ignore state_referenced_locally
@@ -46,8 +65,11 @@
   const today = new DeviceToday(() => workspace.regional.timeZone);
   // svelte-ignore state_referenced_locally
   const view = new MyWorkView(workspace, store, today);
+  // svelte-ignore state_referenced_locally
+  const triage = new WorkTriage(workspace, store, view);
   onDestroy(() => {
     store.dispose();
+    clearTimeout(silence);
   });
   nameWindow(() => [m.my_work_title()]);
 
@@ -103,10 +125,71 @@
     void keepFocus(at);
   }
 
+  let said = $state('');
+  let silence: ReturnType<typeof setTimeout> | undefined;
+
+  function say(text: string): void {
+    said = text;
+    clearTimeout(silence);
+    silence = setTimeout(() => {
+      said = '';
+    }, SAID_MS);
+  }
+
+  $effect(() => {
+    triage.keepShown();
+  });
+
+  const sayFull = (): void => {
+    say(m.bulk_full({ limit: CARD_BATCH_LIMIT }));
+  };
+
+  /** Lets the cards chosen go; a focus on their bar goes to the first of them. */
+  function clearChosen(): void {
+    const at = view.entries.findIndex(
+      (entry) => entry.kind === 'card' && triage.has(entry.item.card.id),
+    );
+    triage.clear();
+    void keepFocus(at);
+  }
+
+  const escapes = (root: HTMLElement): (() => void) =>
+    on(root, 'keydown', (event) => {
+      if (event.key === 'Escape' && !event.defaultPrevented && triage.count > 0) clearChosen();
+    });
+
+  async function apply(action: BatchAction): Promise<void> {
+    const run = await triage.apply(action);
+    if (!run) return;
+    say(runText(run));
+    await keepFocus(0);
+  }
+
+  function planToday({ card }: WorkItem): void {
+    const planned = onPlanToday?.(card.id);
+    const title = cardTitle(card.title);
+    if (!planned) {
+      say(m.today_plan_no_room({ title }));
+      return;
+    }
+    const { hourCycle } = workspace.regional;
+    const time = displayTime(planned.at, { ...context, hourCycle });
+    const added = m.my_work_plan_added({ title, time });
+    say(planned.kept ? added : `${added} ${m.today_plan_not_kept()}`);
+  }
+
+  async function focusCard(item: WorkItem): Promise<void> {
+    if (!(await onFocusCard?.(item))) return;
+    say(m.my_work_focus_started({ title: cardTitle(item.card.title) }));
+  }
+
   const actions: WorkActions = {
     href: ({ card, on }) => hrefOf(on.board.id, card.id),
     open: ({ card, on }) => {
       onOpenCard(on.board.id, card.id);
+    },
+    choose: ({ card }) => {
+      if (!triage.toggle(card.id)) sayFull();
     },
     toggle: (item) => {
       change(item, donePatch(item, store.before(item.card.id)));
@@ -117,12 +200,18 @@
     claim: (item) => {
       change(item, claimPatch(item, view.reader.me));
     },
+    get plan() {
+      return onPlanToday && planToday;
+    },
+    get focus() {
+      return onFocusCard && ((item: WorkItem) => void focusCard(item));
+    },
     nameOf: (userId) => workspace.userName(userId) ?? m['centerPanel.unknown-user'](),
     dateOf: (day) => displayCalendarDate(day, context),
   };
 </script>
 
-<div class="screen" bind:this={scroller} data-testid="my-work-page">
+<div class="screen" bind:this={scroller} {@attach escapes} data-testid="my-work-page">
   <div class="inner">
     <div class="above" bind:offsetHeight={above}>
       <header class="head">
@@ -134,6 +223,17 @@
             {m.my_work_reading({ answered: store.answered, asked: store.asked })}
           {/if}
         </p>
+        {#if ready}
+          <MyWorkExport
+            {workspace}
+            file={{
+              items: view.shown,
+              reader: view.reader,
+              lens: view.lens,
+              hrefOf: actions.href,
+            }}
+          />
+        {/if}
         <IconButton
           variant="quiet"
           label={m.my_work_refresh()}
@@ -178,7 +278,15 @@
             testId="my-work-cut"
           />
         {/if}
-        <MyWorkControls {view} boards={store.boards} />
+        <MyWorkControls
+          {view}
+          boards={store.boards}
+          locale={workspace.locale}
+          busy={triage.run !== undefined}
+          onChooseShown={() => {
+            if (!triage.chooseShown()) sayFull();
+          }}
+        />
       {/if}
     </div>
 
@@ -192,6 +300,9 @@
           reader={view.reader}
           {context}
           saving={store.saving}
+          busy={triage.run !== undefined}
+          isChosen={(cardId: string) => triage.has(cardId)}
+          isPlanned={(cardId: string) => isPlannedToday?.(cardId) ?? false}
           {actions}
         />
       {:else if store.boards.length === 0}
@@ -214,6 +325,18 @@
       {:else}
         <EmptyState title={LENS_EMPTY[view.lens]()} testId="my-work-empty" />
       {/if}
+      <div class="dock">
+        <p role="status" class={{ said }} data-testid="my-work-said">{said}</p>
+        {#if triage.count > 0 || triage.run}
+          <MyWorkBatchBar
+            {triage}
+            today={today.date}
+            locale={workspace.locale}
+            onApply={(action: BatchAction) => void apply(action)}
+            onClear={clearChosen}
+          />
+        {/if}
+      </div>
     {:else if workspace.entered !== 'failed' && store.status !== 'failed'}
       <PageLoadingSkeleton rows={6} testId="my-work-loading" />
     {/if}
@@ -257,6 +380,26 @@
   h1 {
     font-size: 1.375rem;
     font-weight: 600;
+  }
+
+  /* Over the end of the list while there is more of it, and after it at its end. */
+  .dock {
+    position: sticky;
+    bottom: calc(0.5rem + max(var(--safe-bottom), var(--keyboard)));
+    z-index: 10;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.375rem;
+    margin-top: 0.75rem;
+  }
+
+  .said {
+    justify-self: center;
+    padding: 0.25rem 0.625rem;
+    border-radius: 0.375rem;
+    background: var(--foreground);
+    color: var(--background);
+    font-size: 0.8125rem;
   }
 
   @container my-work (max-width: 30rem) {

@@ -20,6 +20,7 @@ import {
   kpi,
   marks,
   openInsights,
+  tool,
 } from './board-insights.support.ts';
 import { dialog as cardDialog } from './kanban.support.ts';
 
@@ -127,6 +128,18 @@ test('a public link: counted and opened, never filtered, its people unknown', as
   await page.goto(`/shared/${BOARD_ID}?r=tok`);
   await expect(header(page)).toBeVisible();
   await expect(cards(page)).toHaveCount(3);
+  // The insights are all that "…" has for this reader, and in the whole row they have a button:
+  // a public link offers no file of its view.
+  await expect(tool(page, 'views')).toHaveText('Table');
+  if ((await header(page).getAttribute('data-layout')) === 'row') {
+    await expect(tool(page, 'insights')).toBeVisible();
+    await expect(tool(page, 'more')).toHaveCount(0);
+  } else {
+    await tool(page, 'more').click();
+    await expect(page.getByRole('menuitem')).toHaveText(['Insights']);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menuitem')).toHaveCount(0);
+  }
   await openInsights(page, 'auto');
   await expect(kpi(page, 'total')).toContainText('3');
   await expect(kpi(page, 'unassigned')).toContainText('1');

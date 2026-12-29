@@ -157,7 +157,7 @@ describe('the reader store', () => {
     const createHighlight = vi.fn(() => Promise.resolve(made));
     const store = new ReaderStore('ws', () => Promise.resolve(api({ highlight: createHighlight })));
     store.open = { item: item('a'), contentMarkdown: 'q', highlights: [made] };
-    await store.highlight({ start: 0, end: 1, text: 'q' }, '', 'yellow');
+    await store.highlighting.add({ start: 0, end: 1, text: 'q' }, '', 'yellow');
     expect(store.open.highlights.map((one) => one.id)).toEqual(['h1']);
   });
 

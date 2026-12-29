@@ -10,9 +10,9 @@ import {
   drawMarkdown,
   markHighlights,
   offsetOf,
-  quoteMarkdown,
   selectionIn,
 } from '$lib/features/reader/reader-markdown.ts';
+import { quoteMarkdown } from '$lib/logic/reader-digest.ts';
 
 function drawn(markdown: string): HTMLElement {
   const root = document.createElement('div');

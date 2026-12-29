@@ -6,6 +6,8 @@ import type { WorkClaim } from '$lib/logic/my-work-actions.ts';
 import type { WorkGroupOf } from '$lib/logic/my-work-list.ts';
 import type { DueWindow, WorkGrouping, WorkLens, WorkSorting } from '$lib/logic/my-work.ts';
 
+import type { TriageOutcome } from './my-work-triage.svelte.ts';
+
 type Words = () => string;
 
 export const LENS_NAMES: Record<WorkLens, Words> = {
@@ -34,7 +36,7 @@ export const SORTING_NAMES: Record<WorkSorting, Words> = {
   board: m.my_work_by_board,
 };
 
-const WINDOW_NAMES: Record<DueWindow, Words> = {
+export const WINDOW_NAMES: Record<DueWindow, Words> = {
   overdue: m.my_work_overdue,
   today: m.today_move_today,
   week: m.my_work_due_week,
@@ -64,6 +66,18 @@ export function dayName(day: CalendarDate, today: CalendarDate, context: Display
   if (day === today) return m.today_move_today();
   if (day === addDays(today, 1)) return m.today_move_tomorrow();
   return displayCalendarDate(day, context);
+}
+
+/** How an action on the cards chosen went: nothing is said of what there was none of. */
+export function runText({ updated, failed, kept, skipped }: TriageOutcome): string {
+  return [
+    (updated > 0 || failed + skipped === 0) && m.my_work_batch_updated({ count: updated }),
+    failed > 0 && m.my_work_batch_failed({ count: failed }),
+    kept > 0 && m.my_work_batch_kept(),
+    skipped > 0 && m.my_work_batch_skipped({ count: skipped }),
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /** What the button for whose a card is does; `name` is of who has it now. */

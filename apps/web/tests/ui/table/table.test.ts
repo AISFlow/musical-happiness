@@ -2,7 +2,7 @@
  * The table over a board store on the in-memory backend, in a simulated page
  * without layout: what it draws, what a press and a key lead to, and what
  * the store has afterwards. Sizes, scrolling and dragging need a browser and
- * are in e2e/table.spec.ts.
+ * are in e2e/table.spec.ts and e2e/table-moves.spec.ts.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';

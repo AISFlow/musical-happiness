@@ -11,20 +11,19 @@
 use std::io::{Cursor, Read as _};
 use std::path::Path;
 
-use fvoci_model::{Container, ContainerVisibility, UserWorkspace};
+use fvoci_model::UserWorkspace;
+use fvoci_model::feedback::{FeedbackCategory, FeedbackSubmissionRequest};
 use reqwest::StatusCode;
 use serde_json::json;
 use zip::ZipArchive;
 
-use crate::common::{
-    Client, PASSWORD, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer,
-    USER2_USERNAME,
-};
+use crate::common::{Client, PASSWORD, ROOT_WORKSPACE_ID, Setup, TestServer, USER2_USERNAME};
 use crate::dav_client::{dav_send, issue_dav_token};
 use crate::diaries::{a_diary, write_body, written};
 use crate::email_verification::{SIGNUP_PASSWORD, complete_elsewhere, link_token, registration};
 use crate::fake_smtp::FakeSmtp;
 use crate::own_space::own_workspace;
+use crate::steps::Steps;
 
 pub(crate) async fn confirm_password(ts: &TestServer, client: &Client) -> Client {
     let res = client
@@ -60,145 +59,92 @@ pub(crate) fn read_zip_entries(bytes: &[u8]) -> std::collections::BTreeMap<Strin
     out
 }
 
-async fn seed_and_soft_delete_dav_file(ts: &TestServer, base: &str, token: &str) {
-    let mkcol = dav_send(
-        &ts.base_url,
-        "MKCOL",
-        &format!("{base}/docs"),
-        Some(token),
-        &[],
-        vec![],
-    )
-    .await;
-    assert_eq!(mkcol.status, StatusCode::CREATED, "MKCOL docs");
-    let put = dav_send(
-        &ts.base_url,
-        "PUT",
-        &format!("{base}/docs/paper.txt"),
-        Some(token),
-        &[("content-type", "text/plain")],
-        b"soft-delete-blob-payload".to_vec(),
-    )
-    .await;
-    assert_eq!(put.status, StatusCode::CREATED, "PUT paper.txt");
-    assert_eq!(stored_blob_count(ts), 1, "one physical blob stored");
-
-    let del = dav_send(
-        &ts.base_url,
-        "DELETE",
-        &format!("{base}/docs/paper.txt"),
-        Some(token),
-        &[],
-        vec![],
-    )
-    .await;
-    assert_eq!(del.status, StatusCode::NO_CONTENT, "DELETE soft-deletes");
-    let get_gone = dav_send(
-        &ts.base_url,
-        "GET",
-        &format!("{base}/docs/paper.txt"),
-        Some(token),
-        &[],
-        vec![],
-    )
-    .await;
-    assert_eq!(get_gone.status, StatusCode::NOT_FOUND, "trashed GET is 404");
-    let propfind = dav_send(
-        &ts.base_url,
-        "PROPFIND",
-        &format!("{base}/docs/"),
-        Some(token),
-        &[("depth", "1")],
-        vec![],
-    )
-    .await;
-    assert!(
-        !propfind.text().contains("paper.txt"),
-        "trashed file hidden from PROPFIND"
-    );
-    assert_eq!(
-        stored_blob_count(ts),
-        1,
-        "blob retained until permanent purge"
-    );
+/// A drive as its token opens it over WebDAV.
+struct Drive<'a> {
+    ts: &'a TestServer,
+    token: String,
+    base: String,
 }
+
+impl Drive<'_> {
+    /// What the drive answers, which has to be `status`.
+    #[track_caller]
+    fn answers<'a>(
+        &'a self,
+        method: &'a str,
+        path: &'a str,
+        status: StatusCode,
+    ) -> impl Future<Output = String> + 'a {
+        let called = std::panic::Location::caller();
+        async move {
+            let (headers, body): (&[_], _) = match method {
+                "PUT" => (
+                    &[("content-type", "text/plain")],
+                    b"a file's bytes".to_vec(),
+                ),
+                "PROPFIND" => (&[("depth", "1")], vec![]),
+                _ => (&[], vec![]),
+            };
+            let (url, path) = (&self.ts.base_url, format!("{}{path}", self.base));
+            let answer = dav_send(url, method, &path, Some(&self.token), headers, body).await;
+            assert_eq!(answer.status, status, "{method} {path} at {called}");
+            answer.text()
+        }
+    }
+
+    /// Writes `/docs/paper.txt` and deletes it, which hides it and keeps its bytes.
+    async fn write_and_soft_delete_a_paper(&self) {
+        self.answers("MKCOL", "/docs", StatusCode::CREATED).await;
+        self.answers("PUT", PAPER, StatusCode::CREATED).await;
+        assert_eq!(stored_blob_count(self.ts), 1, "one physical blob stored");
+        self.answers("DELETE", PAPER, StatusCode::NO_CONTENT).await;
+        self.answers("GET", PAPER, StatusCode::NOT_FOUND).await;
+        let listed = self
+            .answers("PROPFIND", "/docs/", StatusCode::MULTI_STATUS)
+            .await;
+        assert!(!listed.contains("paper.txt"), "hidden from PROPFIND");
+        assert_eq!(stored_blob_count(self.ts), 1, "blob retained until purge");
+    }
+}
+
+const PAPER: &str = "/docs/paper.txt";
 
 #[tokio::test]
 async fn dav_soft_delete_hides_from_webdav_retains_quota_and_purges_blob_after_commit() {
     let ts = Setup::native().start().await.init_basic().await;
-    let tok = issue_dav_token(
-        &ts.client,
-        json!({"name": "WS DAV", "workspaceId": ROOT_WORKSPACE_ID}),
-    )
-    .await;
+    let asked = json!({"name": "WS DAV", "workspaceId": ROOT_WORKSPACE_ID});
+    let token = issue_dav_token(&ts.client, asked).await.token;
     let base = format!("/dav/w/{ROOT_WORKSPACE_ID}");
-    seed_and_soft_delete_dav_file(&ts, &base, &tok.token).await;
+    let drive = Drive {
+        ts: &ts,
+        token,
+        base,
+    };
+    drive.write_and_soft_delete_a_paper().await;
 
-    // Non-admin workspace member cannot manage shared workspace file trash.
-    ts.client2
-        .get(&format!("{ROOT_WS}/trash/files"))
-        .await
-        .check_forbidden();
-
-    // List in Trash, restore cleanly, then re-delete and permanently purge.
-    let listed = ts.client.get(&format!("{ROOT_WS}/trash/files")).await;
-    listed.check_ok();
-    let items = listed.value();
-    let file_id = items[0]["id"].as_str().expect("trashed file id");
-    assert_eq!(items[0]["name"], "paper.txt", "trashed item name");
-
-    ts.client
-        .post(
-            &format!("{ROOT_WS}/trash/files/{file_id}/restore"),
-            &json!({}),
-        )
-        .await
-        .check_no_content();
-    let get_back = dav_send(
-        &ts.base_url,
-        "GET",
-        &format!("{base}/docs/paper.txt"),
-        Some(&tok.token),
-        &[],
-        vec![],
-    )
-    .await;
-    assert_eq!(get_back.status, StatusCode::OK, "restored file readable");
-
-    dav_send(
-        &ts.base_url,
-        "DELETE",
-        &format!("{base}/docs/paper.txt"),
-        Some(&tok.token),
-        &[],
-        vec![],
-    )
-    .await;
-    ts.client
-        .delete(&format!("{ROOT_WS}/trash/files/{file_id}"))
-        .await
-        .check_no_content();
+    // Non-admin workspace member cannot manage shared workspace file trash. List in Trash,
+    // restore cleanly, then re-delete and permanently purge.
+    let mut steps = Steps::of(&ts);
+    let asked = r#"
+member: GET {root}/trash/files => 403
+GET {root}/trash/files => 200 | /0/name is "paper.txt" | file=/0/id
+POST {root}/trash/files/{file}/restore {} => 204"#;
+    steps.run(asked).await;
+    drive.answers("GET", PAPER, StatusCode::OK).await;
+    drive.answers("DELETE", PAPER, StatusCode::NO_CONTENT).await;
+    steps.run("DELETE {root}/trash/files/{file} => 204").await;
     assert_eq!(
         stored_blob_count(&ts),
         0,
-        "manual purge removes zeroed physical blob after commit"
+        "manual purge removes the blob after commit"
     );
 
-    // Also test Empty Workspace Trash across a trashed board + trashed DAV file.
-    let board = ts
-        .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
-    ts.client
-        .delete(&format!("{ROOT_WS}/containers/{}", board.id))
-        .await
-        .check_no_content();
-    let emptied = ts.client.delete(&format!("{ROOT_WS}/trash")).await;
-    emptied.check_ok();
-    assert_eq!(
-        emptied.value()["purgedContainers"],
-        1,
-        "empty workspace trash purges trashed board"
-    );
+    // Also test Empty Workspace Trash across a trashed board.
+    let asked = r#"
+POST {root}/boards {"visibility": "open"} => 201 | board=/id
+DELETE {root}/containers/{board} => 204
+DELETE {root}/trash => 200 | /purgedContainers is 1"#;
+    steps.run(asked).await;
     ts.teardown().await;
 }
 
@@ -207,791 +153,385 @@ async fn dav_soft_delete_hides_from_webdav_retains_quota_and_purges_blob_after_c
 /// file deleted there is listed, brought back and emptied from this one.
 #[tokio::test]
 async fn a_shared_org_admin_finds_their_own_drive_in_the_workspace_trash() {
-    let ts = Setup::native()
-        .configure(|cfg| "open".clone_into(&mut cfg.org_creation))
-        .start()
-        .await
-        .init_basic()
+    let setup = Setup::native().configure(|config| "open".clone_into(&mut config.org_creation));
+    let ts = setup.start().await.init_basic().await;
+    let mut steps = Steps::of(&ts);
+    let org = r#"POST /org {"name": "Shared Lab"} => 201 | org=/orgId | lab=/id"#;
+    steps.run(org).await;
+    let asked = json!({"name": "Own DAV", "orgId": steps.named("org")});
+    let token = issue_dav_token(&ts.client, asked).await.token;
+    let base = "/dav/personal".to_owned();
+    let drive = Drive {
+        ts: &ts,
+        token,
+        base,
+    };
+    drive.write_and_soft_delete_a_paper().await;
+    let asked = r#"
+GET /w/{lab}/trash/files => 200 | /0/name is "paper.txt" | file=/0/id
+POST /w/{lab}/trash/files/{file}/restore {} => 204"#;
+    steps.run(asked).await;
+    drive.answers("GET", PAPER, StatusCode::OK).await;
+    drive.answers("DELETE", PAPER, StatusCode::NO_CONTENT).await;
+    steps
+        .run("DELETE /w/{lab}/trash => 200 | /purgedFiles is 1")
         .await;
-    let created = ts.client.post("/org", &json!({"name": "Shared Lab"})).await;
-    created.check_created();
-    let org_ws: UserWorkspace = created.json();
-    let asked = json!({"name": "Own DAV", "orgId": org_ws.org_id});
-    let tok = issue_dav_token(&ts.client, asked).await;
-    seed_and_soft_delete_dav_file(&ts, "/dav/personal", &tok.token).await;
-
-    let files = format!("/w/{}/trash/files", org_ws.id);
-    let items = ts.client.get(&files).await.value();
-    assert_eq!(
-        items[0]["name"], "paper.txt",
-        "the admin's own file is listed"
-    );
-    let file_id = items[0]["id"].as_str().expect("trashed file id");
-    let restore = format!("{files}/{file_id}/restore");
-    ts.client
-        .post(&restore, &json!({}))
-        .await
-        .check_no_content();
-    let at = "/dav/personal/docs/paper.txt";
-    let back = dav_send(&ts.base_url, "GET", at, Some(&tok.token), &[], vec![]).await;
-    assert_eq!(
-        back.status,
-        StatusCode::OK,
-        "restored into the admin's own drive"
-    );
-
-    let del = dav_send(&ts.base_url, "DELETE", at, Some(&tok.token), &[], vec![]).await;
-    assert_eq!(del.status, StatusCode::NO_CONTENT, "trashed again");
-    let emptied = ts.client.delete(&format!("/w/{}/trash", org_ws.id)).await;
-    emptied.check_ok();
-    assert_eq!(emptied.value()["purgedFiles"], 1, "emptied with the rest");
     assert_eq!(stored_blob_count(&ts), 0, "its blob goes after the commit");
     ts.teardown().await;
 }
 
-/// A shared organization named `name` that the first user makes, with a file written
-/// through WebDAV in its workspace; its identifier.
-async fn org_with_a_dav_file(ts: &TestServer, name: &str) -> String {
-    let created_org = ts.client.post("/org", &json!({"name": name})).await;
-    created_org.check_created();
-    let org_ws: UserWorkspace = created_org.json();
-    let org_tok = issue_dav_token(
-        &ts.client,
-        json!({"name": "Org DAV", "workspaceId": org_ws.id}),
-    )
-    .await;
-    let put_org = dav_send(
-        &ts.base_url,
-        "PUT",
-        &format!("/dav/w/{}/orgfile.txt", org_ws.id),
-        Some(&org_tok.token),
-        &[("content-type", "text/plain")],
-        b"org-statutory-erasure-blob".to_vec(),
-    )
-    .await;
-    assert_eq!(put_org.status, StatusCode::CREATED, "org PUT");
-    org_ws.org_id
-}
-
 #[tokio::test]
 async fn statutory_pipa_immediate_erasure_bypasses_trash_for_account_and_org() {
-    let ts = Setup::native()
-        .configure(|cfg| "open".clone_into(&mut cfg.org_creation))
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let setup = Setup::native().configure(|config| "open".clone_into(&mut config.org_creation));
+    let ts = setup.start().await.init_basic().await;
+    let mut steps = Steps::of(&ts);
 
     // 1. Self-service immediate account erasure removes personal DAV blob post-commit.
-    let tok2 = issue_dav_token(&ts.client2, json!({"name": "User2 DAV"})).await;
-    let put2 = dav_send(
-        &ts.base_url,
-        "PUT",
-        "/dav/personal/secret.txt",
-        Some(&tok2.token),
-        &[("content-type", "text/plain")],
-        b"user2-statutory-erasure-blob".to_vec(),
-    )
-    .await;
-    assert_eq!(put2.status, StatusCode::CREATED, "user2 personal PUT");
+    let token = issue_dav_token(&ts.client2, json!({"name": "User2 DAV"}))
+        .await
+        .token;
+    let base = "/dav/personal".to_owned();
+    let drive = Drive {
+        ts: &ts,
+        token,
+        base,
+    };
+    drive
+        .answers("PUT", "/secret.txt", StatusCode::CREATED)
+        .await;
     assert_eq!(
         stored_blob_count(&ts),
         1,
         "user2 blob exists before erasure"
     );
-
-    let asked = ts
-        .client2
-        .post(
-            "/users/me/deletion",
-            &json!({"username": USER2_USERNAME, "password": PASSWORD, "immediate": true}),
-        )
-        .await;
-    asked.check_ok();
-    assert_eq!(asked.value()["erased"], true, "immediate self-erasure flag");
+    steps.name("username", USER2_USERNAME);
+    let asked = r#"
+member: POST /users/me/deletion {"username": "{username}", "password": "{password}", "immediate": true} => 200
+  | /erased is true"#;
+    steps.run(asked).await;
     assert_eq!(
         stored_blob_count(&ts),
         0,
-        "immediate account erasure deletes 0-ref blob post-commit"
+        "erasure deletes 0-ref blob post-commit"
     );
 
     // 2. A shared organization whose deletion was asked, removed by an operator at once
     // (`operatorPurgeOrganization`), hard-purges DAV blobs.
-    let org_id = org_with_a_dav_file(&ts, "Disposable Lab").await;
+    let made = r#"POST /org {"name": "Disposable Lab"} => 201"#;
+    let org: UserWorkspace = steps.run(made).await.json();
+    let asked = json!({"name": "Org DAV", "workspaceId": org.id});
+    let token = issue_dav_token(&ts.client, asked).await.token;
+    let base = format!("/dav/w/{}", org.id);
+    let drive = Drive {
+        ts: &ts,
+        token,
+        base,
+    };
+    drive
+        .answers("PUT", "/orgfile.txt", StatusCode::CREATED)
+        .await;
     assert_eq!(
         stored_blob_count(&ts),
         1,
         "org blob exists before org erase"
     );
 
-    let operator = confirm_password(&ts, &ts.client).await;
-    crate::org_deletion::ask(&operator, &org_id, "Disposable Lab")
-        .await
-        .check_ok();
-    let purge = format!("/operator/organizations/{org_id}/purge");
-    let reason = json!({"reason": "statutory erasure"});
-    operator.post(&purge, &reason).await.check_no_content();
+    steps.confirm_password(&ts, "").await;
+    let asked = crate::org_deletion::ask(steps.client(""), &org.org_id, "Disposable Lab").await;
+    asked.check_ok();
+    steps.name("org", org.org_id);
+    let purge =
+        r#"POST /operator/organizations/{org}/purge {"reason": "statutory erasure"} => 204"#;
+    steps.run(purge).await;
     // Its objects are doomed with it, and go at the housekeeping's next run.
     let now = fvoci_server::auth::now_millis();
     crate::loose_objects::remove_doomed(&ts, now).await;
     assert_eq!(stored_blob_count(&ts), 0, "the purge's blob goes");
-
-    let ledger = operator
-        .get("/operator/registers/destructions")
-        .await
-        .value();
-    let kinds: Vec<&str> = ledger["entries"]
-        .as_array()
-        .expect("entries")
-        .iter()
-        .filter_map(|e| e["kind"].as_str())
-        .collect();
-    assert!(
-        kinds.contains(&"account_erased_self") && kinds.contains(&"org_purged_operator"),
-        "both statutory erasures recorded in destruction ledger: {kinds:?}"
-    );
+    let asked = r#"
+GET /operator/registers/destructions => 200 | /entries some {"kind": "account_erased_self"}
+  | /entries some {"kind": "org_purged_operator"}"#;
+    steps.run(asked).await;
     ts.teardown().await;
-}
-
-async fn seed_personal_export_fixtures(ts: &TestServer) {
-    let live_board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
-    ts.client
-        .patch(
-            &format!("{TEST_WS}/containers/{}", live_board.id),
-            &json!({"title": "Live Export Board"}),
-        )
-        .await
-        .check_ok();
-    let trashed_board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
-    ts.client
-        .patch(
-            &format!("{TEST_WS}/containers/{}", trashed_board.id),
-            &json!({"title": "Trashed Export Board"}),
-        )
-        .await
-        .check_ok();
-    ts.client
-        .delete(&format!("{TEST_WS}/containers/{}", trashed_board.id))
-        .await
-        .check_no_content();
-    let own_ws = format!("/w/{}", own_workspace(&ts.client).await.id);
-    let diary = a_diary(&ts.client, &own_ws).await;
-    let entry = written(&ts.client, &diary, &json!({"date": "2026-12-08"})).await;
-    write_body(
-        &ts.client,
-        &format!("{diary}/entries/{}", entry["id"].as_str().expect("id")),
-        &entry,
-        "Owner-only personal diary reflection",
-    )
-    .await;
 }
 
 #[tokio::test]
 async fn pipa_art35_zip_export_streams_owner_data_and_diary_and_rate_limits() {
+    const REFLECTION: &str = "Owner-only personal diary reflection";
     let ts = Setup::native().start().await.init_basic().await;
+    let mut steps = Steps::of(&ts);
+    // Step-up required before exporting. A live board, one in the trash, and a diary.
+    let asked = r#"
+GET /users/me/personal-data/export => 403 | because password_confirmation_required
+POST {ws}/boards {"visibility": "open"} => 201 | live=/id
+PATCH {ws}/containers/{live} {"title": "Live Export Board"} => 200
+POST {ws}/boards {"visibility": "open"} => 201 | trashed=/id
+PATCH {ws}/containers/{trashed} {"title": "Trashed Export Board"} => 200
+DELETE {ws}/containers/{trashed} => 204"#;
+    steps.run(asked).await;
+    let own_ws = format!("/w/{}", own_workspace(&ts.client).await.id);
+    let diary = a_diary(&ts.client, &own_ws).await;
+    let entry = written(&ts.client, &diary, &json!({"date": "2026-12-08"})).await;
+    let at = format!("{diary}/entries/{}", crate::diaries::text_of(&entry, "id"));
+    write_body(&ts.client, &at, &entry, REFLECTION).await;
 
-    // Step-up required before exporting.
-    let unconfirmed = ts.client.get("/users/me/personal-data/export").await;
-    unconfirmed.check_forbidden();
-    assert_eq!(
-        unconfirmed.error_reason(),
-        "password_confirmation_required",
-        "export requires step-up"
-    );
-
-    seed_personal_export_fixtures(&ts).await;
-
-    let confirmed = confirm_password(&ts, &ts.client).await;
-    let exported = confirmed.get("/users/me/personal-data/export").await;
+    steps.confirm_password(&ts, "").await;
+    let exported = steps.ask("GET /users/me/personal-data/export").await;
     exported.check_ok();
-    assert_eq!(
-        exported.header("content-type"),
-        "application/zip",
-        "ZIP content type"
-    );
-    assert_eq!(
-        exported.header("cache-control"),
-        "no-store",
-        "no-store header on personal archive"
-    );
-    let disp = exported.header("content-disposition");
-    assert!(
-        disp.contains("fvoci-my-data-") && disp.contains("filename*=UTF-8''"),
-        "RFC 5987 Content-Disposition set: {disp}"
-    );
+    assert_eq!(exported.header("content-type"), "application/zip");
+    assert_eq!(exported.header("cache-control"), "no-store");
+    let told = exported.header("content-disposition");
+    let as_rfc_5987 = told.contains("fvoci-my-data-") && told.contains("filename*=UTF-8''");
+    assert!(as_rfc_5987, "RFC 5987 Content-Disposition set: {told}");
 
     let entries = read_zip_entries(&exported.body);
+    let names: Vec<&String> = entries.keys().collect();
     assert!(
         entries.contains_key("profile/personal-data.json"),
-        "profile JSON present"
+        "{names:?}"
     );
-    assert!(
-        entries
-            .keys()
-            .any(|k| k.starts_with("boards/") && k.contains("Live Export Board")),
-        "live board exported: {:?}",
-        entries.keys().collect::<Vec<_>>()
-    );
-    let trashed_at = |k: &String| k.contains("Trashed Export Board");
-    assert!(
-        entries
-            .keys()
-            .filter(|k| trashed_at(k))
-            .all(|k| k.starts_with("trash/boards/"))
-            && entries.keys().any(trashed_at),
-        "the trashed board in the archive's trash/ alone: {:?}",
-        entries.keys().collect::<Vec<_>>()
-    );
-    assert!(
-        entries
+    let of = |title| {
+        names
             .iter()
-            .any(|(k, v)| k.starts_with("diary/")
-                && v.contains("Owner-only personal diary reflection")),
-        "personal diary streamed directly to owner"
-    );
-
-    // Operator disclosure package must NEVER contain diary content.
-    let user1_id = confirmed.me().await.id;
-    let op_pkg = confirmed
-        .post(
-            &format!("/operator/users/{user1_id}/personal-data-package"),
-            &json!({"reason": "PIPA audit check"}),
-        )
-        .await;
-    op_pkg.check_ok();
+            .filter(move |name| name.contains::<&str>(title))
+    };
+    let live = of("Live Export Board").any(|name| name.starts_with("boards/"));
+    assert!(live, "live board exported: {names:?}");
+    let trashed: Vec<_> = of("Trashed Export Board").collect();
+    let in_the_trash = |name: &&&String| name.starts_with("trash/boards/");
     assert!(
-        !op_pkg
-            .text()
-            .contains("Owner-only personal diary reflection"),
-        "operator package never exposes personal diary content"
+        !trashed.is_empty() && trashed.iter().all(in_the_trash),
+        "the trashed board in the archive's trash/ alone: {names:?}"
     );
+    let mut diaries = entries
+        .iter()
+        .filter(|(name, _)| name.starts_with("diary/"));
+    let streamed = diaries.any(|(_, text)| text.contains(REFLECTION));
+    assert!(streamed, "personal diary streamed directly to owner");
 
-    // Up to 5 exports per hour succeed; the 6th hits per-user rate limit (429).
+    // Operator disclosure package must NEVER contain diary content. Up to 5 exports per hour
+    // succeed; the 6th hits per-user rate limit (429).
+    let me = steps.client("").clone();
+    steps.person("me", &me);
+    steps.identify("me").await;
+    steps.name("reflection", REFLECTION);
+    let asked = r#"
+POST /operator/users/{me}/personal-data-package {"reason": "PIPA audit check"} => 200 | without {reflection}"#;
+    steps.run(asked).await;
     for _ in 0..4 {
-        confirmed
-            .get("/users/me/personal-data/export")
-            .await
-            .check_ok();
+        let again = steps.ask("GET /users/me/personal-data/export").await;
+        again.check_ok();
     }
-    let limited = confirmed.get("/users/me/personal-data/export").await;
-    assert_eq!(
-        limited.status,
-        StatusCode::TOO_MANY_REQUESTS,
-        "6th personal export in window is rate-limited"
-    );
-    assert_eq!(
-        limited.error_reason(),
-        "personal_export_rate_limited",
-        "rate limit reason"
-    );
+    let sixth = "GET /users/me/personal-data/export => 429 | because personal_export_rate_limited";
+    steps.run(sixth).await;
     ts.teardown().await;
-}
-
-async fn verify_waitlist_and_invitation_bypass(anon: &Client, operator: &Client) {
-    // Waitlist capture requires PIPA consent and is idempotent.
-    anon.post(
-        "/waitlist",
-        &json!({"email": "wait@example.com", "acceptedPrivacy": false}),
-    )
-    .await
-    .check_bad_request();
-    let joined = anon
-        .post(
-            "/waitlist",
-            &json!({
-                "email": "wait@example.com",
-                "note": "Graduate lab",
-                "language": "ko",
-                "acceptedPrivacy": true
-            }),
-        )
-        .await;
-    assert_eq!(joined.status, StatusCode::ACCEPTED, "waitlist 202");
-    assert_eq!(joined.value()["status"], "recorded", "generic response");
-
-    // Valid invitation still bypasses waitlist.
-    let inv = operator
-        .post(
-            &format!("{ROOT_WS}/invitations"),
-            &json!({"role": "member"}),
-        )
-        .await
-        .value();
-    let token = inv["token"].as_str().expect("invite token");
-    anon.post(
-        "/invitations/accept",
-        &json!({
-            "token": token,
-            "account": {
-                "username": "invited",
-                "email": "invited@example.com",
-                "password": PASSWORD,
-                "displayName": "Invited"
-            }
-        }),
-    )
-    .await
-    .check_ok();
-
-    // Operator lists and PIPA-erases waitlist entry.
-    let listed = operator.get("/operator/waitlist").await.value();
-    assert_eq!(listed["total"], 1, "one waitlist entry");
-    let entry_id = listed["entries"][0]["id"].as_str().expect("entry id");
-    operator
-        .delete_json(
-            &format!("/operator/waitlist/{entry_id}"),
-            &json!({"reason": "Data subject erasure request"}),
-        )
-        .await
-        .check_no_content();
-    let after = operator.get("/operator/waitlist").await.value();
-    assert_eq!(after["total"], 0, "waitlist entry erased");
 }
 
 #[tokio::test]
 async fn signup_valve_governs_edu_waitlist_invitations_and_waitlist_erasure() {
-    let ts = Setup::native()
-        .configure(|cfg| "open".clone_into(&mut cfg.org_creation))
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let anon = ts.anonymous();
-    assert_eq!(
-        anon.get("/login-options").await.value()["signupValve"],
-        "open",
-        "default valve is open"
-    );
-
-    // Unconfirmed admin cannot toggle valve.
-    ts.client
-        .put(
-            "/operator/signup-valve",
-            &json!({"valve": "edu_and_invite", "reason": "Alpha launch"}),
-        )
-        .await
-        .check_forbidden();
-
-    let operator = confirm_password(&ts, &ts.client).await;
-    let switched = operator
-        .put(
-            "/operator/signup-valve",
-            &json!({"valve": "edu_and_invite", "reason": "University beta"}),
-        )
-        .await;
-    switched.check_ok();
-    assert_eq!(switched.value()["valve"], "edu_and_invite", "valve updated");
-    assert_eq!(
-        anon.get("/login-options").await.value()["signupValve"],
-        "edu_and_invite",
-        "login-options reflects edu_and_invite"
-    );
-
-    // Non-EDU and spoofed label-boundary suffix fail; verified .ac.kr EDU passes.
-    for blocked in ["person@gmail.com", "spoof@evil-ac.kr"] {
-        let res = anon
-            .post(
-                "/register",
-                &json!({"email": blocked, "password": PASSWORD}),
-            )
-            .await;
-        res.check_forbidden();
-        assert_eq!(
-            res.error_reason(),
-            "edu_or_invitation_required",
-            "blocked {blocked}"
-        );
-    }
-    anon.post(
-        "/register",
-        &json!({"email": "researcher@lab.ac.kr", "password": PASSWORD}),
-    )
-    .await
-    .check_created();
-
-    // Switch to waitlist: self-signup blocked, waitlist capture works, valid invitations still work.
-    operator
-        .put(
-            "/operator/signup-valve",
-            &json!({"valve": "waitlist", "reason": "Capacity cap"}),
-        )
-        .await
-        .check_ok();
-    let opts = anon.get("/login-options").await.value();
-    assert_eq!(opts["signupValve"], "waitlist", "valve is waitlist");
-    assert_eq!(opts["registrationOpen"], false, "open registration false");
-
-    let blocked = anon
-        .post(
-            "/register",
-            &json!({"email": "student2@lab.ac.kr", "password": PASSWORD}),
-        )
-        .await;
-    blocked.check_forbidden();
-    assert_eq!(blocked.error_reason(), "waitlist_only", "waitlist refusal");
-
-    verify_waitlist_and_invitation_bypass(&anon, &operator).await;
+    let setup = Setup::native().configure(|config| "open".clone_into(&mut config.org_creation));
+    let ts = setup.start().await.init_basic().await;
+    let mut steps = Steps::of(&ts);
+    // Open by default, and an unconfirmed admin cannot toggle the valve.
+    let asked = r#"
+nobody: GET /login-options => 200 | /signupValve is "open"
+PUT /operator/signup-valve {"valve": "edu_and_invite", "reason": "Alpha launch"} => 403"#;
+    steps.run(asked).await;
+    steps.confirm_password(&ts, "").await;
+    // Non-EDU and spoofed label-boundary suffix fail; verified .ac.kr EDU passes. Switched to
+    // waitlist: self-signup blocked, waitlist capture works (which requires PIPA consent, and
+    // is answered the same for everybody), and a valid invitation still bypasses it.
+    let asked = r#"
+PUT /operator/signup-valve {"valve": "edu_and_invite", "reason": "University beta"} => 200
+  | /valve is "edu_and_invite"
+nobody: GET /login-options => 200 | /signupValve is "edu_and_invite"
+nobody: POST /register {"email": "person@gmail.com", "password": "{password}"} => 403
+  | because edu_or_invitation_required
+nobody: POST /register {"email": "spoof@evil-ac.kr", "password": "{password}"} => 403
+  | because edu_or_invitation_required
+nobody: POST /register {"email": "researcher@lab.ac.kr", "password": "{password}"} => 201
+PUT /operator/signup-valve {"valve": "waitlist", "reason": "Capacity cap"} => 200
+nobody: GET /login-options => 200 | has {"signupValve": "waitlist", "registrationOpen": false}
+nobody: POST /register {"email": "student2@lab.ac.kr", "password": "{password}"} => 403 | because waitlist_only
+nobody: POST /waitlist {"email": "wait@example.com", "acceptedPrivacy": false} => 400
+nobody: POST /waitlist {"email": "wait@example.com", "note": "Graduate lab", "language": "ko",
+  "acceptedPrivacy": true} => 202 | /status is "recorded"
+POST {root}/invitations {"role": "member"} => 201 | invited=/token
+nobody: POST /invitations/accept {"token": "{invited}", "account": {"username": "invited",
+  "email": "invited@example.com", "password": "{password}", "displayName": "Invited"}} => 200
+GET /operator/waitlist => 200 | /total is 1 | entry=/entries/0/id
+DELETE /operator/waitlist/{entry} {"reason": "Data subject erasure request"} => 204
+GET /operator/waitlist => 200 | /total is 0"#;
+    steps.run(asked).await;
     ts.teardown().await;
 }
 
 #[tokio::test]
 async fn native_feedback_persists_lists_in_operator_and_rate_limits() {
     let ts = Setup::native().start().await.init_basic().await;
-    let submitted = ts
-        .client
-        .post(
-            "/feedback",
-            &json!({
-                "category": "feature",
-                "summary": "Keyboard shortcut for Trash",
-                "message": "Pressing Shift+T could open Trash.",
-                "contactEmail": "user1@example.edu"
-            }),
-        )
-        .await;
-    submitted.check_created();
-    let feedback_id = submitted.value()["id"]
-        .as_str()
-        .expect("feedback id")
-        .to_owned();
-
-    // Operator lists and deletes behind step-up + audit reason.
-    let operator = confirm_password(&ts, &ts.client).await;
-    let page = operator.get("/operator/feedback").await.value();
-    assert_eq!(
-        page["entries"].as_array().expect("entries").len(),
-        1,
-        "1 feedback"
-    );
-    assert_eq!(page["entries"][0]["id"], feedback_id, "matching id");
-    operator
-        .delete_json(
-            &format!("/operator/feedback/{feedback_id}"),
-            &json!({"reason": "Triaged"}),
-        )
-        .await
-        .check_no_content();
-
-    // Per-user rate limit (10 per window; 11th returns 429).
-    for i in 0..9 {
-        operator
-            .post(
-                "/feedback",
-                &json!({
-                    "category": "other",
-                    "summary": format!("Feedback #{i}"),
-                    "message": "Short note."
-                }),
-            )
-            .await
-            .check_created();
+    let mut steps = Steps::of(&ts);
+    let asked = r#"
+POST /feedback {"category": "feature", "summary": "Keyboard shortcut for Trash",
+  "message": "Pressing Shift+T could open Trash.", "contactEmail": "user1@example.edu"} => 201 | feedback=/id"#;
+    steps.run(asked).await;
+    // Operator lists and deletes behind step-up + audit reason. Then the per-user rate limit
+    // (10 per window; 11th returns 429).
+    steps.confirm_password(&ts, "").await;
+    let asked = r#"
+GET /operator/feedback => 200 | /entries/*/id is ["{feedback}"]
+DELETE /operator/feedback/{feedback} {"reason": "Triaged"} => 204"#;
+    steps.run(asked).await;
+    let another =
+        r#"POST /feedback {"category": "other", "summary": "Another", "message": "Short note."}"#;
+    for _ in 0..9 {
+        steps.ask(another).await.check_created();
     }
-    let limited = operator
-        .post(
-            "/feedback",
-            &json!({
-                "category": "other",
-                "summary": "Feedback #10",
-                "message": "Should hit rate limit."
-            }),
-        )
-        .await;
-    assert_eq!(
-        limited.status,
-        StatusCode::TOO_MANY_REQUESTS,
-        "11th feedback submission in window returns 429"
-    );
+    steps.run(&format!("{another} => 429")).await;
     ts.teardown().await;
 }
 
 #[tokio::test]
 async fn pipa_art35_export_handles_non_portable_names_and_suspended_password_user() {
     let ts = Setup::native().start().await.init_basic().await;
+    let mut steps = Steps::of(&ts);
+    steps.identify("member").await;
 
     // Titles no ZIP entry may carry as they are: the export still writes them. The
     // member who is suspended below makes the boards and their cards, which are theirs
     // and so in their download.
-    let a79_space = format!("{} x", "a".repeat(79));
-    let emoji65 = "🎉".repeat(65);
-    for title in [
-        "CON",
-        "nul.txt",
-        ". .",
-        a79_space.as_str(),
-        emoji65.as_str(),
-    ] {
-        let board: Container = ts
-            .client2
-            .post(
-                &format!("{ROOT_WS}/boards"),
-                &Container {
-                    workspace_id: ROOT_WORKSPACE_ID.to_owned(),
-                    visibility: ContainerVisibility::Open,
-                    ..Container::default()
-                },
-            )
-            .await
-            .created_json();
-        ts.client2
-            .patch(
-                &format!("{ROOT_WS}/containers/{}", board.id),
-                &json!({"title": title}),
-            )
-            .await
-            .check_ok();
-        ts.client2
-            .post(
-                &format!("{ROOT_WS}/boards/{}/cards", board.id),
-                &json!({"title": "Card inside tricky board"}),
-            )
-            .await
-            .check_created();
-    }
+    let (a79_space, emoji65) = (format!("{} x", "a".repeat(79)), "🎉".repeat(65));
+    let titles = ["CON", "nul.txt", ". .", &a79_space, &emoji65];
+    let asked = r#"
+member: POST {root}/boards {"visibility": "open"} => 201 | board=/id
+member: PATCH {root}/containers/{board} {"title": "{title}"} => 200
+member: POST {root}/boards/{board}/cards {"title": "Card inside tricky board"} => 201"#;
+    steps.each("title", &titles, asked).await;
 
-    // Suspend user2 under PIPA Art. 37 and log in fresh.
-    let user2_id = ts.client2.me().await.id;
-    let operator = confirm_password(&ts, &ts.client).await;
-    operator
-        .post(
-            &format!("/operator/users/{user2_id}/suspension"),
-            &json!({"suspended": true, "reason": "PIPA Art 37 suspension"}),
-        )
-        .await
-        .check_ok();
-
+    // Suspend user2 under PIPA Art. 37 and log in fresh. They confirm their password via
+    // RightsSession and download the ZIP export; normal product endpoints remain blocked.
+    steps.confirm_password(&ts, "").await;
+    let asked = r#"
+POST /operator/users/{member}/suspension {"suspended": true, "reason": "PIPA Art 37 suspension"} => 200"#;
+    steps.run(asked).await;
     let suspended = ts.login(USER2_USERNAME, PASSWORD).await;
-    let unconfirmed = suspended.get("/users/me/personal-data/export").await;
-    unconfirmed.check_forbidden();
-    assert_eq!(
-        unconfirmed.error_reason(),
-        "password_confirmation_required",
-        "suspended user still requires step-up"
-    );
-
-    // Suspended user can confirm password via RightsSession and download ZIP export.
-    let confirmed_suspended = confirm_password(&ts, &suspended).await;
-    let exported = confirmed_suspended
-        .get("/users/me/personal-data/export")
+    steps.person("suspended", &suspended);
+    let asked = r"
+suspended: GET /users/me/personal-data/export => 403 | because password_confirmation_required";
+    steps.run(asked).await;
+    steps.confirm_password(&ts, "suspended").await;
+    let exported = steps
+        .ask("suspended: GET /users/me/personal-data/export")
         .await;
     exported.check_ok();
     let entries = read_zip_entries(&exported.body);
+    let names: Vec<&String> = entries.keys().collect();
+    for sanitized in ["/_CON/cards.json", "/_nul.txt/cards.json"] {
+        let there = names.iter().any(|name| name.contains(sanitized));
+        assert!(there, "a reserved device name is {sanitized}: {names:?}");
+    }
+    let of_boards = names.iter().filter(|name| name.starts_with("boards/"));
+    let of_cards = of_boards.filter(|name| name.ends_with("/cards.json"));
     assert!(
-        entries.keys().any(|k| k.contains("/_CON/cards.json")),
-        "Windows reserved device name CON sanitized to _CON: {:?}",
-        entries.keys().collect::<Vec<_>>()
+        of_cards.count() >= 5,
+        "all 5 tricky boards exported: {names:?}"
     );
-    assert!(
-        entries.keys().any(|k| k.contains("/_nul.txt/cards.json")),
-        "Windows reserved device name nul.txt sanitized to _nul.txt: {:?}",
-        entries.keys().collect::<Vec<_>>()
-    );
-    assert!(
-        entries
-            .keys()
-            .filter(|k| k.starts_with("boards/") && k.ends_with("/cards.json"))
-            .count()
-            >= 5,
-        "all 5 tricky boards exported cleanly: {:?}",
-        entries.keys().collect::<Vec<_>>()
-    );
-
-    // Normal product endpoints remain blocked for the suspended user.
-    let blocked_ws = confirmed_suspended.get(&format!("{ROOT_WS}/boards")).await;
-    blocked_ws.check_forbidden();
-    assert_eq!(
-        blocked_ws.error_reason(),
-        "processing_suspended",
-        "normal endpoints stay blocked under PIPA Art 37 suspension"
-    );
+    steps
+        .run("suspended: GET {root}/boards => 403 | because processing_suspended")
+        .await;
     ts.teardown().await;
-}
-
-async fn set_valve(operator: &Client, valve: &str, reason: &str) {
-    operator
-        .put(
-            "/operator/signup-valve",
-            &json!({"valve": valve, "reason": reason}),
-        )
-        .await
-        .check_ok();
 }
 
 #[tokio::test]
 async fn signup_valve_rechecked_on_email_verification_complete() {
     let smtp = FakeSmtp::start_on(0).await;
-    let ts = Setup::native()
-        .smtp(smtp.settings())
-        .configure(|cfg| {
-            "open".clone_into(&mut cfg.org_creation);
-            cfg.mail.email_verification = true;
-        })
-        .start()
-        .await;
+    let setup = Setup::native().smtp(smtp.settings()).configure(|config| {
+        "open".clone_into(&mut config.org_creation);
+        config.mail.email_verification = true;
+    });
+    let ts = setup.start().await;
+    let mut steps = Steps::asked_by(&ts.anonymous());
 
     // Bootstrap first admin (ada) while valve is open.
-    ts.anonymous()
+    let asked = ts
+        .anonymous()
         .post("/register", &registration("ada", "en"))
-        .await
-        .check_status(StatusCode::ACCEPTED);
-    let ada_done = complete_elsewhere(
-        &ts,
-        &link_token(&smtp.received(1).await[0]),
-        SIGNUP_PASSWORD,
-    )
-    .await;
-    ada_done.check_ok();
-    let ada = ts.client_with_token(&ada_done.session_cookie().expect("ada session"));
-    let ada_ws = ada_done.value()["workspaceId"]
-        .as_str()
-        .expect("ada ws")
-        .to_owned();
+        .await;
+    asked.check_status(StatusCode::ACCEPTED);
+    let token = link_token(&smtp.received(1).await[0]);
+    let ada = complete_elsewhere(&ts, &token, SIGNUP_PASSWORD).await;
+    ada.check_ok();
+    steps.goes_on(&ts, "ada", &ada);
+    steps.name(
+        "ada-ws",
+        crate::diaries::text_of(&ada.value(), "workspaceId"),
+    );
+    steps.name_redacted("chosen", SIGNUP_PASSWORD);
 
     // Queue a pending non-EDU registration and an invited registration while valve is open.
-    ts.anonymous()
-        .post(
-            "/register",
-            &json!({
-                "email": "late@gmail.com",
-                "password": SIGNUP_PASSWORD,
-                "username": "lateuser",
-                "displayName": "Late User",
-                "organizationName": "Late Org"
-            }),
-        )
-        .await
-        .check_status(StatusCode::ACCEPTED);
-    let late_token = link_token(&smtp.received(2).await[1]);
-    let inv = ada
-        .post(
-            &format!("/w/{ada_ws}/invitations"),
-            &json!({"role": "member"}),
-        )
-        .await
-        .value();
-    ts.anonymous()
-        .post(
-            "/invitations/accept",
-            &json!({
-                "token": inv["token"].as_str().expect("inv token"),
-                "account": {
-                    "username": "invitedwait",
-                    "email": "invitedwait@gmail.com",
-                    "password": SIGNUP_PASSWORD,
-                    "displayName": "Invited Wait"
-                }
-            }),
-        )
-        .await
-        .check_status(StatusCode::ACCEPTED);
-    let invited_token = link_token(&smtp.received(3).await[2]);
-
-    let confirm_res = ada
-        .post(
-            "/users/me/password/confirm",
-            &json!({"password": SIGNUP_PASSWORD}),
-        )
-        .await;
-    confirm_res.check_no_content();
-    let operator = ts.client_with_token(&confirm_res.session_cookie().expect("op cookie"));
+    let asked = r#"
+POST /register {"email": "late@gmail.com", "password": "{chosen}", "username": "lateuser",
+  "displayName": "Late User", "organizationName": "Late Org"} => 202"#;
+    steps.run(asked).await;
+    let late = link_token(&smtp.received(2).await[1]);
+    let asked = r#"
+ada: POST /w/{ada-ws}/invitations {"role": "member"} => 201 | invited=/token
+POST /invitations/accept {"token": "{invited}", "account": {"username": "invitedwait",
+  "email": "invitedwait@gmail.com", "password": "{chosen}", "displayName": "Invited Wait"}} => 202"#;
+    steps.run(asked).await;
+    let invited = link_token(&smtp.received(3).await[2]);
+    let confirm = r#"ada: POST /users/me/password/confirm {"password": "{chosen}"} => 204"#;
+    let confirmed = steps.run(confirm).await;
+    steps.goes_on(&ts, "ada", &confirmed);
 
     // Pending self-signup MUST be rejected on confirmation under waitlist and edu_and_invite.
-    set_valve(&operator, "waitlist", "Emergency pause").await;
-    let blocked_waitlist = complete_elsewhere(&ts, &late_token, SIGNUP_PASSWORD).await;
-    blocked_waitlist.check_forbidden();
-    assert_eq!(
-        blocked_waitlist.error_reason(),
-        "waitlist_only",
-        "pending self-signup blocked under waitlist valve"
-    );
-
-    set_valve(&operator, "edu_and_invite", "EDU only").await;
-    let blocked_edu = complete_elsewhere(&ts, &late_token, SIGNUP_PASSWORD).await;
-    blocked_edu.check_forbidden();
-    assert_eq!(
-        blocked_edu.error_reason(),
-        "edu_or_invitation_required",
-        "pending non-EDU self-signup blocked under edu_and_invite valve"
-    );
-
     // Pending invited signup MUST still confirm even when valve is waitlist.
-    set_valve(&operator, "waitlist", "Back to waitlist").await;
-    complete_elsewhere(&ts, &invited_token, SIGNUP_PASSWORD)
-        .await
-        .check_ok();
+    for (valve, token, told) in [
+        ("waitlist", &late, "403 | because waitlist_only"),
+        (
+            "edu_and_invite",
+            &late,
+            "403 | because edu_or_invitation_required",
+        ),
+        ("waitlist", &invited, "200"),
+    ] {
+        steps.name("valve", valve);
+        let set =
+            r#"ada: PUT /operator/signup-valve {"valve": "{valve}", "reason": "a pause"} => 200"#;
+        steps.run(set).await;
+        let completed = complete_elsewhere(&ts, token, SIGNUP_PASSWORD).await;
+        steps.check(valve, &completed, told);
+    }
     ts.teardown().await;
 }
 
 #[tokio::test]
 async fn native_feedback_intake_forwarding_omits_contact_email_pii() {
-    let ts = Setup::native()
-        .configure(|cfg| cfg.allow_public_links = true)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let board = ts
-        .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
-    let form = ts
-        .client
-        .post(
-            &format!("{ROOT_WS}/boards/{}/forms", board.id),
-            &json!({
-                "title": "Intake",
-                "description": "",
-                "fields": [],
-                "defaultProperties": {},
-                "consentRequired": false,
-                "consentText": "",
-                "thankYouMessage": ""
-            }),
-        )
-        .await;
-    form.check_created();
-    let token = form.value()["token"]
-        .as_str()
-        .expect("form token")
-        .to_owned();
-
-    let mut cfg = ts.config.clone();
-    cfg.feedback_form_token = token;
-    let (settings, _) = cfg.check().expect("valid settings");
-    let forwarded_app =
-        fvoci_server::app::App::new(settings, ts.app.store().clone(), ts.app.files().clone())
-            .expect("forwarded app");
-    forwarded_app
-        .submit_feedback(
-            &ts.client.me().await.id,
-            &fvoci_model::feedback::FeedbackSubmissionRequest {
-                category: fvoci_model::feedback::FeedbackCategory::Bug,
-                summary: "Intake check".to_owned(),
-                message: "Body without contact email.".to_owned(),
-                contact_email: "private-reply@example.edu".to_owned(),
-            },
-            None,
-        )
-        .await
-        .expect("submit feedback with forwarding");
-
-    let cards = ts
-        .client
-        .get(&format!("{ROOT_WS}/boards/{}/cards", board.id))
-        .await
-        .value();
-    let arr = cards.as_array().expect("cards array");
-    assert_eq!(arr.len(), 1, "one forwarded intake card created");
-    let card_json = serde_json::to_string(&arr[0]).expect("json");
-    assert!(
-        card_json.contains("Intake check"),
-        "forwarded card carries summary: {card_json}"
-    );
-    assert!(
-        !card_json.contains("private-reply@example.edu"),
-        "forwarded card must never copy contact_email PII: {card_json}"
-    );
+    let setup = Setup::native().configure(|config| config.allow_public_links = true);
+    let ts = setup.start().await.init_basic().await;
+    let mut steps = Steps::of(&ts);
+    let asked = r#"
+POST {root}/boards {"visibility": "open"} => 201 | board=/id
+POST {root}/boards/{board}/forms {"title": "Intake", "description": "", "fields": [], "defaultProperties": {},
+  "consentRequired": false, "consentText": "", "thankYouMessage": ""} => 201 | form=/token"#;
+    steps.run(asked).await;
+    let mut config = ts.config.clone();
+    steps
+        .named("form")
+        .clone_into(&mut config.feedback_form_token);
+    let (settings, _) = config.check().expect("valid settings");
+    let (store, files) = (ts.app.store().clone(), ts.app.files().clone());
+    let forwarding = fvoci_server::app::App::new(settings, store, files);
+    let feedback = FeedbackSubmissionRequest {
+        category: FeedbackCategory::Bug,
+        summary: "Intake check".to_owned(),
+        message: "Body without contact email.".to_owned(),
+        contact_email: "private-reply@example.edu".to_owned(),
+    };
+    let user = ts.client.me().await.id;
+    let forwarding = forwarding.expect("forwarded app");
+    let submitted = forwarding.submit_feedback(&user, &feedback, None).await;
+    submitted.expect("submit feedback with forwarding");
+    let asked = r"
+GET {root}/boards/{board}/cards => 200 | len 1 | with Intake check | without private-reply@example.edu";
+    steps.run(asked).await;
     ts.teardown().await;
 }

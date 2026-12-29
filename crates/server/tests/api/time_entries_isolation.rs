@@ -9,268 +9,82 @@
 //! - Personal space password wall (`password_sign_in_required`), org departure cleanup,
 //!   and account erasure cleanup.
 
-use std::io::{Cursor, Read as _};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use futures_util::{SinkExt as _, StreamExt as _};
-use fvoci_model::{
-    ActiveTimeEntry, Container, ContainerMember, ContainerVisibility, OrgRole, StartedTimeEntry,
-    TimeEntry, TimeEntryList, Unit,
-};
-use reqwest::StatusCode;
+use fvoci_store::testing::time_sql;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
-use zip::ZipArchive;
 
-use crate::boards::new_board;
-use crate::common::{
-    Client, PASSWORD, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer,
-};
+use crate::common::{PASSWORD, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TestServer};
 use crate::content_search::set_role;
 use crate::fake_oidc::FakeProvider;
 use crate::oidc::{org_of, server_for, set_provider};
 use crate::own_space::own_workspace;
-use crate::rooms::give;
 use crate::sso::{ADMIN_SUBJECT, Passwords, require_sso, through_provider, tie};
+use crate::steps::Steps;
+use crate::trash_valve_feedback::read_zip_entries;
+use crate::webhook_sink::{WebhookSink, deliver, hear_everything, with_webhooks};
 use crate::workspaces::another_organization;
-use fvoci_store::testing::time_sql;
 
-async fn create_card(client: &Client, ws_id: &str, board_id: &str, title: &str) -> String {
-    let card: Value = client
-        .post(
-            &format!("/w/{ws_id}/boards/{board_id}/cards"),
-            &json!({"title": title}),
-        )
-        .await
-        .created_json();
-    card["id"].as_str().expect("card id").to_owned()
+/// The steps on a server, with the first user's organization, `org`.
+async fn the_people(th: &TestServer) -> Steps {
+    let mut steps = Steps::of(th);
+    steps.name("org", org_of(th).await);
+    steps.identify("member").await;
+    steps
 }
 
-struct VictimScenario {
-    board_id: String,
-    card_id: String,
-    unit_id: String,
-    completed_id: String,
-    active_id: String,
-    co_member: Client,
-    guest: Client,
-    org_admin: Client,
+/// The second user's private `board` with a `card` and course `c` with a unit `u`, which
+/// they share with a `co-member`, who administers both, and a `guest`, who edits them;
+/// their entry on the unit, `completed`, and their running timer on the card, `active`.
+/// An `org-admin` is no member of the workspace.
+async fn seed_victim_scenario(steps: &mut Steps, th: &TestServer) {
+    steps.new_person(th, "co-member").await;
+    steps.new_guest(th, "guest").await;
+    steps.new_person(th, "org-admin").await;
+    let org_admin = steps.named("org-admin");
+    let store = th.app.store();
+    let promoted =
+        format!("UPDATE organization_members SET role = 'admin' WHERE user_id = '{org_admin}'");
+    let promoted = store.execute_unchecked(&promoted).await;
+    promoted.expect("org admin role");
+    let removed = store.remove_workspace_member(TEST_WORKSPACE_ID, org_admin, "");
+    removed.await.expect("remove from ws first");
+    let asked = r#"
+member: POST {ws}/boards {"visibility": "private", "title": "Victim Board"} => 201 | board=/id
+member: POST {ws}/boards/{board}/cards {"title": "Secret Card"} => 201 | card=/id
+member: POST {ws}/courses {"visibility": "private", "title": "Victim Course"} => 201 | c=/id
+member: POST {ws}/courses/{c}/units {"kind": "unit", "title": "Secret Unit"} => 201 | u=/id"#;
+    steps.run(asked).await;
+    let shared = r#"
+member: POST {ws}/containers/{it}/members {"containerId": "{it}", "userId": "{co-member}", "role": "admin"} => 200
+member: POST {ws}/containers/{it}/members {"containerId": "{it}", "userId": "{guest}", "role": "editor"} => 200"#;
+    let both = [steps.named("board").to_owned(), steps.named("c").to_owned()];
+    steps
+        .each("it", &both.each_ref().map(String::as_str), shared)
+        .await;
+    let asked = r#"
+member: POST /users/me/time/entries {"workspaceId": "{workspace}", "blockId": "{u}", "kind": "lecture",
+  "startedAt": 10000, "endedAt": 40000, "note": "private-time-secret-token"} => 201 | completed=/id
+member: POST /users/me/time/start {"workspaceId": "{workspace}", "blockId": "{card}", "kind": "work",
+  "note": "private-active-secret"} => 201 | active=/entry/id"#;
+    steps.run(asked).await;
 }
 
-#[derive(Clone, Copy)]
-enum MemberRole {
-    Admin,
-    Editor,
-    Viewer,
-}
-
-async fn add_container_role_in(
-    owner: &Client,
-    workspace_id: &str,
-    container_id: &str,
-    user_id: &str,
-    role: MemberRole,
-) {
-    let member = ContainerMember {
-        container_id: container_id.to_owned(),
-        user_id: user_id.to_owned(),
-        role: match role {
-            MemberRole::Admin => fvoci_model::ContainerRole::Admin,
-            MemberRole::Editor => fvoci_model::ContainerRole::Editor,
-            MemberRole::Viewer => fvoci_model::ContainerRole::Viewer,
-        },
-        synthetic: false,
-        inherited_role: None,
-    };
-    owner.add_member_in(workspace_id, &member).await.check_ok();
-}
-
-async fn add_container_role(owner: &Client, container_id: &str, user_id: &str, role: MemberRole) {
-    add_container_role_in(owner, TEST_WORKSPACE_ID, container_id, user_id, role).await;
-}
-
-async fn seed_victim_scenario(th: &TestServer) -> VictimScenario {
-    let victim = &th.client2;
-    let victim_board: Container = victim
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Private,
-            "Victim Board",
-        ))
-        .await
-        .created_json();
-    let card_id = create_card(victim, TEST_WORKSPACE_ID, &victim_board.id, "Secret Card").await;
-    let victim_course: Value = victim
-        .post(
-            &format!("{TEST_WS}/courses"),
-            &json!({"visibility": "private", "title": "Victim Course"}),
-        )
-        .await
-        .created_json();
-    let course_id = victim_course["id"].as_str().expect("course id").to_owned();
-    let unit: Unit = victim
-        .post(
-            &format!("{TEST_WS}/courses/{course_id}/units"),
-            &json!({"kind": "unit", "title": "Secret Unit"}),
-        )
-        .await
-        .created_json();
-
-    let co_member = th.add_user("comember").await;
-    let co_id = co_member.me().await.id;
-    add_container_role(victim, &victim_board.id, &co_id, MemberRole::Admin).await;
-    add_container_role(victim, &course_id, &co_id, MemberRole::Admin).await;
-
-    let guest = th.add_user("guest_user").await;
-    let guest_id = guest.me().await.id;
-    set_role(th, &guest_id, "guest").await;
-    add_container_role(victim, &victim_board.id, &guest_id, MemberRole::Editor).await;
-    add_container_role(victim, &course_id, &guest_id, MemberRole::Editor).await;
-
-    let org_admin = th.add_user("orgadmin").await;
-    let org_admin_id = org_admin.me().await.id;
-    th.app
-        .store()
-        .execute_unchecked(&format!(
-            "UPDATE organization_members SET role = '{}' WHERE user_id = '{org_admin_id}'",
-            OrgRole::Admin.as_str(),
-        ))
-        .await
-        .expect("org admin role");
-    th.app
-        .store()
-        .remove_workspace_member(TEST_WORKSPACE_ID, &org_admin_id, "")
-        .await
-        .expect("remove from ws first");
-
-    let completed: TimeEntry = victim
-        .post(
-            "/users/me/time/entries",
-            &json!({
-                "workspaceId": TEST_WORKSPACE_ID,
-                "blockId": unit.id,
-                "kind": "lecture",
-                "startedAt": 10_000,
-                "endedAt": 40_000,
-                "note": "private-time-secret-token",
-            }),
-        )
-        .await
-        .created_json();
-    let active: StartedTimeEntry = victim
-        .post(
-            "/users/me/time/start",
-            &json!({
-                "workspaceId": TEST_WORKSPACE_ID,
-                "blockId": card_id,
-                "kind": "work",
-                "note": "private-active-secret",
-            }),
-        )
-        .await
-        .created_json();
-
-    VictimScenario {
-        board_id: victim_board.id,
-        card_id,
-        unit_id: unit.id,
-        completed_id: completed.id,
-        active_id: active.entry.id,
-        co_member,
-        guest,
-        org_admin,
-    }
-}
-
-async fn assert_sees_nothing_of_victim(actor: &Client, label: &str, entry_ids: &[&str]) {
-    let active: ActiveTimeEntry = actor.get("/users/me/time/active").await.ok_json();
-    assert_eq!(
-        active.entry, None,
-        "{label} must not see victim active timer"
-    );
-    let listed: TimeEntryList = actor.get("/users/me/time/entries").await.ok_json();
-    assert!(
-        listed.entries.is_empty(),
-        "{label} must not list victim entries"
-    );
-    assert_eq!(listed.summary.total_ms, 0, "{label} must see 0 total");
-    assert_eq!(listed.summary.count, 0, "{label} must see 0 count");
-    actor
-        .post_empty("/users/me/time/stop")
-        .await
-        .check_not_found();
-    for entry_id in entry_ids {
-        actor
-            .patch(
-                &format!("/users/me/time/entries/{entry_id}"),
-                &json!({"note": "stolen"}),
-            )
-            .await
-            .check_not_found();
-        actor
-            .delete(&format!("/users/me/time/entries/{entry_id}"))
-            .await
-            .check_not_found();
-    }
-}
-
-async fn assert_unauthenticated_and_public_link_refused(th: &TestServer, s: &VictimScenario) {
-    let anon = th.anonymous();
-    anon.get("/users/me/time/active").await.check_unauthorized();
-    anon.get("/users/me/time/entries")
-        .await
-        .check_unauthorized();
-    anon.post("/users/me/time/start", &json!({"kind": "work"}))
-        .await
-        .check_unauthorized();
-    anon.post_empty("/users/me/time/stop")
-        .await
-        .check_unauthorized();
-    anon.patch(
-        &format!("/users/me/time/entries/{}", s.completed_id),
-        &json!({"note": "x"}),
-    )
-    .await
-    .check_unauthorized();
-    anon.delete(&format!("/users/me/time/entries/{}", s.completed_id))
-        .await
-        .check_unauthorized();
-
-    let read_token = th.share(&s.board_id).await;
-    anon.get(&format!("/users/me/time/entries?readToken={read_token}"))
-        .await
-        .check_unauthorized();
-}
-
-async fn assert_private_targets_refused(client: &Client, who: &str, block_ids: &[&str]) {
-    for block_id in block_ids {
-        let r1 = client
-            .post(
-                "/users/me/time/start",
-                &json!({"workspaceId": TEST_WORKSPACE_ID, "blockId": block_id, "kind": "work"}),
-            )
-            .await;
-        assert_eq!(
-            r1.status,
-            StatusCode::NOT_FOUND,
-            "{who} targeting private block"
-        );
-        let r2 = client
-            .post(
-                "/users/me/time/start",
-                &json!({"blockId": block_id, "kind": "work"}),
-            )
-            .await;
-        assert_eq!(
-            r2.status,
-            StatusCode::NOT_FOUND,
-            "{who} targeting private block without workspaceId"
-        );
+/// What anybody but their owner is told of the entries: nothing of them is there.
+async fn sees_nothing_of_the_victim(steps: &mut Steps, who: &str) {
+    let of_all = r#"
+WHO: GET /users/me/time/active => 200 | /entry is null
+WHO: GET /users/me/time/entries => 200 | /entries is [] | /summary has {"totalMs": 0, "count": 0}
+WHO: POST /users/me/time/stop => 404"#;
+    steps.run(&of_all.replace("WHO: ", who)).await;
+    let of_one = r#"
+WHO: PATCH /users/me/time/entries/{entry} {"note": "stolen"} => 404
+WHO: DELETE /users/me/time/entries/{entry} => 404"#;
+    for entry in ["completed", "active"] {
+        steps.name("entry", steps.named(entry).to_owned());
+        steps.run(&of_one.replace("WHO: ", who)).await;
     }
 }
 
@@ -281,27 +95,26 @@ async fn assert_private_targets_refused(client: &Client, who: &str, block_ids: &
 #[tokio::test]
 async fn nobody_else_can_read_modify_delete_or_target_private_time_entries() {
     let th = Setup::local_mode().start().await.init_basic().await;
-    let org_id = org_of(&th).await;
-    let s = seed_victim_scenario(&th).await;
-    let victim_ids = [s.completed_id.as_str(), s.active_id.as_str()];
-
-    assert_unauthenticated_and_public_link_refused(&th, &s).await;
-    assert_sees_nothing_of_victim(&th.client, "workspace admin", &victim_ids).await;
-    assert_sees_nothing_of_victim(&s.co_member, "co-member", &victim_ids).await;
-    assert_sees_nothing_of_victim(&s.guest, "invited guest", &victim_ids).await;
-    assert_sees_nothing_of_victim(&s.org_admin, "org admin before join", &victim_ids).await;
-
-    s.org_admin
-        .post_empty(&format!(
-            "/org/{org_id}/workspaces/{TEST_WORKSPACE_ID}/join"
-        ))
-        .await
-        .check_ok();
-    assert_sees_nothing_of_victim(&s.org_admin, "org admin after join", &victim_ids).await;
-
-    let private_blocks = [s.card_id.as_str(), s.unit_id.as_str()];
-    assert_private_targets_refused(&th.client, "workspace admin", &private_blocks).await;
-    assert_private_targets_refused(&s.org_admin, "org admin", &private_blocks).await;
+    let mut steps = the_people(&th).await;
+    seed_victim_scenario(&mut steps, &th).await;
+    steps.name_redacted("link", th.share(steps.named("board")).await);
+    let asked = r#"
+nobody: GET /users/me/time/active => 401
+nobody: GET /users/me/time/entries => 401
+nobody: POST /users/me/time/start {"kind": "work"} => 401
+nobody: POST /users/me/time/stop => 401
+nobody: PATCH /users/me/time/entries/{completed} {"note": "x"} => 401
+nobody: DELETE /users/me/time/entries/{completed} => 401
+nobody: GET /users/me/time/entries?readToken={link} => 401"#;
+    steps.run(asked).await;
+    // The first user administers the workspace.
+    for who in ["", "co-member: ", "guest: ", "org-admin: "] {
+        sees_nothing_of_the_victim(&mut steps, who).await;
+    }
+    steps
+        .run("org-admin: POST /org/{org}/workspaces/{workspace}/join => 200")
+        .await;
+    sees_nothing_of_the_victim(&mut steps, "org-admin: ").await;
 
     let (other_store, _, _) = another_organization(&th).await;
     let mut other_admin = fvoci_model::User {
@@ -311,30 +124,22 @@ async fn nobody_else_can_read_modify_delete_or_target_private_time_entries() {
         password_hash: fvoci_server::auth::password::hash_password(PASSWORD).expect("hash"),
         ..fvoci_model::User::default()
     };
-    other_store
-        .create_user(&mut other_admin)
-        .await
-        .expect("other user");
-    let other_client = th.login("other_org_admin", PASSWORD).await;
-    assert_sees_nothing_of_victim(&other_client, "other org admin", &victim_ids).await;
-    other_client
-        .post(
-            "/users/me/time/start",
-            &json!({"blockId": s.card_id, "kind": "work"}),
-        )
-        .await
-        .check_not_found();
-
-    let victim_active: ActiveTimeEntry = th.client2.get("/users/me/time/active").await.ok_json();
-    assert_eq!(
-        victim_active.entry.as_ref().map(|e| &e.id),
-        Some(&s.active_id),
-        "victim active timer intact"
-    );
-    let victim_list: TimeEntryList = th.client2.get("/users/me/time/entries").await.ok_json();
-    assert_eq!(victim_list.summary.count, 2, "victim entry count intact");
-    assert_eq!(victim_list.summary.total_ms, 30_000, "victim total intact");
-
+    let made = other_store.create_user(&mut other_admin).await;
+    made.expect("other user");
+    let other = th.login("other_org_admin", PASSWORD).await;
+    steps.person("other", &other);
+    sees_nothing_of_the_victim(&mut steps, "other: ").await;
+    // Nor is a timer started on what they cannot read, named with its workspace or without.
+    let asked = r#"
+, org-admin: POST /users/me/time/start {"workspaceId": "{workspace}", "blockId": "{card}", "kind": "work"} => 404
+, org-admin: POST /users/me/time/start {"blockId": "{card}", "kind": "work"} => 404
+, org-admin: POST /users/me/time/start {"workspaceId": "{workspace}", "blockId": "{u}", "kind": "work"} => 404
+, org-admin: POST /users/me/time/start {"blockId": "{u}", "kind": "work"} => 404
+other: POST /users/me/time/start {"blockId": "{card}", "kind": "work"} => 404
+# The entries are as they were.
+member: GET /users/me/time/active => 200 | /entry/id is "{active}"
+member: GET /users/me/time/entries => 200 | /summary has {"count": 2, "totalMs": 30000}"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -342,83 +147,64 @@ async fn nobody_else_can_read_modify_delete_or_target_private_time_entries() {
 /// workspace/org audit logs, webhooks, or websocket broadcasts to other users.
 #[tokio::test]
 async fn time_entries_do_not_leak_via_export_search_audit_webhooks_or_ws() {
-    static WEBHOOK_URL: OnceLock<String> = OnceLock::new();
-    let webhook_hits = Arc::new(AtomicUsize::new(0));
-    let hits_clone = Arc::clone(&webhook_hits);
-    let router = Router::new().route(
-        "/hook",
-        post(move || {
-            let hits = Arc::clone(&hits_clone);
-            async move {
-                hits.fetch_add(1, Ordering::SeqCst);
-                StatusCode::OK
-            }
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind hook");
-    let _ = WEBHOOK_URL.set(format!(
-        "http://{}/hook",
-        listener.local_addr().expect("addr")
-    ));
-    let hook_server = tokio::spawn(async move {
-        let _ = axum::serve(listener, router).await;
-    });
-
-    let th = Setup::local_mode()
-        .configure(crate::webhook_sink::with_webhooks)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let org_id = org_of(&th).await;
-    let hook_url = WEBHOOK_URL.get().expect("the sink's address");
-    crate::webhook_sink::hear_everything(&th, hook_url).await;
-    let board: Container = th
-        .client
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Open,
-            "Shared Board",
-        ))
-        .await
-        .created_json();
-    let user2_id = th.client2.me().await.id;
-    give(&th, &board.id, &user2_id, "editor").await;
-    let card_id = create_card(&th.client, TEST_WORKSPACE_ID, &board.id, "Tracked Card").await;
-
-    crate::webhook_sink::deliver(&th).await;
-    let hooks_before = webhook_hits.load(Ordering::SeqCst);
-
+    let sink = WebhookSink::start().await;
+    let setup = Setup::local_mode().configure(with_webhooks);
+    let th = setup.start().await.init_basic().await;
+    hear_everything(&th, &sink.url).await;
+    let mut steps = the_people(&th).await;
+    steps.name("secret", "xyzzy_unique_time_secret_98765");
+    let asked = r#"
+POST {ws}/boards {"visibility": "open", "title": "Shared Board"} => 201 | board=/id
+POST {ws}/containers/{board}/members {"containerId": "{board}", "userId": "{member}", "role": "editor"} => 200
+POST {ws}/boards/{board}/cards {"title": "Tracked Card"} => 201 | card=/id"#;
+    steps.run(asked).await;
+    deliver(&th).await;
+    sink.clear();
     let mut ws = th.client2.connect_websocket().await;
+    let blocks = steps.json(r#"["{board}", "{card}"]"#);
     for msg in [
         json!({"type": "subscribeWorkspace", "workspaceId": TEST_WORKSPACE_ID}),
-        json!({"type": "subscribeBlocks", "blockIds": [board.id, card_id]}),
+        json!({"type": "subscribeBlocks", "blockIds": blocks}),
     ] {
-        ws.send(Message::Text(msg.to_string().into()))
-            .await
-            .expect("subscribe");
+        let sent = ws.send(Message::Text(msg.to_string().into())).await;
+        sent.expect("subscribe");
     }
     // Only the workspace's subscription is acknowledged: a block subscription is
     // answered only for a shared board's read token, which a member's has not.
     acknowledged(&th, &mut ws, &["workspaceSubscribed"]).await;
 
-    let secret_token = "xyzzy_unique_time_secret_98765";
-    let manual_id = exercise_all_time_mutations(&th.client, &card_id, secret_token).await;
-
+    // Every way an entry is written.
+    let asked = r#"
+POST /users/me/time/start {"workspaceId": "{workspace}", "blockId": "{card}", "kind": "work", "note": "{secret}"}
+  => 201 | timer=/entry/id
+POST /users/me/time/entries {"workspaceId": "{workspace}", "blockId": "{card}", "kind": "study", "startedAt": 1000,
+  "endedAt": 5000, "note": "{secret}"} => 201 | manual=/id
+PATCH /users/me/time/entries/{manual} {"note": "{secret}_edited"} => 200
+POST /users/me/time/stop => 200
+DELETE /users/me/time/entries/{timer} => 204"#;
+    steps.run(asked).await;
     let ws_event = tokio::time::timeout(Duration::from_millis(200), ws.next()).await;
     assert!(
         ws_event.is_err(),
         "time operations must emit zero WS broadcasts: {ws_event:?}"
     );
-    crate::webhook_sink::deliver(&th).await;
-    assert_eq!(
-        webhook_hits.load(Ordering::SeqCst),
-        hooks_before,
-        "time operations must fire zero webhooks"
-    );
-    assert_no_export_search_or_audit_leak(&th, &org_id, &board.id, secret_token, &manual_id).await;
-
-    hook_server.abort();
+    deliver(&th).await;
+    let posted = sink.kinds();
+    assert!(posted.is_empty(), "time operations are posted: {posted:?}");
+    let asked = r"
+member: GET {ws}/search?q={secret} => 200 | is []
+GET {ws}/audit => 200 | without {secret} | without {manual} | without time_entr
+GET /org/{org}/audit => 200 | without {secret} | without {manual} | without time_entr";
+    steps.run(asked).await;
+    let export = "member: GET {ws}/containers/{board}/archive/export";
+    let exported = steps.ask(export).await;
+    exported.check_ok();
+    let entries = read_zip_entries(&exported.body);
+    assert!(!entries.is_empty(), "export archive has entries");
+    for (name, text) in entries {
+        let told = ["secret", "manual"].map(|name| text.contains(steps.named(name)));
+        assert_eq!(told, [false; 2], "{name:?} must never include time entries");
+    }
     th.teardown().await;
 }
 
@@ -446,301 +232,61 @@ async fn acknowledged(th: &TestServer, ws: &mut crate::common::WebSocket, kinds:
     }
 }
 
-async fn exercise_all_time_mutations(client: &Client, card_id: &str, secret_token: &str) -> String {
-    let started: StartedTimeEntry = client
-        .post(
-            "/users/me/time/start",
-            &json!({
-                "workspaceId": TEST_WORKSPACE_ID,
-                "blockId": card_id,
-                "kind": "work",
-                "note": secret_token,
-            }),
-        )
-        .await
-        .created_json();
-    let manual: TimeEntry = client
-        .post(
-            "/users/me/time/entries",
-            &json!({
-                "workspaceId": TEST_WORKSPACE_ID,
-                "blockId": card_id,
-                "kind": "study",
-                "startedAt": 1_000,
-                "endedAt": 5_000,
-                "note": secret_token,
-            }),
-        )
-        .await
-        .created_json();
-    client
-        .patch(
-            &format!("/users/me/time/entries/{}", manual.id),
-            &json!({"note": format!("{secret_token}_edited")}),
-        )
-        .await
-        .check_ok();
-    client.post_empty("/users/me/time/stop").await.check_ok();
-    client
-        .delete(&format!("/users/me/time/entries/{}", started.entry.id))
-        .await
-        .check_no_content();
-    manual.id
-}
-
-async fn assert_no_export_search_or_audit_leak(
-    th: &TestServer,
-    org_id: &str,
-    board_id: &str,
-    secret_token: &str,
-    manual_id: &str,
-) {
-    let search_hits: Value = th
-        .client2
-        .get(&format!("{TEST_WS}/search?q={secret_token}"))
-        .await
-        .ok_json();
-    assert_eq!(search_hits, json!([]), "time notes must not be indexed");
-
-    let exported = th
-        .client2
-        .get(&format!("{TEST_WS}/containers/{board_id}/archive/export"))
-        .await;
-    exported.check_ok();
-    let mut archive = ZipArchive::new(Cursor::new(&exported.body)).expect("valid export zip");
-    assert!(!archive.is_empty(), "export archive has entries");
-    for idx in 0..archive.len() {
-        let mut file = archive.by_index(idx).expect("zip entry");
-        let mut contents = Vec::new();
-        file.read_to_end(&mut contents).expect("read zip entry");
-        let text = String::from_utf8_lossy(&contents);
-        assert!(
-            !text.contains(secret_token) && !text.contains(manual_id),
-            "board export entry {:?} must never include time entries",
-            file.name()
-        );
-    }
-
-    for audit_path in [format!("{TEST_WS}/audit"), format!("/org/{org_id}/audit")] {
-        let audit_text = th.client.get(&audit_path).await.text();
-        assert!(
-            !audit_text.contains(secret_token)
-                && !audit_text.contains(manual_id)
-                && !audit_text.contains("time_entr"),
-            "{audit_path} must contain no time entry records"
-        );
-    }
-}
-
 /// Personal space password wall (`password_sign_in_required`) and zero-oracle private block
 /// resolution behind an SSO wall when `workspaceId` is omitted.
 #[tokio::test]
 async fn own_space_password_wall_and_private_sso_block_no_oracle() {
     let fake = FakeProvider::start().await;
     let ts = server_for(&fake).await;
-    let org_id = org_of(&ts).await;
+    let mut steps = the_people(&ts).await;
+    let org_id = steps.named("org").to_owned();
     set_provider(&ts, &org_id, &fake).await;
-
-    let private_board: Container = ts
-        .client
-        .create_board(&new_board(
-            ROOT_WORKSPACE_ID,
-            ContainerVisibility::Private,
-            "Admin Only",
-        ))
-        .await
-        .created_json();
-    let secret_card = create_card(&ts.client, ROOT_WORKSPACE_ID, &private_board.id, "Hidden").await;
-    let template_card: Value = ts
-        .client
-        .post(
-            &format!("/w/{ROOT_WORKSPACE_ID}/boards/{}/cards", private_board.id),
-            &json!({"title": "Hidden Template", "isTemplate": true}),
-        )
-        .await
-        .created_json();
-    let template_card_id = template_card["id"].as_str().expect("tmpl card").to_owned();
-
-    let own = own_workspace(&ts.client).await;
-    let own_entry: TimeEntry = ts
-        .client
-        .post(
-            "/users/me/time/entries",
-            &json!({
-                "workspaceId": own.id,
-                "kind": "study",
-                "startedAt": 1_000,
-                "endedAt": 6_000,
-                "note": "personal only",
-            }),
-        )
-        .await
-        .created_json();
-
+    steps.name("own", own_workspace(&ts.client).await.id);
+    steps.name("root-workspace", ROOT_WORKSPACE_ID);
+    let asked = r#"
+POST {root}/boards {"visibility": "private", "title": "Admin Only"} => 201 | board=/id
+POST {root}/boards/{board}/cards {"title": "Hidden"} => 201 | card=/id
+POST {root}/boards/{board}/cards {"title": "Hidden Template", "isTemplate": true} => 201 | template=/id
+POST /users/me/time/entries {"workspaceId": "{own}", "kind": "study", "startedAt": 1000, "endedAt": 6000,
+  "note": "personal only"} => 201 | own-entry=/id"#;
+    steps.run(asked).await;
     tie(&ts, &ts.client, &fake, ADMIN_SUBJECT).await;
-    let oidc_admin = through_provider(&ts, &fake, &org_id, ADMIN_SUBJECT).await;
-    require_sso(&oidc_admin, &org_id, &fake, Passwords::Refused)
-        .await
-        .check_ok();
-
-    let list_before: TimeEntryList = oidc_admin.get("/users/me/time/entries").await.ok_json();
-    assert!(list_before.entries.is_empty(), "own space entry hidden");
-    let refused = oidc_admin
-        .post("/users/me/time/start", &json!({"kind": "study"}))
-        .await;
-    assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "wall refuses");
-    assert_eq!(
-        refused.error_reason(),
-        "password_sign_in_required",
-        "personal space password wall reason"
+    let admin = through_provider(&ts, &fake, &org_id, ADMIN_SUBJECT).await;
+    let required = require_sso(&admin, &org_id, &fake, Passwords::Refused).await;
+    required.check_ok();
+    steps.person("by provider", &admin);
+    let asked = r#"
+by provider: GET /users/me/time/entries => 200 | /entries is []
+by provider: POST /users/me/time/start {"kind": "study"} => 401 | because password_sign_in_required"#;
+    steps.run(asked).await;
+    steps.confirm_password(&ts, "by provider").await;
+    let asked = r#"
+by provider: GET /users/me/time/entries => 200 | /entries/*/id is ["{own-entry}"]
+by provider: POST /users/me/time/start {"kind": "study"} => 201
+# A private block behind the wall is answered as one that is missing, word for word.
+member: POST /users/me/time/start {"blockId": "{unknown}", "kind": "work"} => 404 | nothing=/detail
+member: POST /users/me/time/start {"blockId": "{card}", "kind": "work"} => 404 | /detail is "{nothing}"
+by provider: POST {root}/containers/{board}/members
+  {"containerId": "{board}", "userId": "{member}", "role": "viewer"} => 200
+# Even with read standing on the board, a template card must still answer 404 (not 401).
+member: POST /users/me/time/start {"blockId": "{template}", "kind": "work"} => 404
+member: POST /users/me/time/start {"blockId": "{card}", "kind": "work"} => 401 | because sso_required
+# A timer of the closed organization, moved to start in the future, is not told of to a
+# password session that starts one of its own, not even by when that starts.
+by provider: POST /users/me/time/start {"workspaceId": "{root-workspace}", "blockId": "{card}", "kind": "work"} => 201
+  | timer=/entry/id
+by provider: PATCH /users/me/time/entries/{timer} {"startedAt": 4000000000000} => 200"#;
+    steps.run(asked).await;
+    let asked = r#"
+POST /users/me/time/start {"kind": "study"} => 201 | /stopped is null | /entry/startedAt number"#;
+    let started: Value = steps.run(asked).await.value();
+    let started = started["entry"]["startedAt"].as_i64();
+    assert!(
+        started < Some(4_000_000_000_000),
+        "closed org future startedAt must not leak into open org start: {started:?}"
     );
-
-    let confirmed = oidc_admin
-        .post("/users/me/password/confirm", &json!({"password": PASSWORD}))
-        .await;
-    confirmed.check_no_content();
-    let confirmed_admin = ts.client_with_token(&confirmed.session_cookie().expect("new cookie"));
-    let list_after: TimeEntryList = confirmed_admin
-        .get("/users/me/time/entries")
-        .await
-        .ok_json();
-    assert_eq!(list_after.entries.len(), 1, "own space entry visible");
-    assert_eq!(list_after.entries[0].id, own_entry.id, "entry id matches");
-    confirmed_admin
-        .post("/users/me/time/start", &json!({"kind": "study"}))
-        .await
-        .check_created();
-
-    assert_private_sso_block_no_oracle(
-        &ts,
-        &confirmed_admin,
-        &private_board.id,
-        &secret_card,
-        &template_card_id,
-    )
-    .await;
-    assert_closed_org_future_timer_does_not_leak_timestamp(&ts, &confirmed_admin, &secret_card)
-        .await;
-
     ts.teardown().await;
     fake.stop();
-}
-
-async fn assert_private_sso_block_no_oracle(
-    ts: &TestServer,
-    oidc_admin: &Client,
-    board_id: &str,
-    secret_card: &str,
-    template_card_id: &str,
-) {
-    let probe_secret = ts
-        .client2
-        .post(
-            "/users/me/time/start",
-            &json!({"blockId": secret_card, "kind": "work"}),
-        )
-        .await;
-    let probe_missing = ts
-        .client2
-        .post(
-            "/users/me/time/start",
-            &json!({"blockId": fvoci_model::new_id(), "kind": "work"}),
-        )
-        .await;
-    assert_eq!(
-        probe_secret.status,
-        StatusCode::NOT_FOUND,
-        "unreadable private block behind SSO wall returns 404"
-    );
-    assert_eq!(
-        probe_missing.status,
-        StatusCode::NOT_FOUND,
-        "missing block returns 404"
-    );
-    assert_eq!(
-        probe_secret.error_message(),
-        probe_missing.error_message(),
-        "404 message matches missing block exactly"
-    );
-
-    let user2_id = ts.client2.me().await.id;
-    add_container_role_in(
-        oidc_admin,
-        ROOT_WORKSPACE_ID,
-        board_id,
-        &user2_id,
-        MemberRole::Viewer,
-    )
-    .await;
-    // Even with read standing on the board, a template card must still answer 404 (not 401).
-    let probe_template = ts
-        .client2
-        .post(
-            "/users/me/time/start",
-            &json!({"blockId": template_card_id, "kind": "work"}),
-        )
-        .await;
-    assert_eq!(
-        probe_template.status,
-        StatusCode::NOT_FOUND,
-        "template card behind SSO wall returns 404, not 401: {}",
-        probe_template.text()
-    );
-    let probe_readable = ts
-        .client2
-        .post(
-            "/users/me/time/start",
-            &json!({"blockId": secret_card, "kind": "work"}),
-        )
-        .await;
-    assert_eq!(
-        probe_readable.status,
-        StatusCode::UNAUTHORIZED,
-        "readable block behind SSO wall returns 401"
-    );
-    assert_eq!(
-        probe_readable.error_reason(),
-        "sso_required",
-        "SSO wall reason returned for readable block"
-    );
-}
-
-async fn assert_closed_org_future_timer_does_not_leak_timestamp(
-    ts: &TestServer,
-    oidc_admin: &Client,
-    card_id: &str,
-) {
-    let future_start = 4_000_000_000_000_i64;
-    let sso_started: StartedTimeEntry = oidc_admin
-        .post(
-            "/users/me/time/start",
-            &json!({"workspaceId": ROOT_WORKSPACE_ID, "blockId": card_id, "kind": "work"}),
-        )
-        .await
-        .created_json();
-    oidc_admin
-        .patch(
-            &format!("/users/me/time/entries/{}", sso_started.entry.id),
-            &json!({"startedAt": future_start}),
-        )
-        .await
-        .check_ok();
-
-    // Password session starts a personal timer: must not leak `future_start` into startedAt!
-    let own_started: StartedTimeEntry = ts
-        .client
-        .post("/users/me/time/start", &json!({"kind": "study"}))
-        .await
-        .created_json();
-    assert_eq!(
-        own_started.stopped, None,
-        "closed org timer omitted from stopped"
-    );
-    assert!(
-        own_started.entry.started_at < future_start,
-        "closed org future startedAt must not leak into open org start: {}",
-        own_started.entry.started_at
-    );
 }
 
 /// Leaving an organization via HTTP (`POST /org/{orgId}/leave`) deletes all entries in
@@ -749,82 +295,32 @@ async fn assert_closed_org_future_timer_does_not_leak_timestamp(
 #[tokio::test]
 async fn leaving_organization_and_account_erasure_remove_time_entries() {
     let th = Setup::local_mode().start().await.init_basic().await;
-    let org_id = org_of(&th).await;
-    let leaver = &th.client2;
-    let leaver_id = leaver.me().await.id;
-
-    let own = own_workspace(leaver).await;
-    let own_entry: TimeEntry = leaver
-        .post(
-            "/users/me/time/entries",
-            &json!({
-                "workspaceId": own.id,
-                "kind": "study",
-                "startedAt": 1_000,
-                "endedAt": 5_000,
-                "note": "stay",
-            }),
-        )
-        .await
-        .created_json();
-
-    leaver
-        .post(
-            "/users/me/time/start",
-            &json!({
-                "workspaceId": TEST_WORKSPACE_ID,
-                "kind": "work",
-                "note": "shared org running",
-            }),
-        )
-        .await
-        .check_created();
-
-    leaver
-        .post_empty(&format!("/org/{org_id}/leave"))
-        .await
-        .check_no_content();
-
-    let active: ActiveTimeEntry = leaver.get("/users/me/time/active").await.ok_json();
-    assert_eq!(active.entry, None, "active timer cleared when leaving org");
-    let listed: TimeEntryList = leaver.get("/users/me/time/entries").await.ok_json();
-    assert_eq!(
-        listed.entries.len(),
-        1,
-        "personal entry preserved after leaving org"
+    let mut steps = the_people(&th).await;
+    steps.name("own", own_workspace(&th.client2).await.id);
+    let asked = r#"
+member: POST /users/me/time/entries {"workspaceId": "{own}", "kind": "study", "startedAt": 1000, "endedAt": 5000,
+  "note": "stay"} => 201 | own-entry=/id
+member: POST /users/me/time/start {"workspaceId": "{workspace}", "kind": "work", "note": "shared org running"} => 201
+member: POST /org/{org}/leave => 204
+member: GET /users/me/time/active => 200 | /entry is null
+member: GET /users/me/time/entries => 200 | /entries/*/id is ["{own-entry}"]
+member: POST /users/me/time/start {"kind": "other"} => 201 | /stopped is null"#;
+    steps.run(asked).await;
+    let leaver = steps.named("member");
+    let due = format!(
+        "UPDATE users SET deleted_at = {at}, delete_after = {at} WHERE id = '{leaver}'",
+        at = time_sql(1)
     );
-    assert_eq!(listed.entries[0].id, own_entry.id, "preserved entry id");
-
-    let fresh: StartedTimeEntry = leaver
-        .post("/users/me/time/start", &json!({"kind": "other"}))
-        .await
-        .created_json();
-    assert_eq!(fresh.stopped, None, "no orphaned timer stopped");
-
-    th.app
-        .store()
-        .execute_unchecked(&format!(
-            "UPDATE users SET deleted_at = {at}, delete_after = {at} WHERE id = '{leaver_id}'",
-            at = time_sql(1)
-        ))
-        .await
-        .expect("mark for erasure");
+    let marked = th.app.store().execute_unchecked(&due).await;
+    marked.expect("mark for erasure");
     th.app.erase_due_accounts().await;
-
-    let remaining = th
-        .app
-        .store()
-        .system()
-        .texts_unchecked(&format!(
-            "SELECT CAST(id AS TEXT) FROM time_entries WHERE user_id = '{leaver_id}'"
-        ))
-        .await
-        .expect("check db");
+    let rows = format!("SELECT CAST(id AS TEXT) FROM time_entries WHERE user_id = '{leaver}'");
+    let remaining = th.app.store().system().texts_unchecked(&rows).await;
+    let remaining = remaining.expect("check db");
     assert!(
         remaining.is_empty(),
         "account erasure must remove all time entries: {remaining:?}"
     );
-
     th.teardown().await;
 }
 
@@ -834,96 +330,32 @@ async fn leaving_organization_and_account_erasure_remove_time_entries() {
 #[tokio::test]
 async fn guest_tracking_and_removal_cleans_up_org_time_entries() {
     let th = Setup::local_mode().start().await.init_basic().await;
-    let board: Container = th
-        .client
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Private,
-            "Guest Board",
-        ))
-        .await
-        .created_json();
-    let card_id = create_card(&th.client, TEST_WORKSPACE_ID, &board.id, "Guest Card").await;
-
-    let guest = th.add_user("guest_timer").await;
-    let guest_id = guest.me().await.id;
-    set_role(&th, &guest_id, "guest").await;
+    let mut steps = the_people(&th).await;
+    steps.new_guest(&th, "guest").await;
     // A real guest is only in the invited workspace, not in ROOT_WORKSPACE_ID or organization_members.
-    th.app
-        .store()
-        .remove_workspace_member(ROOT_WORKSPACE_ID, &guest_id, "")
-        .await
-        .expect("remove guest from root ws");
-    th.app
-        .store()
-        .execute_unchecked(&format!(
-            "DELETE FROM organization_members WHERE user_id = '{guest_id}'"
-        ))
-        .await
-        .expect("guest has no org membership");
-    add_container_role(&th.client, &board.id, &guest_id, MemberRole::Editor).await;
-
-    // Guest cannot log a workspace-only entry (404).
-    guest
-        .post(
-            "/users/me/time/start",
-            &json!({"workspaceId": TEST_WORKSPACE_ID, "kind": "work"}),
-        )
-        .await
-        .check_not_found();
-
-    // Personal space completed entry stays after workspace removal.
-    let own = own_workspace(&guest).await;
-    let own_entry: TimeEntry = guest
-        .post(
-            "/users/me/time/entries",
-            &json!({
-                "workspaceId": own.id,
-                "kind": "study",
-                "startedAt": 1_000,
-                "endedAt": 4_000,
-                "note": "guest personal",
-            }),
-        )
-        .await
-        .created_json();
-
-    // Guest tracks time on the invited card (active timer).
-    guest
-        .post(
-            "/users/me/time/start",
-            &json!({"blockId": card_id, "kind": "work", "note": "guest work"}),
-        )
-        .await
-        .check_created();
-
-    // Remove the guest from their only workspace in the org.
-    let ws_admin_id = th.client.me().await.id;
-    set_role(&th, &ws_admin_id, "admin").await;
-    th.client
-        .delete(&format!("{TEST_WS}/members/{guest_id}"))
-        .await
-        .check_no_content();
-
-    let active: ActiveTimeEntry = guest.get("/users/me/time/active").await.ok_json();
-    assert_eq!(
-        active.entry, None,
-        "removing guest cleared their active timer in that org"
-    );
-    let listed: TimeEntryList = guest.get("/users/me/time/entries").await.ok_json();
-    assert_eq!(
-        listed.entries.len(),
-        1,
-        "only guest personal entry remains after removal"
-    );
-    assert_eq!(listed.entries[0].id, own_entry.id, "personal entry intact");
-
-    // Guest can immediately start a new personal timer without any orphan blocking it.
-    let fresh: StartedTimeEntry = guest
-        .post("/users/me/time/start", &json!({"kind": "other"}))
-        .await
-        .created_json();
-    assert_eq!(fresh.stopped, None, "no orphaned guest timer");
-
+    let (guest, store) = (steps.named("guest"), th.app.store());
+    let removed = store.remove_workspace_member(ROOT_WORKSPACE_ID, guest, "");
+    removed.await.expect("remove guest from root ws");
+    let removed = format!("DELETE FROM organization_members WHERE user_id = '{guest}'");
+    let removed = store.execute_unchecked(&removed).await;
+    removed.expect("guest has no org membership");
+    set_role(&th, &th.client.me().await.id, "admin").await;
+    let own = own_workspace(steps.client("guest")).await.id;
+    steps.name("own", own);
+    let asked = r#"
+POST {ws}/boards {"visibility": "private", "title": "Guest Board"} => 201 | board=/id
+POST {ws}/boards/{board}/cards {"title": "Guest Card"} => 201 | card=/id
+POST {ws}/containers/{board}/members {"containerId": "{board}", "userId": "{guest}", "role": "editor"} => 200
+guest: POST /users/me/time/start {"workspaceId": "{workspace}", "kind": "work"} => 404
+guest: POST /users/me/time/entries {"workspaceId": "{own}", "kind": "study", "startedAt": 1000, "endedAt": 4000,
+  "note": "guest personal"} => 201 | own-entry=/id
+guest: POST /users/me/time/start {"blockId": "{card}", "kind": "work", "note": "guest work"} => 201
+# Removed from their only workspace of the organization, they have their own entry alone,
+# and no timer that a new one would stop.
+DELETE {ws}/members/{guest} => 204
+guest: GET /users/me/time/active => 200 | /entry is null
+guest: GET /users/me/time/entries => 200 | /entries/*/id is ["{own-entry}"]
+guest: POST /users/me/time/start {"kind": "other"} => 201 | /stopped is null"#;
+    steps.run(asked).await;
     th.teardown().await;
 }

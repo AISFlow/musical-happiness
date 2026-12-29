@@ -139,7 +139,7 @@ describe('what is read', () => {
     ['a refresh', () => press('my-work-refresh')],
     [
       'a reading of the board',
-      () => fireEvent.click(screen.getByRole('checkbox', { name: /Late/ })),
+      () => fireEvent.click(screen.getByRole('checkbox', { name: /Done: Late/ })),
     ],
   ])('keeps the next card of one done while %s was on its way', async (_, begin) => {
     const made = await world();
@@ -160,7 +160,7 @@ describe('what is read', () => {
     });
     await begin();
     await settle();
-    await fireEvent.click(screen.getByRole('checkbox', { name: /Second/ }));
+    await fireEvent.click(screen.getByRole('checkbox', { name: /Done: Second/ }));
     await settle();
     expect(groups()).toContainEqual(expect.stringContaining('Later'));
     const shown = [titles(), groups()];

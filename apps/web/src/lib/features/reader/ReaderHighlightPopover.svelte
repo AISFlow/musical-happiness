@@ -15,6 +15,8 @@
   import { Button } from '$lib/ui/button/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
+  import { COLOR_NAMES } from './reader-colors.ts';
+
   interface Props {
     open?: boolean;
     /** Keeps the highlight; returns undefined on success or an error notice string on failure. */
@@ -30,13 +32,6 @@
   let color = $state<HighlightColor>('yellow');
   let saving = $state(false);
   let problem = $state('');
-
-  const names: Record<HighlightColor, () => string> = {
-    yellow: m.reader_color_yellow,
-    green: m.reader_color_green,
-    blue: m.reader_color_blue,
-    pink: m.reader_color_pink,
-  };
 
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -85,7 +80,7 @@
       {#each HIGHLIGHT_COLORS as one (one)}
         <label class="swatch" data-color={one}>
           <input type="radio" name="reader-highlight-color" value={one} bind:group={color} />
-          <span class="swatch-name">{names[one]()}</span>
+          <span class="swatch-name">{COLOR_NAMES[one]()}</span>
         </label>
       {/each}
     </fieldset>

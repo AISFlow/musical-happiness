@@ -246,6 +246,7 @@ describe('an address pasted over chosen text', () => {
     ['a script, its scheme broken up', 'java\tscript:alert(1)'],
     ['data', 'data:text/html,<b>x</b>'],
     ['a file of the disk', 'file:///etc/passwd'],
+    ['a scheme a link may not have', 'ftp://files.example.com/a.zip'],
     ["a file's name", 'README.md'],
     ['words around an address', `see ${ADDRESS}`],
     ['two addresses', `${ADDRESS} ${ADDRESS}`],
@@ -270,6 +271,28 @@ describe('an address pasted at the caret', () => {
     expect(stored(editor)).toEqual(
       doc(paragraph(text('see '), text(value, link(href)), text(' now'))),
     );
+  });
+
+  it.each([
+    ['pasted', pasteText],
+    [
+      'typed, a space after it',
+      (editor: Editor, value: string) => editor.commands.insertContent(`${value} `),
+    ],
+  ])('is a link up to the 2,048 letters one may have with its scheme: %s', (_way, put) => {
+    for (const [letters, linked] of [
+      [2048, true],
+      [2049, false],
+    ] as const) {
+      const domain = `${'a'.repeat(letters - 'https://.com'.length)}.com`;
+      const editor = create(paragraph(text('see ')));
+      chooseIn(editor, 5);
+      put(editor, domain);
+      expect(editor.getText()).toContain(domain);
+      const [href] = /"href":"[^"]*"/.exec(JSON.stringify(stored(editor))) ?? [];
+      expect(href, String(letters)).toBe(linked ? `"href":"https://${domain}"` : undefined);
+      expect(validateDoc(stored(editor))).toEqual([]);
+    }
   });
 });
 

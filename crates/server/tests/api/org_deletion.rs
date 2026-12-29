@@ -7,28 +7,43 @@
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
-use fvoci_model::{
-    Container, ContainerVisibility, OrgKind, OrgWorkspace, UserWorkspace, WorkspaceRole,
-};
+use fvoci_model::{ContainerVisibility, UserWorkspace, WorkspaceRole};
 use fvoci_server::auth::webauthn::soft::SoftAuthenticator;
 use fvoci_server::config::Configuration;
 use fvoci_store::{StoredProvider, Tenant};
-use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::boards::new_board;
-use crate::common::{Client, PASSWORD, Setup, TestServer};
-use crate::fake_oidc::{FakeProvider, Person};
+use crate::common::{ApiResponse, Client, PASSWORD, Setup, TestServer};
+use crate::fake_oidc::{CLIENT_ID, CLIENT_SECRET, FakeProvider, Person};
 use crate::fake_smtp::FakeSmtp;
 use crate::files::upload_in;
 use crate::oidc::{Browser, Outcome, set_provider, with_key_and_private_addresses};
 use crate::passkeys::{ORIGIN, RP, make_passkey, step_up, with_password_step_up};
-use crate::plans::{grant, on};
+use crate::plans::on;
 use crate::sso::{ADMIN_SUBJECT, through_provider, tie};
+use crate::steps::Steps;
 
 /// The name of the organization the tests delete.
 const DOOMED: &str = "Doomed Co";
+
+/// The sessions that the steps of any test go on with once they confirm who asks.
+impl Steps {
+    /// Lets `who` give their password once more, which their session is renewed for.
+    pub(crate) async fn confirm_password(&mut self, ts: &TestServer, who: &str) {
+        let confirm = r#"POST /users/me/password/confirm {"password": "{password}"} => 204"#;
+        let answer = self.run(&format!("{who}: {confirm}")).await;
+        self.goes_on(ts, who, &answer);
+    }
+
+    /// Lets `who` ask from now on with the session of an answer.
+    #[track_caller]
+    pub(crate) fn goes_on(&mut self, ts: &TestServer, who: &str, answer: &ApiResponse) {
+        let session = answer.session_cookie().expect("a session");
+        self.person(who, &ts.client_with_token(&session));
+    }
+}
 
 fn open(config: &mut Configuration) {
     "open".clone_into(&mut config.org_creation);
@@ -39,72 +54,83 @@ fn open_with_plans(config: &mut Configuration) {
     on(config);
 }
 
-/// An organization `client` starts, and its first workspace: `(org, workspace)`.
-async fn start_org(client: &Client) -> (String, String) {
-    let made: UserWorkspace = client
-        .post("/org", &json!({"name": DOOMED}))
-        .await
-        .created_json();
-    (made.org_id, made.id)
+/// A server where anybody starts organizations, and its steps: `admin` is the first user and
+/// `stranger` the second, both in a session of its own, stepped up with the password.
+async fn started(setup: Setup) -> (TestServer, Steps) {
+    let ts = setup.start().await.init_basic().await;
+    let mut steps = Steps::of(&ts);
+    for (who, username) in [("admin", "user1"), ("stranger", "user2")] {
+        let session = ts.login(username, PASSWORD).await;
+        steps.person(who, &with_password_step_up(&ts, &session).await);
+    }
+    steps.name("doomed", DOOMED);
+    (ts, steps)
 }
 
-/// Lets the account of `member` into the workspace of the organization, as a member
-/// both, past the routes.
-async fn let_in(ts: &TestServer, org_id: &str, workspace_id: &str, member: &Client) {
-    let user_id = member.me().await.id;
+/// `who` starts the organization, `{org}`, with its first workspace, `{doomed-ws}`. What asks
+/// for its deletion is `{deletion}`, and what tells and ends its wait `{waits}`.
+async fn start_org(steps: &mut Steps, who: &str) {
+    let start =
+        format!(r#"{who}: POST /org {{"name": "{DOOMED}"}} => 201 | org=/orgId | doomed-ws=/id"#);
+    steps.run(&start).await;
+    let org = steps.named("org").to_owned();
+    steps.name("deletion", format!("/org/{org}/deletion"));
+    steps.name("waits", "/users/me/organization-deletions");
+}
+
+/// Runs the statement past the wall.
+async fn as_the_system(ts: &TestServer, statement: &str) {
+    let ran = ts.app.store().system().execute_unchecked(statement).await;
+    ran.expect("the statement runs");
+}
+
+/// Runs the statement in the organization's own rows.
+async fn in_the_org(ts: &TestServer, steps: &Steps, statement: &str) {
+    let org = Tenant::org(steps.named("org")).expect("an organization");
+    let app = ts.app.scoped(org);
+    let ran = app.store().execute_unchecked(statement).await;
+    ran.expect("the statement runs");
+}
+
+/// Lets the second user into the workspace of the organization, a member of it and `role` of
+/// the organization, past the routes.
+async fn let_in(ts: &TestServer, steps: &Steps, role: &str) {
+    let user_id = ts.client2.me().await.id;
+    let org_id = steps.named("org");
+    let member = format!(
+        "INSERT INTO organization_members (org_id, user_id, role, created_at) \
+         VALUES ('{org_id}', '{user_id}', '{role}', now())"
+    );
+    in_the_org(ts, steps, &member).await;
     let app = ts.app.scoped(Tenant::org(org_id).expect("an organization"));
+    let workspace = steps.named("doomed-ws");
     let store = app.store();
-    store
-        .execute_unchecked(&format!(
-            "INSERT INTO organization_members (org_id, user_id, role, created_at) \
-             VALUES ('{org_id}', '{user_id}', 'member', now())"
-        ))
-        .await
-        .expect("a member of the organization");
-    store
-        .add_workspace_member(workspace_id, &user_id, WorkspaceRole::Member)
-        .await
-        .expect("a member of the workspace");
-}
-
-/// The workspaces `client` is listed.
-async fn workspaces_of(client: &Client) -> Vec<String> {
-    let listed: Vec<UserWorkspace> = client.get("/users/me/workspaces").await.ok_json();
-    listed.into_iter().map(|workspace| workspace.id).collect()
+    let let_in = store.add_workspace_member(workspace, &user_id, WorkspaceRole::Member);
+    let_in.await.expect("a member of the workspace");
 }
 
 /// How many rows the statement counts, read past the wall.
 async fn count(ts: &TestServer, query: &str) -> i64 {
-    let texts = ts
-        .app
-        .store()
-        .system()
-        .texts_unchecked(&format!("SELECT CAST(({query}) AS TEXT)"))
-        .await
-        .expect("a count");
-    texts[0].parse().expect("a number")
+    let query = format!("SELECT CAST(({query}) AS TEXT)");
+    let texts = ts.app.store().system().texts_unchecked(&query).await;
+    texts.expect("a count")[0].parse().expect("a number")
 }
 
 /// The actions the operator's audit log holds of the organization, oldest first.
 async fn operator_actions(ts: &TestServer, org_id: &str) -> Vec<String> {
-    ts.app
-        .store()
-        .system()
-        .texts_unchecked(&format!(
-            "SELECT action || '/' || actor_channel || '/' || outcome FROM operator_audit_log \
-             WHERE target_org_id = '{org_id}' ORDER BY created_at, id"
-        ))
-        .await
-        .expect("the operator's audit log")
+    let actions = format!(
+        "SELECT action || '/' || actor_channel || '/' || outcome FROM operator_audit_log \
+         WHERE target_org_id = '{org_id}' ORDER BY created_at, id"
+    );
+    let actions = ts.app.store().system().texts_unchecked(&actions).await;
+    actions.expect("the operator's audit log")
 }
 
 /// Asks to delete the organization as `client`.
-pub(crate) async fn ask(client: &Client, org_id: &str, name: &str) -> crate::common::ApiResponse {
+pub(crate) async fn ask(client: &Client, org_id: &str, name: &str) -> ApiResponse {
+    let named = json!({"organizationName": name});
     client
-        .post(
-            &format!("/org/{org_id}/deletion"),
-            &json!({"organizationName": name}),
-        )
+        .post(&format!("/org/{org_id}/deletion"), &named)
         .await
 }
 
@@ -115,78 +141,40 @@ pub(crate) async fn ask(client: &Client, org_id: &str, name: &str) -> crate::com
 /// is told so; the wrong name and a session that did not step up are refused.
 #[tokio::test]
 async fn an_administrator_asks_to_delete_the_organization_and_takes_it_back() {
-    let ts = Setup::native()
-        .configure(open)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let (org_id, workspace_id) = start_org(&ts.client).await;
-    let_in(&ts, &org_id, &workspace_id, &ts.client2).await;
-    let standing: Value = ts
-        .client
-        .get(&format!("/org/{org_id}/deletion"))
-        .await
-        .ok_json();
-    assert_eq!(standing["graceDays"], json!(30));
-    assert!(standing.get("refusal").is_none() && standing.get("scheduled").is_none());
-
-    let not_stepped = ask(&ts.client, &org_id, DOOMED).await;
-    not_stepped.check_forbidden();
-    assert_eq!(not_stepped.error_reason(), "step_up_required");
-    let member = with_password_step_up(&ts, &ts.client2).await;
-    let not_admin = ask(&member, &org_id, DOOMED).await;
-    not_admin.check_forbidden();
-    assert_eq!(not_admin.error_reason(), "admin_required");
-    let admin = with_password_step_up(&ts, &ts.client).await;
-    let wrong = ask(&admin, &org_id, "Doomed").await;
-    wrong.check_bad_request();
-    assert_eq!(wrong.refused_at(), "/organizationName", "{}", wrong.text());
-
-    let asked: Value = ask(&admin, &org_id, &format!("  {DOOMED} "))
-        .await
-        .ok_json();
+    let (ts, mut steps) = started(Setup::native().configure(open)).await;
+    start_org(&mut steps, "admin").await;
+    let_in(&ts, &steps, "member").await;
+    let asked = r#"
+GET {deletion} => 200 | /graceDays is 30 | lacks refusal | lacks scheduled
+POST {deletion} {"organizationName": "{doomed}"} => 403 | because step_up_required
+stranger: POST {deletion} {"organizationName": "{doomed}"} => 403 | because admin_required
+admin: POST {deletion} {"organizationName": "Doomed"} => 400 | at /organizationName
+admin: POST {deletion} {"organizationName": "  {doomed} "} => 200"#;
+    let asked = steps.run(asked).await.value();
     let scheduled = &asked["scheduled"];
     let wait = scheduled["purgeAfter"].as_i64().expect("when")
         - scheduled["requestedAt"].as_i64().expect("asked");
     assert_eq!(wait, 30 * 24 * 60 * 60 * 1000, "{asked}");
-    assert!(!workspaces_of(&member).await.contains(&workspace_id));
-    let boards = format!("/w/{workspace_id}/containers");
-    member.get(&boards).await.check_not_found();
-    let waiting: Vec<Value> = admin
-        .get("/users/me/organization-deletions")
-        .await
-        .ok_json();
-    assert_eq!(waiting.len(), 1);
-    assert_eq!(waiting[0]["orgId"], json!(org_id));
-    let none: Vec<Value> = member
-        .get("/users/me/organization-deletions")
-        .await
-        .ok_json();
-    assert!(none.is_empty(), "a member administers none");
-
-    let cancel = format!("/users/me/organization-deletions/{org_id}");
-    member.delete(&cancel).await.check_not_found();
-    let fresh = ts.login("user1", PASSWORD).await;
-    let refused = fresh.delete(&cancel).await;
-    refused.check_forbidden();
-    assert_eq!(refused.error_reason(), "step_up_required");
-    admin.delete(&cancel).await.check_no_content();
-    admin.delete(&cancel).await.check_not_found();
-    assert!(workspaces_of(&member).await.contains(&workspace_id));
-    member.get(&boards).await.check_ok();
-
-    let records: Vec<Value> = admin.get(&format!("/org/{org_id}/audit")).await.ok_json();
-    let actions: Vec<&str> = records
-        .iter()
-        .filter_map(|record| record["action"].as_str())
-        .collect();
-    assert!(
-        actions.contains(&"org_deletion_scheduled") && actions.contains(&"org_deletion_cancelled"),
-        "{actions:?}"
-    );
+    let asked = r#"
+member: GET /users/me/workspaces => 200 | /0 not null | without {doomed-ws}
+member: GET /w/{doomed-ws}/containers => 404
+admin: GET {waits} => 200 | len 1 | /0/orgId is "{org}"
+# A member administers none.
+member: GET {waits} => 200 | is []
+member: DELETE {waits}/{org} => 404"#;
+    steps.run(asked).await;
+    steps.person("fresh", &ts.login("user1", PASSWORD).await);
+    let asked = r#"
+fresh: DELETE {waits}/{org} => 403 | because step_up_required
+admin: DELETE {waits}/{org} => 204
+admin: DELETE {waits}/{org} => 404
+member: GET /users/me/workspaces => 200 | with {doomed-ws}
+member: GET /w/{doomed-ws}/containers => 200
+admin: GET /org/{org}/audit => 200 | some {"action": "org_deletion_scheduled"}
+  | some {"action": "org_deletion_cancelled"}"#;
+    steps.run(asked).await;
     assert_eq!(
-        operator_actions(&ts, &org_id).await,
+        operator_actions(&ts, steps.named("org")).await,
         [
             "org_deletion_scheduled/org_admin/succeeded",
             "org_deletion_cancelled/org_admin/succeeded"
@@ -201,50 +189,41 @@ async fn an_administrator_asks_to_delete_the_organization_and_takes_it_back() {
 /// same session takes it back.
 #[tokio::test]
 async fn a_waiting_organization_is_taken_back_only_by_a_session_it_opens() {
-    let ts = Setup::native()
-        .configure(open)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let (org_id, _) = start_org(&ts.client).await;
-    let admin = with_password_step_up(&ts, &ts.client).await;
-    ask(&admin, &org_id, DOOMED).await.check_ok();
+    let (ts, mut steps) = started(Setup::native().configure(open)).await;
+    start_org(&mut steps, "admin").await;
+    let asked = r#"
+admin: POST {deletion} {"organizationName": "{doomed}"} => 200"#;
+    steps.run(asked).await;
+    let org_id = steps.named("org").to_owned();
     let org = ts
         .app
         .scoped(Tenant::org(&org_id).expect("an organization"));
-    org.store()
-        .put_oidc_provider(&StoredProvider {
-            id: String::new(),
-            org_id: org_id.clone(),
-            issuer: "https://idp.example.test".to_owned(),
-            client_id: "fvoci".to_owned(),
-            sealed_client_secret: String::new(),
-            auto_join: false,
-            enabled: true,
-            created_at: 0,
-            updated_at: 0,
-            sso_required: true,
-            revision: 0,
-        })
-        .await
-        .expect("its provider, which alone it takes");
-
-    let cancel = format!("/users/me/organization-deletions/{org_id}");
-    let refused = admin.delete(&cancel).await;
-    refused.check_status(StatusCode::UNAUTHORIZED);
-    assert_eq!(refused.error_reason(), "sso_required", "{}", refused.text());
-    let waiting: Vec<Value> = admin
-        .get("/users/me/organization-deletions")
-        .await
-        .ok_json();
-    assert_eq!(waiting.len(), 1, "it still waits");
-
-    org.store()
-        .execute_unchecked("UPDATE oidc_providers SET sso_required = false")
-        .await
-        .expect("it takes passwords again");
-    admin.delete(&cancel).await.check_no_content();
+    let its_provider = StoredProvider {
+        id: String::new(),
+        org_id,
+        issuer: "https://idp.example.test".to_owned(),
+        client_id: "fvoci".to_owned(),
+        sealed_client_secret: String::new(),
+        auto_join: false,
+        enabled: true,
+        created_at: 0,
+        updated_at: 0,
+        sso_required: true,
+        revision: 0,
+    };
+    let put = org.store().put_oidc_provider(&its_provider).await;
+    put.expect("its provider, which alone it takes");
+    let asked = r"
+admin: DELETE {waits}/{org} => 401 | because sso_required
+admin: GET {waits} => 200 | len 1";
+    steps.run(asked).await;
+    in_the_org(
+        &ts,
+        &steps,
+        "UPDATE oidc_providers SET sso_required = false",
+    )
+    .await;
+    steps.run("admin: DELETE {waits}/{org} => 204").await;
     ts.teardown().await;
 }
 
@@ -254,42 +233,40 @@ async fn a_waiting_organization_is_taken_back_only_by_a_session_it_opens() {
 #[tokio::test]
 async fn a_waiting_organization_lets_its_administrators_sign_in_to_take_it_back() {
     let fake = FakeProvider::start().await;
-    let ts = Setup::native()
+    let setup = Setup::native()
         .trusting_oidc_provider(&fake.certificate_der)
         .configure(with_key_and_private_addresses)
-        .configure(open)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let (org_id, workspace_id) = start_org(&ts.client).await;
-    let_in(&ts, &org_id, &workspace_id, &ts.client2).await;
+        .configure(open);
+    let (ts, mut steps) = started(setup).await;
+    start_org(&mut steps, "admin").await;
+    let_in(&ts, &steps, "member").await;
+    let org_id = steps.named("org").to_owned();
     set_provider(&ts, &org_id, &fake).await;
     tie(&ts, &ts.client, &fake, ADMIN_SUBJECT).await;
     tie(&ts, &ts.client2, &fake, "subject-of-user2").await;
-    let admin = with_password_step_up(&ts, &ts.client).await;
-    ask(&admin, &org_id, DOOMED).await.check_ok();
-    ts.app
-        .scoped(Tenant::org(&org_id).expect("an organization"))
-        .store()
-        .execute_unchecked("UPDATE oidc_providers SET sso_required = true")
-        .await
-        .expect("it takes no password");
+    let asked = r#"
+admin: POST {deletion} {"organizationName": "{doomed}"} => 200"#;
+    steps.run(asked).await;
+    in_the_org(&ts, &steps, "UPDATE oidc_providers SET sso_required = true").await;
 
-    fake.sign_in_as(Person::new("subject-of-user2", "user2@example.com"));
-    let member = Browser::new(&ts, &fake).sign_in(&org_id).await;
-    assert_eq!(member, Outcome::Refused("oidc-unavailable".to_owned()));
-    fake.sign_in_as(Person::new("a-newcomer", "newcomer@example.com"));
-    let newcomer = Browser::new(&ts, &fake).sign_in(&org_id).await;
-    assert_eq!(newcomer, Outcome::Refused("oidc-unavailable".to_owned()));
+    for (subject, email) in [
+        ("subject-of-user2", "user2@example.com"),
+        ("a-newcomer", "newcomer@example.com"),
+    ] {
+        fake.sign_in_as(Person::new(subject, email));
+        let let_in = Browser::new(&ts, &fake).sign_in(&org_id).await;
+        assert_eq!(let_in, Outcome::Refused("oidc-unavailable".to_owned()));
+    }
     let through = through_provider(&ts, &fake, &org_id, ADMIN_SUBJECT).await;
-    let cancel = format!("/users/me/organization-deletions/{org_id}");
-    let unstepped = through.delete(&cancel).await;
-    unstepped.check_status(StatusCode::FORBIDDEN);
-    assert_eq!(unstepped.error_reason(), "step_up_required");
-    let stepped = with_password_step_up(&ts, &through).await;
-    stepped.delete(&cancel).await.check_no_content();
-    assert!(workspaces_of(&ts.client2).await.contains(&workspace_id));
+    steps.person("through it", &through);
+    steps
+        .run("through it: DELETE {waits}/{org} => 403 | because step_up_required")
+        .await;
+    steps.confirm_password(&ts, "through it").await;
+    let asked = r"
+through it: DELETE {waits}/{org} => 204
+member: GET /users/me/workspaces => 200 | with {doomed-ws}";
+    steps.run(asked).await;
     ts.teardown().await;
 }
 
@@ -298,40 +275,23 @@ async fn a_waiting_organization_lets_its_administrators_sign_in_to_take_it_back(
 /// which the account is no member, which is not there for it.
 #[tokio::test]
 async fn the_first_organization_and_an_own_space_stay() {
-    let ts = Setup::native()
-        .configure(open)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let admin = with_password_step_up(&ts, &ts.client).await;
-    let listed: Vec<UserWorkspace> = admin.get("/users/me/workspaces").await.ok_json();
-    let first = listed
-        .iter()
-        .find(|w| w.kind == OrgKind::Shared)
-        .expect("the first");
-    let own = listed
-        .iter()
-        .find(|w| w.kind == OrgKind::Personal)
-        .expect("own space");
-
-    let standing: Value = admin
-        .get(&format!("/org/{}/deletion", first.org_id))
-        .await
-        .ok_json();
-    assert_eq!(standing["refusal"], json!("server_organization"));
-    let name = standing["name"].as_str().expect("its name");
-    let refused = ask(&admin, &first.org_id, name).await;
-    refused.check_status(StatusCode::CONFLICT);
-    assert_eq!(refused.error_reason(), "org_deletion_refused");
-    admin
-        .get(&format!("/org/{}/deletion", own.org_id))
-        .await
-        .check_not_found();
-    ask(&admin, &own.org_id, &own.name).await.check_not_found();
-
-    let (other_org, _) = start_org(&ts.client2).await;
-    ask(&admin, &other_org, DOOMED).await.check_not_found();
+    let (ts, mut steps) = started(Setup::native().configure(open)).await;
+    let listed = steps.run("admin: GET /users/me/workspaces => 200").await;
+    let listed: Vec<UserWorkspace> = listed.ok_json();
+    for (kind, name) in [("shared", "first"), ("personal", "own")] {
+        let space = listed.iter().find(|space| json!(space.kind) == kind);
+        let space = space.expect("a space of the kind");
+        steps.name(name, space.org_id.as_str());
+        steps.name(&format!("{name}-name"), space.name.as_str());
+    }
+    start_org(&mut steps, "stranger").await;
+    let asked = r#"
+admin: GET /org/{first}/deletion => 200 | /refusal is "server_organization" | first-name=/name
+admin: POST /org/{first}/deletion {"organizationName": "{first-name}"} => 409 | because org_deletion_refused
+admin: GET /org/{own}/deletion => 404
+admin: POST /org/{own}/deletion {"organizationName": "{own-name}"} => 404
+admin: POST {deletion} {"organizationName": "{doomed}"} => 404"#;
+    steps.run(asked).await;
     ts.teardown().await;
 }
 
@@ -341,80 +301,36 @@ async fn the_first_organization_and_an_own_space_stay() {
 /// identifier. Before then it waits.
 #[tokio::test]
 async fn an_organization_goes_for_good_after_its_wait() {
-    let ts = Setup::native()
-        .configure(open)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let (org_id, workspace_id) = start_org(&ts.client).await;
-    let_in(&ts, &org_id, &workspace_id, &ts.client2).await;
-    let board: Container = ts
-        .client
-        .create_board(&new_board(
-            &workspace_id,
-            ContainerVisibility::Open,
-            "Plans",
-        ))
-        .await
-        .created_json();
-    upload_in(
-        &ts.client,
-        &workspace_id,
-        &board.id,
-        "plan.txt",
-        b"the plan",
-    )
-    .await
-    .check_created();
+    let (ts, mut steps) = started(Setup::native().configure(open)).await;
+    start_org(&mut steps, "admin").await;
+    let_in(&ts, &steps, "member").await;
     // A second workspace with a file of its own: the purge goes through both, a file's
     // object in each.
-    let second: OrgWorkspace = ts
-        .client
-        .post(
-            &format!("/org/{org_id}/workspaces"),
-            &json!({"name": "Archive"}),
-        )
-        .await
-        .created_json();
-    ts.client
-        .post(
-            &format!("/org/{org_id}/workspaces/{}/join", second.id),
-            &json!({}),
-        )
-        .await
-        .check_ok();
-    let shelf: Container = ts
-        .client
-        .create_board(&new_board(&second.id, ContainerVisibility::Open, "Shelf"))
-        .await
-        .created_json();
-    upload_in(
-        &ts.client,
-        &second.id,
-        &shelf.id,
-        "old.txt",
-        b"the old plan",
-    )
-    .await
-    .check_created();
+    let asked = r#"
+POST /org/{org}/workspaces {"name": "Archive"} => 201 | second=/id
+POST /org/{org}/workspaces/{second}/join {} => 200"#;
+    steps.run(asked).await;
+    for (workspace, file) in [("doomed-ws", "plan.txt"), ("second", "old.txt")] {
+        let workspace = steps.named(workspace);
+        let board = new_board(workspace, ContainerVisibility::Open, "Plans");
+        let board: Value = ts.client.create_board(&board).await.created_json();
+        let board = board["id"].as_str().expect("a board");
+        let uploaded = upload_in(&ts.client, workspace, board, file, file.as_bytes()).await;
+        uploaded.check_created();
+    }
+    let org_id = steps.named("org").to_owned();
     let blobs = format!("SELECT count(*) FROM blobs WHERE org_id = '{org_id}' AND ref_count = 1");
     assert_eq!(count(&ts, &blobs).await, 2);
-    let admin = with_password_step_up(&ts, &ts.client).await;
-    ask(&admin, &org_id, DOOMED).await.check_ok();
-
+    let asked = r#"
+admin: POST {deletion} {"organizationName": "{doomed}"} => 200"#;
+    steps.run(asked).await;
     ts.app.purge_due_organizations().await;
     let row = format!("SELECT count(*) FROM organizations WHERE id = '{org_id}'");
     assert_eq!(count(&ts, &row).await, 1, "it waits");
-    ts.app
-        .store()
-        .system()
-        .execute_unchecked(&format!(
-            "UPDATE organizations SET purge_after = now() - interval '1 minute' \
-             WHERE id = '{org_id}'"
-        ))
-        .await
-        .expect("its wait is over");
+    let over = format!(
+        "UPDATE organizations SET purge_after = now() - interval '1 minute' WHERE id = '{org_id}'"
+    );
+    as_the_system(&ts, &over).await;
     ts.app.purge_due_organizations().await;
     check_nothing_left(&ts, &org_id).await;
     let doomed = format!("SELECT count(*) FROM loose_objects WHERE org_id = '{org_id}'");
@@ -430,11 +346,11 @@ async fn an_organization_goes_for_good_after_its_wait() {
     );
     assert_eq!(count(&ts, &digest).await, 1);
     let actions = operator_actions(&ts, &org_id).await;
-    assert!(
-        actions.contains(&"org_purged/housekeeping/succeeded".to_owned()),
-        "{actions:?}"
-    );
-    assert!(!workspaces_of(&ts.client2).await.contains(&workspace_id));
+    let purged = "org_purged/housekeeping/succeeded".to_owned();
+    assert!(actions.contains(&purged), "{actions:?}");
+    steps
+        .run("member: GET /users/me/workspaces => 200 | /0 not null | without {doomed-ws}")
+        .await;
     ts.teardown().await;
 }
 
@@ -443,45 +359,25 @@ async fn an_organization_goes_for_good_after_its_wait() {
 /// there to remove, and nobody else removes one.
 #[tokio::test]
 async fn an_operator_removes_an_organization_that_waits_at_once() {
-    let ts = Setup::native()
-        .configure(open)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let operator = with_password_step_up(&ts, &ts.client).await;
-    let (org_id, _) = start_org(&ts.client2).await;
-    let purge = format!("/operator/organizations/{org_id}/purge");
-    operator
-        .post(&purge, &json!({"reason": "asked"}))
-        .await
-        .check_not_found();
-    let owner = with_password_step_up(&ts, &ts.client2).await;
-    ask(&owner, &org_id, DOOMED).await.check_ok();
-    let not_operator = owner.post(&purge, &json!({"reason": "mine"})).await;
-    not_operator.check_forbidden();
-    assert_eq!(not_operator.error_reason(), "admin_required");
-    operator
-        .post(&purge, &json!({"reason": "  "}))
-        .await
-        .check_bad_request();
-    operator
-        .post(&purge, &json!({"reason": "asked by its owner"}))
-        .await
-        .check_no_content();
-    check_nothing_left(&ts, &org_id).await;
+    let (ts, mut steps) = started(Setup::native().configure(open)).await;
+    start_org(&mut steps, "stranger").await;
+    let asked = r#"
+admin: POST /operator/organizations/{org}/purge {"reason": "asked"} => 404
+stranger: POST {deletion} {"organizationName": "{doomed}"} => 200
+stranger: POST /operator/organizations/{org}/purge {"reason": "mine"} => 403 | because admin_required
+admin: POST /operator/organizations/{org}/purge {"reason": "  "} => 400
+admin: POST /operator/organizations/{org}/purge {"reason": "asked by its owner"} => 204"#;
+    steps.run(asked).await;
+    let org_id = steps.named("org");
+    check_nothing_left(&ts, org_id).await;
     let digest = "SELECT count(*) FROM privacy_destruction_log WHERE kind = 'org_purged_operator' \
                   AND actor_channel = 'web_admin'";
     assert_eq!(count(&ts, digest).await, 1);
-    let actions = operator_actions(&ts, &org_id).await;
-    assert!(
-        actions.contains(&"org_purged/web_admin/refused".to_owned()),
-        "{actions:?}"
-    );
-    assert!(
-        actions.contains(&"org_purged/web_admin/succeeded".to_owned()),
-        "{actions:?}"
-    );
+    let actions = operator_actions(&ts, org_id).await;
+    for outcome in ["refused", "succeeded"] {
+        let purged = format!("org_purged/web_admin/{outcome}");
+        assert!(actions.contains(&purged), "{actions:?}");
+    }
     ts.teardown().await;
 }
 
@@ -511,119 +407,70 @@ async fn check_nothing_left(ts: &TestServer, org_id: &str) {
     }
 }
 
+/// `who` steps up with the passkey, for a session of its own that goes on as `stepped`.
+async fn with_passkey(
+    ts: &TestServer,
+    steps: &mut Steps,
+    who: &str,
+    key: &mut SoftAuthenticator,
+    stepped: &str,
+) {
+    let answer = step_up(steps.client(who), key).await;
+    answer.check_no_content();
+    steps.goes_on(ts, stepped, &answer);
+}
+
 /// An organization whose plan lets it requires passkeys of its administrators: who
 /// switches it on stepped up with one, and from then on its deletion, its single
 /// sign-on and its AI assistant ask a passkey's step-up, not the password's. A plan
 /// that does not let it refuses it.
 #[tokio::test]
 async fn an_organization_that_requires_passkeys_asks_its_administrators_for_one() {
-    let ts = Setup::native()
-        .configure(open_with_plans)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let (org_id, _) = start_org(&ts.client).await;
-    let admin = with_password_step_up(&ts, &ts.client).await;
-    let mut authenticator = SoftAuthenticator::new(RP, ORIGIN);
-    make_passkey(&admin, &mut authenticator, "Key").await;
-    let policy_path = format!("/org/{org_id}/passkey-policy");
-    let policy: Value = admin.get(&policy_path).await.ok_json();
-    assert_eq!(policy, json!({"required": false, "canRequire": false}));
-    let refused = admin.put(&policy_path, &json!({"required": true})).await;
-    refused.check_forbidden();
-    assert_eq!(refused.error_reason(), "plan_limit");
-
-    grant(
-        &admin,
-        &org_id,
-        &json!({"tier": "enterprise", "reason": "passkeys"}),
-    )
-    .await
-    .check_ok();
-    let with_password = admin.put(&policy_path, &json!({"required": true})).await;
-    with_password.check_forbidden();
-    assert_eq!(with_password.error_reason(), "passkey_step_up_required");
-    let keyed = ts.login("user1", PASSWORD).await;
-    let stepped = step_up(&keyed, &mut authenticator).await;
-    stepped.check_no_content();
-    let keyed = ts.client_with_token(&stepped.session_cookie().expect("its new cookie"));
-    let required: Value = keyed
-        .put(&policy_path, &json!({"required": true}))
-        .await
-        .ok_json();
-    assert_eq!(required, json!({"required": true, "canRequire": true}));
-
-    let with_password = with_password_step_up(&ts, &ts.login("user1", PASSWORD).await).await;
-    for refused in [
-        ask(&with_password, &org_id, DOOMED).await,
-        with_password
-            .put(
-                &format!("/org/{org_id}/ai"),
-                &json!({"enabled": false, "model": "", "clearApiKey": false}),
-            )
-            .await,
-    ] {
-        refused.check_forbidden();
-        assert_eq!(
-            refused.error_reason(),
-            "passkey_step_up_required",
-            "{}",
-            refused.path
-        );
+    let (ts, mut steps) = started(Setup::native().configure(open_with_plans)).await;
+    start_org(&mut steps, "admin").await;
+    let mut key = SoftAuthenticator::new(RP, ORIGIN);
+    make_passkey(steps.client("admin"), &mut key, "Key").await;
+    let asked = r#"
+admin: GET /org/{org}/passkey-policy => 200 | is {"required": false, "canRequire": false}
+admin: PUT /org/{org}/passkey-policy {"required": true} => 403 | because plan_limit
+admin: PUT /operator/orgs/{org}/entitlements {"tier": "enterprise", "reason": "passkeys"} => 200
+admin: PUT /org/{org}/passkey-policy {"required": true} => 403 | because passkey_step_up_required"#;
+    steps.run(asked).await;
+    for who in ["keyed", "by password"] {
+        steps.person(who, &ts.login("user1", PASSWORD).await);
     }
-    ask(&keyed, &org_id, DOOMED).await.check_ok();
-    let cancel = format!("/users/me/organization-deletions/{org_id}");
-    let refused = with_password.delete(&cancel).await;
-    assert_eq!(refused.error_reason(), "passkey_step_up_required");
-    keyed.delete(&cancel).await.check_no_content();
+    with_passkey(&ts, &mut steps, "keyed", &mut key, "keyed").await;
+    steps.confirm_password(&ts, "by password").await;
+    let asked = r#"
+keyed: PUT /org/{org}/passkey-policy {"required": true} => 200 | is {"required": true, "canRequire": true}
+by password: POST {deletion} {"organizationName": "{doomed}"} => 403 | because passkey_step_up_required
+by password: PUT /org/{org}/ai {"enabled": false, "model": "", "clearApiKey": false}
+  => 403 | because passkey_step_up_required
+keyed: POST {deletion} {"organizationName": "{doomed}"} => 200
+by password: DELETE {waits}/{org} => 403 | because passkey_step_up_required
+keyed: DELETE {waits}/{org} => 204"#;
+    steps.run(asked).await;
     ts.teardown().await;
 }
 
-/// Steps `client` up with `authenticator` and returns a client using its rotated cookie.
-async fn with_passkey_step_up(
-    ts: &TestServer,
-    client: &Client,
-    authenticator: &mut SoftAuthenticator,
-) -> Client {
-    let stepped = step_up(client, authenticator).await;
-    stepped.check_no_content();
-    ts.client_with_token(&stepped.session_cookie().expect("rotated cookie"))
-}
-
-/// Grants `user2` organization-admin membership and turns `require_passkey` on via Admin 1.
-async fn setup_passkey_required_org(ts: &TestServer) -> (String, Client, SoftAuthenticator) {
-    let (org_id, workspace_id) = start_org(&ts.client).await;
-    let_in(ts, &org_id, &workspace_id, &ts.client2).await;
-    let admin2_id = ts.client2.me().await.id;
-    ts.app
-        .scoped(Tenant::org(&org_id).expect("an organization"))
-        .store()
-        .execute_unchecked(&format!(
-            "UPDATE organization_members SET role = 'admin' \
-             WHERE org_id = '{org_id}' AND user_id = '{admin2_id}'"
-        ))
-        .await
-        .expect("user2 administers the organization");
-    let admin1_pw = with_password_step_up(ts, &ts.client).await;
-    let mut admin1_key1 = SoftAuthenticator::new(RP, ORIGIN);
-    make_passkey(&admin1_pw, &mut admin1_key1, "Admin1 Key1").await;
-    grant(
-        &admin1_pw,
-        &org_id,
-        &json!({"tier": "enterprise", "reason": "passkey policy"}),
-    )
-    .await
-    .check_ok();
-    let admin1 = with_passkey_step_up(ts, &admin1_pw, &mut admin1_key1).await;
-    admin1
-        .put(
-            &format!("/org/{org_id}/passkey-policy"),
-            &json!({"required": true}),
-        )
-        .await
-        .check_ok();
-    (org_id, admin1, admin1_key1)
+/// An organization of two administrators, whose first requires passkeys of both, stepped up
+/// with the key it answers, as `keyed`. `by password` is the first in a session of the
+/// password alone.
+async fn passkeys_required(ts: &TestServer, steps: &mut Steps) -> SoftAuthenticator {
+    start_org(steps, "admin").await;
+    let_in(ts, steps, "admin").await;
+    let mut key = SoftAuthenticator::new(RP, ORIGIN);
+    make_passkey(steps.client("admin"), &mut key, "Admin1 Key1").await;
+    let asked = r#"
+admin: PUT /operator/orgs/{org}/entitlements {"tier": "enterprise", "reason": "passkey policy"} => 200"#;
+    steps.run(asked).await;
+    with_passkey(ts, steps, "admin", &mut key, "keyed").await;
+    let asked = r#"
+keyed: PUT /org/{org}/passkey-policy {"required": true} => 200"#;
+    steps.run(asked).await;
+    steps.person("by password", &ts.login("user1", PASSWORD).await);
+    steps.confirm_password(ts, "by password").await;
+    key
 }
 
 /// Probe C(b): an admin with 0 passkeys in an organization that already requires passkeys
@@ -634,31 +481,21 @@ async fn setup_passkey_required_org(ts: &TestServer) -> (String, Client, SoftAut
 #[tokio::test]
 async fn a_passkey_minted_with_a_password_after_the_policy_is_on_waits_a_day() {
     let smtp = FakeSmtp::start_on(0).await;
-    let ts = Setup::native()
+    let setup = Setup::native()
         .smtp(smtp.settings())
-        .configure(open_with_plans)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let (org_id, admin1, _admin1_key1) = setup_passkey_required_org(&ts).await;
-    let policy_path = format!("/org/{org_id}/passkey-policy");
+        .configure(open_with_plans);
+    let (ts, mut steps) = started(setup).await;
+    passkeys_required(&ts, &mut steps).await;
 
     // Admin 2 has 0 passkeys: mints first passkey via password step-up after policy is on.
-    let admin2_pw = with_password_step_up(&ts, &ts.client2).await;
-    let mut admin2_key1 = SoftAuthenticator::new(RP, ORIGIN);
-    let minted = make_passkey(&admin2_pw, &mut admin2_key1, "Minted Key").await;
-    let minted_id = minted["id"].as_str().expect("passkey id");
-    assert!(
-        ts.app.finish_background(Duration::from_secs(10)).await,
-        "passkey notice drained"
-    );
-    let alerts: Vec<_> = smtp
-        .messages()
-        .await
-        .into_iter()
-        .filter(|msg| msg.recipient == "user2@sample.com")
-        .collect();
+    steps.confirm_password(&ts, "stranger").await;
+    let mut minted = SoftAuthenticator::new(RP, ORIGIN);
+    let made = make_passkey(steps.client("stranger"), &mut minted, "Minted Key").await;
+    let minted_id = made["id"].as_str().expect("passkey id");
+    let drained = ts.app.finish_background(Duration::from_secs(10)).await;
+    assert!(drained, "passkey notice drained");
+    let mut alerts = smtp.messages().await;
+    alerts.retain(|mail| mail.recipient == "user2@sample.com");
     assert_eq!(
         alerts.len(),
         1,
@@ -667,65 +504,42 @@ async fn a_passkey_minted_with_a_password_after_the_policy_is_on_waits_a_day() {
     assert!(alerts[0].decoded.contains("Minted Key"));
 
     // Immediate passkey step-up with the password-minted passkey is refused for 24h.
-    let admin2 = with_passkey_step_up(&ts, &admin2_pw, &mut admin2_key1).await;
-    let ai_path = format!("/org/{org_id}/ai");
-    let ai_off = json!({"enabled": false, "model": "", "clearApiKey": false});
-    for refused in [
-        admin2.put(&policy_path, &json!({"required": false})).await,
-        ask(&admin2, &org_id, DOOMED).await,
-        admin2.put(&ai_path, &ai_off).await,
-    ] {
-        refused.check_forbidden();
-        assert_eq!(
-            refused.error_reason(),
-            "passkey_step_up_required",
-            "{}",
-            refused.path
-        );
-    }
-
+    with_passkey(&ts, &mut steps, "stranger", &mut minted, "second").await;
+    let asked = r#"
+second: PUT /org/{org}/passkey-policy {"required": false} => 403 | because passkey_step_up_required
+second: POST {deletion} {"organizationName": "{doomed}"} => 403 | because passkey_step_up_required
+second: PUT /org/{org}/ai {"enabled": false, "model": "", "clearApiKey": false} => 403
+  | because passkey_step_up_required"#;
+    steps.run(asked).await;
     // Chaining a second passkey from the cooldown passkey does not bypass the 24h wait.
-    let mut admin2_key2 = SoftAuthenticator::new(RP, ORIGIN);
-    make_passkey(&admin2, &mut admin2_key2, "Laundered Key").await;
-    let admin2_chained = with_passkey_step_up(&ts, &admin2, &mut admin2_key2).await;
-    let refused_chained = admin2_chained
-        .put(&policy_path, &json!({"required": false}))
-        .await;
-    refused_chained.check_forbidden();
-    assert_eq!(refused_chained.error_reason(), "passkey_step_up_required");
-
+    let mut laundered = SoftAuthenticator::new(RP, ORIGIN);
+    make_passkey(steps.client("second"), &mut laundered, "Laundered Key").await;
+    with_passkey(&ts, &mut steps, "second", &mut laundered, "second").await;
     // Admin 1's second passkey registered via PasskeyOnly works immediately.
-    let mut admin1_key2 = SoftAuthenticator::new(RP, ORIGIN);
-    make_passkey(&admin1, &mut admin1_key2, "Admin1 Key2").await;
-    let admin1_k2 = with_passkey_step_up(&ts, &admin1, &mut admin1_key2).await;
-    admin1_k2.put(&ai_path, &ai_off).await.check_ok();
-
+    let mut other = SoftAuthenticator::new(RP, ORIGIN);
+    make_passkey(steps.client("keyed"), &mut other, "Admin1 Key2").await;
+    with_passkey(&ts, &mut steps, "keyed", &mut other, "keyed").await;
+    let asked = r#"
+second: PUT /org/{org}/passkey-policy {"required": false} => 403 | because passkey_step_up_required
+keyed: PUT /org/{org}/ai {"enabled": false, "model": "", "clearApiKey": false} => 200"#;
+    steps.run(asked).await;
     // Once 24 hours pass (even with created_at still after require_passkey_at), Admin 2's
     // password-minted passkey satisfies the policy.
-    ts.app
-        .store()
-        .system()
-        .execute_unchecked(&format!(
-            "UPDATE organizations SET require_passkey_at = now() - interval '26 hours' \
-             WHERE id = '{org_id}'"
-        ))
-        .await
-        .expect("backdated org policy start");
-    ts.app
-        .store()
-        .execute_unchecked(&format!(
-            "UPDATE user_passkeys SET created_at = now() - interval '25 hours' \
-             WHERE id = '{minted_id}'"
-        ))
-        .await
-        .expect("backdated passkey past 24h cooldown");
-    let admin2_mature = with_passkey_step_up(&ts, &admin2_chained, &mut admin2_key1).await;
-    let turned_off: Value = admin2_mature
-        .put(&policy_path, &json!({"required": false}))
-        .await
-        .ok_json();
-    assert_eq!(turned_off, json!({"required": false, "canRequire": true}));
-
+    let org_id = steps.named("org");
+    let policy_from = format!(
+        "UPDATE organizations SET require_passkey_at = now() - interval '26 hours' \
+         WHERE id = '{org_id}'"
+    );
+    as_the_system(&ts, &policy_from).await;
+    let made_at = format!(
+        "UPDATE user_passkeys SET created_at = now() - interval '25 hours' WHERE id = '{minted_id}'"
+    );
+    let backdated = ts.app.store().execute_unchecked(&made_at).await;
+    backdated.expect("backdated passkey past 24h cooldown");
+    with_passkey(&ts, &mut steps, "second", &mut minted, "second").await;
+    let asked = r#"
+second: PUT /org/{org}/passkey-policy {"required": false} => 200 | is {"required": false, "canRequire": true}"#;
+    steps.run(asked).await;
     ts.teardown().await;
     smtp.stop().await;
 }
@@ -735,67 +549,24 @@ async fn a_passkey_minted_with_a_password_after_the_policy_is_on_waits_a_day() {
 #[tokio::test]
 async fn deleting_oidc_or_geo_settings_requires_passkey_step_up_when_org_requires_passkeys() {
     let fake = FakeProvider::start().await;
-    let ts = Setup::native()
+    let setup = Setup::native()
         .trusting_oidc_provider(&fake.certificate_der)
-        .configure(|config| {
-            open_with_plans(config);
-            with_key_and_private_addresses(config);
-        })
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let (org_id, admin1, _admin1_key) = setup_passkey_required_org(&ts).await;
-
-    // Configure both OIDC (ssoRequired=false) and geo settings with the passkey-stepped admin.
-    admin1
-        .put(
-            &format!("/org/{org_id}/oidc"),
-            &json!({
-                "issuer": fake.issuer,
-                "clientId": crate::fake_oidc::CLIENT_ID,
-                "clientSecret": crate::fake_oidc::CLIENT_SECRET,
-                "autoJoin": true,
-                "enabled": true,
-            }),
-        )
-        .await
-        .check_ok();
-    admin1
-        .put(
-            &format!("/org/{org_id}/geo-settings"),
-            &json!({"enabled": true, "apiKey": "AIzaSy-test-org-key-123456"}),
-        )
-        .await
-        .check_ok();
-
-    // Password-only session (no passkey step-up) is refused on both DELETE endpoints.
-    let pw_only = with_password_step_up(&ts, &ts.login("user1", PASSWORD).await).await;
-    for refused in [
-        pw_only.delete(&format!("/org/{org_id}/oidc")).await,
-        pw_only.delete(&format!("/org/{org_id}/geo-settings")).await,
-    ] {
-        refused.check_forbidden();
-        assert_eq!(
-            refused.error_reason(),
-            "passkey_step_up_required",
-            "{}: {}",
-            refused.path,
-            refused.text()
-        );
-    }
-
-    // Passkey-stepped admin can delete both.
-    admin1
-        .delete(&format!("/org/{org_id}/oidc"))
-        .await
-        .check_no_content();
-    let reset: Value = admin1
-        .delete(&format!("/org/{org_id}/geo-settings"))
-        .await
-        .ok_json();
-    assert_eq!(reset["hasOrgApiKey"], json!(false), "{reset}");
-
+        .configure(open_with_plans)
+        .configure(with_key_and_private_addresses);
+    let (ts, mut steps) = started(setup).await;
+    passkeys_required(&ts, &mut steps).await;
+    steps.name("issuer", fake.issuer.as_str());
+    steps.name("client", CLIENT_ID);
+    steps.name_redacted("secret", CLIENT_SECRET);
+    let asked = r#"
+keyed: PUT /org/{org}/oidc {"issuer": "{issuer}", "clientId": "{client}", "clientSecret": "{secret}",
+  "autoJoin": true, "enabled": true} => 200
+keyed: PUT /org/{org}/geo-settings {"enabled": true, "apiKey": "AIzaSy-test-org-key-123456"} => 200
+by password: DELETE /org/{org}/oidc => 403 | because passkey_step_up_required
+by password: DELETE /org/{org}/geo-settings => 403 | because passkey_step_up_required
+keyed: DELETE /org/{org}/oidc => 204
+keyed: DELETE /org/{org}/geo-settings => 200 | /hasOrgApiKey is false"#;
+    steps.run(asked).await;
     ts.teardown().await;
     fake.stop();
 }
@@ -805,102 +576,38 @@ async fn deleting_oidc_or_geo_settings_requires_passkey_step_up_when_org_require
 #[tokio::test]
 async fn org_webhook_mutations_enforce_passkey_step_up_only_when_org_requires_passkeys() {
     let sink = crate::webhook_sink::WebhookSink::start().await;
-    let ts = Setup::native()
-        .configure(|config| {
-            open_with_plans(config);
-            crate::webhook_sink::with_webhooks(config);
-        })
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let (org_id, admin1, _admin1_key) = setup_passkey_required_org(&ts).await;
-    ts.app
-        .store()
-        .system()
-        .execute_unchecked(&format!(
-            "UPDATE org_entitlements SET can_use_org_webhooks = true, max_org_webhooks = 5 \
-             WHERE org_id = '{org_id}'"
-        ))
-        .await
-        .expect("enable org webhooks");
-
-    let base = format!("/org/{org_id}/webhooks");
-    let pw_only = with_password_step_up(&ts, &ts.login("user1", PASSWORD).await).await;
-    let refused_create = pw_only
-        .post(&base, &json!({"url": sink.url, "events": ["card.created"]}))
-        .await;
-    refused_create.check_forbidden();
-    assert_eq!(refused_create.error_reason(), "passkey_step_up_required");
-
-    // Passkey-stepped admin can create, then password-only admin is refused on patch/rotate/delete.
-    let made: Value = admin1
-        .post(&base, &json!({"url": sink.url, "events": ["card.created"]}))
-        .await
-        .created_json();
-    let wid = made["endpoint"]["id"].as_str().expect("webhook id");
-    for refused in [
-        pw_only
-            .patch(&format!("{base}/{wid}"), &json!({"description": "nope"}))
-            .await,
-        pw_only
-            .post(&format!("{base}/{wid}/rotate-secret"), &json!({}))
-            .await,
-        pw_only.delete(&format!("{base}/{wid}")).await,
-    ] {
-        refused.check_forbidden();
-        assert_eq!(refused.error_reason(), "passkey_step_up_required");
-    }
-
-    // Passkey-stepped admin succeeds on patch, rotate-secret, and delete.
-    admin1
-        .patch(&format!("{base}/{wid}"), &json!({"description": "ok"}))
-        .await
-        .check_ok();
-    admin1
-        .post(&format!("{base}/{wid}/rotate-secret"), &json!({}))
-        .await
-        .check_ok();
-    admin1
-        .delete(&format!("{base}/{wid}"))
-        .await
-        .check_no_content();
-
+    let setup = Setup::native()
+        .configure(open_with_plans)
+        .configure(crate::webhook_sink::with_webhooks);
+    let (ts, mut steps) = started(setup).await;
+    passkeys_required(&ts, &mut steps).await;
+    let let_webhooks = format!(
+        "UPDATE org_entitlements SET can_use_org_webhooks = true, max_org_webhooks = 5 \
+         WHERE org_id = '{}'",
+        steps.named("org")
+    );
+    as_the_system(&ts, &let_webhooks).await;
+    let new = json!({"url": sink.url, "events": ["card.created"]});
+    steps.name("new", new.to_string());
+    let asked = r#"
+by password: POST /org/{org}/webhooks {new} => 403 | because passkey_step_up_required
+keyed: POST /org/{org}/webhooks {new} => 201 | hook=/endpoint/id
+by password: PATCH /org/{org}/webhooks/{hook} {"description": "nope"} => 403 | because passkey_step_up_required
+by password: POST /org/{org}/webhooks/{hook}/rotate-secret {} => 403 | because passkey_step_up_required
+by password: DELETE /org/{org}/webhooks/{hook} => 403 | because passkey_step_up_required
+keyed: PATCH /org/{org}/webhooks/{hook} {"description": "ok"} => 200
+keyed: POST /org/{org}/webhooks/{hook}/rotate-secret {} => 200
+keyed: DELETE /org/{org}/webhooks/{hook} => 204"#;
+    steps.run(asked).await;
     // On an org WITHOUT `require_passkey`, an admin without passkey step-up is NOT locked out.
-    let (open_org, _) = start_org(&ts.client2).await;
-    grant(
-        &pw_only,
-        &open_org,
-        &json!({"tier": "enterprise", "reason": "open webhook test"}),
-    )
-    .await
-    .check_ok();
-    let open_base = format!("/org/{open_org}/webhooks");
-    let open_made: Value = ts
-        .client2
-        .post(
-            &open_base,
-            &json!({"url": sink.url, "events": ["card.created"]}),
-        )
-        .await
-        .created_json();
-    let open_wid = open_made["endpoint"]["id"].as_str().expect("open wid");
-    ts.client2
-        .patch(
-            &format!("{open_base}/{open_wid}"),
-            &json!({"description": "ok"}),
-        )
-        .await
-        .check_ok();
-    ts.client2
-        .post(&format!("{open_base}/{open_wid}/rotate-secret"), &json!({}))
-        .await
-        .check_ok();
-    ts.client2
-        .delete(&format!("{open_base}/{open_wid}"))
-        .await
-        .check_no_content();
-
+    start_org(&mut steps, "member").await;
+    let asked = r#"
+by password: PUT /operator/orgs/{org}/entitlements {"tier": "enterprise", "reason": "open webhook test"} => 200
+member: POST /org/{org}/webhooks {new} => 201 | hook=/endpoint/id
+member: PATCH /org/{org}/webhooks/{hook} {"description": "ok"} => 200
+member: POST /org/{org}/webhooks/{hook}/rotate-secret {} => 200
+member: DELETE /org/{org}/webhooks/{hook} => 204"#;
+    steps.run(asked).await;
     ts.teardown().await;
 }
 
@@ -908,26 +615,19 @@ async fn org_webhook_mutations_enforce_passkey_step_up_only_when_org_requires_pa
 /// authenticated WebSocket subscribers of its workspaces (`workspaceUnsubscribed`).
 #[tokio::test]
 async fn scheduling_org_deletion_unsubscribes_workspace_websocket_listeners() {
-    let ts = Setup::native()
-        .configure(open)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let (org_id, workspace_id) = start_org(&ts.client).await;
-    let_in(&ts, &org_id, &workspace_id, &ts.client2).await;
+    let (ts, mut steps) = started(Setup::native().configure(open)).await;
+    start_org(&mut steps, "admin").await;
+    let_in(&ts, &steps, "member").await;
+    let workspace_id = steps.named("doomed-ws").to_owned();
 
     let mut member_ws = ts.client2.connect_websocket().await;
     let subscribe = json!({"type": "subscribeWorkspace", "workspaceId": workspace_id});
-    member_ws
-        .send(Message::Text(subscribe.to_string().into()))
-        .await
-        .expect("subscribe sent");
+    let subscribe = Message::Text(subscribe.to_string().into());
+    member_ws.send(subscribe).await.expect("subscribe sent");
     crate::common::carried_out(ts.app.ws(), &mut member_ws).await;
-
-    let admin = with_password_step_up(&ts, &ts.client).await;
-    ask(&admin, &org_id, DOOMED).await.check_ok();
-
+    let asked = r#"
+admin: POST {deletion} {"organizationName": "{doomed}"} => 200"#;
+    steps.run(asked).await;
     let unsub = tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(frame) = member_ws.next().await {
             if let Message::Text(text) = frame.expect("ws frame") {
@@ -942,6 +642,5 @@ async fn scheduling_org_deletion_unsubscribes_workspace_websocket_listeners() {
     .await
     .expect("workspaceUnsubscribed arrives immediately");
     assert_eq!(unsub["workspaceId"], json!(workspace_id), "{unsub}");
-
     ts.teardown().await;
 }
