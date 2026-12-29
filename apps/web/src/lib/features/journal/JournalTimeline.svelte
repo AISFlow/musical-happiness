@@ -78,6 +78,8 @@
   const uid = $props.id();
   const groups = $derived(groupEntriesByDay(entries, timeZone));
   const filtered = $derived(Boolean(tagFilter || monthFilter));
+  /** Rows are on their way: more of them, or all of them anew, which brings a cursor of its own. */
+  const reading = $derived(loadingMore || status === 'loading');
 
   function handleEntryClick(event: MouseEvent, entryId: string): void {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
@@ -281,11 +283,11 @@
           variant="outline"
           size="sm"
           class="w-full roomy:min-h-touch"
-          disabled={loadingMore}
+          disabled={reading}
           data-testid="journal-load-more"
           onclick={onLoadMore}
         >
-          {loadingMore ? m.app_loading() : m.journal_load_more()}
+          {reading ? m.app_loading() : m.journal_load_more()}
         </Button>
       </div>
     {/if}

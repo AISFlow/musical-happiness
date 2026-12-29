@@ -22,19 +22,34 @@ function storageOf(area: StorageArea): Storage | undefined {
   }
 }
 
+/** What a look at a key found: its text, null when there is none; or a storage that cannot be read. */
+export type StoredLook =
+  { readonly ok: true; readonly text: string | null } | { readonly ok: false };
+
+/** Looks at `key`, telling one that is not there from a storage that cannot be read. */
+export function lookStored(key: string, area: StorageArea = 'local'): StoredLook {
+  if (import.meta.env.STORYBOOK) return { ok: true, text: memoryStorage[area].get(key) ?? null };
+  try {
+    const storage = storageOf(area);
+    return storage ? { ok: true, text: storage.getItem(key) } : { ok: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
 /** The text kept under `key`: null when there is none, or the storage cannot be read. */
 export function readStored(key: string, area: StorageArea = 'local'): string | null {
-  if (import.meta.env.STORYBOOK) return memoryStorage[area].get(key) ?? null;
-  try {
-    return storageOf(area)?.getItem(key) ?? null;
-  } catch {
-    return null;
-  }
+  const look = lookStored(key, area);
+  return look.ok ? look.text : null;
 }
 
 /** The JSON kept under `key`: undefined when there is none, it is no JSON, or the storage cannot be read. */
 export function readStoredJson(key: string, area: StorageArea = 'local'): unknown {
-  const text = readStored(key, area);
+  return parseStored(readStored(key, area));
+}
+
+/** The JSON of a text kept: undefined when there is none, or it is no JSON. */
+export function parseStored(text: string | null): unknown {
   if (text === null) return undefined;
   try {
     return JSON.parse(text) as unknown;

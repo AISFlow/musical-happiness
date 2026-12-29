@@ -78,8 +78,11 @@ test.describe('styled bottom tooltips', () => {
     await filter.click();
     await expect(page.getByTestId('filter-editor')).toBeVisible();
     await expect(allTooltips).toHaveCount(0);
+    // Pointed at anew, for longer than a tooltip waits, on a clock the test turns.
+    await page.mouse.move(0, 0);
+    await page.clock.install();
     await filter.hover({ force: true });
-    await page.waitForTimeout(300);
+    await page.clock.runFor(300);
     await expect(allTooltips).toHaveCount(0);
   });
 });

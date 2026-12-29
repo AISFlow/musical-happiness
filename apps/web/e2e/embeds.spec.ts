@@ -130,7 +130,6 @@ test.describe('pictures of a formula and a diagram', () => {
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
       const body = await openCardWithEmbeds(page, 'Getting started');
       await drawn(body);
-      await page.waitForLoadState('networkidle');
       await page.evaluate(() => document.fonts.ready);
       await body.locator('.doc-diagram').scrollIntoViewIfNeeded();
       await page.screenshot({ path: path.join(SCREENS, `embeds-${stage}-${scheme}.png`) });

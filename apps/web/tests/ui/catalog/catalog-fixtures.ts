@@ -3,9 +3,19 @@ import { render } from '@testing-library/svelte';
 import { vi } from 'vitest';
 
 import { CatalogHub } from '$lib/features/catalog/catalog-hub.svelte.ts';
-import { NO_FILTERS, PAGE_SIZE, type CatalogSort } from '$lib/features/catalog/catalog.ts';
+import {
+  NO_FILTERS,
+  PAGE_SIZE,
+  type CatalogSort,
+  type CatalogView,
+} from '$lib/features/catalog/catalog.ts';
 import CatalogEntries from '$lib/features/catalog/CatalogEntries.svelte';
-import type { CatalogEntry, CatalogEntryQuery, CatalogsApi } from '$lib/state/catalog-types.ts';
+import type {
+  CatalogEntry,
+  CatalogEntryQuery,
+  CatalogRecap,
+  CatalogsApi,
+} from '$lib/state/catalog-types.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 /** The pages after the first, held until they are let go. */
@@ -48,6 +58,25 @@ export function entry(id: string, change: Partial<CatalogEntry> = {}): CatalogEn
   };
 }
 
+export function recapOf(change: Partial<CatalogRecap> = {}): CatalogRecap {
+  return {
+    year: 2026,
+    totalCount: 12,
+    placedCount: 7,
+    ratedCount: 12,
+    photoCount: 3,
+    averageRatingHalf: 8.2,
+    ratingHistogram: [0, 0, 0, 0, 0, 0, 0, 4, 8, 0],
+    monthlyCounts: [2, 0, 4, 0, 0, 6, 0, 0, 0, 0, 0, 0],
+    topEntries: [entry('onion', { title: 'Onion', ratingHalf: 9 })],
+    topCountries: [{ name: 'KR', count: 7 }],
+    topRegions: [{ name: 'Seongsu', count: 5 }],
+    firstDay: '2026-01-02',
+    lastDay: '2026-06-30',
+    ...change,
+  };
+}
+
 /** A catalog that answers `all` as the server does, a page of the size asked for at a time. */
 export function hubOf(
   all: readonly CatalogEntry[],
@@ -71,12 +100,13 @@ export const many = (count: number) =>
   Array.from({ length: count }, (_, at) => entry(`e${String(at).padStart(3, '0')}`));
 
 /** Shows the entries of `hub`; what `render` gives, to change the order or to leave. */
-export function show(hub: CatalogHub, sort: CatalogSort) {
-  const workspace = { info: { role: 'admin' }, me: { id: 'u' } } as unknown as Workspace;
+export function show(hub: CatalogHub, sort: CatalogSort, view: CatalogView = 'gallery') {
+  const known = { info: { role: 'admin' }, me: { id: 'u' }, backend: {} };
+  const workspace = known as unknown as Workspace;
   return render(CatalogEntries, {
     hub,
     workspace,
-    view: 'gallery',
+    view,
     filters: { ...NO_FILTERS },
     sort,
     title: 'Cafés',

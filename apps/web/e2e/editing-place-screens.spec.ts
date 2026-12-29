@@ -69,7 +69,6 @@ const KINDS: Kind[] = [
 ];
 
 async function shoot(page: Page, block: Locator, name: string): Promise<void> {
-  await page.waitForLoadState('networkidle');
   await page.evaluate(() => document.fonts.ready);
   await block.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(SCREENS, `${name}.png`) });

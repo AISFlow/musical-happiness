@@ -46,20 +46,22 @@ async function fontsFor(page: Page, language: string, text: string): Promise<Fon
     const body = (await response.text()).replace(/local\([^)]*\),?/g, '');
     await route.fulfill({ response, body });
   });
-  const requests: FontRequests = { files: [], bytes: 0 };
-  page.on('response', (response) => {
-    const file = new URL(response.url()).pathname.replace(/^.*\//, '');
-    if (!file.endsWith('.woff2') || requests.files.includes(file)) return;
-    // The second weight range of a family names the same file; it comes from the cache.
-    requests.files.push(file);
-    // A font file is sent as it is on disk: WOFF2 is compressed already.
-    requests.bytes += statSync(path.join(STATIC, file)).size;
-  });
   await page.goto('./font-probe');
-  await page.evaluate(() => document.fonts.ready);
-  await page.waitForLoadState('networkidle');
-  requests.files = requests.files.map((file) => file.replace(/-[0-9a-f]{16}/, '')).sort();
-  return requests;
+  // Once the text is laid out and its fonts are there, the page has all it asked for.
+  const asked = await page.evaluate(async () => {
+    document.body.getBoundingClientRect();
+    await document.fonts.ready;
+    return performance.getEntriesByType('resource').map((entry) => new URL(entry.name).pathname);
+  });
+  // The second weight range of a family names the same file; it comes from the cache.
+  const files = new Set(
+    asked.filter((name) => name.endsWith('.woff2')).map((name) => name.replace(/^.*\//, '')),
+  );
+  return {
+    files: [...files].map((file) => file.replace(/-[0-9a-f]{16}/, '')).sort(),
+    // A font file is sent as it is on disk: WOFF2 is compressed already.
+    bytes: [...files].reduce((sum, file) => sum + statSync(path.join(STATIC, file)).size, 0),
+  };
 }
 
 const measured: Record<string, FontRequests> = {};

@@ -1,9 +1,10 @@
 <!--
   The cards of the deck that are shown, a hundred at a time: what each is, its front, the
-  way to its source and its removal.
+  way to its source, its rewording and its removal.
 -->
 <script lang="ts">
   import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
+  import PencilIcon from '@lucide/svelte/icons/pencil';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
@@ -22,11 +23,15 @@
     busyIds: ReadonlySet<string>;
     /** The card whose source could not be opened. */
     unavailableId: string | undefined;
+    /** Whether the plan lets the cards be changed. */
+    canEdit: boolean;
     onJump: (card: FsrsCardView) => void;
+    onEdit: (card: FsrsCardView) => void;
     onRemove: (cardId: string) => void;
   }
 
-  let { cards, choice, busyIds, unavailableId, onJump, onRemove }: Props = $props();
+  let { cards, choice, busyIds, unavailableId, canEdit, onJump, onEdit, onRemove }: Props =
+    $props();
 
   const STEP = 100;
   let most = $derived.by(() => {
@@ -59,7 +64,7 @@
               {m.fsrs_lapses({ count: card.lapses })}
             </span>
           {/if}
-          {#each card.tags as tag (tag)}
+          {#each new Set(card.tags) as tag (tag)}
             <span
               class="rounded-full bg-muted px-2 py-0.5 text-xs break-words text-muted-foreground"
             >
@@ -84,6 +89,19 @@
               <ExternalLinkIcon class="size-3.5" aria-hidden="true" />
               <span>{sourceKindLabel(card.source.kind)}</span>
             </Button>
+          {/if}
+          {#if canEdit}
+            <IconButton
+              label={m.fsrs_edit_card()}
+              disabled={busyIds.has(card.id)}
+              data-testid="fsrs-card-edit"
+              class="size-7 text-muted-foreground"
+              onclick={() => {
+                onEdit(card);
+              }}
+            >
+              <PencilIcon class="size-3.5" />
+            </IconButton>
           {/if}
           <IconButton
             label={m.fsrs_delete_card()}

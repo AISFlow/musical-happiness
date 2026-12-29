@@ -112,11 +112,10 @@ test('at 390 pixels a long press opens the emoji as a sheet, and the targets tak
   if (!box) throw new Error('the comment is not shown');
   const at = { clientX: box.x + 20, clientY: box.y + 10, pointerType: 'touch', isPrimary: true };
   await row.dispatchEvent('pointerdown', { ...at, pointerId: 7, button: 0 });
-  await page.waitForTimeout(700);
-  await row.dispatchEvent('pointerup', { ...at, pointerId: 7, button: 0 });
-
+  // The finger rests until the sheet is out, and only then leaves.
   const sheet = page.getByRole('dialog');
   await expect(sheet).toBeVisible();
+  await row.dispatchEvent('pointerup', { ...at, pointerId: 7, button: 0 });
   const quick = sheet.getByRole('group', { name: 'Quick reactions' });
   for (const button of await quick.getByRole('button').all()) {
     const size = await button.boundingBox();
@@ -134,12 +133,14 @@ test('at 390 pixels a long press opens the emoji as a sheet, and the targets tak
   // While the comment is being written a long press is the browser's: its menu, and no sheet.
   await row.locator('[data-action="edit"]').click();
   await expect(row.getByTestId('comment-edit')).toBeVisible();
+  // The page's clock is the test's from here on: what a press begins is due once it is run.
+  await page.clock.install();
   await row.dispatchEvent('pointerdown', { ...at, pointerId: 8, button: 0 });
   const menuLeft = await row.evaluate((element) =>
     element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })),
   );
   expect(menuLeft).toBe(true);
-  await page.waitForTimeout(700);
+  await page.clock.runFor(700);
   await row.dispatchEvent('pointerup', { ...at, pointerId: 8, button: 0 });
   await expect(page.getByRole('dialog')).toBeHidden();
 });

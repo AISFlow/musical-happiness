@@ -1,6 +1,6 @@
 /**
- * Pure Cloze deletion parser matching the server's `{{cN::answer}}`,
- * `{{cN::answer::hint}}`, and bare `{{answer}}` / `{{answer::hint}}` syntax.
+ * Pure Cloze deletion parser matching the server's (`crates/model/src/fsrs/cloze.rs`):
+ * `{{cN::answer}}`, `{{cN::answer::hint}}`, and bare `{{answer}}` / `{{answer::hint}}`.
  */
 
 import { FSRS } from '$lib/api/contract-bounds.ts';
@@ -18,98 +18,80 @@ export type ClozeSegment =
 const MIN_CLOZE_INDEX = FSRS.clozeIndexMin;
 const MAX_CLOZE_INDEX = FSRS.clozeIndexMax;
 
-interface ParsedDeletion {
+interface Deletion {
   readonly index: number;
   readonly answer: string;
   readonly hint: string | undefined;
 }
 
-function parseInnerDeletion(raw: string): ParsedDeletion | undefined {
-  const numbered = /^c([1-9]\d*)::([\s\S]+)$/.exec(raw);
-  if (numbered) {
-    const index = Number(numbered[1]);
-    if (!Number.isSafeInteger(index) || index < MIN_CLOZE_INDEX || index > MAX_CLOZE_INDEX) {
-      return undefined;
-    }
-    const body = numbered[2] ?? '';
-    const sep = body.indexOf('::');
-    const answer = (sep >= 0 ? body.slice(0, sep) : body).trim();
-    if (answer === '') return undefined;
-    const hint = sep >= 0 ? body.slice(sep + 2).trim() || undefined : undefined;
-    return { index, answer, hint };
-  }
-  const sep = raw.indexOf('::');
-  const answer = (sep >= 0 ? raw.slice(0, sep) : raw).trim();
+/**
+ * What stands between `{{` and `}}`, or `undefined` where it hides nothing. The number is
+ * read as the server reads it: `C2` and `c02` are the second deletion, and one out of range
+ * is no deletion at all, rather than an answer `C2` with the real one as its hint.
+ */
+function parseDeletion(raw: string): Deletion | undefined {
+  const [prefix = '', digits] = /^[cC](\d+)::/.exec(raw) ?? [];
+  const index = digits === undefined ? MIN_CLOZE_INDEX : Number(digits);
+  if (index < MIN_CLOZE_INDEX || index > MAX_CLOZE_INDEX) return undefined;
+  const body = raw.slice(prefix.length);
+  const sep = body.indexOf('::');
+  const answer = (sep >= 0 ? body.slice(0, sep) : body).trim();
   if (answer === '') return undefined;
-  const hint = sep >= 0 ? raw.slice(sep + 2).trim() || undefined : undefined;
-  return { index: 1, answer, hint };
+  const hint = sep >= 0 ? body.slice(sep + 2).trim() || undefined : undefined;
+  return { index, answer, hint };
 }
 
-/** Finds the matching `}}` while allowing nested LaTeX braces like `\frac{1}{2}` inside the cloze. */
-function findClosingBraces(source: string, bodyStart: number): number {
-  let depth = 0;
-  let pos = bodyStart;
-  while (pos < source.length) {
-    if (source[pos] === '\\') {
-      pos += 2;
-      continue;
-    }
-    if (source[pos] === '{') {
-      depth += 1;
-      pos += 1;
-      continue;
-    }
-    if (source[pos] === '}') {
-      if (depth === 0 && source[pos + 1] === '}') return pos;
-      if (depth > 0) depth -= 1;
-      pos += 1;
-      continue;
-    }
-    pos += 1;
-  }
-  return -1;
+interface BracePair {
+  readonly open: number;
+  close: number | undefined;
 }
 
-function pushSegmentText(segments: ClozeSegment[], text: string): void {
-  if (text === '') return;
-  const last = segments.at(-1);
-  if (last?.kind === 'text') {
-    segments[segments.length - 1] = { kind: 'text', text: last.text + text };
-  } else {
-    segments.push({ kind: 'text', text });
+/**
+ * Every `{{` of `source` with the `}}` that closes it, if one does, in one pass and by the
+ * server's rules (`match_double_braces`): single braces inside, as of `\frac{1}{2}`, are
+ * paired first, and one after a backslash is not counted.
+ */
+function bracePairs(source: string): BracePair[] {
+  const pairs: BracePair[] = [];
+  const unclosed: { pair: BracePair; depth: number }[] = [];
+  let at = 0;
+  while (at < source.length) {
+    const within = unclosed.at(-1);
+    const char = source[at];
+    const double = char === source[at + 1];
+    if (char === '\\' && within) {
+      at += 2;
+    } else if (char === '{' && double) {
+      const pair = { open: at, close: undefined };
+      pairs.push(pair);
+      unclosed.push({ pair, depth: 0 });
+      at += 2;
+    } else if (char === '}' && double && within?.depth === 0) {
+      within.pair.close = at;
+      unclosed.pop();
+      at += 2;
+    } else {
+      if (within && char === '{') within.depth += 1;
+      if (within && char === '}' && within.depth > 0) within.depth -= 1;
+      at += 1;
+    }
   }
+  return pairs;
 }
 
 /** Parses `source` into ordered text and Cloze segments with `activeIndex` marked active. */
 export function parseClozeSegments(source: string, activeIndex = 1): ClozeSegment[] {
   const segments: ClozeSegment[] = [];
-  let pos = 0;
-  while (pos < source.length) {
-    const open = source.indexOf('{{', pos);
-    if (open < 0) {
-      pushSegmentText(segments, source.slice(pos));
-      break;
-    }
-    pushSegmentText(segments, source.slice(pos, open));
-    const close = findClosingBraces(source, open + 2);
-    if (close < 0) {
-      pushSegmentText(segments, source.slice(open));
-      break;
-    }
-    const parsed = parseInnerDeletion(source.slice(open + 2, close));
-    if (!parsed) {
-      pushSegmentText(segments, source.slice(open, close + 2));
-    } else {
-      segments.push({
-        kind: 'cloze',
-        index: parsed.index,
-        answer: parsed.answer,
-        hint: parsed.hint,
-        active: parsed.index === activeIndex,
-      });
-    }
-    pos = close + 2;
+  let from = 0;
+  for (const { open, close } of bracePairs(source)) {
+    if (open < from || close === undefined) continue;
+    const deletion = parseDeletion(source.slice(open + 2, close));
+    if (!deletion) continue;
+    if (open > from) segments.push({ kind: 'text', text: source.slice(from, open) });
+    segments.push({ kind: 'cloze', ...deletion, active: deletion.index === activeIndex });
+    from = close + 2;
   }
+  if (from < source.length) segments.push({ kind: 'text', text: source.slice(from) });
   return segments;
 }
 

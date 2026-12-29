@@ -15,7 +15,7 @@
   import { DayPlan } from '$lib/features/today/day-plan.svelte.ts';
   import { wallClockTime } from '$lib/logic/time.ts';
   import { minuteOfDay } from '$lib/logic/today-plan-items.ts';
-  import { blockKey, freeStart, placeBlock } from '$lib/logic/today-time-blocks.ts';
+  import { blockKey, freeStart } from '$lib/logic/today-time-blocks.ts';
   import { DeviceToday } from '$lib/state/device-today.svelte.ts';
   import { isOpen } from '$lib/state/workspace-entry.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -43,17 +43,10 @@
   function planRoutine(routineId: string): PlannedRoutine | undefined {
     if (!plan) return undefined;
     const { timeZone } = workspace.regional;
-    const startMin = freeStart(plan.blocks, ROUTINE_MIN, minuteOfDay(Date.now(), timeZone));
+    const from = minuteOfDay(Date.now(), timeZone);
+    const routine = { kind: 'routine', refId: routineId, durationMin: ROUTINE_MIN } as const;
+    const startMin = plan.add(routine, (blocks) => freeStart(blocks, ROUTINE_MIN, from));
     if (startMin === undefined) return undefined;
-    const block = {
-      kind: 'routine',
-      refId: routineId,
-      startMin,
-      durationMin: ROUTINE_MIN,
-    } as const;
-    plan.change((blocks) => placeBlock(blocks, block));
-    // A day that is full takes no more, however much of it is free.
-    if (!planned.has(keyOf(routineId))) return undefined;
     const [hour, minute] = [Math.floor(startMin / 60), startMin % 60];
     return { at: wallClockTime(plan.place.date, hour, minute, timeZone), kept: plan.kept };
   }

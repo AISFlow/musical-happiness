@@ -210,7 +210,7 @@
       onRetry={() => void hub?.loadCatalogs()}
     />
     {#if hub.catalogs.length > 0}
-      <CatalogFilterBar bind:filters bind:sort bind:view />
+      <CatalogFilterBar bind:filters bind:sort bind:view topTags={hub.topTags} />
       <RecapCard
         recap={hub.recap}
         status={hub.recapStatus}
@@ -218,6 +218,7 @@
         catalog={selectedCatalog}
         coverUrl={(entry: CatalogEntry) => hub?.api.coverUrl(workspaceId, entry)}
         onOpen={openEntry}
+        bind:filters
       />
       <CatalogEntries
         {hub}

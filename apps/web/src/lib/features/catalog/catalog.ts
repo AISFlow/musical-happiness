@@ -8,6 +8,8 @@ import type {
   CatalogCategory,
   CatalogEntry,
   CatalogEntryQuery,
+  CatalogRecap,
+  CatalogTally,
   CreateCatalogEntryRequest,
   PatchCatalogEntryRequest,
 } from '$lib/state/catalog-types.ts';
@@ -111,6 +113,11 @@ export function filtering(filters: CatalogFilters): boolean {
   );
 }
 
+/** The tag the entries are narrowed to, as the server reads it and an entry has it; empty for none. */
+export function tagOf(filters: CatalogFilters): string {
+  return filters.tag.trim().replace(/^#+/u, '').normalize('NFC');
+}
+
 /** The query of a list of the catalog's entries (every catalog's without one). */
 export function queryOf(
   catalogId: string | undefined,
@@ -121,7 +128,7 @@ export function queryOf(
   return {
     catalogId,
     minRating: filters.minRatingHalf > 0 ? filters.minRatingHalf / 2 : undefined,
-    tag: filters.tag.trim().replace(/^#/u, '') || undefined,
+    tag: tagOf(filters) || undefined,
     year: filters.year > 0 ? filters.year : undefined,
     hasLocation: map || filters.placedOnly ? true : undefined,
     q: filters.q.trim() || undefined,
@@ -151,6 +158,29 @@ export function tagsOf(text: string): string[] {
     if (tags.length === MAX_TAGS) break;
   }
   return tags;
+}
+
+/** How often each of `names` is there, the most often first and then by name; no blank one. */
+export function talliesOf(names: readonly string[]): CatalogTally[] {
+  const counts = new Map<string, number>();
+  for (const name of names.map((one) => one.trim())) {
+    if (name !== '') counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return Array.from(counts, ([name, count]) => ({ name, count })).sort(
+    (a, b) => b.count - a.count || (a.name < b.name ? -1 : 1),
+  );
+}
+
+export interface TagCount {
+  tag: string;
+  count: number;
+}
+
+/** The `most` tags the most of `entries` have. */
+export function topTags(entries: readonly CatalogEntry[], most = 8): TagCount[] {
+  return talliesOf(entries.flatMap(({ tags }) => tags))
+    .slice(0, most)
+    .map(({ name, count }) => ({ tag: name, count }));
 }
 
 /** What the entry form holds. */
@@ -230,6 +260,10 @@ export function placed(entry: CatalogEntry): entry is CatalogEntry & { lat: numb
   return entry.lat !== null && entry.lng !== null;
 }
 
+/** Whether the entry is in `region`, as the taste map tells regions apart; all are in none (``). */
+export const isIn = (entry: CatalogEntry, region: string): boolean =>
+  region === '' || entry.region.trim() === region;
+
 /** The place's coordinates as a query: `37.5665,126.978`. */
 function coordinates(lat: number, lng: number): string {
   return `${String(Number(lat.toFixed(6)))},${String(Number(lng.toFixed(6)))}`;
@@ -292,6 +326,14 @@ export function appendPage(shown: readonly CatalogEntry[], next: readonly Catalo
 export function barShares(counts: readonly number[]): number[] {
   const most = Math.max(0, ...counts);
   return counts.map((count) => (most === 0 ? 0 : Math.round((count / most) * 100)));
+}
+
+/** Where the entries of a recap are: the regions most are in, then the countries, five in all. */
+export function recapPlaces(recap: CatalogRecap) {
+  return [
+    ...recap.topRegions.map((tally) => ({ kind: 'region' as const, ...tally })),
+    ...recap.topCountries.map((tally) => ({ kind: 'country' as const, ...tally })),
+  ].slice(0, 5);
 }
 
 /** The years a reader may narrow to: this one and the nine before it. */

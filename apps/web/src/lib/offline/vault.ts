@@ -227,21 +227,32 @@ export class Vault implements OfflineVault {
     await tx.putCopy(place.kind, this.#key(place), { ...row, json });
   }
 
-  #putCard(tx: Transaction, card: FsrsCardView): Promise<void> {
+  /** Puts `card` in the place of the one kept, or what `taken` makes of that one. */
+  #putCard(
+    tx: Transaction,
+    card: FsrsCardView,
+    taken: (kept: FsrsCardView) => FsrsCardView = () => card,
+  ): Promise<void> {
     const place = { kind: 'fsrsDecks', workspaceId: card.workspaceId, ids: [] } as const;
     return this.#changeCopy(tx, place, (deck) => ({
       ...deck,
-      cards: deck.cards.map((one) => (one.id === card.id ? card : one)),
+      cards: deck.cards.map((one) => (one.id === card.id ? taken(one) : one)),
     }));
   }
 
   /**
-   * Takes the card as the server has it in, unless a review of it still waits: the next
-   * one is told from those the server has by how often the card was reviewed here.
+   * Takes the card as the server has it in. Of one with a review that still waits, only what
+   * its reader writes: the next review is told from those the server has by how often the
+   * card was reviewed here.
    */
   async #takeCard(tx: Transaction, card: FsrsCardView): Promise<void> {
-    if ((await this.#cardsWaiting(tx, card.workspaceId)).has(card.id)) return;
-    await this.#putCard(tx, card);
+    const { front, back, clozeIndex, tags, updatedAt } = card;
+    const waits = (await this.#cardsWaiting(tx, card.workspaceId)).has(card.id);
+    const reworded = (kept: FsrsCardView): FsrsCardView => ({
+      ...kept,
+      ...{ front, back, clozeIndex, tags, updatedAt },
+    });
+    await this.#putCard(tx, card, waits ? reworded : undefined);
   }
 
   reviewLater(workspaceId: string, cardId: string, rating: FsrsRating) {

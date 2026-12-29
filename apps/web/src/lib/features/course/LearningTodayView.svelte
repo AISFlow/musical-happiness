@@ -2,7 +2,8 @@
   Workspace "Today's learning" screen (`/w/<workspace>/learning/today`):
   shows the learner's incomplete overdue units (oldest first, explicitly noting
   no automatic shifting) and incomplete units due today across enrolled live
-  courses, with direct unit navigation and one-click completion.
+  courses, with direct unit navigation and one-click completion. Where they are
+  of two courses or more, one course can be picked and shown alone.
 -->
 <script lang="ts">
   import { tick } from 'svelte';
@@ -19,6 +20,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import { formatAmount } from './course-schedule-labels.ts';
+  import { amountTotals, coursePaces, type CoursePace } from './learning-pace.ts';
 
   interface Props {
     store: LearningTodayStore;
@@ -46,6 +48,35 @@
 
   const uid = $props.id();
   const totalCount = $derived(store.overdueUnits.length + store.todayUnits.length);
+  const courses = $derived(coursePaces(store.overdueUnits, store.todayUnits));
+  let picked = $state<string | undefined>();
+  /** The course shown alone: `picked` while it has units among others that have some. */
+  const course = $derived(
+    courses.length > 1 && courses.some((one) => one.courseId === picked) ? picked : undefined,
+  );
+  // Once a refresh or the last unit ticked off leaves it nothing to show alone, it is let go
+  // of: a unit it is given later does not hide the other courses again.
+  $effect(() => {
+    if (picked !== undefined && course === undefined) picked = undefined;
+  });
+  const ofCourse = (item: LearningTodayItem): boolean =>
+    course === undefined || item.courseId === course;
+  const overdueUnits = $derived(store.overdueUnits.filter(ofCourse));
+  const todayUnits = $derived(store.todayUnits.filter(ofCourse));
+  const amounts = $derived(
+    amountTotals([...overdueUnits, ...todayUnits])
+      .map(({ unit, total }) => formatAmount(total, unit))
+      .join(' · '),
+  );
+
+  const countsOf = ({ overdue, today }: CoursePace): string =>
+    [
+      overdue > 0 ? m.course_schedule_overdue_count({ count: overdue }) : '',
+      today > 0 ? m.course_schedule_today_count({ count: today }) : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
   let rootEl = $state<HTMLElement | null>(null);
   let announcement = $state('');
 
@@ -68,6 +99,27 @@
     (nextButton ?? rootEl)?.focus();
   }
 </script>
+
+{#snippet courseChip(id: string | undefined, name: string, counts: string)}
+  <button
+    type="button"
+    aria-pressed={course === id}
+    data-testid="learning-course-chip"
+    data-course={id ?? 'all'}
+    class={[
+      'chip min-h-8 rounded-full border px-3 text-xs font-medium transition-colors roomy:min-h-touch',
+      course === id
+        ? 'border-foreground bg-foreground text-background'
+        : 'border-border bg-background text-muted-foreground hover:bg-muted',
+    ]}
+    onclick={() => {
+      picked = id;
+    }}
+  >
+    <span class="truncate">{name}</span>
+    {#if counts !== ''}<span class="counts tabular-nums">{counts}</span>{/if}
+  </button>
+{/snippet}
 
 {#snippet unitRow(item: LearningTodayItem, kind: 'overdue' | 'today')}
   {@const amountText = formatAmount(item.amount, item.amountUnit)}
@@ -233,11 +285,40 @@
         <p class="max-w-sm text-xs text-muted-foreground">{m.learning_today_empty_hint()}</p>
       </div>
     {:else}
+      {#if courses.length > 1 || amounts !== ''}
+        <div class="flex flex-wrap items-center gap-2" data-testid="learning-pace">
+          {#if courses.length > 1}
+            <div
+              class="flex min-w-0 flex-wrap items-center gap-1.5"
+              role="group"
+              aria-label={m.learning_today_course_filter()}
+            >
+              {@render courseChip(undefined, m.learning_today_all_courses(), '')}
+              {#each courses as pace (pace.courseId)}
+                {@render courseChip(
+                  pace.courseId,
+                  pace.courseTitle || m.course_untitled(),
+                  countsOf(pace),
+                )}
+              {/each}
+            </div>
+          {/if}
+          {#if amounts !== ''}
+            <span
+              class="rounded-md border px-2 py-1 text-xs font-medium text-muted-foreground tabular-nums"
+              data-testid="learning-pace-amounts"
+            >
+              {m.learning_today_amounts({ amounts })}
+            </span>
+          {/if}
+        </div>
+      {/if}
+
       <div
         class="learning-sections"
-        data-split={store.overdueUnits.length > 0 && store.todayUnits.length > 0 ? 'true' : 'false'}
+        data-split={overdueUnits.length > 0 && todayUnits.length > 0 ? 'true' : 'false'}
       >
-        {#if store.overdueUnits.length > 0}
+        {#if overdueUnits.length > 0}
           <section
             class="flex flex-col gap-2.5"
             aria-labelledby="{uid}-overdue-heading"
@@ -249,21 +330,21 @@
                 class="flex items-center gap-1.5 text-sm font-medium text-destructive"
               >
                 <AlertCircleIcon class="size-4 shrink-0" aria-hidden="true" />
-                {m.learning_today_overdue_heading()} ({store.overdueUnits.length})
+                {m.learning_today_overdue_heading()} ({overdueUnits.length})
               </h3>
               <p class="text-xs text-muted-foreground" data-testid="learning-overdue-hint">
                 {m.learning_today_overdue_hint()}
               </p>
             </div>
             <ul class="flex flex-col gap-2">
-              {#each store.overdueUnits as item (item.unitId)}
+              {#each overdueUnits as item (item.unitId)}
                 {@render unitRow(item, 'overdue')}
               {/each}
             </ul>
           </section>
         {/if}
 
-        {#if store.todayUnits.length > 0}
+        {#if todayUnits.length > 0}
           <section
             class="flex flex-col gap-2.5"
             aria-labelledby="{uid}-today-heading"
@@ -274,10 +355,10 @@
               class="flex items-center gap-1.5 text-sm font-medium text-foreground"
             >
               <CalendarCheckIcon class="size-4 shrink-0 text-primary" aria-hidden="true" />
-              {m.learning_today_today_heading()} ({store.todayUnits.length})
+              {m.learning_today_today_heading()} ({todayUnits.length})
             </h3>
             <ul class="flex flex-col gap-2">
-              {#each store.todayUnits as item (item.unitId)}
+              {#each todayUnits as item (item.unitId)}
                 {@render unitRow(item, 'today')}
               {/each}
             </ul>
@@ -291,6 +372,17 @@
 <style>
   .learning-wrap {
     max-width: 56rem;
+  }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    max-width: 100%;
+  }
+
+  .counts {
+    flex: none;
   }
 
   .learning-sections {

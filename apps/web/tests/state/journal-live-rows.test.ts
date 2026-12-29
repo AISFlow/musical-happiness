@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Change } from '$lib/state/backend.ts';
 import { JournalStore } from '$lib/state/journal.svelte.ts';
 
+import { held } from '../support/held.ts';
 import { settle, setup, text } from './support.ts';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -30,6 +31,7 @@ async function journalOf(rows: number) {
     ids.push(entry.id);
   }
   vi.spyOn(workspace.backend, 'journals').mockResolvedValue(api);
+  const list = api.listEntries.bind(api);
   const listed = vi.spyOn(api, 'listEntries');
   let tell: ((change: Change) => void) | undefined;
   const watch = workspace.backend.watchContainer.bind(workspace.backend);
@@ -45,7 +47,7 @@ async function journalOf(rows: number) {
     if (!tell) throw new Error('the store watches its journal');
     tell({ kind: 'journalEntries', containerId: journal.id, entryIds: [entryId] });
   };
-  return { api, journal, ids, store, listed, changed };
+  return { api, journal, ids, store, list, listed, changed };
 }
 
 /** The ids of the rows of the rail, in order. */
@@ -122,6 +124,97 @@ describe('JournalStore after a live change to its entries', () => {
     await settle();
     expect(rail(store)).toEqual([read.id]);
     expect(store.hasMore).toBe(false);
+    store.close();
+  });
+});
+
+describe('JournalStore asked for more rows while it reads its timeline anew', () => {
+  /** Holds the next answer of `listEntries` until the test lets it through. */
+  function holdNext({
+    list,
+    listed,
+  }: Pick<Awaited<ReturnType<typeof journalOf>>, 'list' | 'listed'>) {
+    const gate = held<undefined>();
+    listed.mockImplementationOnce(async (...asked) => {
+      await gate.promise;
+      return list(...asked);
+    });
+    return () => {
+      gate.answer(undefined);
+    };
+  }
+
+  it.each([
+    ['a reload', (store: JournalStore) => store.reloadEntries()],
+    ['a load of it all', (store: JournalStore) => store.load()],
+  ])('asks for none by the old cursor during %s, and goes on after it', async (_what, read) => {
+    const made = await journalOf(160);
+    const { ids, store, listed } = made;
+    const letThrough = holdNext(made);
+    listed.mockClear();
+    const reading = read(store);
+    expect(store.entriesStatus).toBe('loading');
+    await store.loadMore();
+    expect(store.loadingMore).toBe(false);
+    letThrough();
+    await reading;
+    // The reading alone asked, for the first page: no row between it and an older one is left out.
+    expect(listed.mock.calls.map(([, query]) => query?.beforeId)).toEqual([undefined]);
+    expect(rail(store)).toEqual(ids.slice(0, 50));
+
+    await store.loadMore();
+    expect(rail(store)).toEqual(ids.slice(0, 100));
+    expect([store.hasMore, store.loadingMore]).toEqual([true, false]);
+    store.close();
+  });
+
+  it.each([
+    ['the reload', [0, 1]],
+    ['the page', [1, 0]],
+  ])('drops a page on its way when a reload begins, %s answered first', async (_what, order) => {
+    const made = await journalOf(160);
+    const { ids, store, listed } = made;
+    listed.mockClear();
+    const letMore = holdNext(made);
+    const more = store.loadMore();
+    expect(store.loadingMore).toBe(true);
+    const letReload = holdNext(made);
+    const reading = store.reloadEntries();
+    expect(store.loadingMore).toBe(false);
+    await vi.waitFor(() => {
+      expect(listed.mock.calls.map(([, query]) => query?.beforeId)).toEqual([
+        expect.any(String),
+        undefined,
+      ]);
+    });
+    const answers = [
+      { letThrough: letReload, answered: reading },
+      { letThrough: letMore, answered: more },
+    ];
+    for (const { letThrough, answered } of order.flatMap((at) => answers[at] ?? [])) {
+      letThrough();
+      await answered;
+    }
+    expect(rail(store)).toEqual(ids.slice(0, 50));
+    await store.loadMore();
+    expect(rail(store)).toEqual(ids.slice(0, 100));
+    store.close();
+  });
+
+  it('reads the rows of a filter whose reading failed before any more of them', async () => {
+    const { api, journal, ids, store, listed } = await journalOf(60);
+    const read = await api.getEntry(journal.id, ids[5] ?? '');
+    await api.patchEntry(journal.id, read.id, { readAt: read.updatedAt, tags: ['pcr'] });
+    await store.load();
+    expect(store.hasMore).toBe(true);
+    listed.mockRejectedValueOnce(new Error('offline'));
+    store.setTagFilter('pcr');
+    await vi.waitFor(() => {
+      expect(store.entriesStatus).toBe('failed');
+    });
+    await store.loadMore();
+    expect(rail(store)).toEqual([read.id]);
+    expect([store.entriesStatus, store.hasMore]).toEqual(['ready', false]);
     store.close();
   });
 });
