@@ -6,10 +6,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
-  import { FSRS } from '$lib/api/contract-bounds.ts';
-  import MathText from '$lib/components/math/MathText.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { hasClozeSyntax, wrapSelectionAsCloze } from '$lib/logic/fsrs-cloze.ts';
   import type { FsrsStore } from '$lib/state/fsrs.svelte.ts';
   import type {
     CreateFsrsCardRequest,
@@ -22,7 +19,8 @@
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
 
-  import FsrsClozeText from './FsrsClozeText.svelte';
+  import { draftProblem, readTags } from './card-draft.ts';
+  import FsrsCardFields from './FsrsCardFields.svelte';
   import FsrsSourcePicker from './FsrsSourcePicker.svelte';
 
   interface Props {
@@ -47,7 +45,6 @@
     onCreated,
   }: Props = $props();
 
-  const uid = $props.id();
   let cardKind = $state<FsrsCardKind>('cloze');
   let front = $state('');
   let back = $state('');
@@ -56,7 +53,6 @@
   let showPreview = $state(false);
   let saving = $state(false);
   let errorText = $state('');
-  let frontInput = $state<HTMLTextAreaElement | undefined>(undefined);
 
   $effect(() => {
     if (!open) return;
@@ -71,18 +67,6 @@
       errorText = '';
     });
   });
-
-  function wrapCloze(): void {
-    const start = frontInput?.selectionStart ?? front.length;
-    const end = frontInput?.selectionEnd ?? front.length;
-    const next = wrapSelectionAsCloze(front, start, end, 1);
-    front = next.text;
-    errorText = '';
-    requestAnimationFrame(() => {
-      frontInput?.focus();
-      frontInput?.setSelectionRange(next.caret, next.caret);
-    });
-  }
 
   function normalizedSource(): FsrsSourceAnchor | null {
     if (!source || source.targetId.trim() === '') return null;
@@ -102,25 +86,13 @@
     if (saving) return;
     const trimmedFront = front.trim();
     const trimmedBack = back.trim();
-    if (trimmedFront === '') {
-      errorText = m.fsrs_create_error_front();
-      return;
-    }
-    if (cardKind === 'cloze' && !hasClozeSyntax(trimmedFront)) {
-      errorText = m.fsrs_create_error_cloze({ syntax: '{{c1::…}}' });
-      return;
-    }
-    if (cardKind === 'qa' && trimmedBack === '') {
-      errorText = m.fsrs_create_error_back();
-      return;
-    }
-    errorText = '';
+    const tags = readTags(tagsRaw);
+    // The server asks a new cloze card for its first deletion unless it is told another.
+    const draft = { cardKind, clozeIndex: 1, front: trimmedFront, back: trimmedBack, tags };
+    errorText = draftProblem(draft) ?? '';
+    if (errorText !== '') return;
     saving = true;
     try {
-      const tags = tagsRaw
-        .split(/[\s,]+/)
-        .map((tag) => tag.trim().replace(/^#/, ''))
-        .filter(Boolean);
       const anchor = normalizedSource();
       const request: CreateFsrsCardRequest = {
         cardKind,
@@ -197,75 +169,16 @@
         </button>
       </div>
 
-      <div class="flex flex-col gap-1.5">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <label for="{uid}-front" class="text-xs font-medium text-foreground">
-            {m.fsrs_create_front()}
-          </label>
-          {#if cardKind === 'cloze'}
-            <button
-              type="button"
-              data-testid="fsrs-wrap-cloze"
-              class="rounded border border-border bg-muted/50 px-2 py-0.5 text-xs text-foreground hover:bg-muted"
-              onclick={wrapCloze}
-            >
-              {m.fsrs_create_wrap_cloze({ syntax: '{{c1::…}}' })}
-            </button>
-          {/if}
-        </div>
-        <textarea
-          id="{uid}-front"
-          bind:this={frontInput}
-          bind:value={front}
-          rows="3"
-          maxlength={FSRS.cardTextMaxChars}
-          placeholder={cardKind === 'cloze'
-            ? m.fsrs_create_front_cloze_placeholder({ example: '{{c1::$e^{i\\pi} + 1 = 0$}}' })
-            : m.fsrs_create_front_qa_placeholder()}
-          data-testid="fsrs-front-input"
-          class="w-full resize-y rounded-md border border-input-border bg-background px-3 py-2 text-base text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm"
-        ></textarea>
-      </div>
-
-      <div class="flex flex-col gap-1.5">
-        <label for="{uid}-back" class="text-xs font-medium text-foreground">
-          {m.fsrs_create_back()}
-        </label>
-        <textarea
-          id="{uid}-back"
-          bind:value={back}
-          rows="2"
-          maxlength={FSRS.cardTextMaxChars}
-          placeholder={m.fsrs_create_back_placeholder()}
-          data-testid="fsrs-back-input"
-          class="w-full resize-y rounded-md border border-input-border bg-background px-3 py-2 text-base text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm"
-        ></textarea>
-      </div>
-
-      {#if showPreview}
-        <div
-          class="flex flex-col gap-2 rounded-lg border bg-muted/30 p-3 text-sm"
-          data-testid="fsrs-create-preview-box"
-        >
-          <FsrsClozeText {cardKind} {front} revealed={false} />
-          {#if back.trim() !== ''}
-            <div class="border-t pt-2 text-muted-foreground">
-              <MathText text={back} />
-            </div>
-          {/if}
-        </div>
-      {/if}
-
-      <label class="flex flex-col gap-1 text-xs font-medium text-foreground">
-        <span>{m.fsrs_create_tags()}</span>
-        <input
-          type="text"
-          bind:value={tagsRaw}
-          placeholder={m.fsrs_create_tags_placeholder()}
-          data-testid="fsrs-tags-input"
-          class="min-h-9 rounded-md border border-input-border bg-background px-3 text-base font-normal text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm roomy:min-h-touch"
-        />
-      </label>
+      <FsrsCardFields
+        bind:front
+        bind:back
+        bind:tags={tagsRaw}
+        {cardKind}
+        {showPreview}
+        onEdited={() => {
+          errorText = '';
+        }}
+      />
 
       <FsrsSourcePicker
         {workspace}
