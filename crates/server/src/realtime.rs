@@ -15,6 +15,8 @@ mod broadcasts;
 mod connection;
 mod delivery;
 mod favorites;
+mod listener;
+mod messages;
 mod notifications;
 mod presence;
 pub(crate) mod quiet;
@@ -34,22 +36,24 @@ use quiet::QuietLimit;
 pub use testing::SubscriptionPause;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use fvoci_model::{
-    Block, BlockType, BodySummary, CardPreview, Category, ClientConfig, Container,
-    ContainerCategoryWebsocketData, ContainerMember, LoginOrigin, Session,
-};
-use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
-use tokio_util::sync::CancellationToken;
+use fvoci_model::{Block, BlockType, BodySummary, CardPreview, Session};
+use serde::Deserialize;
 
-use crate::app::{Audience, SessionKept, SessionMade};
-use crate::auth::limiter::AddressKey;
+use crate::app::Audience;
 use crate::auth::{Authenticator, now_millis};
 use crate::metrics::{Disconnect, Metrics};
+use listener::{Listener, ReadPermit, SessionToken};
+use messages::{
+    CategoryContainersReorderMessage, CategoryReorderMessage, Outgoing, RemoveMemberMessage,
+    RemovedMemberRef, SubscribedBlocksMessage, SubscribedWorkspaceMessage, TripChangedMessage,
+    UnsubscribedBlocksMessage, UnsubscribedWorkspaceMessage, UpdateCategoryMessage,
+    UpdateClientConfigMessage, UpdateContainerMessage, UpdateMemberMessage, UpdateUserMessage,
+    WorkspaceRoleChangedMessage,
+};
 
 /// Whose connection a websocket is: the session its handshake came with, and the token
 /// that session was found under.
@@ -83,182 +87,6 @@ struct Command {
     block_ids: Vec<String>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateContainerMessage<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    workspace_id: &'a str,
-    container: &'a Container,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TripChangedMessage<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    workspace_id: &'a str,
-    container_id: &'a str,
-    area: &'a str,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateMemberMessage<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    workspace_id: &'a str,
-    member: &'a ContainerMember,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RemovedMemberRef<'a> {
-    container_id: &'a str,
-    user_id: &'a str,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RemoveMemberMessage<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    workspace_id: &'a str,
-    member: RemovedMemberRef<'a>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateCategoryMessage<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    workspace_id: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    category: Option<&'a Category>,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    container_categories: &'a [ContainerCategoryWebsocketData],
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CategoryReorderMessage<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    category_order: &'a [String],
-    workspace_id: &'a str,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CategoryContainersReorderMessage<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    category_id: &'a str,
-    container_order: &'a [String],
-    workspace_id: &'a str,
-}
-
-/// The server accepted a workspace subscription (`subscriptions.rs`).
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SubscribedWorkspaceMessage<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    workspace_id: &'a str,
-}
-
-/// The server accepted a shared-board block subscription (`subscriptions.rs`).
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SubscribedBlocksMessage<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    workspace_id: &'a str,
-    block_ids: &'a [String],
-}
-
-/// The server stopped what a connection followed of a workspace (`ending.rs`).
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UnsubscribedWorkspaceMessage<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    workspace_id: &'a str,
-    reason: &'static str,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct WorkspaceRoleChangedMessage<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    workspace_id: &'a str,
-    user_id: &'a str,
-    role: fvoci_model::WorkspaceRole,
-}
-
-/// The server stopped what a connection followed of a shared board's blocks.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UnsubscribedBlocksMessage<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    workspace_id: &'a str,
-    block_ids: &'a [String],
-    reason: &'static str,
-}
-
-/// That a person's name changed: the client reads the person again, through the same
-/// route and rule as any other reading of them.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateUserMessage<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    workspace_id: &'a str,
-    user_id: &'a str,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateClientConfigMessage<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    client_config: &'a ClientConfig,
-}
-
-/// A message the hub sends, with the `type` it names: the label it is counted under.
-trait Outgoing: Serialize {
-    fn kind(&self) -> &'static str;
-}
-
-macro_rules! outgoing {
-    ($($message:ident),* $(,)?) => {
-        $(impl Outgoing for $message<'_> {
-            fn kind(&self) -> &'static str {
-                self.kind
-            }
-        })*
-    };
-}
-
-outgoing!(
-    UpdateContainerMessage,
-    TripChangedMessage,
-    UpdateMemberMessage,
-    RemoveMemberMessage,
-    UpdateUserMessage,
-    UpdateCategoryMessage,
-    CategoryReorderMessage,
-    CategoryContainersReorderMessage,
-    UpdateClientConfigMessage,
-    SubscribedWorkspaceMessage,
-    SubscribedBlocksMessage,
-    UnsubscribedWorkspaceMessage,
-    WorkspaceRoleChangedMessage,
-    UnsubscribedBlocksMessage,
-);
-
 type ListenerId = u64;
 
 /// How many times a subscription or a change is checked again because access was
@@ -266,88 +94,6 @@ type ListenerId = u64;
 /// (1013): a check is a few reads of the store, and revocations elsewhere can keep
 /// overtaking it.
 const CHECKED_AT_MOST: usize = 8;
-
-#[derive(Debug)]
-struct Listener {
-    /// The user of the session the handshake came with; empty for a connection without
-    /// one, which stays so: no message signs a connection in.
-    user_id: String,
-    /// The session the handshake came with; empty for a connection without one.
-    session_id: String,
-    /// Where that session came from when it was made through a provider; `None` for a
-    /// password, and without a session.
-    login: Option<LoginOrigin>,
-    /// How that session was made, and what it confirmed at the handshake or since, as
-    /// the rule of which session opens what reads it: `None` for a connection without a
-    /// session.
-    making: Option<SessionKept>,
-    /// The token the session is looked up by while the connection lasts
-    /// (`Hub::session_ends`); `None` for a connection without a session.
-    token: Option<Arc<SessionToken>>,
-    /// Where the connection comes from, as readers by a public link are counted
-    /// (`readers.rs`); `None` through the administration socket.
-    address: Option<AddressKey>,
-    outbox: mpsc::Sender<Bytes>,
-    /// Cancelled when the hub gives the connection up; ends its reading side.
-    closed: CancellationToken,
-    /// Why the hub gave the connection up, set before `closed` is cancelled.
-    closed_because: Arc<OnceLock<Disconnect>>,
-    workspaces: Vec<String>,
-    workspace_roles: HashMap<String, fvoci_model::WorkspaceRole>,
-    blocks: Vec<String>,
-    /// The shared boards whose read token this connection subscribed to blocks with.
-    /// When such a board stops being shared under that token, they stop being followed.
-    shared_containers: Vec<ReadPermit>,
-    presence: presence::State,
-}
-
-/// The token a connection's session is found under now: the one of its handshake,
-/// until the session goes on under another and its connections with it.
-struct SessionToken(Mutex<String>);
-
-impl SessionToken {
-    /// The token of a handshake, for the connection and for the hub that hands it the
-    /// next one.
-    fn shared(token: String) -> Arc<Self> {
-        Arc::new(Self(Mutex::new(token)))
-    }
-
-    /// The token as it is now.
-    fn current(&self) -> String {
-        self.0.lock().expect("the session token's lock").clone()
-    }
-
-    fn replace(&self, token: &str) {
-        token.clone_into(&mut self.0.lock().expect("the session token's lock"));
-    }
-}
-
-impl std::fmt::Debug for SessionToken {
-    /// Leaves out the token.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SessionToken").finish_non_exhaustive()
-    }
-}
-
-/// A shared board followed by its read token: the workspace and the blocks the
-/// connection named, which it is told of when the token stops opening the board.
-#[derive(Clone)]
-struct ReadPermit {
-    container: String,
-    token: String,
-    workspace: String,
-    blocks: Vec<String>,
-}
-
-impl std::fmt::Debug for ReadPermit {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ReadPermit")
-            .field("container", &self.container)
-            .field("workspace", &self.workspace)
-            .field("blocks", &self.blocks)
-            .finish_non_exhaustive()
-    }
-}
 
 #[derive(Debug, Default)]
 struct Listeners {
@@ -361,20 +107,6 @@ struct Listeners {
     by_user: HashMap<String, Vec<ListenerId>>,
     /// The board visits of the connections, by board.
     visits: presence::Containers,
-}
-
-impl Listener {
-    /// How the connection's session was made, and what it has confirmed by now; `None`
-    /// for an anonymous connection without a session.
-    fn made(&self) -> Option<SessionMade> {
-        self.making.as_ref().map(SessionKept::made)
-    }
-
-    /// Gives the connection up, for `reason`; the first reason given is the one counted.
-    fn close(&self, reason: Disconnect) {
-        let _ = self.closed_because.set(reason);
-        self.closed.cancel();
-    }
 }
 
 impl Listeners {

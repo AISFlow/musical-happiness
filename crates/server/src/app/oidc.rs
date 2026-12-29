@@ -406,19 +406,26 @@ mod tests {
     /// an event, which is the path of the module it is written in unless it names one:
     /// an event below that named none would be logged under the module below, and a
     /// search for the module above would miss it.
-    const EVENTS_BELOW: [(&str, &str); 5] = [
+    const EVENTS_BELOW: [(&str, &str); 9] = [
         ("src/app/oidc.rs", "src/app/oidc/callback.rs"),
         ("src/app/invitations.rs", "src/app/invitations/accepting.rs"),
         ("src/app/blocks.rs", "src/app/blocks/writes.rs"),
         ("src/collab/place.rs", "src/collab/place/asking.rs"),
+        ("src/collab/worker.rs", "src/collab/worker/task.rs"),
+        ("src/api/wikis.rs", "src/api/wikis/import.rs"),
+        ("src/api/wikis.rs", "src/api/wikis/trash.rs"),
         ("../store/src/lib.rs", "../store/src/reach.rs"),
+        (
+            "../store/src/board_automations/due.rs",
+            "../store/src/board_automations/due/settling.rs",
+        ),
     ];
 
     /// The events of `tracing`, by their levels.
     const LEVELS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
 
-    /// Read of the sources, as the events of four of the five are written with a database
-    /// or a document at hand. Every word of `tracing` in a module below is an event that
+    /// Read of the sources, as the events of most of them are written with a database, a
+    /// document or a worker at hand. Every word of `tracing` in a module below is an event that
     /// names the target first, and the target is the one of the module above: a span, an
     /// attribute or an import of an event's name is refused with an event that names
     /// none. A module that is split after these is not in the list until it is put there.
