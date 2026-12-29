@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { CalendarDate } from '$lib/logic/dates.ts';
 import {
-  movedReach,
+  MOST_STORED,
+  movedFrom,
   parseBaseline,
   slipsOf,
   slipSummary,
@@ -45,11 +46,22 @@ describe('a baseline', () => {
       ['same', 0, false],
     ]);
     expect(slipSummary(slips.values())).toEqual({ late: 1, mostLate: 4, early: 1, mostEarly: 3 });
-    expect(movedReach(slips.values())).toEqual({ first: '2026-12-10', last: '2026-12-31' });
+    expect(movedFrom(slips.values()).map(({ first }) => first)).toEqual([
+      '2026-12-28',
+      '2026-12-10',
+      '2026-12-10',
+    ]);
   });
 
   it('comes back from what the device keeps', () => {
     expect(parseBaseline(JSON.parse(JSON.stringify(storedBaseline(baseline))))).toEqual(baseline);
+  });
+
+  it('is not for a device to keep once the board is very large', () => {
+    const cards = Array.from({ length: MOST_STORED + 1 }, (_, at) => bar(`${at}`, '2026-12-01'));
+    const of = (count: number) =>
+      storedBaseline(takeBaseline(cards.slice(0, count), 'due', day('2026-12-14')));
+    expect([of(MOST_STORED) === undefined, of(MOST_STORED + 1)]).toEqual([false, undefined]);
   });
 
   const stored = { version: 1, takenOn: '2026-12-14', property: 'due', cards: {} };

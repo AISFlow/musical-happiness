@@ -166,6 +166,30 @@ describe('the axis', () => {
     expect(future.days).toBeGreaterThanOrEqual(MAX_AXIS_DAYS.day);
   });
 
+  describe('with days to show besides', () => {
+    const today = day('2026-12-29');
+    const cards = [days('2025-08-20'), days('2026-12-29')];
+    const made = (also: Days[], spans = cards) =>
+      axisOf({ zoom: 'day', weekStart: SUNDAY, today, spans, also });
+    const holds = (shown: Axis, { first, last }: Days): boolean =>
+      shown.first <= first && last <= shown.last;
+
+    it('reaches out to those that fit, and to none that would take a card off it', () => {
+      const [near, far] = [days('2027-03-01', '2027-03-04'), days('2028-11-01')];
+      expect(made([far])).toEqual(made([]));
+      const shown = made([far, near]);
+      expect(cards.every((card) => holds(shown, card))).toBe(true);
+      expect([holds(shown, near), holds(shown, far)]).toEqual([true, false]);
+      expect(made([near, far])).toEqual(shown);
+      expect(holds(made([days('2025-06-01')]), days('2025-06-01'))).toBe(true);
+    });
+
+    it('is the window it was where the cards alone are too far apart', () => {
+      const apart = [days('2020-01-01'), days('2033-01-01')];
+      expect(made([days('2027-03-01')], apart)).toEqual(made([], apart));
+    });
+  });
+
   it('does not leave the years that can be written', () => {
     const early = axis('week', [], day('0001-01-03'));
     expect(early.first).toBe('0001-01-01');
@@ -390,11 +414,23 @@ describe('a bar', () => {
     const months = axis('month');
     const box = barBox(months, days('2026-11-10'));
     expect(box.width).toBe(MIN_BAR_WIDTH);
-    expect(box.x).toBeCloseTo(xOfDay(months, TODAY));
+    expect(box.x + box.width / 2).toBeCloseTo(xOfDay(months, TODAY) + months.dayWidth / 2);
     // The last day of the axis: the widened bar ends with the axis.
     const last = barBox(months, { first: months.last, last: months.last });
     expect(last.x + last.width).toBeCloseTo(months.width);
   });
+
+  it.each(['2026-12-30', '2026-12-31', '2027-01-01'])(
+    'of one day has its middle on %s at the zoom `quarter`: in its own quarter and year',
+    (date) => {
+      const quarters = axis('quarter', [days(date)]);
+      const box = barBox(quarters, days(date));
+      const middle = box.x + box.width / 2;
+      expect(middle).toBeCloseTo(xOfDay(quarters, day(date)) + quarters.dayWidth / 2);
+      const under = scaleOf(quarters, SUNDAY).lower.findLast((tick) => tick.x <= middle);
+      expect(under?.date).toBe(date < '2027' ? '2026-10-01' : '2027-01-01');
+    },
+  );
 
   it('lies on the day a moment falls on for the reader', () => {
     const due: PropertyTemplate = { id: 'due', name: 'Due', type: 'date', options: [] };

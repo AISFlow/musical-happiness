@@ -37,22 +37,28 @@
       ? [{ id: 'baseline-clear', label: m.gantt_baseline_clear(), run: plan.clear }]
       : []),
   ]);
-  const exportActions: MenuAction[] = [
+  /** The last card may lose its date while the menu is open: its lines follow, and so does a press. */
+  function save(kind: 'svg' | 'csv'): void {
+    if (cards > 0) onsave(kind);
+  }
+  const exportActions = $derived<MenuAction[]>([
     {
       id: 'export-svg',
       label: m.gantt_export_svg(),
+      disabled: cards === 0,
       run: () => {
-        onsave('svg');
+        save('svg');
       },
     },
     {
       id: 'export-csv',
       label: m.gantt_export_csv(),
+      disabled: cards === 0,
       run: () => {
-        onsave('csv');
+        save('csv');
       },
     },
-  ];
+  ]);
 </script>
 
 {#if plan.related}
@@ -61,13 +67,13 @@
     data-testid="gantt-critical"
     aria-pressed={plan.critical}
     title={m.gantt_critical_hint()}
-    class="shrink-0 gap-1.5 px-2.5 roomy:h-touch roomy:px-3"
+    class="min-w-0 shrink gap-1.5 px-2.5 roomy:h-touch roomy:px-3"
     onclick={() => {
       plan.setCritical(!plan.critical);
     }}
   >
     <PathIcon aria-hidden="true" />
-    <span>{m.gantt_critical_label()}</span>
+    <span class="truncate">{m.gantt_critical_label()}</span>
   </Button>
 {/if}
 <ActionMenu title={m.gantt_baseline_label()} actions={baselineActions}>

@@ -20,7 +20,6 @@
   import { datesWritable } from '$lib/logic/calendar.ts';
   import type { CalendarDate } from '$lib/logic/dates.ts';
   import type { Days } from '$lib/logic/dependencies.ts';
-  import { joined } from '$lib/logic/gantt-critical-path.ts';
   import {
     barBox,
     DAY_WIDTH,
@@ -104,7 +103,8 @@
     today: () => today,
     zoom: () => zoom,
     minDays: () => minDays,
-    reach: (): Days | undefined => joined(drag.reach, plan.reach),
+    reach: (): Days | undefined => drag.reach,
+    also: () => plan.movedFrom,
     notes: (cardId) => plan.notes(cardId),
   });
 

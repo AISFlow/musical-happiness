@@ -8,7 +8,7 @@
  */
 import { daysBetween, parseCalendarDate, type CalendarDate } from './dates.ts';
 import type { Days } from './dependencies.ts';
-import { joined, type PlannedBar } from './gantt-critical-path.ts';
+import type { PlannedBar } from './gantt-critical-path.ts';
 
 export interface Baseline {
   /** The reader's day it was taken on. */
@@ -20,6 +20,8 @@ export interface Baseline {
 
 /** The shape of what is stored: one of another number is not read. */
 const VERSION = 1;
+/** The most cards a device keeps of one baseline, some 140 kB: a device has 5 MB for all of fvoci. */
+export const MOST_STORED = 2000;
 
 export function takeBaseline(
   bars: Iterable<PlannedBar>,
@@ -30,8 +32,12 @@ export function takeBaseline(
   return { takenOn, property, days };
 }
 
-/** A baseline as a device keeps it: plain JSON, each card with its first and its last day. */
-export function storedBaseline({ takenOn, property, days }: Baseline): object {
+/**
+ * A baseline as a device keeps it: plain JSON, each card with its first and its
+ * last day. None of a board with more cards than a device is to keep.
+ */
+export function storedBaseline({ takenOn, property, days }: Baseline): object | undefined {
+  if (days.size > MOST_STORED) return undefined;
   const cards = Object.fromEntries([...days].map(([id, { first, last }]) => [id, [first, last]]));
   return { version: VERSION, takenOn, property, cards };
 }
@@ -111,11 +117,7 @@ export function slipSummary(slips: Iterable<Slip>): SlipSummary {
   return summary;
 }
 
-/** The days the moved cards were on, first to last: the chart shows them too. */
-export function movedReach(slips: Iterable<Slip>): Days | undefined {
-  let reach: Days | undefined;
-  for (const { was, moved } of slips) {
-    if (moved) reach = joined(reach, was);
-  }
-  return reach;
+/** The days each moved card was on: the chart shows them too, where it has room. */
+export function movedFrom(slips: Iterable<Slip>): Days[] {
+  return [...slips].flatMap(({ was, moved }) => (moved ? [was] : []));
 }

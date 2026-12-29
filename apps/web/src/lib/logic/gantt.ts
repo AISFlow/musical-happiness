@@ -165,6 +165,8 @@ export interface AxisSource {
   today: CalendarDate;
   /** The days of the cards. */
   spans: Iterable<Days>;
+  /** Days to show besides, where they fit: none of them takes a card off the axis. */
+  also?: readonly Days[];
   /** The axis is at least this long: what the page has room for. */
   minDays?: number;
 }
@@ -177,7 +179,8 @@ export interface AxisSource {
  * Cards too far apart to draw (`MAX_AXIS_DAYS`) get a window of that many
  * days instead: today a third of the way in, moved as far as it takes to
  * leave no part of the window empty. The cards outside it keep a stub at the
- * edge (`barBox`).
+ * edge (`barBox`). Where the cards leave room, each end goes out to the
+ * farthest of `also` that fits in it.
  */
 export function axisOf(source: AxisSource): Axis {
   const { zoom, weekStart, today } = source;
@@ -196,6 +199,15 @@ export function axisOf(source: AxisSource): Axis {
     const short = Math.min(back, third);
     ahead = Math.min(ahead, cap - 1 - short);
     back = Math.min(back, cap - 1 - ahead);
+  } else {
+    for (const span of source.also ?? []) {
+      const far = daysBetween(span.first, today) + margin;
+      if (far + ahead + 1 <= cap) back = Math.max(back, far);
+    }
+    for (const span of source.also ?? []) {
+      const far = daysBetween(today, span.last) + margin;
+      if (back + far + 1 <= cap) ahead = Math.max(ahead, far);
+    }
   }
   let first = unitStart(shift(today, -back), zoom, weekStart);
   let last = unitEnd(shift(today, ahead), zoom, weekStart);
@@ -299,15 +311,21 @@ export interface BarBox {
  * (a card of one day is one day wide). A card that is partly off the axis is
  * cut at the edge; one wholly off it keeps a stub at the edge it is beyond,
  * so that it still has something to press and for arrows to reach.
+ *
+ * A bar that is widened to be seen keeps its middle on its days: a day at the
+ * zoom `quarter` is a seventh of the narrowest bar, and one that grew to the
+ * right alone would show 30 December in the next year.
  */
 export function barBox(axis: Axis, span: Days): BarBox {
   const start = daysBetween(axis.first, span.first);
   const end = daysBetween(axis.first, span.last) + 1;
   const from = Math.min(axis.days, Math.max(0, start));
   const to = Math.min(axis.days, Math.max(0, end));
-  const width = Math.max((to - from) * axis.dayWidth, MIN_BAR_WIDTH);
+  const long = (to - from) * axis.dayWidth;
+  const width = Math.max(long, MIN_BAR_WIDTH);
+  const x = from * axis.dayWidth - (width - long) / 2;
   return {
-    x: Math.max(0, Math.min(from * axis.dayWidth, axis.width - width)),
+    x: Math.max(0, Math.min(x, axis.width - width)),
     width,
     fromBefore: start < 0,
     toAfter: end > axis.days,

@@ -113,6 +113,48 @@ describe('the picture of a chart', () => {
   });
 });
 
+describe('a card the axis cuts, in the picture', () => {
+  const [stub, whole] = [box(39.5, 0.5), box(2, 10)];
+  const shapes = (over: Partial<PictureBar>): string[] =>
+    [...drawn({ rows: [bar('Card', over)] }).querySelectorAll('polygon')].map(
+      (element) => element.getAttribute('points') ?? '',
+    );
+
+  it.each<[string, Partial<PictureBar>, string[]]>([
+    ['nowhere', { box: whole }, []],
+    [
+      'before it',
+      { box: { ...whole, fromBefore: true } },
+      ['280,130 272,120 280,110 432,110 432,130'],
+    ],
+    ['after it', { box: { ...stub, toAfter: true } }, ['872,130 872,110 872,110 880,120 872,130']],
+    [
+      'before it in the baseline',
+      { was: { ...whole, fromBefore: true } },
+      ['272,132.5 279,129 279,136'],
+    ],
+    [
+      'after it in the baseline',
+      { was: { ...stub, toAfter: true } },
+      ['880,132.5 873,129 873,136'],
+    ],
+  ])('ends in a point that way: %s', (_, over, expected) => {
+    expect(shapes(over)).toEqual(expected);
+  });
+
+  it('has its dates in its row, whole, however wide they make the column', () => {
+    const dates = '2029-03-01 – 2029-03-04 · Baseline: 2031-05-01 – 2031-05-02';
+    const svg = drawn({ rows: [bar('Card', { box: { ...stub, toAfter: true }, dates })] });
+    const text = [...svg.querySelectorAll('text')].find(({ textContent }) => textContent === dates);
+    const room = Number(text?.parentElement?.getAttribute('width'));
+    expect(room).toBeGreaterThanOrEqual(dates.length * 6);
+    // The axis begins right of the column.
+    expect(
+      Number(svg.querySelector('polygon')?.getAttribute('points')?.split(',')[0]),
+    ).toBeGreaterThan(room);
+  });
+});
+
 describe('the rows of a chart', () => {
   const HEADINGS = ['Title', 'Start', 'End', 'Duration', 'Milestone', 'Critical', 'Slack', 'Slip'];
   const row = (over: Partial<ScheduleRow>): ScheduleRow => ({

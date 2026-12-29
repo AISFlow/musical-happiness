@@ -6,6 +6,7 @@
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { csvBlob, csvText } from '$lib/logic/csv.ts';
 import type { CalendarDate } from '$lib/logic/dates.ts';
+import type { Days } from '$lib/logic/dependencies.ts';
 import { displayDay } from '$lib/logic/format.ts';
 import {
   chartSvg,
@@ -14,12 +15,12 @@ import {
   type ChartPicture,
   type ScheduleRow,
 } from '$lib/logic/gantt-export.ts';
-import { arrowsOf, edgeKey, xOfDay, type Tick } from '$lib/logic/gantt.ts';
+import { arrowsOf, edgeKey, xOfDay, type BarBox, type Tick } from '$lib/logic/gantt.ts';
 import type { BoardView } from '$lib/logic/wire.ts';
 import { fileName, saveBlob } from '$lib/save.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 
-import type { GanttChart } from './chart.svelte.ts';
+import type { CardLine, GanttChart } from './chart.svelte.ts';
 import { lowerLabel, upperLabel } from './names.ts';
 import { planWords, type GanttPlan } from './plan.svelte.ts';
 
@@ -67,6 +68,23 @@ const titleOf = ({ board, view }: ChartToSave): string =>
     view.title || m['Sidebar.untitled-view'](),
   ].join(' - ');
 
+const isCut = (box: BarBox | undefined): boolean => Boolean(box?.fromBefore || box?.toAfter);
+
+/** Dates as the CSV has them: whole, with the year, which the axis may not reach. */
+const dated = ({ first, last }: Days): string =>
+  first === last ? first : m.gantt_days_range({ first, last });
+
+/** The dates of a card the axis cuts, and of where it was; none for one that is drawn whole. */
+function cutDates({ chart, plan }: ChartToSave, { id, bar }: CardLine): string {
+  const [span, slip] = [chart.placed.span(id), plan.slipOf(id)];
+  return [
+    span && isCut(bar) ? dated(span) : '',
+    slip && isCut(plan.ghostOf(id)) ? m.gantt_svg_baseline({ days: dated(slip.was) }) : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 function pictureOf(saved: ChartToSave): ChartPicture {
   const { board, chart, plan, today } = saved;
   const { axis, scale } = chart;
@@ -91,6 +109,7 @@ function pictureOf(saved: ChartToSave): ChartPicture {
             milestone: line.milestone && !line.bar.fromBefore && !line.bar.toAfter,
             outlined: plan.isCritical(line.id) === false,
             was: plan.ghostOf(line.id),
+            dates: cutDates(saved, line),
           },
     ),
     arrows: arrowsOf(chart.relations, chart.bars, axis.width).map((arrow) => ({

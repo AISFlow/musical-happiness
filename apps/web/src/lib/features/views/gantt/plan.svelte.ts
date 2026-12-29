@@ -5,8 +5,8 @@
  *
  * The baseline is remembered on the device for the reader, the workspace, the
  * board and the view (lib/state/view-looks.ts), gone when they sign out. A
- * reader without an account, a private window or a full storage keeps it for
- * the visit, which the row above the chart says (`forVisit`).
+ * reader without an account, a private window, a full storage or a very large
+ * board keeps it for the visit, which the row above the chart says (`forVisit`).
  */
 import { readStoredJson } from '$lib/device-storage.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
@@ -14,7 +14,7 @@ import { spansOf } from '$lib/logic/calendar.ts';
 import type { CalendarDate } from '$lib/logic/dates.ts';
 import { relationEdges, type Days } from '$lib/logic/dependencies.ts';
 import {
-  movedReach,
+  movedFrom,
   parseBaseline,
   slipsOf,
   slipSummary,
@@ -26,8 +26,7 @@ import {
 } from '$lib/logic/gantt-baseline.ts';
 import {
   criticalPathOf,
-  dayCount,
-  reachOf,
+  longestPath,
   type CriticalPath,
   type PlannedBar,
 } from '$lib/logic/gantt-critical-path.ts';
@@ -99,9 +98,9 @@ export class GanttPlan {
     return scheduled.flatMap((card) => placed.span(card.id) ?? []);
   }
 
-  /** How many days the critical cards reach over, as the chart draws them. */
+  /** How many days the longest of the critical paths reaches over, as the chart draws it. */
   readonly criticalDays = $derived.by(() =>
-    dayCount(reachOf(this.path.criticalIds, (id) => this.#source.chart().placed.span(id))),
+    longestPath(this.path.paths, (id) => this.#source.chart().placed.span(id)),
   );
 
   /** Whether a card is on the critical path; undefined while the path is not shown. */
@@ -127,9 +126,16 @@ export class GanttPlan {
   );
 
   readonly slipped = $derived.by<SlipSummary>(() => slipSummary(this.#slips.values()));
+  /** How many cards of the view are in the baseline at all: with none, nothing is said to be as it was. */
+  readonly compared = $derived.by(() => this.#slips.size);
+  /** The cards of the view that had days in the baseline and have none now. */
+  readonly undated = $derived.by(() => {
+    const { undated } = this.#source.chart().placed;
+    return undated.filter((card) => this.baseline?.days.has(card.id)).length;
+  });
 
-  /** The days the moved cards were on: the axis shows them. */
-  readonly reach = $derived.by<Days | undefined>(() => movedReach(this.#slips.values()));
+  /** The days the moved cards were on: the axis shows them where it has room. */
+  readonly movedFrom = $derived.by<Days[]>(() => movedFrom(this.#slips.values()));
 
   /**
    * The days of every card of the board are taken, those a filter hides now
@@ -147,8 +153,12 @@ export class GanttPlan {
   };
 
   #keep(baseline: Baseline | undefined): void {
-    const text = baseline ? JSON.stringify(storedBaseline(baseline)) : null;
-    const kept = keepLook(this.#reader, BASELINE_LOOK, this.#part, text);
+    const stored = baseline && storedBaseline(baseline);
+    const kept =
+      stored !== undefined &&
+      keepLook(this.#reader, BASELINE_LOOK, this.#part, JSON.stringify(stored));
+    // One kept before would be back on the next visit in place of this one, or of none.
+    if (!kept) keepLook(this.#reader, BASELINE_LOOK, this.#part, null);
     if (baseline && !kept) unkept.set(this.#key, baseline);
     else unkept.delete(this.#key);
     this.#taken = baseline;
@@ -189,8 +199,10 @@ export function planWords(plan: GanttPlan, dayName: (day: CalendarDate) => strin
   const words: string[] = [];
   if (plan.critical) {
     const { criticalIds, cycleIds } = plan.path;
-    if (criticalIds.size === 0) words.push(m.gantt_critical_none());
-    else {
+    if (criticalIds.size === 0) {
+      // Where all that is linked is on loops, the count of them says why there is no path.
+      if (cycleIds.size === 0) words.push(m.gantt_critical_none());
+    } else {
       words.push(m.gantt_critical_count({ count: criticalIds.size }));
       words.push(m.gantt_critical_span({ days: plan.criticalDays }));
     }
@@ -201,7 +213,10 @@ export function planWords(plan: GanttPlan, dayName: (day: CalendarDate) => strin
     words.push(m.gantt_baseline_taken({ day: dayName(plan.baseline.takenOn) }));
     if (late > 0) words.push(m.gantt_baseline_late({ count: late, days: mostLate }));
     if (early > 0) words.push(m.gantt_baseline_early({ count: early, days: mostEarly }));
-    if (late + early === 0) words.push(m.gantt_baseline_same());
+    if (plan.undated > 0) words.push(m.gantt_baseline_undated({ count: plan.undated }));
+    if (late + early + plan.undated === 0 && plan.compared > 0) {
+      words.push(m.gantt_baseline_same());
+    }
     if (plan.forVisit) words.push(m.gantt_baseline_visit());
   }
   return words;

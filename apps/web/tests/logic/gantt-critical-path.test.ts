@@ -8,12 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { addDays, calendarDate } from '$lib/logic/dates.ts';
 import type { RelationEdge } from '$lib/logic/dependencies.ts';
 import { edgeKey } from '$lib/logic/gantt-arrows.ts';
-import {
-  criticalPathOf,
-  dayCount,
-  reachOf,
-  type PlannedBar,
-} from '$lib/logic/gantt-critical-path.ts';
+import { criticalPathOf, longestPath, type PlannedBar } from '$lib/logic/gantt-critical-path.ts';
 
 type RelationKind = RelationEdge['kind'];
 const DAY = calendarDate(2026, 12, 1);
@@ -129,6 +124,37 @@ describe('the critical path', () => {
     expect(solved(bars, edges)).toEqual(expected);
   });
 
+  it('keeps the paths of two plans apart, and is as long as the longer of them', () => {
+    const bars = [bar('a', 0), bar('b', 1), bar('short', 1), bar('x', 200, 9), bar('y', 210)];
+    const edges = [link('a', 'b', 'fs', 5), link('a', 'short'), link('x', 'y')];
+    const { paths } = criticalPathOf(bars, edges);
+    expect(paths).toEqual([
+      ['a', 'b'],
+      ['x', 'y'],
+    ]);
+    // The second is the longer: 9 days, one between and one more, not the 211 from first to last.
+    const daysOf = (id: string) => bars.find((each) => each.id === id);
+    expect([longestPath(paths, daysOf), longestPath([], daysOf)]).toEqual([11, 0]);
+  });
+
+  it('looks at each card and link once: 20,000 cards, with more ways through than can be walked', () => {
+    // A ladder: from either card of a rung to both of the next.
+    const rungs = 10_000;
+    const bars = Array.from({ length: rungs }, (_, at) => [
+      bar(`l${at}`, at),
+      bar(`r${at}`, at, 2),
+    ]);
+    const edges = bars
+      .slice(1)
+      .flatMap((_, at) =>
+        ['l', 'r'].flatMap((from) =>
+          ['l', 'r'].map((to) => link(`${from}${at}`, `${to}${at + 1}`)),
+        ),
+      );
+    const { criticalIds, floats } = criticalPathOf(bars.flat(), edges);
+    expect([criticalIds.size, floats.get('l0')?.slack]).toEqual([rungs, 1]);
+  });
+
   it('leaves out the cards known to be on a loop its bars do not show', () => {
     const edges = [link('a', 'b'), link('b', 'c')];
     const bars = [bar('a', 0), bar('b', 1), bar('c', 2)];
@@ -191,11 +217,5 @@ describe('the critical path', () => {
         }
       }),
     );
-  });
-
-  it('counts the days its cards reach over, both ends included', () => {
-    const daysOf = (id: string) => PLAN.find((each) => each.id === id);
-    expect(dayCount(reachOf(['b', 'f', 'none'], daysOf))).toBe(35);
-    expect(dayCount(reachOf([], daysOf))).toBe(0);
   });
 });

@@ -48,6 +48,8 @@ export interface CriticalPath {
   criticalIds: ReadonlySet<string>;
   /** By `edgeKey`: the dependencies that hold a critical card where it is. */
   criticalEdges: ReadonlySet<string>;
+  /** The critical cards again, those of each group of joined cards apart. */
+  paths: readonly (readonly string[])[];
   /** The cards on a loop, left out. */
   cycleIds: ReadonlySet<string>;
 }
@@ -111,29 +113,29 @@ function inOrder({ after, before }: Network): string[] {
   return order;
 }
 
-/** For each card, the last day any card of its group ends on. */
-function endsOf({ after, before }: Network, finishOf: (id: string) => number): Map<string, number> {
-  const ends = new Map<string, number>();
+/** The cards apart by group: those that dependencies join, one way or the other. */
+function groupsOf({ after, before }: Network): string[][] {
+  const seen = new Set<string>();
+  const groups: string[][] = [];
   for (const root of after.keys()) {
-    if (ends.has(root)) continue;
+    if (seen.has(root)) continue;
+    seen.add(root);
     const group = [root];
-    ends.set(root, 0);
-    let end = -Infinity;
+    // Grows as it is walked, as `inOrder` does.
     for (const id of group) {
-      end = Math.max(end, finishOf(id));
-      const joined = [
+      const beside = [
         ...(after.get(id) ?? []).map((link) => link.to),
         ...(before.get(id) ?? []).map((link) => link.from),
       ];
-      for (const other of joined) {
-        if (ends.has(other)) continue;
-        ends.set(other, 0);
+      for (const other of beside) {
+        if (seen.has(other)) continue;
+        seen.add(other);
         group.push(other);
       }
     }
-    for (const id of group) ends.set(id, end);
+    groups.push(group);
   }
-  return ends;
+  return groups;
 }
 
 /**
@@ -169,7 +171,15 @@ export function criticalPathOf(
     earliest.set(id, links.length === 0 ? own : bounds.reduce((a, b) => Math.max(a, b)));
   }
 
-  const ends = endsOf(network, (id) => (earliest.get(id) ?? 0) + lengthOf(id));
+  const groups = groupsOf(network);
+  const ends = new Map<string, number>();
+  for (const group of groups) {
+    const end = group.reduce(
+      (last, id) => Math.max(last, (earliest.get(id) ?? 0) + lengthOf(id)),
+      -Infinity,
+    );
+    for (const id of group) ends.set(id, end);
+  }
   const latest = new Map<string, number>();
   for (const id of order.toReversed()) {
     const links = network.after.get(id) ?? [];
@@ -179,7 +189,9 @@ export function criticalPathOf(
       links.reduce((least, link) => Math.min(least, (latest.get(link.to) ?? 0) - link.gap), own),
     );
   }
-  return { cycleIds, ...told(network, order, earliest, latest) };
+  const found = told(network, order, earliest, latest);
+  const paths = groups.map((group) => group.filter((id) => found.criticalIds.has(id)));
+  return { cycleIds, paths, ...found };
 }
 
 /** What the earliest and the latest starts say of each card and of each dependency. */
@@ -188,7 +200,7 @@ function told(
   order: readonly string[],
   earliest: ReadonlyMap<string, number>,
   latest: ReadonlyMap<string, number>,
-): Omit<CriticalPath, 'cycleIds'> {
+): Omit<CriticalPath, 'cycleIds' | 'paths'> {
   const floats = new Map<string, CardFloat>();
   const criticalIds = new Set<string>();
   const criticalEdges = new Set<string>();
@@ -216,25 +228,36 @@ function told(
   return { floats, criticalIds, criticalEdges };
 }
 
-/** The days from the first of either to the last of either. */
-export function joined(a: Days | undefined, b: Days | undefined): Days | undefined {
-  if (!a || !b) return a ?? b;
-  return {
-    first: a.first < b.first ? a.first : b.first,
-    last: a.last > b.last ? a.last : b.last,
-  };
-}
-
 /** The days the bars of `cardIds` reach over as drawn; none where none has a bar. */
-export function reachOf(
+function reachOf(
   cardIds: Iterable<string>,
   daysOf: (cardId: string) => Days | undefined,
 ): Days | undefined {
   let reach: Days | undefined;
-  for (const id of cardIds) reach = joined(reach, daysOf(id));
+  for (const id of cardIds) {
+    const days = daysOf(id);
+    if (!days) continue;
+    const { first, last } = reach ?? days;
+    reach = {
+      first: days.first < first ? days.first : first,
+      last: days.last > last ? days.last : last,
+    };
+  }
   return reach;
 }
 
-/** How many days `days` are, both ends included; none for none. */
-export const dayCount = (days: Days | undefined): number =>
-  days ? daysBetween(days.first, days.last) + 1 : 0;
+/**
+ * How many days the longest of `paths` reaches over as drawn, both ends
+ * included: two plans months apart are not one long one.
+ */
+export function longestPath(
+  paths: CriticalPath['paths'],
+  daysOf: (cardId: string) => Days | undefined,
+): number {
+  let most = 0;
+  for (const path of paths) {
+    const reach = reachOf(path, daysOf);
+    if (reach) most = Math.max(most, daysBetween(reach.first, reach.last) + 1);
+  }
+  return most;
+}

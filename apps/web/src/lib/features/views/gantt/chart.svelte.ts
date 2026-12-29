@@ -59,6 +59,8 @@ export interface ChartSource {
   minDays: () => number;
   /** Days the axis shows besides the cards': where a bar is being dragged. */
   reach?: () => Days | undefined;
+  /** Days it shows only where the cards leave room: where cards were in a baseline. */
+  also?: () => readonly Days[];
   /** Whether single-day cards render as milestone diamonds (`true` by default). */
   milestones?: () => boolean;
   /** Sentences the name of a card's bar ends in, besides what the chart says of it. */
@@ -171,6 +173,7 @@ export class GanttChart {
       weekStart: this.#regional.weekStart,
       today: this.#source.today(),
       spans: reach ? [...this.placed.spans, reach] : this.placed.spans,
+      also: this.#source.also?.() ?? [],
       minDays: this.#source.minDays(),
     });
     const last = this.#lastAxis;

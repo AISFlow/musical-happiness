@@ -6,6 +6,8 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/sve
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import Gantt from '$lib/features/views/gantt/Gantt.svelte';
+import type { GanttPlan } from '$lib/features/views/gantt/plan.svelte.ts';
+import PlanTools from '$lib/features/views/gantt/PlanTools.svelte';
 import { relationLink, type PropertyValue } from '$lib/logic/wire.ts';
 import * as save from '$lib/save.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
@@ -85,7 +87,20 @@ describe('the critical path', () => {
     expect(document.querySelectorAll('[data-arrow][data-critical]')).toHaveLength(1);
     expect(bar('Alpha')).toHaveAccessibleName(/On the critical path\.$/);
     expect(bar(BETA)).toHaveAccessibleName(/Slack: 2 d\.$/);
-    expect(said()).toEqual(['Critical cards: 2', 'Span: 38 d']);
+    expect(said()).toEqual(['Critical cards: 2', 'Longest path: 38 d']);
+  });
+
+  it('says only that the linked cards are on a loop where all of them are, and fills no diamond', async () => {
+    const board = await open();
+    await set(board, 'Gamma', 'After', [relationLink(cardCalled(board, BETA).id)]);
+    await set(board, BETA, 'After', [relationLink(cardCalled(board, 'Gamma').id)]);
+    await show(board);
+    const diamond = (): Element | null => bar(BETA).querySelector('[data-milestone-diamond]');
+    expect(diamond()).toHaveClass('border-destructive', 'bg-destructive');
+    await fireEvent.click(screen.getByTestId('gantt-critical'));
+    expect(diamond()).toHaveClass('border-destructive', 'bg-background');
+    expect(diamond()).not.toHaveClass('bg-destructive');
+    expect(said()).toEqual(['On a loop, left out: 2']);
   });
 });
 
@@ -112,6 +127,30 @@ describe('the baseline', () => {
     expect(said()).toEqual([]);
     await show(board);
     expect(document.querySelectorAll('[data-baseline]')).toHaveLength(0);
+  });
+
+  it('counts a card that lost its date, and does not call the plan unchanged', async () => {
+    const board = await open();
+    await choose('gantt-baseline', 'baseline-take');
+    await set(board, BETA, 'Due', '');
+    await show(board);
+    expect(said()).toEqual(['Baseline of December 16', 'No longer dated: 1']);
+  });
+
+  it('is not the one before again once the device had no room for a new one', async () => {
+    const board = await open();
+    await choose('gantt-baseline', 'baseline-take');
+    const kept = (): string[] =>
+      Object.keys(localStorage).filter((key) => key.includes('baseline'));
+    expect(kept()).toHaveLength(1);
+    await set(board, 'Alpha', 'Due', { from: '2026-12-15', to: '2026-12-21' });
+    await show(board);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    await choose('gantt-baseline', 'baseline-take');
+    expect(kept()).toEqual([]);
+    await choose('gantt-baseline', 'baseline-clear');
   });
 
   it('lasts for the visit where the device keeps nothing', async () => {
@@ -153,7 +192,8 @@ describe('the chart as a file', () => {
     await choose('gantt-export', 'export-csv');
     const [blob, name] = saved.mock.lastCall ?? [];
     expect(name).toBe('Plan - Gantt.csv');
-    expect((await blob?.text())?.split('\r\n').slice(1, 4)).toEqual([
+    expect((await blob?.text())?.replace('\uFEFF', '').split('\r\n').slice(0, 4)).toEqual([
+      '"Title","Start","End","Duration (Days)","Milestone","Critical Path","Slack (Days)","Baseline Slip (Days)"',
       '"Alpha","2026-12-14","2026-12-18",5,"No","Yes",0,',
       `"'=1+1 | Beta","2026-12-16","2026-12-16",1,"Yes","No",2,`,
       '"Gamma","2027-01-20","2027-01-20",1,"Yes","Yes",0,',
@@ -162,5 +202,39 @@ describe('the chart as a file', () => {
     for (const title of ['Alpha', BETA, 'Gamma']) await set(board, title, 'Due', '');
     await show(board);
     expect(screen.getByTestId('gantt-export')).toBeDisabled();
+  });
+
+  it('is a picture in the colors of the theme, with the dates of a card its axis cuts', async () => {
+    const saved = vi.spyOn(save, 'saveBlob').mockImplementation(() => undefined);
+    const surface = {
+      fillStyle: '',
+      fillRect: vi.fn(),
+      getImageData: () => ({ data: [1, 35, 69, 255] }),
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      surface as unknown as RenderingContext,
+    );
+    const board = await open();
+    await set(board, 'Gamma', 'Due', { from: '2050-01-20' });
+    await show(board);
+    await choose('gantt-export', 'export-svg');
+    const [blob, name] = saved.mock.lastCall ?? [];
+    expect([name, blob?.type]).toEqual(['Plan - Gantt.svg', 'image/svg+xml']);
+    const svg = new DOMParser().parseFromString((await blob?.text()) ?? '', 'image/svg+xml');
+    expect(svg.querySelector('rect')?.getAttribute('fill')).toBe('#012345');
+    const words = [...svg.querySelectorAll('text')].map((text) => text.textContent);
+    expect(words).toEqual(expect.arrayContaining(['Alpha', 'Gamma', '2050-01-20']));
+  });
+
+  it('has nothing to save once the last card loses its date, its menu open or not', async () => {
+    const onsave = vi.fn();
+    const plan = { related: false, critical: false, baseline: undefined } as unknown as GanttPlan;
+    const { rerender } = render(PlanTools, { props: { plan, cards: 1, onsave } });
+    await fireEvent.click(screen.getByTestId('gantt-export'));
+    const line = await vi.waitFor(() => screen.getByRole('menuitem', { name: /csv/ }));
+    await rerender({ plan, cards: 0, onsave });
+    expect(line).toHaveAttribute('aria-disabled', 'true');
+    await fireEvent.click(line);
+    expect(onsave).not.toHaveBeenCalled();
   });
 });

@@ -32,8 +32,9 @@
   the bar says the same in words.
 
   While the critical path is shown, a card off it is an outline and one on it
-  stays solid. A card that has moved since the baseline was taken has a thin
-  line under it where it was.
+  stays solid: a milestone out of order or on a loop too, whose warning is
+  then in its border. A card that has moved since the baseline was taken has a
+  thin line under it where it was, with an angle at an end the axis cuts.
 -->
 <script lang="ts">
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -264,11 +265,31 @@
       <span
         data-baseline
         aria-hidden="true"
-        class="pointer-events-none absolute h-1 rounded-full bg-muted-foreground opacity-50"
+        class={[
+          'pointer-events-none absolute h-1 rounded-full bg-muted-foreground opacity-50',
+          ghost.fromBefore && 'rounded-l-none',
+          ghost.toAfter && 'rounded-r-none',
+        ]}
         style:bottom="0.125rem"
         style:left="{ghost.x}rem"
         style:width="{ghost.width}rem"
       ></span>
+      {#if ghost.fromBefore}
+        <ChevronLeftIcon
+          data-baseline-cut="before"
+          aria-hidden="true"
+          class="pointer-events-none absolute size-3 text-muted-foreground"
+          style="bottom: -0.125rem; left: {ghost.x}rem"
+        />
+      {/if}
+      {#if ghost.toAfter}
+        <ChevronRightIcon
+          data-baseline-cut="after"
+          aria-hidden="true"
+          class="pointer-events-none absolute size-3 text-muted-foreground"
+          style="bottom: -0.125rem; left: {ghost.x + ghost.width - 0.75}rem"
+        />
+      {/if}
     {/if}
     <button
       type="button"
@@ -335,11 +356,12 @@
           aria-hidden="true"
           class={[
             'pointer-events-none absolute top-1/2 left-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px] border shadow-xs transition-transform roomy:size-4',
-            line.late || line.loop
-              ? 'border-destructive bg-destructive'
-              : outlined
-                ? 'border-primary bg-background'
-                : 'border-primary bg-primary/90 group-hover/bar:bg-primary group-hover/row:bg-primary',
+            line.late || line.loop ? 'border-destructive' : 'border-primary',
+            outlined
+              ? 'bg-background'
+              : line.late || line.loop
+                ? 'bg-destructive'
+                : 'bg-primary/90 group-hover/bar:bg-primary group-hover/row:bg-primary',
             dragged && [
               'scale-110 shadow-md ring-2 ring-ring',
               line.late || line.loop ? 'bg-destructive' : 'bg-primary',

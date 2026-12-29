@@ -1,8 +1,8 @@
 <!--
   The row above the chart: "Today" brings today into view, and two buttons
   zoom out and in a step (days, weeks, months) with the zooms by name between
-  them; the step is said to a screen reader as it changes. At the far end the
-  tools of the plan (`tools`), and one that copies the cards of the days in sight.
+  them; the step is said to a screen reader as it changes. Beside them one tool
+  copies the cards of the days in sight, and the tools of the plan (`tools`) follow.
 
   Next to the zooms, how many relations are out of order (a card starts before
   a card it comes after has ended) and how many cards are on a loop, each
@@ -17,9 +17,11 @@
   focus when its count comes to nothing stays until the focus leaves it, and
   a change of the counts is said to a screen reader.
 
-  The tools scroll sideways where the row is too narrow for all of them.
-  "No date" stays beside them, so its count and way into the list remain in sight.
-  What is wrong with the plan comes before the tools, so that it is in sight first.
+  Where the row is too narrow for all of them, the tools of the plan and "No date"
+  go to a row of their own, where they are always in sight; what is left scrolls
+  sideways if it is still too much. What is wrong with the plan comes before
+  Auto-shift, so that it is in sight first, and on a narrow pane Auto-shift is its
+  mark alone.
 -->
 <script lang="ts">
   import CalendarOffIcon from '@lucide/svelte/icons/calendar-off';
@@ -114,6 +116,7 @@
     month: m.gantt_zoom_month,
     quarter: m.gantt_zoom_quarter,
   };
+  const zoomName = $derived(m.gantt_zoom_step({ step: ZOOM_NAMES[zoom]() }));
   /** The count that has the focus: it stays in the row while it does, also at nothing. */
   let kept = $state<string | undefined>(undefined);
 
@@ -157,11 +160,11 @@
 
 <div
   data-testid="gantt-toolbar"
-  class="flex h-12 shrink-0 items-center gap-1 border-b px-1.5 @columns/pane:px-3"
+  class="flex shrink-0 flex-wrap items-center gap-x-1 border-b px-1.5 @columns/pane:px-3"
 >
   <div
     data-testid="gantt-tools"
-    class="-mx-1 flex h-full min-w-0 flex-1 [scrollbar-width:none] items-center gap-1 overflow-x-auto px-1"
+    class="-mx-1 flex h-12 min-w-0 grow [scrollbar-width:none] items-center gap-1 overflow-x-auto px-1"
   >
     <TodayButton {today} {shown} {locale} testId="gantt-today" {ontoday} />
     <!-- At an end of the steps a button stays where it is and does nothing: the focus is not lost. -->
@@ -176,10 +179,8 @@
     >
       <ZoomOutIcon />
     </IconButton>
-    <span data-testid="gantt-zoom" aria-live="polite" class="sr-only">
-      {m.gantt_zoom_step({ step: ZOOM_NAMES[zoom]() })}
-    </span>
-    <ZoomPresets {zoom} {onzoom} />
+    <span data-testid="gantt-zoom" aria-live="polite" class="sr-only">{zoomName}</span>
+    <ZoomPresets {zoom} name={zoomName} {onzoom} />
     <IconButton
       label={m.gantt_zoom_in()}
       data-testid="gantt-zoom-in"
@@ -225,39 +226,41 @@
         data-testid="gantt-autoshift"
         aria-pressed={autoShift}
         title={m.gantt_autoshift_hint()}
-        class="shrink-0 gap-1.5 px-2.5 roomy:h-touch roomy:px-3"
+        class="shrink-0 gap-1.5 px-2.5 roomy:h-touch roomy:min-w-touch roomy:px-3"
         onclick={() => {
           onAutoShift(!autoShift);
         }}
       >
         <ChevronsRightIcon aria-hidden="true" />
-        <span>{m.gantt_autoshift_label()}</span>
+        <span class="sr-only @columns/pane:not-sr-only">{m.gantt_autoshift_label()}</span>
       </Button>
     {/if}
-    {@render tools?.()}
     <CopySchedule {schedule} />
   </div>
-  <Button
-    bind:ref={undatedButton}
-    variant="ghost"
-    aria-label={undatedLoops > 0
-      ? m.gantt_undated_loops({ count: undated, loops: undatedLoops })
-      : m.calendar_undated_count({ count: undated })}
-    aria-expanded={undatedOpen}
-    data-testid="gantt-undated"
-    data-card={undatedCard}
-    class="shrink-0 gap-1.5 px-2 roomy:h-touch roomy:min-w-touch"
-    onclick={onundated}
-  >
-    <CalendarOffIcon />
-    <span>{m.calendar_undated()}</span>
-    {#if undatedLoops > 0}
-      <RepeatIcon data-mark="loop" class="text-destructive" />
-    {/if}
-    <span
-      class="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-muted px-1 text-[0.6875rem] leading-none font-semibold ring-1 ring-input-border"
+  <div class="ml-auto flex h-12 min-w-0 items-center gap-1">
+    {@render tools?.()}
+    <Button
+      bind:ref={undatedButton}
+      variant="ghost"
+      aria-label={undatedLoops > 0
+        ? m.gantt_undated_loops({ count: undated, loops: undatedLoops })
+        : m.calendar_undated_count({ count: undated })}
+      aria-expanded={undatedOpen}
+      data-testid="gantt-undated"
+      data-card={undatedCard}
+      class="shrink-0 gap-1.5 px-2 roomy:h-touch roomy:min-w-touch"
+      onclick={onundated}
     >
-      {undated}
-    </span>
-  </Button>
+      <CalendarOffIcon />
+      <span>{m.calendar_undated()}</span>
+      {#if undatedLoops > 0}
+        <RepeatIcon data-mark="loop" class="text-destructive" />
+      {/if}
+      <span
+        class="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-muted px-1 text-[0.6875rem] leading-none font-semibold ring-1 ring-input-border"
+      >
+        {undated}
+      </span>
+    </Button>
+  </div>
 </div>

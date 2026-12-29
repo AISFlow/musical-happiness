@@ -6,7 +6,9 @@
  * little of it is in sight. It names nothing outside itself (no font, no
  * picture, no style sheet, no script), and every word of a card goes through
  * `escapeXml`. Its colors are the caller's, as plain values. A title too long
- * for its column is cut by the edge of the column, and is there whole.
+ * for its column is cut by the edge of the column, and is there whole. A bar that
+ * goes on outside the days drawn ends in a point that way, and its row says its
+ * dates: at the edge it would else read as a card of the last day drawn.
  */
 import type { ExportCell } from './properties.ts';
 import { daysBetween } from './dates.ts';
@@ -39,6 +41,8 @@ export interface PictureBar {
   outlined: boolean;
   /** Where it was in the baseline, if it has moved since. */
   was: BarBox | undefined;
+  /** Its dates in words, where the axis cuts it or where it was. */
+  dates?: string;
 }
 
 export interface PictureArrow extends Pick<Arrow, 'points' | 'kind' | 'late' | 'loop'> {
@@ -66,7 +70,9 @@ export interface ChartPicture {
 const REM = 16;
 const ROW = 32;
 const BAR = 20;
+/** The column of titles; as wide as the longest dates it says, at some 7 pixels a letter. */
 const TITLES = 240;
+const LETTER = 7;
 const CAPTION = 56;
 const HEAD = 48;
 const TOP = CAPTION + HEAD;
@@ -82,7 +88,7 @@ function tag(name: string, attributes: Attributes, inner = ''): string {
   const written = Object.entries(attributes)
     .filter(([, value]) => value !== undefined)
     .map(([key, value]) => {
-      const text = typeof value === 'number' ? String(Math.round(value * 100) / 100) : value;
+      const text = typeof value === 'number' ? String(rounded(value)) : value;
       return ` ${key}="${escapeXml(text ?? '')}"`;
     })
     .join('');
@@ -102,10 +108,21 @@ function words(text: string, box: Box, style: Attributes): string {
   return tag('svg', { ...box, width: Math.max(1, box.width) }, line);
 }
 
-const across = (rem: number): number => TITLES + rem * REM;
+/** To a hundredth of a pixel. */
+const rounded = (value: number): number => Math.round(value * 100) / 100;
+const corners = (points: readonly Point[]): string =>
+  points.map((at) => at.map(rounded).join(',')).join(' ');
+
+/** Where a place on the axis is on the paper: right of the titles. */
+type Across = (rem: number) => number;
 const down = (row: number): number => TOP + row * ROW;
 
-function drawnAxis(picture: ChartPicture, paint: ChartPaint, height: number): string[] {
+function drawnAxis(
+  picture: ChartPicture,
+  paint: ChartPaint,
+  across: Across,
+  height: number,
+): string[] {
   const { upper, lower, lines, todayX } = picture;
   const half = HEAD / 2;
   const rule = (x: number, y: number, stroke: string, width = 1): string =>
@@ -123,77 +140,135 @@ function drawnAxis(picture: ChartPicture, paint: ChartPaint, height: number): st
   ];
 }
 
-function drawnArrow({ points, kind, late, loop, critical }: PictureArrow, paint: ChartPaint) {
+function drawnArrow(arrow: PictureArrow, paint: ChartPaint, across: Across): string {
+  const { points, kind, late, loop, critical } = arrow;
   const drawn = points.map(([x, y]): Point => [across(x), down(y)]);
   const [x, y] = drawn.at(-1) ?? [0, 0];
   const back = kind === 'ff' || kind === 'sf' ? x + 6 : x - 6;
   const color = late || loop ? paint.destructive : critical ? paint.foreground : paint.muted;
   const line = tag('polyline', {
-    points: drawn.map((point) => point.join(',')).join(' '),
+    points: corners(drawn),
     fill: 'none',
     stroke: color,
     'stroke-width': critical ? 2.5 : 1.5,
     'stroke-dasharray': late ? '6 4' : loop ? '1 4' : undefined,
   });
-  const head = { points: `${x},${y} ${back},${y - 4} ${back},${y + 4}`, fill: color };
-  return line + tag('polygon', head);
+  const head = corners([
+    [x, y],
+    [back, y - 4],
+    [back, y + 4],
+  ]);
+  return line + tag('polygon', { points: head, fill: color });
 }
 
-function drawnBar(bar: PictureBar, row: number, paint: ChartPaint, end: number): string {
+/** A bar in `box`, with a point for each end that goes on outside the axis. */
+function drawnBlock(
+  { x, y, width, height }: Box,
+  { fromBefore, toAfter }: BarBox,
+  look: Attributes,
+): string {
+  if (!fromBefore && !toAfter) return tag('rect', { x, y, width, height, rx: 4, ...look });
+  const point = Math.min(8, width / (fromBefore && toAfter ? 2 : 1));
+  const [middle, right, bottom] = [y + height / 2, x + width, y + height];
+  const left: Point[] = fromBefore
+    ? [
+        [x + point, bottom],
+        [x, middle],
+        [x + point, y],
+      ]
+    : [
+        [x, bottom],
+        [x, y],
+      ];
+  const end: Point[] = toAfter
+    ? [
+        [right - point, y],
+        [right, middle],
+        [right - point, bottom],
+      ]
+    : [
+        [right, y],
+        [right, bottom],
+      ];
+  return tag('polygon', { points: corners([...left, ...end]), ...look });
+}
+
+/** The line where a card was in the baseline, with a point where it was outside the axis. */
+function drawnGhost(was: BarBox, top: number, paint: ChartPaint, across: Across): string {
+  const [x, width, middle] = [across(was.x), was.width * REM, top + ROW - 3.5];
+  const look = { fill: paint.muted, 'fill-opacity': 0.6 };
+  const point = (tip: number, back: number): string =>
+    tag('polygon', {
+      points: corners([
+        [tip, middle],
+        [back, middle - 3.5],
+        [back, middle + 3.5],
+      ]),
+      ...look,
+    });
+  return [
+    tag('rect', { x, y: middle - 1.5, width, height: 3, rx: 1.5, ...look }),
+    was.fromBefore ? point(x, x + 7) : '',
+    was.toAfter ? point(x + width, x + width - 7) : '',
+  ].join('');
+}
+
+function drawnBar(bar: PictureBar, top: number, paint: ChartPaint, across: Across, end: number) {
   const { title, box, milestone, outlined, was } = bar;
-  const top = down(row);
   const [x, width, middle] = [across(box.x), box.width * REM, top + ROW / 2];
   const look = {
     fill: outlined ? paint.background : paint.primary,
     stroke: outlined ? paint.muted : paint.primary,
   };
-  const ghost = was
-    ? tag('rect', {
-        x: across(was.x),
-        y: top + ROW - 5,
-        width: was.width * REM,
-        height: 3,
-        rx: 1.5,
-        fill: paint.muted,
-        'fill-opacity': 0.6,
-      })
-    : '';
+  const ghost = was ? drawnGhost(was, top, paint, across) : '';
   if (milestone) {
     const center = x + width / 2;
-    const points = `${center},${middle - 8} ${center + 8},${middle} ${center},${middle + 8} ${center - 8},${middle}`;
+    const points = corners([
+      [center, middle - 8],
+      [center + 8, middle],
+      [center, middle + 8],
+      [center - 8, middle],
+    ]);
     const beside = { x: center + 14, y: top, width: end - center - 14, height: ROW };
     const label = beside.width > 24 ? words(title, beside, { fill: paint.foreground }) : '';
     return ghost + tag('polygon', { points, ...look }) + label;
   }
+  const block = { x, y: middle - BAR / 2, width, height: BAR };
+  // Clear of the points at its ends.
+  const [before, after] = [box.fromBefore ? 10 : 6, box.toAfter ? 10 : 6];
+  const inside = { ...block, x: x + before, width: width - before - after };
   const label =
     width >= LABEL_MIN
-      ? words(
-          title,
-          { x: x + 6, y: middle - BAR / 2, width: width - 12, height: BAR },
-          { fill: outlined ? paint.foreground : paint.primaryForeground },
-        )
+      ? words(title, inside, { fill: outlined ? paint.foreground : paint.primaryForeground })
       : '';
-  return (
-    ghost + tag('rect', { x, y: middle - BAR / 2, width, height: BAR, rx: 4, ...look }) + label
-  );
+  return ghost + drawnBlock(block, box, look) + label;
 }
 
 /** The chart as the text of an SVG file. */
 export function chartSvg(picture: ChartPicture, paint: ChartPaint): string {
   const { title, notes, heading, rows, arrows } = picture;
+  const datesOf = (row: ChartPicture['rows'][number]): string =>
+    ('dates' in row && row.dates) || '';
+  const longest = rows.reduce((most, row) => Math.max(most, datesOf(row).length), 0);
+  const titles = Math.max(TITLES, longest * LETTER + 2 * PAD);
+  const across: Across = (rem) => titles + rem * REM;
   const [width, height] = [across(picture.width), down(rows.length)];
-  const column = (at: number, h = ROW): Box => ({
+  const column = (y: number, tall = ROW): Box => ({
     x: PAD,
-    y: at,
-    width: TITLES - 2 * PAD,
-    height: h,
+    y,
+    width: titles - 2 * PAD,
+    height: tall,
   });
   const rule = (y: number): string =>
     tag('line', { x1: 0, x2: width, y1: y, y2: y, stroke: paint.border });
   const named = rows.map((row, at) => {
-    const group = 'group' in row;
+    const [group, dates, top] = ['group' in row, datesOf(row), down(at)];
     const style = { fill: paint.foreground, 'font-weight': group ? 600 : undefined };
-    return words(group ? row.group : row.title, column(down(at)), style) + rule(down(at + 1));
+    const name = 'group' in row ? row.group : row.title;
+    const under = dates
+      ? words(dates, column(top + 16, 14), { fill: paint.muted, 'font-size': 10 })
+      : '';
+    return words(name, column(top, dates ? 18 : ROW), style) + under + rule(down(at + 1));
   });
   const caption = (text: string, y: number, style: Attributes): string =>
     words(text, { x: PAD, y, width: width - 2 * PAD, height: 24 }, style);
@@ -203,11 +278,11 @@ export function chartSvg(picture: ChartPicture, paint: ChartPaint): string {
     caption(title, 4, { fill: paint.foreground, 'font-size': 15, 'font-weight': 600 }),
     caption(notes.join(' · '), 28, { fill: paint.muted }),
     words(heading, column(CAPTION + HEAD / 2, HEAD / 2), { fill: paint.muted }),
-    ...drawnAxis(picture, paint, height),
+    ...drawnAxis(picture, paint, across, height),
     rule(TOP),
     ...named,
-    ...arrows.map((arrow) => drawnArrow(arrow, paint)),
-    ...rows.map((row, at) => ('group' in row ? '' : drawnBar(row, at, paint, width))),
+    ...arrows.map((arrow) => drawnArrow(arrow, paint, across)),
+    ...rows.map((row, at) => ('group' in row ? '' : drawnBar(row, down(at), paint, across, width))),
   ];
   const root = {
     xmlns: 'http://www.w3.org/2000/svg',
