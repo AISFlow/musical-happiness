@@ -27,8 +27,12 @@ const isGone = (error: unknown): boolean =>
 export class JournalBodies {
   readonly #journal: JournalStore;
   readonly #read = new SvelteMap<string, Read>();
-  /** A text could not be read; nothing more is until `retry`. */
-  failed = $state(false);
+  /** When an entry whose text could not be read had last changed: asked again after `retry`, or a change. */
+  readonly #failed = new SvelteMap<string, number>();
+  /** Someone sees what is read. */
+  #isWanted = false;
+  /** Texts are being asked for: who comes back meanwhile waits for those, and asks for no more. */
+  #isAsking = false;
 
   /** The open entry's text, which its own store keeps fresh. */
   readonly #open = $derived.by(() => {
@@ -37,7 +41,7 @@ export class JournalBodies {
     return { id: open.entryId, mentions: mentionsIn(open.body?.content ?? []) };
   });
 
-  readonly #waiting = $derived.by(() =>
+  readonly #unread = $derived.by(() =>
     this.#journal.entries.filter(
       ({ id, hasBody, updatedAt }) =>
         hasBody &&
@@ -45,7 +49,14 @@ export class JournalBodies {
         (this.#read.get(id)?.updatedAt ?? -1) < updatedAt,
     ),
   );
-  readonly reading = $derived(this.#waiting.length > 0 && !this.failed);
+  readonly #waiting = $derived.by(() =>
+    this.#unread.filter(({ id, updatedAt }) => this.#failed.get(id) !== updatedAt),
+  );
+  /** Every text is read as it is now. */
+  readonly isDone = $derived(this.#unread.length === 0);
+  readonly reading = $derived(this.#waiting.length > 0);
+  /** Texts could not be read: the others are all the same. */
+  readonly failed = $derived(this.#unread.length > this.#waiting.length);
 
   constructor(journal: JournalStore) {
     this.#journal = journal;
@@ -58,41 +69,42 @@ export class JournalBodies {
   }
 
   retry(): void {
-    this.failed = false;
+    this.#failed.clear();
   }
 
-  /** Reads the texts that wait, until none does, one fails or the answer is called. */
+  /** Reads the texts that wait, until none does or the answer is called. */
   follow(): () => void {
-    let over = false;
-    void this.#readWaiting(() => over);
+    this.#isWanted = true;
+    if (!this.#isAsking) void this.#readWaiting();
     return () => {
-      over = true;
+      this.#isWanted = false;
     };
   }
 
-  async #readWaiting(isOver: () => boolean): Promise<void> {
-    while (!isOver() && this.reading) {
+  async #readWaiting(): Promise<void> {
+    this.#isAsking = true;
+    while (this.#isWanted && this.reading) {
       const asked = this.#waiting.slice(0, TEXTS_AT_ONCE);
       const answers = await Promise.allSettled(asked.map((entry) => this.#readOne(entry)));
-      if (isOver()) return;
-      const read = answers.flatMap((answer) =>
-        answer.status === 'fulfilled' ? [answer.value] : [],
-      );
-      for (const [id, one] of read) this.#read.set(id, one);
-      if (read.length < asked.length) this.failed = true;
+      for (const [index, { id, updatedAt }] of asked.entries()) {
+        const answer = answers[index];
+        if (answer?.status === 'fulfilled') this.#read.set(id, answer.value);
+        else this.#failed.set(id, updatedAt);
+      }
       // Who follows has heard by then that nothing waits, and asks anew for what changes later.
       await tick();
     }
+    this.#isAsking = false;
   }
 
-  async #readOne({ id, updatedAt }: JournalEntrySummary): Promise<[string, Read]> {
+  async #readOne({ id, updatedAt }: JournalEntrySummary): Promise<Read> {
     try {
       const api = await this.#journal.api();
       const detail = await api.getEntry(this.#journal.journalId, id);
       const mentions = mentionsIn(detail.body?.content ?? []);
-      return [id, { mentions, updatedAt: Math.max(updatedAt, detail.updatedAt) }];
+      return { mentions, updatedAt: Math.max(updatedAt, detail.updatedAt) };
     } catch (error) {
-      if (isGone(error)) return [id, { mentions: undefined, updatedAt }];
+      if (isGone(error)) return { mentions: undefined, updatedAt };
       throw error;
     }
   }

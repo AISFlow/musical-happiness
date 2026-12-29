@@ -13,11 +13,11 @@
   let { view }: { view: JournalView } = $props();
 
   const today = new DeviceToday(() => view.journal.workspace.regional.timeZone);
-  let saving = $state(false);
 
   /** The entries as they are at the press, whatever the timeline shows once they are read. */
   async function save(format: DossierFormat): Promise<void> {
-    const { journal, shown, filter } = view;
+    const made = view;
+    const { journal, shown, filter } = made;
     const asked = {
       journal,
       entries: shown,
@@ -25,18 +25,19 @@
       month: journal.monthFilter,
       isPartial: journal.hasMore,
       date: today.date,
+      signal: view.signal,
     };
     const failed = (error: unknown): void => {
       journal.workspace.report('load', error);
     };
-    saving = true;
+    made.saving = true;
     try {
       const module = await loadModule(() => import('./journal-dossier-save.ts'), failed);
       await module?.saveDossier(format, asked);
     } catch (error) {
       failed(error);
     } finally {
-      saving = false;
+      made.saving = false;
     }
   }
 </script>
@@ -46,7 +47,7 @@
     variant="outline"
     size="sm"
     class="roomy:min-h-touch"
-    disabled={saving || view.shown.length === 0}
+    disabled={view.saving || !view.isSettled || view.shown.length === 0}
     data-testid="journal-export-{format}"
     onclick={() => void save(format)}
   >
@@ -63,7 +64,7 @@
   <p class="w-full text-xs text-muted-foreground">
     {m.journal_dossier_entries({ count: view.shown.length })}
     {#if view.journal.hasMore}· {m.journal_filter_partial()}{/if}
-    <span role="status">{saving ? m.journal_filter_reading() : ''}</span>
+    <span role="status">{view.saving ? m.journal_filter_reading() : ''}</span>
   </p>
   {@render button('md', m.journal_dossier_markdown())}
   {@render button('csv', m.journal_dossier_csv())}

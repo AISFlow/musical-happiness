@@ -3,17 +3,23 @@
  * Markdown or an index in CSV (logic/journal-dossier.ts). Every text is read anew for it, and
  * when one or what it links to cannot be, nothing is saved: a hole in a record would not show.
  */
-import { resolveAttachmentsForBlocks } from '$lib/editor/attachments-markdown.ts';
-import { fileDetails } from '$lib/editor/files.ts';
+import {
+  buildAttachmentLookup,
+  collectAttachmentFileIds,
+} from '$lib/editor/attachments-markdown.ts';
+import { fileUrl } from '$lib/editor/files.ts';
 import { markdownCopyOf, type CopyNames } from '$lib/editor/markdown-copy.ts';
+import { bodyOfDoc } from '$lib/editor/room-body.ts';
+import type { DocNode } from '$lib/editor/schema.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { csvBlob, csvText } from '$lib/logic/csv.ts';
 import type { CalendarDate } from '$lib/logic/dates.ts';
 import {
+  dossierBlocks,
   dossierMarkdown,
   dossierRows,
-  lowered,
   type DossierEntry,
+  type DossierFile,
 } from '$lib/logic/journal-dossier.ts';
 import { indexEntry, mentionsIn, type EntryFilter } from '$lib/logic/journal-index.ts';
 import { fileName, saveBlob } from '$lib/save.ts';
@@ -37,48 +43,55 @@ export interface DossierRequest {
   /** The journal has older entries that are not loaded. */
   readonly isPartial: boolean;
   readonly date: CalendarDate;
+  /** Aborted when the journal's screen is gone. */
+  readonly signal: AbortSignal;
 }
 
 type Read = JournalEntrySummary & Pick<JournalEntryDetail, 'body'>;
 
-/** The entries with their texts, oldest first; none once the reader has left the journal. */
-async function readEntries(
-  { journal, entries }: DossierRequest,
-  isShown: () => boolean,
-): Promise<Read[] | undefined> {
-  await journal.settleBody();
-  const api = await journal.api();
-  const read: Read[] = [];
-  const asked = entries.toReversed();
-  for (let from = 0; from < asked.length; from += TEXTS_AT_ONCE) {
-    const some = asked.slice(from, from + TEXTS_AT_ONCE);
-    const details = await Promise.all(some.map(({ id }) => api.getEntry(journal.journalId, id)));
-    if (!isShown()) return undefined;
-    read.push(
-      ...some.map((entry, at) => ({ ...entry, ...details[at], body: details[at]?.body ?? null })),
-    );
-  }
-  return read;
+/** Every file of the journal by its name, listed once and only for a text that has one. */
+type FileNames = (blocks: readonly DocNode[]) => Promise<ReadonlyMap<string, string>>;
+
+function fileNamesOf({ journalId, workspace }: JournalStore): FileNames {
+  let listed: Promise<ReadonlyMap<string, string>> | undefined;
+  const list = async (): Promise<ReadonlyMap<string, string>> => {
+    const files = await workspace.backend.fileVersions?.listFiles(journalId);
+    return new Map(files?.map(({ fileId, name }) => [fileId, name]));
+  };
+  return async (blocks) =>
+    collectAttachmentFileIds(blocks).length === 0 ? new Map() : (listed ??= list());
 }
 
-/** What a text's people, pages and files are called, the reader's own sight of them. */
-async function namesFor(journal: JournalStore, read: readonly Read[]): Promise<CopyNames> {
-  const { workspace, journalId } = journal;
+/**
+ * The text of the open entry as it stands here, what was just typed and a draft of its Markdown
+ * source with it: the server stores a text only a while after it was typed.
+ */
+function openText({ openEntry }: JournalStore): Pick<Read, 'id' | 'body'> | undefined {
+  // Puts a draft in the document at once; that the server has it all is not waited for.
+  void openEntry?.settleBody();
+  const doc = openEntry?.room?.doc;
+  if (!openEntry || !doc) return undefined;
+  const body = bodyOfDoc(doc);
+  if (body === undefined) throw new Error('the open text cannot be read');
+  return { id: openEntry.entryId, body };
+}
+
+/** What the texts name, as the reader may see it, and what their files are called. */
+interface Names {
+  readonly copy: CopyNames;
+  readonly fileOf: (id: string) => DossierFile;
+}
+
+async function namesFor(
+  { workspace }: JournalStore,
+  read: readonly Read[],
+  fileNames: FileNames,
+): Promise<Names> {
   const titles = referenceTitles(workspace);
   const blocks = read.flatMap(({ body }) => body?.content ?? []);
   const { ids } = mentionsIn(blocks);
-  const { fileVersions } = workspace.backend;
-  const [attachments] = await Promise.all([
-    resolveAttachmentsForBlocks(
-      fileVersions &&
-        (async () =>
-          (await fileVersions.listFiles(journalId)).map(({ fileId, name }) => ({
-            id: fileId,
-            name,
-          }))),
-      blocks,
-      fileDetails,
-    ),
+  const [files] = await Promise.all([
+    fileNames(blocks),
     workspace.learnUsers(
       read.flatMap(({ createdBy, body }) => [createdBy, ...mentionedIn(body)]).filter(Boolean),
     ),
@@ -86,41 +99,86 @@ async function namesFor(journal: JournalStore, read: readonly Read[]): Promise<C
   ]);
   // In the file it would read as one the reader may not see.
   if (ids.some((id) => titles.isUnanswered(id))) throw new Error('a reference has no answer');
+  const whole = (href: string | undefined): string | undefined =>
+    href && new URL(href, location.href).href;
   return {
-    person: (userId) => personOf(workspace, userId),
-    page: (id) => {
-      const linked = titles.of(id);
-      if (!linked) return undefined;
-      const href = titles.places?.href(linked);
-      return { title: linked.title, href: href && new URL(href, location.href).href };
+    copy: {
+      person: (userId) => personOf(workspace, userId),
+      page: (id) => {
+        const linked = titles.of(id);
+        if (!linked) return undefined;
+        return { title: linked.title, href: whole(titles.places?.href(linked)) };
+      },
+      attachments: buildAttachmentLookup([]),
     },
-    attachments,
+    fileOf: (id) => {
+      const name = files.get(id);
+      return name === undefined
+        ? { name: m.file_block_missing(), href: undefined }
+        : { name, href: whole(fileUrl(id)) };
+    },
   };
 }
 
 const personOf = (workspace: Workspace, userId: string): string =>
   workspace.userName(userId) ?? m['centerPanel.unknown-user']();
 
-function writtenEntry(journal: JournalStore, entry: Read, names: CopyNames): DossierEntry {
+function writtenEntry(
+  journal: JournalStore,
+  entry: Read,
+  { copy, fileOf }: Names,
+  format: DossierFormat,
+): DossierEntry {
   const blocks = entry.body?.content ?? [];
   const { tags, references } = indexEntry(
     entry,
     mentionsIn(blocks),
-    (id) => names.page(id)?.title.trim() || undefined,
+    (id) => copy.page(id)?.title.trim() || undefined,
   );
   const at = (moment: number): string =>
     toDateTimeLocal(moment, journal.workspace.regional.timeZone).replace('T', ' ');
   return {
     id: entry.id,
-    title: entry.title || m.journal_entry_untitled(),
+    title: entry.title.trim() || m.journal_entry_untitled(),
     recorded: at(entry.recordedAt),
     updated: at(entry.updatedAt),
     author: entry.createdBy ? personOf(journal.workspace, entry.createdBy) : undefined,
     sealCount: entry.sealCount,
     tags,
     references,
-    markdown: markdownCopyOf(lowered(blocks), names).trimEnd(),
+    // A row of the index has no text.
+    markdown: format === 'md' ? markdownCopyOf(dossierBlocks(blocks, fileOf), copy).trimEnd() : '',
   };
+}
+
+/**
+ * The entries as they are written, oldest first; none once `isShown` says the reader has left.
+ * A few are read at a time and let go of once written: a text may be megabytes.
+ */
+async function writtenEntries(
+  { journal, entries }: DossierRequest,
+  format: DossierFormat,
+  isShown: () => boolean,
+): Promise<DossierEntry[] | undefined> {
+  const open = openText(journal);
+  const api = await journal.api();
+  const fileNames = fileNamesOf(journal);
+  const written: DossierEntry[] = [];
+  const asked = entries.toReversed();
+  for (let from = 0; from < asked.length; from += TEXTS_AT_ONCE) {
+    const read = await Promise.all(
+      asked.slice(from, from + TEXTS_AT_ONCE).map(async (entry): Promise<Read> => {
+        const detail = await api.getEntry(journal.journalId, entry.id);
+        const { body } = open?.id === entry.id ? open : detail;
+        return { ...entry, ...detail, body: body ?? null };
+      }),
+    );
+    if (!isShown()) return undefined;
+    const names = await namesFor(journal, read, fileNames);
+    if (!isShown()) return undefined;
+    written.push(...read.map((entry) => writtenEntry(journal, entry, names, format)));
+  }
+  return written;
 }
 
 /** What the entries were narrowed by, in words. */
@@ -179,16 +237,17 @@ const csvFile = (entries: DossierEntry[]): Blob =>
     ),
   );
 
-/** Saves the file, and none once the reader has left the journal. */
+/** Saves the file, and none once the reader has left the journal or may read it no more. */
 export async function saveDossier(format: DossierFormat, request: DossierRequest): Promise<void> {
-  const { journal, date } = request;
-  const isShown = (): boolean => journal.workspace.activeContainer === journal;
-  const read = await readEntries(request, isShown);
-  if (!read) return;
-  const names = await namesFor(journal, read);
-  if (!isShown()) return;
-  const entries = read.map((entry) => writtenEntry(journal, entry, names));
-  const title = journal.journal?.title || m.journal_untitled();
+  const { journal, date, signal } = request;
+  const isShown = (): boolean =>
+    !signal.aborted &&
+    journal.workspace.activeContainer === journal &&
+    journal.journal !== undefined &&
+    !journal.missing;
+  const entries = await writtenEntries(request, format, isShown);
+  if (!entries) return;
+  const title = journal.journal?.title.trim() || m.journal_untitled();
   const file = format === 'md' ? markdownFile(request, title, entries) : csvFile(entries);
   saveBlob(file, fileName(`${title} - ${date}`, `.${format}`, 'journal'));
 }

@@ -1,7 +1,9 @@
 /**
  * What the reader narrows a journal's timeline by, and the entries it leaves: a search, tags,
  * references and sealed entries, over the entries loaded, beside the month its store asks the
- * server for. One is made for each journal, so nothing picked goes along to another.
+ * server for. The server is not asked for a tag: it knows those on an entry and none that a text
+ * only writes, so its answer would take entries away that a chip has counted. One view is made
+ * for each journal, so nothing picked goes along to another.
  */
 import {
   filterEntries,
@@ -20,6 +22,12 @@ export class JournalView {
   readonly journal: JournalStore;
   readonly bodies: JournalBodies;
 
+  readonly #left = new AbortController();
+  /** Ends what is done for the view once it is left. */
+  readonly signal = this.#left.signal;
+
+  /** A file of the entries is being made, whether or not the drawer that asked for it is open. */
+  saving = $state(false);
   query = $state('');
   sealed = $state(false);
   #tags = $state.raw<readonly Named[]>([]);
@@ -50,13 +58,18 @@ export class JournalView {
         .length,
   );
 
-  /** By the server's counts too: it has seen the entries that are not loaded. */
-  readonly #rankedTags = $derived.by(() =>
-    rankedFacets(
-      this.#indexed.map(({ tags }) => tags),
-      this.journal.tags.map(({ tag, count }) => ({ key: tag, label: tag, count })),
-    ),
+  /** The entries shown are those of the filter: none of another month, and none still to be found. */
+  readonly isSettled = $derived.by(() => {
+    const { query, tags, references } = this.filter;
+    const readsTexts = query.trim() !== '' || tags.length + references.length > 0;
+    return this.journal.entriesStatus === 'ready' && (this.bodies.isDone || !readsTexts);
+  });
+  /** Something could not be read: texts, or the entries themselves. */
+  readonly failed = $derived.by(
+    () => this.bodies.failed || this.journal.entriesStatus === 'failed',
   );
+
+  readonly #rankedTags = $derived(rankedFacets(this.#indexed.map(({ tags }) => tags)));
   readonly #rankedReferences = $derived(
     rankedFacets(this.#indexed.map(({ references }) => references)),
   );
@@ -86,7 +99,6 @@ export class JournalView {
 
   toggleTag(tag: Named): void {
     this.#tags = toggled(this.#tags, tag);
-    this.journal.setTagFilter(this.#tagToAskFor());
   }
 
   toggleReference(reference: Named): void {
@@ -98,20 +110,15 @@ export class JournalView {
     this.journal.clearFilters();
   }
 
-  /**
-   * The picked tag the server is asked for: one that entries not loaded have. What it
-   * answers with has the tag on the entry itself; a `#tag` in a text it does not know.
-   */
-  #tagToAskFor(): string | undefined {
-    const { tagFilter, hasMore, tags, entries } = this.journal;
-    const picked = this.#tags.map(({ key }) => key);
-    if (tagFilter !== undefined && picked.includes(tagFilter)) return tagFilter;
-    if (tagFilter === undefined && !hasMore) return undefined;
-    const isElsewhere = (tag: string): boolean => {
-      const loaded = entries.filter((entry) => entry.tags.includes(tag)).length;
-      return tags.some((known) => known.tag === tag && known.count > loaded);
-    };
-    return picked.find(isElsewhere);
+  /** Reads again what could not be read. */
+  retry(): void {
+    this.bodies.retry();
+    if (this.journal.entriesStatus === 'failed') void this.journal.reloadEntries();
+  }
+
+  /** Its screen is gone: a file still being made is not saved. */
+  leave(): void {
+    this.#left.abort();
   }
 }
 

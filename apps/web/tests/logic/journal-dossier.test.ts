@@ -3,9 +3,9 @@ import { expect, it } from 'vitest';
 
 import { CSV_BOM, csvText } from '$lib/logic/csv.ts';
 import {
+  dossierBlocks,
   dossierMarkdown,
   dossierRows,
-  lowered,
   type DossierEntry,
 } from '$lib/logic/journal-dossier.ts';
 
@@ -103,11 +103,34 @@ it('lets no title, name or tag write marks or HTML, and leaves out an empty inde
   expect(written).not.toContain('index');
 });
 
-it('puts the headings of a text below the title of its entry, wherever they are', () => {
+it('ends a heading with the signs of its title, and has none for a blank one', () => {
+  const titled = [entry({ title: 'Primer #' }), entry({ title: '  ' })];
+  const written = dossierMarkdown({ title: 'Lab ##', facts: [], entries: titled }, WORDS);
+  expect(written).toContain('# Lab \\##\n');
+  expect(written).toContain('### 2026-12-01 09:30 · Primer \\#\n');
+  expect(written).toMatch(/^### 2026-12-01 09:30$/m);
+});
+
+it('puts the headings of a text below the title of its entry, and links in place of its files', () => {
   const heading = (level: number) => ({ type: 'heading', attrs: { level } });
-  expect(lowered([heading(1), { type: 'callout', content: [heading(3)] }])).toEqual([
+  const image = (fileId: string, alt: string) => ({ type: 'image', attrs: { fileId, alt } });
+  const fileOf = (id: string) => ({
+    name: `${id}.png`,
+    href: id === 'gone' ? undefined : `/${id}`,
+  });
+  const content = [heading(3), image('a', ' '), image('b', 'Lane 3'), image('gone', 'Lane 4')];
+  expect(dossierBlocks([heading(1), heading(4), { type: 'callout', content }], fileOf)).toEqual([
     heading(4),
-    { type: 'callout', content: [heading(6)] },
+    heading(6),
+    {
+      type: 'callout',
+      content: [
+        heading(6),
+        { type: 'bookmarkCard', attrs: { title: 'a.png', url: '/a' } },
+        { type: 'bookmarkCard', attrs: { title: 'Lane 3', url: '/b' } },
+        { type: 'paragraph', content: [{ type: 'text', text: 'gone.png' }] },
+      ],
+    },
   ]);
 });
 

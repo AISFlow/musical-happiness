@@ -76,6 +76,12 @@
     const { bodies } = view;
     return isReading ? untrack(() => bodies.follow()) : undefined;
   });
+  $effect(() => {
+    const left = view;
+    return () => {
+      left.leave();
+    };
+  });
 
   let panel = $state<HTMLElement>();
   let opener = $state<HTMLElement | null>(null);

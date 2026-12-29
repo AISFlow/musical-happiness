@@ -1,84 +1,18 @@
 /**
  * The journal as a research notebook, on its screen over the memory backend: the timeline
- * narrowed by what its entries name, entries started from a template, and the entries shown
- * saved as a file.
+ * narrowed by what its entries name, and entries started from a template.
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { createRawSnippet } from 'svelte';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { fireEvent, screen, waitFor } from '@testing-library/svelte';
+import { expect, it, vi } from 'vitest';
 
 import type { DocNode } from '$lib/editor/schema.ts';
-import { TEXTS_AT_ONCE } from '$lib/features/journal/journal-bodies.svelte.ts';
-import JournalScreen from '$lib/features/journal/JournalScreen.svelte';
-import type { Journals, NewJournalEntryDraft } from '$lib/state/journal-types.ts';
+import { JournalBodies, TEXTS_AT_ONCE } from '$lib/features/journal/journal-bodies.svelte.ts';
 import { JournalStore } from '$lib/state/journal.svelte.ts';
 import { BackendError } from '$lib/state/problems.ts';
 
-import { setup, text } from '../../state/support.ts';
+import { text } from '../../state/support.ts';
 
-const saved: { name: string; blob: Blob }[] = [];
-
-beforeEach(() => {
-  let blob = new Blob();
-  vi.spyOn(URL, 'createObjectURL').mockImplementation((made) => {
-    if (made instanceof Blob) blob = made;
-    return 'blob:made';
-  });
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
-    this: HTMLAnchorElement,
-  ) {
-    saved.push({ name: this.download, blob });
-  });
-});
-
-afterEach(() => {
-  cleanup();
-  saved.length = 0;
-  vi.restoreAllMocks();
-});
-
-const day = (date: number): number => Date.UTC(2026, 10, date, 3);
-const GEL: NewJournalEntryDraft = {
-  title: 'Gel run',
-  recordedAt: day(1),
-  tags: ['pcr'],
-  body: text('Bands at 300 bp #gel, as in [[Protocol A]]'),
-};
-const PRIMER: NewJournalEntryDraft = {
-  title: 'Primer order',
-  recordedAt: day(2),
-  tags: ['orders'],
-  body: text('Two sets for the next #gel'),
-};
-
-/** A journal with `drafts` on its screen, as the page of the app that is open. */
-async function notebook(
-  drafts: readonly NewJournalEntryDraft[] = [GEL, PRIMER],
-  before: (api: Journals, store: JournalStore) => void = () => undefined,
-) {
-  const { workspace, world } = setup();
-  await workspace.load();
-  const api = await workspace.backend.journals?.();
-  if (!api) throw new Error('expected journals api');
-  const { id } = await api.createJournal(world.workspace.id, { title: 'Bench log' });
-  for (const draft of drafts) await api.createEntry(id, draft);
-  const store = new JournalStore(workspace, id);
-  workspace.activateContainer(store);
-  await store.load();
-  before(api, store);
-  const reads = vi.spyOn(api, 'getEntry');
-  const empty = createRawSnippet(() => ({ render: () => '<div></div>' }));
-  const onOpenEntry = vi.fn();
-  const view = render(JournalScreen, {
-    journal: store,
-    entry: undefined,
-    entryHref: (entryId: string) => `#${entryId}`,
-    onOpenEntry,
-    missingEntry: empty,
-    body: empty,
-  });
-  return { api, onOpenEntry, reads, store, view, workspace, world };
-}
+import { day, deferred, GEL, notebook, PRIMER } from './support.ts';
 
 const titles = (): string[] =>
   screen
@@ -143,44 +77,79 @@ it('takes no filter along to another journal', async () => {
   store.close();
 });
 
-it('asks the server for a tag that entries not loaded have', async () => {
-  const many = Array.from({ length: 51 }, (_, at) => ({
-    title: `Day ${at}`,
-    recordedAt: day(3) + at,
-  }));
-  const { store } = await notebook([GEL, ...many]);
-  expect(store.hasMore).toBe(true);
-  expect(titles()).not.toContain('Gel run');
-  await fireEvent.click(chip('#pcr 1'));
-  await waitFor(() => {
-    expect(titles()).toEqual(['Gel run']);
-  });
-  await fireEvent.click(chip('#pcr 1'));
-  await waitFor(() => {
-    expect(titles()).toHaveLength(50);
-  });
+it('finds a tag on an entry and one its text only writes alike, and lets go of one of two', async () => {
+  // The oldest is not loaded, and has the tag on it: the server alone would answer with that one.
+  const older = Array.from({ length: 50 }, (_, at) => ({ recordedAt: day(1) - at - 1 }));
+  const oldest = { title: 'Ladder', recordedAt: day(1) - 99, tags: ['gel'] };
+  const both = { title: 'Cloning', recordedAt: day(3), tags: ['gel', 'orders'] };
+  const { api, store } = await notebook([GEL, PRIMER, both, ...older, oldest]);
+  const list = vi.spyOn(api, 'listEntries');
+  await fireEvent.click(await screen.findByRole('button', { name: '#gel 3' }));
+  expect(titles()).toEqual(['Cloning', 'Primer order', 'Gel run']);
+  await fireEvent.click(chip('#orders 2'));
+  expect(titles()).toEqual(['Cloning', 'Primer order']);
+  await fireEvent.click(chip('#gel 2'));
+  expect(titles()).toEqual(['Cloning', 'Primer order']);
+  // The connection comes back, and all is read anew: the chips still say what is shown.
+  await store.reloadEntries();
+  expect(chip('#orders 2')).toHaveAttribute('aria-pressed', 'true');
+  expect(titles()).toEqual(['Cloning', 'Primer order']);
+  expect(list.mock.calls.every(([, query]) => query?.tag === undefined)).toBe(true);
 });
 
-it('reads a few texts at a time, and reads on when asked after one could not be', async () => {
-  const drafts = Array.from({ length: 12 }, () => ({ body: text('#gel') }));
-  let [open, most, isDown] = [0, 0, true];
-  await notebook(drafts, (api) => {
+it('reads a few texts at a time, past one that fails, and that one again when asked', async () => {
+  const drafts = Array.from({ length: 12 }, (_, at) => ({ title: `${at}`, body: text('#gel') }));
+  let [open, most] = [0, 0];
+  const down = new Set<string>();
+  await notebook(drafts, (api, { entries }) => {
+    down.add(entries[1]?.id ?? '');
     const read = api.getEntry.bind(api);
     vi.spyOn(api, 'getEntry').mockImplementation(async (journalId, entryId) => {
       most = Math.max(most, (open += 1));
       await Promise.resolve();
       open -= 1;
-      if (isDown) throw new BackendError(503);
+      if (down.has(entryId)) throw new BackendError(503);
       return read(journalId, entryId);
     });
   });
-  const retry = await screen.findByRole('button', { name: 'Try again' });
-  expect(screen.queryByRole('button', { name: /#gel/ })).toBeNull();
-  isDown = false;
-  await fireEvent.click(retry);
+  await fireEvent.click(await screen.findByRole('button', { name: '#gel 11' }));
+  // What is left out for want of its text would be missing in the file too.
+  expect(screen.getByTestId('journal-export-md')).toBeDisabled();
+  down.clear();
+  await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   await screen.findByRole('button', { name: '#gel 12' });
   expect(most).toBe(TEXTS_AT_ONCE);
   expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByTestId('journal-export-md')).toBeEnabled();
+});
+
+it('asks for no more texts when it is shown again while some are on their way', async () => {
+  const drafts = Array.from({ length: 8 }, () => ({ body: text('#gel') }));
+  const answer = deferred();
+  let asked = 0;
+  const { store } = await notebook(drafts, (api) => {
+    const read = api.getEntry.bind(api);
+    vi.spyOn(api, 'getEntry').mockImplementation(async (journalId, entryId) => {
+      asked += 1;
+      await answer.promise;
+      return read(journalId, entryId);
+    });
+  });
+  await waitFor(() => {
+    expect(asked).toBe(TEXTS_AT_ONCE);
+  });
+  asked = 0;
+  const bodies = new JournalBodies(store);
+  bodies.follow()();
+  bodies.follow();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(asked).toBe(TEXTS_AT_ONCE);
+  await fireEvent.click(screen.getByTestId('journal-filter-sealed'));
+  expect(screen.getByTestId('journal-filter-count')).toHaveTextContent(/Shown: 0 of 8.*Reading/);
+  answer.resolve(undefined);
+  await waitFor(() => {
+    expect(bodies.isDone).toBe(true);
+  });
 });
 
 it('starts an entry from a template', async () => {
@@ -209,70 +178,4 @@ it('offers no template to who may only read', async () => {
   });
   expect(screen.getByTestId('journal-empty')).toBeVisible();
   expect(screen.queryByTestId('journal-template-open')).toBeNull();
-});
-
-it('saves the entries shown, oldest first, as a dossier and as an index', async () => {
-  await notebook();
-  await fireEvent.click(await screen.findByRole('button', { name: '#gel 2' }));
-  await fireEvent.click(screen.getByTestId('journal-export-md'));
-  await waitFor(() => {
-    expect(saved).toHaveLength(1);
-  });
-  const dossier = (await saved[0]?.blob.text()) ?? '';
-  expect(saved[0]?.name).toMatch(/^Bench log - \d{4}-\d\d-\d\d\.md$/);
-  expect(dossier).toContain('- Filters: #gel\n- Entries: 2');
-  expect(dossier.indexOf('· Gel run](#entry-1)')).toBeGreaterThan(0);
-  expect(dossier.indexOf('· Primer order](#entry-2)')).toBeGreaterThan(0);
-  expect(dossier).toContain('- [[Protocol A]]: [1](#entry-1)');
-
-  await fireEvent.click(screen.getByTestId('journal-export-csv'));
-  await waitFor(() => {
-    expect(saved).toHaveLength(2);
-  });
-  const rows = ((await saved[1]?.blob.text()) ?? '').trimEnd().split('\r\n');
-  expect(rows[0]).toBe(
-    '"Entry ID","Date","Title","Sealed revisions","Tags","References","Updated"',
-  );
-  expect(rows[1]).toMatch(/"Gel run",0,"pcr; gel","Protocol A",/);
-  expect(rows).toHaveLength(3);
-});
-
-it('saves nothing when a text cannot be read, or once the journal is left', async () => {
-  const { reads, workspace, store } = await notebook();
-  await screen.findByRole('button', { name: '#gel 2' });
-  const report = vi.spyOn(workspace, 'report').mockReturnValue(undefined);
-  reads.mockRejectedValueOnce(new BackendError(503));
-  await fireEvent.click(screen.getByTestId('journal-export-md'));
-  await waitFor(() => {
-    expect(report).toHaveBeenCalledWith('load', expect.any(BackendError));
-  });
-
-  const leave = workspace.activateContainer(store);
-  await fireEvent.click(screen.getByTestId('journal-export-md'));
-  leave();
-  await waitFor(() => {
-    expect(screen.getByTestId('journal-export-md')).toBeEnabled();
-  });
-  expect(saved).toEqual([]);
-});
-
-it('saves nothing while what an entry links to has no answer', async () => {
-  const { store, workspace } = await notebook([PRIMER], (_, { workspace: { backend } }) => {
-    vi.spyOn(backend.references, 'resolve').mockRejectedValue(new BackendError(503));
-  });
-  const [linked] = store.entries;
-  await store.createEntry({
-    body: {
-      type: 'doc',
-      content: [
-        { type: 'paragraph', content: [{ type: 'reference', attrs: { id: linked?.id ?? '' } }] },
-      ],
-    },
-  });
-  const report = vi.spyOn(workspace, 'report').mockReturnValue(undefined);
-  await fireEvent.click(screen.getByTestId('journal-export-csv'));
-  await waitFor(() => {
-    expect(report).toHaveBeenCalledWith('load', expect.any(Error));
-  });
-  expect(saved).toEqual([]);
 });

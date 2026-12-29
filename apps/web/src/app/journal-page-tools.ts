@@ -161,6 +161,9 @@ export function journalTrashCopy(days: number | null): string {
 }
 
 /** The open entry's body, for a template to go in: its editor, once its room has made one. */
+/** How long a body may take to open for writing once its reader has joined, in milliseconds. */
+const OPENS_WITHIN = 5000;
+
 export class EntryTemplates {
   #held: { entryId: string; editor: Editor } | undefined;
 
@@ -172,9 +175,14 @@ export class EntryTemplates {
    * Puts a template at the end of the entry's body and the caret in its first blank: the
    * reader's own change, one step of its undo. What is written stays, a rule between; an
    * empty line at its end gives way. False where the body takes none now: it only reads, its
-   * Markdown source is shown in its place, or a suggestion cannot hold it.
+   * Markdown source is shown in its place, a suggestion cannot hold it, or the entry was left.
+   * Where the reader's first write joins the journal, `join` does, and the body opens after it.
    */
-  async add(entryId: string, template: JournalTemplate): Promise<boolean> {
+  async add(
+    entry: Pick<JournalEntryStore, 'entryId' | 'isClosed' | 'removed'>,
+    template: JournalTemplate,
+    join?: () => Promise<void>,
+  ): Promise<boolean> {
     // With the editor's code, not with the page's.
     const [{ canWrite }, { dispatchIsolatedHistory }, { Fragment }, { TextSelection }] =
       await Promise.all([
@@ -183,8 +191,18 @@ export class EntryTemplates {
         import('@tiptap/pm/model'),
         import('@tiptap/pm/state'),
       ]);
-    const editor = this.#held?.entryId === entryId ? this.#held.editor : undefined;
-    if (!canWrite(editor) || editor.view.dom.closest('[hidden]')) return false;
+    const isLeft = (): boolean => entry.isClosed || entry.removed !== undefined;
+    const held = (): Editor | undefined =>
+      this.#held?.entryId === entry.entryId ? this.#held.editor : undefined;
+    if (join) {
+      await join();
+      const over = performance.now() + OPENS_WITHIN;
+      while (!isLeft() && !canWrite(held()) && performance.now() < over) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+    const editor = held();
+    if (isLeft() || !canWrite(editor) || editor.view.dom.closest('[hidden]')) return false;
     const before = editor.state.doc;
     dispatchIsolatedHistory(editor.view, ({ doc, schema, tr }) => {
       const last = doc.lastChild;

@@ -53,6 +53,8 @@ export interface Facet extends Named {
 const FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
 /** An address written out, and where a Markdown link goes. */
 const ADDRESS = /\b[a-z][a-z\d+.-]{1,20}:\/\/\S+|\]\([^()\s]*\)/gi;
+/** The same outside brackets: a title may hold an address, and is matched first to stay whole. */
+const TITLE_OR_ADDRESS = new RegExp(`(\\[\\[[^[\\]\\n]*\\]\\])|${ADDRESS.source}`, 'gi');
 const HASHTAG = /(?<![\p{L}\p{N}\p{M}_/&#\\])#([\p{L}\p{N}\p{M}_-]+(?:\/[\p{L}\p{N}\p{M}_-]+)*)/gu;
 /** `#12` is a number, not a tag. */
 const LETTER = /\p{L}/u;
@@ -95,7 +97,10 @@ function outOfSpans(text: string): string {
 /** The tags and the titles a text names, as it is written or as Markdown. */
 export function mentionsInText(text: string): Pick<Mentions, 'tags' | 'titles'> {
   if (!text.includes('#') && !text.includes('[[')) return { tags: [], titles: [] };
-  const read = outOfSpans(outOfFences(text));
+  const read = outOfSpans(outOfFences(text)).replace(
+    TITLE_OR_ADDRESS,
+    (_, title: string | undefined) => title ?? GAP,
+  );
   const links = titleLinksIn(read);
   let [prose, from] = ['', 0];
   for (const link of links) {
@@ -112,9 +117,9 @@ export function mentionsInText(text: string): Pick<Mentions, 'tags' | 'titles'> 
 /** Text that is not the body's own words: code, a link's, and a suggestion not taken yet. */
 const NOT_READ = new Set(['code', 'link', 'suggestionInsert']);
 
-/** What the blocks of a body name. */
+/** What the blocks of a body name, each once: a body of megabytes may name one tag all along. */
 export function mentionsIn(blocks: readonly BodyNode[]): Mentions {
-  const found = { tags: [] as string[], titles: [] as string[], ids: [] as string[] };
+  const found = { tags: new Set<string>(), titles: new Set<string>(), ids: new Set<string>() };
   const visit = (nodes: readonly BodyNode[]): void => {
     let line = '';
     for (const node of nodes) {
@@ -125,16 +130,16 @@ export function mentionsIn(blocks: readonly BodyNode[]): Mentions {
       line += GAP;
       const id = node.attrs?.id;
       if ((node.type === 'reference' || node.type === 'transclusion') && typeof id === 'string') {
-        found.ids.push(id);
+        found.ids.add(id);
       }
       if (node.content && node.type !== 'codeBlock') visit(node.content);
     }
     const { tags, titles } = mentionsInText(line);
-    found.tags.push(...tags);
-    found.titles.push(...titles);
+    for (const tag of tags) found.tags.add(tag);
+    for (const title of titles) found.titles.add(title);
   };
   visit(blocks);
-  return found;
+  return { tags: [...found.tags], titles: [...found.titles], ids: [...found.ids] };
 }
 
 const unique = (named: readonly Named[]): Named[] => {
@@ -186,18 +191,12 @@ export function filterEntries<Entry extends EntryFields>(
 const mostFirst = (a: Facet, b: Facet): number =>
   b.count - a.count || a.label.localeCompare(b.label);
 
-/** The names of entries by how many of them have each, or `known` where that says more. */
-export function rankedFacets(
-  entries: readonly (readonly Named[])[],
-  known: readonly Facet[] = [],
-): Facet[] {
+/** The names of entries by how many of them have each. */
+export function rankedFacets(entries: readonly (readonly Named[])[]): Facet[] {
   const facets = new Map<string, Facet>();
   for (const { key, label } of entries.flat()) {
     const held = facets.get(key);
     facets.set(key, { key, label: held?.label ?? label, count: (held?.count ?? 0) + 1 });
-  }
-  for (const one of known) {
-    if (one.count > (facets.get(one.key)?.count ?? 0)) facets.set(one.key, one);
   }
   return [...facets.values()].sort(mostFirst);
 }

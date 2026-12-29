@@ -19,7 +19,7 @@ export interface DossierEntry {
   readonly sealCount: number;
   readonly tags: readonly Named[];
   readonly references: readonly Named[];
-  /** Its text as Markdown, its headings below those of the dossier (`lowered`). */
+  /** Its text as Markdown, from its blocks as a dossier has them (`dossierBlocks`). */
   readonly markdown: string;
 }
 
@@ -44,21 +44,47 @@ export interface DossierWords {
 
 /** The level an entry's own title has: the headings of its text start one below. */
 const ENTRY_LEVEL = 3;
+/** Markdown has no heading below it. */
+const LOWEST_LEVEL = 6;
 
 const plain = (text: string): string => markdownText(text, ' ');
 const tagText = ({ label }: Named): string => plain(`#${label}`);
 const referenceText = ({ label }: Named): string => `[[${plain(label)}]]`;
 const anchor = (index: number): string => `entry-${index + 1}`;
 
-/** The blocks of a text whose headings stay below the title of its entry. */
-export function lowered(blocks: readonly BodyNode[]): BodyNode[] {
-  return blocks.map((node) => ({
-    ...node,
-    ...(node.content ? { content: lowered(node.content) } : {}),
-    ...(node.type === 'heading'
-      ? { attrs: { ...node.attrs, level: ENTRY_LEVEL + Number(node.attrs?.level ?? 1) } }
-      : {}),
-  }));
+/** What a picture or a file of a text is called, and its address where it is still there. */
+export interface DossierFile {
+  readonly name: string;
+  readonly href: string | undefined;
+}
+
+/** A link to a file, by what a picture says of itself or by its name; one that is gone is words. */
+function fileLine({ attrs }: BodyNode, { name, href }: DossierFile): BodyNode {
+  if (href === undefined) return { type: 'paragraph', content: [{ type: 'text', text: name }] };
+  const alt = typeof attrs?.alt === 'string' ? attrs.alt.trim() : '';
+  return { type: 'bookmarkCard', attrs: { title: alt || name, url: href } };
+}
+
+/**
+ * The blocks of a text as a dossier has them: its headings stay below the title of its entry,
+ * and a picture or a file, which the dossier does not hold, is a link to it.
+ */
+export function dossierBlocks(
+  blocks: readonly BodyNode[],
+  fileOf: (id: string) => DossierFile,
+): BodyNode[] {
+  return blocks.map((node) => {
+    if (node.type === 'image' || node.type === 'file') {
+      return fileLine(node, fileOf(String(node.attrs?.fileId)));
+    }
+    const { attrs, content } = node;
+    const level = Math.min(LOWEST_LEVEL, ENTRY_LEVEL + Number(attrs?.level ?? 1));
+    return {
+      ...node,
+      ...(content ? { content: dossierBlocks(content, fileOf) } : {}),
+      ...(node.type === 'heading' ? { attrs: { ...attrs, level } } : {}),
+    };
+  });
 }
 
 function entrySection(entry: DossierEntry, index: number, words: DossierWords): string {
@@ -81,7 +107,10 @@ function entrySection(entry: DossierEntry, index: number, words: DossierWords): 
     .join('\n\n');
 }
 
-const headingOf = ({ recorded, title }: DossierEntry): string => `${recorded} · ${plain(title)}`;
+/** A text as a heading: a run of `#` at its end would be read as the end of the heading's mark. */
+const heading = (text: string): string => plain(text).replace(/(?<!\S)#+$/, '\\$&');
+const headingOf = ({ recorded, title }: DossierEntry): string =>
+  [recorded, heading(title)].filter(Boolean).join(' · ');
 
 /** Each of `of` once, by name, with links to the entries that have it. */
 function crossIndex(
@@ -115,7 +144,7 @@ export function dossierMarkdown({ title, facts, entries }: Dossier, words: Dossi
     [words.referenceIndex, crossIndex(entries, ({ references }) => references, referenceText)],
   ];
   return [
-    `# ${plain(title)}`,
+    `# ${heading(title)}`,
     facts.map((fact) => `- ${plain(fact)}`).join('\n'),
     ...sections.filter(([, text]) => text !== '').map(([head, text]) => `## ${head}\n\n${text}`),
   ]

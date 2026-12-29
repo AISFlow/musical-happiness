@@ -182,6 +182,20 @@
     }
   }
 
+  async function addTemplate(
+    store: JournalStore,
+    entry: JournalEntryStore,
+    template: JournalTemplate,
+  ): Promise<void> {
+    const join = () => store.writeJoined(() => Promise.resolve());
+    try {
+      const isAdded = await templates.add(entry, template, store.joinsOnWrite ? join : undefined);
+      if (!entry.isClosed) notice = isAdded ? undefined : m.journal_template_not_added();
+    } catch (error) {
+      workspace.report('save', error);
+    }
+  }
+
   async function keepEntryVersion(store: JournalStore, entry: JournalEntryStore) {
     try {
       const api = await store.api();
@@ -295,10 +309,7 @@
             <JournalTemplatePicker
               label={m.journal_template_add()}
               hint={m.journal_template_add_hint()}
-              onPick={async (template: JournalTemplate) => {
-                const isAdded = await templates.add(entry.entryId, template);
-                if (!entry.isClosed) notice = isAdded ? undefined : m.journal_template_not_added();
-              }}
+              onPick={(template: JournalTemplate) => void addTemplate(store, entry, template)}
             />
           {/if}
           <FavoriteToggle stars={workspaceFavorites(workspace)} targetId={entry.entryId} />

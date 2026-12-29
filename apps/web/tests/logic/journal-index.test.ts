@@ -28,6 +28,8 @@ describe('mentionsInText', () => {
     ['a fenced block', '#a\n```sh\n#b [[B]]\n```\n#c\n~~~\n#d', ['a', 'c']],
     ['a code span of three backticks opens no block', '```#a```\n#b', ['b']],
     ['addresses', 'https://x.org/p?q=#frag [see](#results) #real', ['real']],
+    ['titles in an address or a link', 'https://x.org/[[C]] [y](a/[[C]]) [[D]]', [], ['D']],
+    ['an address in a title', '[[See https://x.org/a]] #b', ['b'], ['See https://x.org/a']],
     ['links by title', '[[Protocol A#Step 2|step]] ![[Embed]] #x', ['x'], ['Protocol A']],
   ])('%s', (_, written, tags, titles = []) => {
     expect(mentionsInText(written)).toEqual({ tags, titles });
@@ -37,6 +39,15 @@ describe('mentionsInText', () => {
     const start = performance.now();
     mentionsInText(`#a ${'`x'.repeat(60_000)}`);
     expect(performance.now() - start).toBeLessThan(1000);
+  });
+});
+
+it('reads a text that names the same many times over, each once', () => {
+  const again = '#x [[Y]] '.repeat(150_000);
+  expect(mentionsIn([line(text(again)), line(text(again))])).toEqual({
+    tags: ['x'],
+    titles: ['Y'],
+    ids: [],
   });
 });
 
@@ -95,17 +106,17 @@ it.each<[string, Partial<EntryFilter>, string[]]>([
 
 it('keeps the order of the chips when a filter narrows them, and those picked', () => {
   const tags = ENTRIES.map((one) => one.tags);
-  const ranked = rankedFacets(tags, [{ key: 'pcr', label: 'pcr', count: 9 }]);
+  const ranked = rankedFacets(tags);
   expect(ranked.map(({ key, count }) => [key, count])).toEqual([
-    ['pcr', 9],
     ['gel', 2],
     ['orders', 1],
+    ['pcr', 1],
   ]);
   const narrowed = narrowedFacets(ranked, tags.slice(1), [named('pcr'), named('gone')]);
   expect(narrowed.map(({ key, count }) => [key, count])).toEqual([
-    ['pcr', 0],
     ['gel', 1],
     ['orders', 1],
+    ['pcr', 0],
     ['gone', 0],
   ]);
 });

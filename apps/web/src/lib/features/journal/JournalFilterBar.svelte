@@ -65,7 +65,7 @@
     />
   </div>
 
-  {#if view.bodies.failed}
+  {#if view.failed}
     <div class="flex items-center justify-between gap-2 text-xs" role="alert">
       <span class="min-w-0">{m.journal_filter_reading_failed()}</span>
       <Button
@@ -73,7 +73,7 @@
         size="sm"
         class="h-8 shrink-0 px-2 text-xs roomy:min-h-touch"
         onclick={() => {
-          view.bodies.retry();
+          view.retry();
         }}
       >
         {m.app_retry()}
@@ -93,8 +93,11 @@
           shown: view.shown.length,
           loaded: view.journal.entries.length,
         })}
-      {:else if view.bodies.reading}
+      {/if}
+      {#if view.bodies.reading}
         {m.journal_filter_reading()}
+      {:else if view.active > 0 && view.journal.hasMore}
+        {m.journal_filter_partial()}
       {/if}
     </p>
     {#if view.active > 0}
