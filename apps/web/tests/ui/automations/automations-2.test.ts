@@ -47,7 +47,7 @@ const FOLLOW = rule('r3', 'Follow', {
   actions: [{ type: 'addComment', text: 'Hi' }],
 });
 
-function shown(calls: Partial<BoardAutomations>, rules = [CLOSE], count = 2): void {
+function shown(calls: Partial<BoardAutomations>, rules = [CLOSE], count = 2) {
   const automations = { list: () => Promise.resolve(rules), ...calls } as BoardAutomations;
   const cards = Array.from({ length: count }, (_, at) => ({
     ...{ id: `card-${String(at + 1)}`, title: `Card ${String(at + 1)}` },
@@ -64,7 +64,7 @@ function shown(calls: Partial<BoardAutomations>, rules = [CLOSE], count = 2): vo
     realCards: cards,
     card: (id: string) => cards.find((one) => one.id === id),
   } as unknown as BoardStore;
-  render(AutomationsPanel, { workspace, board });
+  return render(AutomationsPanel, { workspace, board });
 }
 
 const answer = (
@@ -84,12 +84,28 @@ describe('what is worth checking', () => {
     const notices = await screen.findByTestId('automation-notices');
     const lines = within(notices).getAllByRole('listitem');
     expect(lines.map(text)).toEqual([
-      'Overlap “Close” and “Reopen” run on the same event and write the same property (Status). Where both run on a card, what “Reopen” writes stays, as it runs later.',
+      'Overlap “Close” and “Reopen” can run on the same event and write the same property (Status). Where both run on a card, what “Reopen” writes stays, as it runs later.',
     ]);
     const chips = screen
       .getAllByTestId('automation-rule')
       .map((one) => within(one).queryAllByTestId('automation-notice-chip').map(text));
     expect(chips).toEqual([['Overlap'], ['Overlap'], []]);
+  });
+
+  it('is said of many rules a few at a time, until all of it is asked for', async () => {
+    // Every other rule closes a card and the rest open it again: nine pairs of the six.
+    const six = Array.from({ length: 6 }, (_, at) => ({
+      ...(at % 2 === 0 ? CLOSE : REOPEN),
+      ...{ id: `r${String(at)}`, name: `Rule ${String(at)}` },
+    }));
+    shown({}, six);
+    const notices = within(await screen.findByTestId('automation-notices'));
+    expect(notices.getByRole('heading', { level: 3 })).toHaveTextContent('Worth checking');
+    expect(notices.getAllByRole('listitem')).toHaveLength(8);
+    await fireEvent.click(notices.getByRole('button', { name: 'Show all 9', expanded: false }));
+    expect(notices.getAllByRole('listitem')).toHaveLength(9);
+    await fireEvent.click(notices.getByRole('button', { name: 'Show fewer', expanded: true }));
+    expect(notices.getAllByRole('listitem')).toHaveLength(8);
   });
 
   it('is said as a rule is written, which is saved all the same', async () => {
@@ -105,10 +121,15 @@ describe('what is worth checking', () => {
     await fireEvent.change(screen.getByTestId('automation-action'), {
       target: { value: 'moveToColumn' },
     });
+    const once = /^Worth checking \(1\): Overlap$/;
     // It has no name yet, and is called what it is.
     expect(text(screen.getByTestId('automation-notices'))).toContain('“Close” and “New rule”');
+    expect(screen.getByTestId('automation-notices-said')).toHaveTextContent(once);
     await fireEvent.input(screen.getByTestId('automation-name'), { target: { value: 'Mine' } });
     expect(text(screen.getByTestId('automation-notices'))).toContain('“Close” and “Mine”');
+    // What is announced stays as it was, not said again with every letter of the name.
+    expect(screen.getByTestId('automation-notices-said')).toHaveTextContent(once);
+    expect(screen.getByTestId('automation-notices').closest('[aria-live]')).toBeNull();
     await fireEvent.click(screen.getByTestId('automation-save'));
     await waitFor(() => {
       expect(create).toHaveBeenCalledOnce();
@@ -172,8 +193,9 @@ describe('trying the rules', () => {
       [moved, answer('r2', 'conditionsUnmet')],
       new Error('offline'),
       [answer('r1', 'notTriggered'), answer('r2', 'conditionsUnmet')],
-      [moved, answer('r2', 'conditionsUnmet')],
-      [answer('r1', 'notTriggered'), answer('r2', 'conditionsUnmet')],
+      // The second rule was deleted meanwhile.
+      [moved],
+      [answer('r1', 'notTriggered')],
     ];
     for (const [at, one] of answers.entries()) {
       await waitFor(() => {
@@ -196,9 +218,13 @@ describe('trying the rules', () => {
     ]);
     expect(rows).toEqual([
       ['fires', 'failed', 'notTriggered', 'fires', 'notTriggered', '2 of 4'],
-      ...[
-        [...['conditionsUnmet', 'failed'], ...Array<string>(3).fill('conditionsUnmet'), '0 of 4'],
-      ],
+      ['conditionsUnmet', 'failed', 'conditionsUnmet', 'absent', 'absent', '0 of 2'],
+    ]);
+    // What each letter stands for is there to read, with nothing to rest a pointer on.
+    const legend = within(screen.getByTestId('automation-sample-legend')).getAllByRole('listitem');
+    expect(legend.map(text)).toEqual([
+      ...['a. Its conditions are not met', 'b. Could not be tried', 'c. Not fired by this card'],
+      'd. No such rule when the card was tried',
     ]);
     const changes = screen.getByTestId('automation-sample-changes');
     expect([...changes.querySelectorAll('p')].map(text)).toEqual([
@@ -208,21 +234,23 @@ describe('trying the rules', () => {
     ]);
   });
 
-  it('lets a sample go once one card is chosen instead, and asks of no further card', async () => {
+  it.each(['one card is chosen', 'it is closed'])('stops asking once %s', async (how) => {
     let settle: (rules: DryRunRule[]) => void = () => undefined;
     const dryRun = vi.fn<BoardAutomations['dryRun']>(
       () => new Promise((resolve) => (settle = resolve)),
     );
-    shown({ dryRun });
+    const { unmount } = shown({ dryRun });
     await open('sample');
     await go();
     await waitFor(() => {
       expect(dryRun).toHaveBeenCalledOnce();
     });
-    await fireEvent.click(screen.getByTestId('automation-try-on-card'));
+    if (how === 'it is closed') unmount();
+    else await fireEvent.click(screen.getByTestId('automation-try-on-card'));
     settle([answer('r1', 'fires')]);
     await new Promise((resolve) => setTimeout(resolve));
     expect(dryRun).toHaveBeenCalledOnce();
+    if (how === 'it is closed') return;
     expect(text(screen.getByTestId('automation-dry-run-said'))).toBe('');
     expect(screen.queryByTestId('automation-sample-matrix')).toBeNull();
   });
@@ -252,10 +280,11 @@ describe('the log of a rule', () => {
     ...more,
   });
   const MOVED = { type: 'set', propertyId: 'status', before: 'todo', after: 'done' } as const;
+  const TOLD = { type: 'notified', userIds: ['user-1'] } satisfies AutomationRun['effects'][0];
   const RUNS = [
     run('a', { effects: [MOVED] }),
     run('b', { outcome: 'skipped', reason: 'cardRefused', cardId: 'card-deleted' }),
-    run('c', { effects: [{ type: 'commented', text: 'a | b' }, MOVED], cardId: 'card-2' }),
+    run('c', { effects: [{ type: 'commented', text: 'a | @b' }, MOVED, TOLD], cardId: 'card-2' }),
   ];
   const cardsShown = () => screen.queryAllByTestId('automation-run-card').map(text);
   const filter = (name: string) => screen.getByRole('button', { name });
@@ -285,7 +314,7 @@ describe('the log of a rule', () => {
     expect(table[0]).toBe('| Time (Asia/Seoul) | Result | Card | What it did |');
     expect(table).toHaveLength(4);
     expect(table[2]).toContain('| Card 1 | Status: To do → Done |');
-    // What was typed is text and adds no column; two effects are two lines of one row.
-    expect(table[3]).toMatch(/a \\\| b.*<br>Status: To do → Done \|$/);
+    // What was typed is text, adds no column and calls nobody; the effects are lines of one row.
+    expect(table[3]).toMatch(/a \\\| @\u200bb.*<br>Status: To do → Done<br>.*\(Hana\) \|$/);
   });
 });

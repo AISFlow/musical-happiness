@@ -3,13 +3,17 @@
  * did something apart from those that did not, and a Markdown summary of the
  * runs shown (what the rule is, how many runs ended how, a table of them) to
  * paste where somebody asks why a card changed, or did not. What people typed
- * is text there, never markup (`markdownTable`).
+ * is text there, never markup (`markdownTable`), and an "@" in it calls nobody.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { displayDateTime, type DisplayContext } from '$lib/logic/format.ts';
 import { markdownTable } from '$lib/logic/table-export.ts';
 import { markdownText } from '$lib/logic/view-markdown.ts';
-import type { Automation, AutomationRun } from '$lib/state/board-automation-types.ts';
+import type {
+  Automation,
+  AutomationEffect,
+  AutomationRun,
+} from '$lib/state/board-automation-types.ts';
 
 import { effectText, ruleSummary, type Names } from './rule-draft.ts';
 import { OUTCOME_NAMES, REASON_NAMES } from './texts.ts';
@@ -37,6 +41,18 @@ export interface RunLogInput {
   cardName: (cardId: string) => string;
 }
 
+/**
+ * An "@" that names nobody: GitHub looks for mentions and mail addresses in the text it
+ * has rendered, and a space of no width after the "@" ends either.
+ */
+const AT = '@\u200b';
+
+/** What an effect says; whom it told by name, as the log on the screen does (EffectList). */
+const saidOf = (effect: AutomationEffect, names: Names): string =>
+  effect.type === 'notified'
+    ? `${effectText(effect, names)} (${effect.userIds.map(names.person).join(', ')})`
+    : effectText(effect, names);
+
 /** The runs shown as a Markdown document, ending with a newline. */
 export function runLogMarkdown(input: RunLogInput): string {
   const { rule, runs, filter, names, context, cardName } = input;
@@ -53,7 +69,7 @@ export function runLogMarkdown(input: RunLogInput): string {
     OUTCOME_NAMES[run.outcome](),
     cardName(run.cardId),
     [
-      ...run.effects.map((effect) => effectText(effect, names)),
+      ...run.effects.map((effect) => saidOf(effect, names)),
       ...(run.reason ? [REASON_NAMES[run.reason]()] : []),
     ].join('\n'),
   ]);
@@ -68,5 +84,5 @@ export function runLogMarkdown(input: RunLogInput): string {
     lines.join('\n'),
     ...(rows.length > 0 ? [markdownTable([headers, ...rows])] : []),
   ];
-  return `${parts.join('\n\n')}\n`;
+  return `${parts.join('\n\n')}\n`.replaceAll('@', AT);
 }

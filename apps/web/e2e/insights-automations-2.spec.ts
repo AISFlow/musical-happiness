@@ -171,7 +171,8 @@ test('the open cards by how long they have waited, a band and a group looked int
     'Over 30 days: 1 (20%)',
   ]);
 
-  // A band by the keyboard, and back to the board by a card of it.
+  // A band by the keyboard, the pointer out of the way of what scrolls, and back by a card of it.
+  await page.mouse.move(0, 0);
   await bars.first().focus();
   await page.keyboard.press('End');
   await expect(chart(page, 'insights-aging-bars-readout')).toHaveText('Over 30 days: 1 (20%)');
@@ -220,7 +221,7 @@ test('the rules looked into: a finding, one card tried and a sample', async ({ p
   await page.locator('[data-action="automations"]').click();
   const sheet = page.getByTestId('automations');
   await expect(sheet.getByTestId('automation-notices')).toContainText(
-    '“Close it” and “Hold it” run on the same event and write the same property (Status).',
+    '“Close it” and “Hold it” can run on the same event and write the same property (Status).',
   );
   await expect(sheet.getByTestId('automation-notice-chip')).toHaveText(['Overlap', 'Overlap']);
   await fits(sheet, phone);
@@ -243,6 +244,7 @@ test('the rules looked into: a finding, one card tried and a sample', async ({ p
   );
   const rows = sheet.getByTestId('automation-sample-matrix').locator('tbody tr');
   await expect(rows.locator('.count')).toHaveText(['4 of 5', '5 of 5']);
+  await expect(sheet.getByTestId('automation-sample-legend')).toHaveText(/^a\. \S/);
   await expect(rows.first().locator('[data-verdict="conditionsUnmet"]')).toHaveCount(1);
   await expect(
     sheet.getByTestId('automation-sample-changes').locator('[data-effect="set"]'),

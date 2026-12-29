@@ -1,29 +1,41 @@
 <!--
   What trying the rules on a few cards came to: a table of a line for each rule
   and a column for each card, which are numbered as in the list under it, with
-  how many of the cards the rule would run on; then, rule by rule, what it would
-  change on each. A mark is said in words to a screen reader, and by its title.
-  The table scrolls sideways on its own where it is wider than the sheet.
+  how many of the cards that answered for it the rule would run on; then, rule by
+  rule, what it would change on each. Where it would not run, a letter stands for
+  why, which the lines under the table say to who has no pointer to rest on it; a
+  screen reader is told in the cell. The table scrolls sideways on its own where
+  it is wider than the sheet.
 -->
 <script lang="ts">
   import CheckIcon from '@lucide/svelte/icons/check';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { DryRunVerdict } from '$lib/state/board-automation-types.ts';
 
   import EffectList from './EffectList.svelte';
   import type { Names } from './rule-draft.ts';
-  import { outcomesOf, type SampleCard, type Trial } from './sample-run.ts';
+  import { outcomesOf, type SampleCard, type SampleVerdict, type Trial } from './sample-run.ts';
   import { VERDICT_NAMES } from './texts.ts';
+
+  const SAID: Record<SampleVerdict, () => string> = {
+    ...VERDICT_NAMES,
+    failed: m.automations_sample_failed,
+    absent: m.automations_sample_absent,
+  };
 
   let { trials, names }: { trials: readonly Trial[]; names: Names } = $props();
 
   const outcomes = $derived(outcomesOf(trials));
-  const answered = $derived(trials.filter((trial) => trial.rules !== undefined).length);
   const matched = $derived(outcomes.filter((outcome) => outcome.matches.length > 0));
   const titleOf = (card: SampleCard): string => card.title || m['KanbanCard.untitled']();
-  const saidOf = (verdict: DryRunVerdict | undefined): string =>
-    verdict ? VERDICT_NAMES[verdict]() : m.automations_sample_failed();
+  const saidOf = (verdict: SampleVerdict): string => SAID[verdict]();
+  /** Why a rule would not run, each reason once: card by card, so that one more moves no letter. */
+  const reasons = $derived.by((): SampleVerdict[] => {
+    const said = trials.flatMap((_, at) => outcomes.flatMap(({ verdicts }) => verdicts[at] ?? []));
+    return [...new Set(said)].filter((verdict) => verdict !== 'fires');
+  });
+  const letterOf = (verdict: SampleVerdict): string =>
+    String.fromCharCode('a'.charCodeAt(0) + reasons.indexOf(verdict));
 </script>
 
 {#if outcomes.length > 0}
@@ -44,13 +56,13 @@
         {#each outcomes as outcome (outcome.id)}
           <tr data-rule-id={outcome.id}>
             <th scope="row">{outcome.name}</th>
-            {#each trials as trial, at (trial.card.id)}
-              {@const verdict = outcome.verdicts[at]}
-              <td class="mark" data-verdict={verdict ?? 'failed'} title={saidOf(verdict)}>
+            <!-- The verdicts are of the cards, in their order: the place is the key. -->
+            {#each outcome.verdicts as verdict, at (at)}
+              <td class="mark" data-verdict={verdict} title={saidOf(verdict)}>
                 {#if verdict === 'fires'}
                   <CheckIcon class="inline size-4" aria-hidden="true" />
                 {:else}
-                  <span aria-hidden="true">{verdict ? '–' : '?'}</span>
+                  <span aria-hidden="true">{letterOf(verdict)}</span>
                 {/if}
                 <span class="sr-only">{saidOf(verdict)}</span>
               </td>
@@ -58,7 +70,7 @@
             <td class="count">
               {m.automations_sample_of({
                 count: String(outcome.matches.length),
-                total: String(answered),
+                total: String(outcome.answered),
               })}
             </td>
           </tr>
@@ -66,6 +78,13 @@
       </tbody>
     </table>
   </div>
+  {#if reasons.length > 0}
+    <ul class="legend text-sm text-muted-foreground" data-testid="automation-sample-legend">
+      {#each reasons as reason (reason)}
+        <li><span aria-hidden="true">{letterOf(reason)}.</span> {saidOf(reason)}</li>
+      {/each}
+    </ul>
+  {/if}
 {/if}
 {#if trials.length > 0}
   <section class="grid gap-1 text-sm">
@@ -135,6 +154,11 @@
   }
   [data-verdict='fires'] {
     color: var(--primary);
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
   }
   .count {
     text-align: end;

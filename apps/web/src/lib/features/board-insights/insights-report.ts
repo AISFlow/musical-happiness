@@ -203,7 +203,7 @@ function agingSection(aging: Aging, format: Formats): string {
     `## ${m.insights_aging()}`,
     m.insights_aging_lead(),
     lines.map((line) => `- ${literal(line)}`).join('\n'),
-    markdownTable([m.insights_count(), ...AGE_MEASURES.map(measureLabel)], bands, [1, 2]),
+    markdownTable([m.insights_aging(), ...AGE_MEASURES.map(measureLabel)], bands, [1, 2]),
   ];
   if (property && groups.length > 0) {
     const rows = groups.map((group) => [

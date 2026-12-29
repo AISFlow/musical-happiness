@@ -8,6 +8,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import BoardInsightsDialog from '$lib/features/board-insights/BoardInsightsDialog.svelte';
+import { textWidth } from '$lib/features/board-insights/insights-chart.ts';
 import type { InsightsCard } from '$lib/features/board-insights/insights-math.ts';
 import { standaloneSvg } from '$lib/features/board-insights/insights-svg.ts';
 import { releaseOverlayEntries } from '$lib/layout/back.svelte.ts';
@@ -86,6 +87,8 @@ describe('the bands', () => {
     expect(band(/^Under 3 days: 1/)).toBeVisible();
 
     await fireEvent.click(band(/^Over 30 days: 1/));
+    // Pressed again, the measure chosen already changes nothing.
+    await fireEvent.click(aging().getByTestId('insights-aging-edited'));
     expect(listed()).toEqual([expect.stringContaining('Stuck longer')]);
     // What was listed is of the other measure: it is put away.
     await fireEvent.click(aging().getByTestId('insights-aging-created'));
@@ -118,6 +121,9 @@ describe('the groups', () => {
     await fireEvent.click(stale);
     expect(stale).toHaveAttribute('aria-pressed', 'true');
     expect(listed().map((text) => text?.startsWith('Stuck longer'))).toEqual([true, false]);
+    // They are the same by either measure: the list stays as the bands change theirs.
+    await fireEvent.click(aging().getByTestId('insights-aging-created'));
+    expect(listed()).toHaveLength(2);
     // No filter of a view says how old a card is: the list offers none.
     expect(aging().queryByTestId('insights-drill-filter')).toBeNull();
   });
@@ -169,16 +175,22 @@ it('writes the caption under the saved chart, and whole in its description', () 
   const svg = document.querySelector('svg');
   if (!svg) throw new Error('no chart');
   const long = 'Since last edit: median 20 days, 85th percentile 34 days';
+  // A name of 48 letters and not one space, with characters XML has no way to write.
+  const name = '가나다라마바사아'.repeat(6);
   const text = standaloneSvg(svg, {
-    ...{ title: 'Aging', background: '#ffffff', caption: [long, 'Short'] },
+    ...{ title: 'Aging', background: '#ffffff', caption: [long, `\u0000${name}\u0007\u000b`] },
     resolve: () => ({ fill: '#111111', 'font-size': '12px' }),
   });
   const saved = new DOMParser().parseFromString(text, 'image/svg+xml');
-  expect(saved.querySelector('desc')?.textContent).toBe(`${long}\nShort`);
+  expect(saved.querySelector('desc')?.textContent).toBe(`${long}\n${name}`);
   const lines = [...saved.querySelectorAll('text')].slice(1);
-  // Broken between words, with nothing of it cut, and the drawing grown by its lines.
-  expect(lines.length).toBeGreaterThan(3);
-  expect(lines.map((line) => line.textContent).join(' ')).toBe(`${long} Short`);
+  // Broken between words, or in one, with nothing of it cut, and the drawing grown by its lines.
+  const said = lines.map((line) => line.textContent);
+  const words = said.filter((line) => !name.includes(line));
+  expect(words.length).toBeGreaterThan(2);
+  expect(words.join(' ')).toBe(long);
+  expect(said.slice(words.length).join('')).toBe(name);
+  expect(Math.max(...said.map((line) => textWidth(line)))).toBeLessThanOrEqual(120);
   expect(lines[0]?.getAttribute('fill')).toBe('#111111');
   const height = 40 + 8 + lines.length * 20;
   expect(saved.documentElement.getAttribute('viewBox')).toBe(`0 0 120 ${String(height)}`);

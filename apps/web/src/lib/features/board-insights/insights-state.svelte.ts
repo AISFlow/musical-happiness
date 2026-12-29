@@ -373,10 +373,15 @@ export class InsightsState {
     return { selection, label, cardIds: band.cardIds, filters: [] };
   }
 
-  /** Counts the age of the cards from their last edit or their making; a list open is of the other. */
+  /**
+   * Counts the age of the cards from their last edit or their making. A band listed is of the
+   * other, and is put away; the stale cards of a group are the same by either.
+   */
   countAgeFrom(measure: AgeMeasure): void {
+    if (this.ageBy === measure) return;
     this.ageBy = measure;
-    if (this.selection?.section === 'aging') this.selection = undefined;
+    const open = this.selection;
+    if (open?.section === 'aging' && open.part !== STALE_PART) this.selection = undefined;
   }
 
   /** Lists the cards of a part; the part listed already, pressed again, closes its list. */

@@ -367,6 +367,7 @@
         {notices}
         ruleName={(id: string) => rules.find((rule) => rule.id === id)?.name ?? ''}
         propertyName={names.property}
+        heading="h3"
       />
       <ul class="grid gap-2">
         {#each rules as rule (rule.id)}

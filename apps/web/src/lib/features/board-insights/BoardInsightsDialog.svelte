@@ -171,6 +171,9 @@
     open = false;
   }
 
+  /** The cards the view shows, read once for every part that asks whether it shows all of its own. */
+  const viewCardIds = $derived(new Set(viewCards.map((one) => one.id)));
+
   /**
    * What narrows the view to a part of the cards, where it can be: by an editor, to a part a
    * filter can say (nested no deeper than the server keeps one) whose cards the view shows
@@ -180,7 +183,7 @@
   function filterTo(part: Pick<Drill, 'cardIds' | 'filters'>): (() => void) | undefined {
     if (!board.canEdit || part.filters.length === 0) return undefined;
     const filter = narrowedFilter(view.fields.filter, part.filters);
-    if (!filter || !showsEvery(part.cardIds, viewCards)) return undefined;
+    if (!filter || !showsEvery(part.cardIds, viewCardIds)) return undefined;
     return () => {
       void board.setViewFields(view.id, { filter }, 'filter');
       open = false;

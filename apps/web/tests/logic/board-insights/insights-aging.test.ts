@@ -144,7 +144,7 @@ describe('the aging taken along', () => {
         '- Since created: median 15 days, 85th percentile 37 days',
         '- Bottleneck by Status: In review (median 15 days since last edit, cards: 3, over 14 days: 2)',
         '',
-        '| Cards | Since last edit | Since created |',
+        '| Card aging | Since last edit | Since created |',
         '| --- | ---: | ---: |',
         '| Under 3 days | 2 | 1 |',
         '| 3–7 days | 0 | 0 |',
@@ -163,6 +163,17 @@ describe('the aging taken along', () => {
         '',
       ].join('\n'),
     );
+  });
+
+  it('takes no name of a property or an option for markup', () => {
+    const [first, ...others] = STATUS.options;
+    const options = [{ ...first, id: 'planned', label: '*a*|@ada' }, ...others];
+    const aging = read(CARDS, { ...STATUS, name: 'Sta|tus @ops', options } as PropertyTemplate);
+    const input = { board: 'B', scope: 'All', today: '2026-12-16', kpis: { total: 6 }, aging };
+    const text = markdownReport(input, format);
+    expect(text).toContain('| Sta\\|tus @\u200bops | Cards |');
+    expect(text).toContain('| \\*a\\*\\|@\u200bada | 2 |');
+    expect(text).not.toMatch(/@(?!\u200b)/);
   });
 
   it('is rows of the CSV file, and two columns more on every row', () => {

@@ -16,7 +16,7 @@
  */
 import { fileName, saveBlob } from '$lib/save.ts';
 
-import { fitLabel, textWidth } from './insights-chart.ts';
+import { charactersOf, textWidth } from './insights-chart.ts';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const XMLNS_NS = 'http://www.w3.org/2000/xmlns/';
@@ -75,16 +75,25 @@ function sizeOf(svg: Element): { width: string; height: string } {
 const CAPTION_LINE = 20;
 const CAPTION_GAP = 8;
 
-/** `text` in lines no wider than `room`, broken between words; a word wider than a line is cut. */
-function wrapped(text: string, room: number): string[] {
+/** `parts` in as few lines no wider than `room` as they fill in turn, `glue` between two on a line. */
+function filled(parts: readonly string[], room: number, glue: string): string[] {
   const lines: string[] = [];
-  for (const word of text.split(' ')) {
-    const longer = lines.length > 0 ? `${lines.at(-1) ?? ''} ${word}` : word;
+  for (const part of parts) {
+    const longer = `${lines.at(-1) ?? ''}${glue}${part}`;
     if (lines.length > 0 && textWidth(longer) <= room) lines[lines.length - 1] = longer;
-    else lines.push(fitLabel(word, room));
+    else lines.push(part);
   }
   return lines;
 }
+
+/**
+ * `text` in lines no wider than `room`, broken between words; a word wider than a line, as
+ * a name written without a space may be, is broken between its characters, none left out.
+ */
+const wrapped = (text: string, room: number): string[] =>
+  filled(text.split(' '), room, ' ').flatMap((line) =>
+    textWidth(line) <= room ? [line] : filled(charactersOf(line), room, ''),
+  );
 
 /**
  * Writes `lines` under the chart `copy` (drawn `width` by `height`), painted as `paint`,

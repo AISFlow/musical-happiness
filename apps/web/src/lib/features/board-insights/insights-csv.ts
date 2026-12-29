@@ -45,7 +45,7 @@ export interface CsvInput {
   attention: Attention | undefined;
   load: AssigneeLoad | undefined;
   distribution: Distribution | undefined;
-  /** Where given, the days waited are two more columns. */
+  /** How long the open cards have waited; none where no card is open. */
   aging?: Aging | undefined;
 }
 
@@ -65,7 +65,7 @@ interface Row {
   created?: number | undefined;
 }
 
-const cells = (row: Row, aged: boolean): ExportCell[] => [
+const cells = (row: Row): ExportCell[] => [
   row.section,
   row.name,
   row.cards,
@@ -75,7 +75,8 @@ const cells = (row: Row, aged: boolean): ExportCell[] => [
   row.due ?? '',
   row.daysLeft ?? '',
   row.attention ?? '',
-  ...(aged ? [row.edited ?? '', row.created ?? ''] : []),
+  row.edited ?? '',
+  row.created ?? '',
 ];
 
 /** `label`, and what it is of or read by where that has a name: `Due date (Period)`. */
@@ -207,12 +208,13 @@ export function insightsCsv(input: CsvInput, format: Formats): string {
     named(m.insights_deadline_property(), due?.name),
     named(m.insights_csv_days_left(), due?.name),
     m.insights_risk(),
-    ...(aging ? [m.insights_csv_days_edited(), m.insights_csv_days_created()] : []),
+    m.insights_csv_days_edited(),
+    m.insights_csv_days_created(),
   ];
   const rows = [
     ...countRows(input, format),
     ...(aging ? agingRows(aging) : []),
     ...cardRows(input),
   ];
-  return csvText([headers, ...rows.map((row) => cells(row, aging !== undefined))]);
+  return csvText([headers, ...rows.map(cells)]);
 }

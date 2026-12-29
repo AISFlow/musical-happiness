@@ -23,12 +23,20 @@ export interface Trial {
   rules: readonly DryRunRule[] | undefined;
 }
 
+/**
+ * What the trial of a card says of a rule: its verdict; that the card could not be tried;
+ * or, of a rule made or deleted while the sample ran, that the answer has no such rule.
+ */
+export type SampleVerdict = DryRunVerdict | 'failed' | 'absent';
+
 /** What the sample says of one rule. */
 export interface RuleOutcome {
   id: string;
   name: string;
-  /** Its verdict on each card tried, in their order; none where there is no answer of it. */
-  verdicts: (DryRunVerdict | undefined)[];
+  /** What is said of it on each card tried, in their order. */
+  verdicts: SampleVerdict[];
+  /** How many of the cards answered for it. */
+  answered: number;
   /** The cards it would run on, and what it would do to each. */
   matches: { card: SampleCard; effects: AutomationEffect[] }[];
 }
@@ -45,12 +53,16 @@ export function sampleOf<Item>(cards: readonly Item[], most = SAMPLE_MAX): Item[
 /** What `trials` say of each rule, in the order the rules run. */
 export function outcomesOf(trials: readonly Trial[]): RuleOutcome[] {
   const outcomes = new Map<string, RuleOutcome>();
+  const unanswered = trials.map(({ rules }) => (rules ? 'absent' : 'failed'));
   trials.forEach(({ card, rules }, at) => {
     for (const { automationId: id, name, verdict, effects } of rules ?? []) {
-      const known = outcomes.get(id);
-      const outcome = known ?? { id, name, verdicts: trials.map(() => undefined), matches: [] };
-      if (!known) outcomes.set(id, outcome);
+      const outcome: RuleOutcome = outcomes.get(id) ?? {
+        ...{ id, name, answered: 0, matches: [] },
+        verdicts: [...unanswered],
+      };
+      outcomes.set(id, outcome);
       outcome.verdicts[at] = verdict;
+      outcome.answered += 1;
       if (verdict === 'fires') outcome.matches.push({ card, effects });
     }
   });
