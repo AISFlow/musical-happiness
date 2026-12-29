@@ -5,197 +5,44 @@
  *
  * A simulated page has no layout and no style sheet: the pane counts as wide
  * (the whole row) and the page as expanded (popovers and dropdowns). The
- * folded row and the sheets are tested in the browser (e2e/view-header.spec.ts).
+ * folded row and the sheets are tested in the browser (e2e/view-header.spec.ts),
+ * the filter and the sort in `header-filter.test.ts`.
  */
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { csvFileName } from '$lib/features/view-header/view-csv.ts';
-import type { FilterGroup } from '$lib/logic/wire.ts';
 import { BackendError, READ_ONLY_PERMISSIONS } from '$lib/state/backend.ts';
-import type { BoardStore } from '$lib/state/board.svelte.ts';
-import type { Workspace } from '$lib/state/workspace.svelte.ts';
-import type { MemoryBackend } from '$lib/state/memory/backend.ts';
-import type { SeedTemplate } from '$lib/state/memory/seed.ts';
 
-import { openFirstBoard, OWNER, setup, SMALL, STATUS } from '../../state/support.ts';
+import { OWNER, SMALL, STATUS } from '../../state/support.ts';
 
-import Harness from './Harness.svelte';
+import {
+  TWO_VIEWS,
+  mount,
+  one,
+  header,
+  toolButton,
+  hasTool,
+  openMenu,
+  all,
+  menuLines,
+  lineTools,
+  lineTool,
+  lineTexts,
+  viewLinks,
+  menuLine,
+  choose,
+  settled,
+  press,
+  pick,
+  openViews,
+  announced,
+} from './header.support.ts';
 
 afterEach(() => {
   cleanup();
 });
-
-const EMPTY_FILTER: FilterGroup = { operation: 'and', filters: [] };
-
-/** The small board with a second view, a table, and a text property. */
-const TWO_VIEWS: SeedTemplate = {
-  ...SMALL,
-  board: {
-    ...SMALL.board,
-    cardProperties: [
-      ...SMALL.board.cardProperties,
-      { id: 'note', name: 'Note', type: 'text', options: [] },
-    ],
-  },
-  views: [
-    ...SMALL.views,
-    {
-      id: 'list',
-      title: 'List',
-      fields: {
-        viewType: 'table',
-        groupBy: '',
-        shownProperties: [STATUS],
-        visibleGroups: [],
-        hiddenGroups: [],
-        sort: [],
-        filter: EMPTY_FILTER,
-      },
-    },
-  ],
-};
-
-interface Mounted {
-  board: BoardStore;
-  workspace: Workspace;
-  backend: MemoryBackend;
-  onOpenView: ReturnType<typeof vi.fn<(viewId: string) => void>>;
-  onAddCard: ReturnType<typeof vi.fn<() => void>>;
-  /** The view the header is shown for, as the store has it now. */
-  view: () => NonNullable<ReturnType<BoardStore['view']>>;
-  /** The fields of that view. */
-  fields: () => NonNullable<ReturnType<BoardStore['view']>>['fields'];
-  /** The identifier of a view, by its title. */
-  idOf: (title: string) => string;
-  /** The titles of the board's views, in their order. */
-  order: () => string[];
-  /** Shows another view (by its title or identifier), as the board page does when the address changes. */
-  show: (title: string) => Promise<void>;
-  unmount: () => void;
-}
-
-async function mount(title: string, template: SeedTemplate = TWO_VIEWS): Promise<Mounted> {
-  const { board, workspace, backend } = await openFirstBoard(setup([template]));
-  const find = (wanted: string): string | undefined =>
-    board.views.find((view) => view.id === wanted || view.title === wanted)?.id;
-  const viewId = find(title);
-  if (viewId === undefined) throw new Error(`no view called ${title}`);
-  const onOpenView = vi.fn<(viewId: string) => void>();
-  const onAddCard = vi.fn<() => void>();
-  const { unmount, rerender } = render(Harness, {
-    props: { board, viewId, onOpenView, onAddCard },
-  });
-  const view = (): ReturnType<Mounted['view']> => {
-    const found = board.view(viewId);
-    if (!found) throw new Error('the view is gone');
-    return found;
-  };
-  return {
-    board,
-    workspace,
-    backend,
-    onOpenView,
-    onAddCard,
-    view,
-    fields: () => view().fields,
-    idOf: (wanted) => find(wanted) ?? '',
-    order: () => board.orderedViews.map((each) => each.title),
-    show: (other) => rerender({ board, viewId: find(other) ?? '', onOpenView, onAddCard }),
-    unmount,
-  };
-}
-
-/** The one element there has to be. */
-function one(root: ParentNode | undefined, selector: string): HTMLElement {
-  const found = root?.querySelector<HTMLElement>(selector);
-  if (!found) throw new Error(`no ${selector}`);
-  return found;
-}
-
-const header = (): HTMLElement => screen.getByTestId('view-header');
-const toolButton = (name: string): HTMLElement => one(header(), `[data-tool="${name}"]`);
-const hasTool = (name: string): boolean => header().querySelector(`[data-tool="${name}"]`) !== null;
-
-/** Opens a dropdown the way a mouse does: its click counts one (Bits UI takes one of 0 for a key's). */
-async function openMenu(trigger: HTMLElement): Promise<void> {
-  await fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
-  await fireEvent.click(trigger, { detail: 1 });
-  await tick();
-}
-
-/*
- * What opens next to a button (a popover, a dropdown) is placed by measuring
- * the button. A simulated page measures nothing, the placing code concludes
- * that the button is out of sight and hides what it opened, and a query by
- * role and name then finds no name. So what is inside a popover or a menu is
- * found by its label or its text here; that it has its role and name for a
- * screen reader is checked in the browser.
- */
-
-const all = <T extends HTMLElement>(selector: string, root: ParentNode = document): T[] => [
-  ...root.querySelectorAll<T>(selector),
-];
-/** The lines of the menu that is open, not the tools at their ends. */
-const menuLines = (): HTMLElement[] => all('[role="menuitem"]:not([data-line-tool])');
-/** The tools at the end of the line of a view, by their names. */
-const lineTools = (viewId: string): HTMLButtonElement[] =>
-  all(`[data-line="${viewId}"] [data-line-tool]`);
-/** The tool `id` (`move-up`, `move-down`) at the end of the line of a view. */
-const lineTool = (viewId: string, id: string): HTMLElement =>
-  one(document, `[data-line="${viewId}"] [data-line-tool][data-action="${id}"]`);
-const lineTexts = (): string[] => menuLines().map((line) => line.textContent.trim());
-/** The lines of the open list of views that are views: links to them. */
-const viewLinks = (): HTMLAnchorElement[] => all('a[role="menuitem"]');
-
-async function menuLine(name: string): Promise<HTMLElement> {
-  return waitFor(() => {
-    const line = menuLines().find((each) => each.textContent.trim() === name);
-    if (!line) throw new Error(`no line "${name}" among ${lineTexts().join(', ')}`);
-    return line;
-  });
-}
-
-async function choose(name: string): Promise<void> {
-  await fireEvent.click(await menuLine(name));
-  await tick();
-}
-
-/** Lets a write reach the backend and its answer come back. */
-async function settled(): Promise<void> {
-  for (let turn = 0; turn < 6; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-/** Presses something and lets what it writes be answered. */
-async function press(element: HTMLElement): Promise<void> {
-  await fireEvent.click(element);
-  await settled();
-}
-
-/** Opens a menu, chooses a line of it, and lets what it writes be answered. */
-async function pick(trigger: HTMLElement, name: string): Promise<void> {
-  await openMenu(trigger);
-  await choose(name);
-  await settled();
-}
-
-const openViews = (): Promise<void> => openMenu(toolButton('views'));
-
-/** What the list of views says of the moves, each word once it is said, until the test ends. */
-function announced(): string[] {
-  const said: string[] = [];
-  const region = one(document, 'span[aria-live="polite"]');
-  const observer = new MutationObserver(() => {
-    const text = region.textContent.trim();
-    if (text) said.push(text);
-  });
-  observer.observe(region, { childList: true, characterData: true, subtree: true });
-  onTestFinished(() => {
-    observer.disconnect();
-  });
-  return said;
-}
 
 describe('the whole row', () => {
   it('has one button that names the view, the views as links behind it, and every tool', async () => {
@@ -689,220 +536,6 @@ describe('the properties a view shows', () => {
     expect(toolButton('properties')).toHaveAccessibleName('Properties (2)');
     await workspace.undoLast();
     expect(fields().shownProperties).toEqual([STATUS]);
-  });
-});
-
-describe('the filter', () => {
-  const nested: FilterGroup = {
-    operation: 'or',
-    filters: [
-      { propertyId: STATUS, condition: 'includes', values: ['todo'] },
-      { propertyId: 'title', condition: 'contains', values: ['mm'] },
-    ],
-  };
-  /** A group in the filter with one deeper than the editor goes in it, as another client can write it. */
-  const wrapper: FilterGroup = { operation: 'and', filters: [nested] };
-  /** What a condition begins with. */
-  const condition = { propertyId: STATUS, condition: 'includes' as const, values: [] };
-  const and = (...filters: FilterGroup['filters']): FilterGroup => ({ operation: 'and', filters });
-
-  async function openFilter(): Promise<HTMLElement> {
-    await fireEvent.click(toolButton('filter'));
-    return screen.findByTestId('filter-editor');
-  }
-  const rows = (editor: HTMLElement): HTMLElement[] => all('[data-filter-row]', editor);
-  const add = (editor: HTMLElement): Promise<void> =>
-    press(one(editor, '[data-tool="add-filter"]'));
-  const slot = (row: HTMLElement | undefined, name: string): HTMLElement =>
-    one(row, `[data-slot="${name}"]`);
-
-  it('gets a condition, changes its property and condition, and saves typed text on Enter', async () => {
-    const { view, fields, board } = await mount('List');
-    const editor = await openFilter();
-    expect(editor).toHaveTextContent('No conditions');
-    await add(editor);
-    expect(fields().filter.filters).toEqual([condition]);
-    expect(toolButton('filter')).toHaveAccessibleName('Filter (1)');
-
-    await openMenu(slot(rows(editor)[0], 'filter-property'));
-    // What cannot be filtered by is not offered; the title is.
-    await menuLine('Title');
-    expect(lineTexts()).toEqual(['Title', 'Status', 'Owner', 'Note']);
-    await choose('Title');
-    await settled();
-    const title = { propertyId: 'title', condition: 'is', values: [] };
-    expect(fields().filter.filters).toEqual([title]);
-
-    await pick(slot(rows(editor)[0], 'filter-condition'), 'contains');
-    const text = within(editor).getByLabelText('Value for Title');
-    await fireEvent.input(text, { target: { value: 'mm' } });
-    // Typing alone saves nothing.
-    await settled();
-    expect(fields().filter.filters).toEqual([{ ...title, condition: 'contains' }]);
-    await fireEvent.keyDown(text, { key: 'Enter' });
-    await settled();
-    expect(fields().filter.filters).toEqual([{ ...title, condition: 'contains', values: ['mm'] }]);
-    expect(board.cardsOf(view()).map((card) => card.title)).toEqual(['Gamma']);
-  });
-
-  it('saves text that was typed and not confirmed when the field goes away', async () => {
-    const { view, fields, board, unmount } = await mount('List');
-    const startsWith = { propertyId: 'note', condition: 'startsWith' as const };
-    await board.setViewFields(view().id, { filter: and({ ...startsWith, values: ['a'] }) });
-    const text = within(await openFilter()).getByLabelText('Value for Note');
-    expect(text).toHaveValue('a');
-    await fireEvent.input(text, { target: { value: 'ab' } });
-    unmount();
-    await settled();
-    expect(fields().filter.filters).toEqual([{ ...startsWith, values: ['ab'] }]);
-  });
-
-  it('follows a change somebody else made while the editor is open', async () => {
-    const { view, board } = await mount('List');
-    const editor = await openFilter();
-    await add(editor);
-    await board.setViewFields(view().id, {
-      filter: and({ propertyId: 'note', condition: 'endsWith', values: ['z'] }),
-    });
-    await tick();
-    expect(slot(rows(editor)[0], 'filter-property')).toHaveTextContent('Note');
-    expect(slot(rows(editor)[0], 'filter-condition')).toHaveTextContent('ends with');
-    expect(within(editor).getByLabelText('Value for Note')).toHaveValue('z');
-  });
-
-  it('keeps a group deeper than it goes through adding, changing and removing', async () => {
-    const { view, fields, board, workspace } = await mount('List');
-    await board.setViewFields(view().id, { filter: and(wrapper) });
-    workspace.undo.clear();
-    const stored = fields().filter.filters[0];
-    expect(toolButton('filter')).toHaveAccessibleName('Filter (2)');
-
-    const editor = await openFilter();
-    expect(within(editor).getByTestId('filter-nested')).toHaveTextContent(
-      'Nested groups of conditions: 1.',
-    );
-    expect(rows(editor)).toHaveLength(0);
-
-    await add(editor);
-    // The group's conditions are not the filter's: the first free property is still the first one.
-    expect(fields().filter).toEqual(and(wrapper, condition));
-    expect(fields().filter.filters[0]).toEqual(stored);
-
-    // With two parts there is a choice between all and any.
-    // The first "Any condition" is the filter's own; the group's comes after it.
-    const [any] = within(editor).getAllByText('Any condition');
-    if (!any) throw new Error('no "Any condition"');
-    await press(any);
-    expect(fields().filter).toEqual({ operation: 'or', filters: [wrapper, condition] });
-
-    await pick(slot(rows(editor)[0], 'filter-condition'), 'is empty');
-    expect(fields().filter.filters[0]).toEqual(wrapper);
-    expect(rows(editor)[0]?.querySelector('[data-slot="property-select"]')).toBeNull();
-
-    await press(one(rows(editor)[0], '[data-remove]'));
-    expect(fields().filter).toEqual({ operation: 'or', filters: [wrapper] });
-    // The focus is not left on the button that went away with its line.
-    expect(one(editor, '[data-tool="add-filter"]')).toHaveFocus();
-
-    // Undo, step by step, back to the filter as it was, the group whole at every step.
-    for (let step = 0; step < 4; step += 1) {
-      await workspace.undoLast();
-      expect(fields().filter.filters[0]).toEqual(wrapper);
-    }
-    expect(fields().filter).toEqual(and(wrapper));
-    expect(workspace.canUndo).toBe(false);
-  });
-
-  it('makes a group, asks all of it, adds to it, takes it apart and deletes one', async () => {
-    const { fields } = await mount('List');
-    const editor = await openFilter();
-    await add(editor);
-    const addGroup = one(editor, '[data-tool="add-group"]');
-    await press(addGroup);
-    // The group asks the other of what the filter asks, with one condition to begin with.
-    expect(fields().filter).toEqual(and(condition, { operation: 'or', filters: [condition] }));
-    // The one group there is: second at first, last after the filter has more parts.
-    const box = (): HTMLElement => one(editor, '[data-filter-group]');
-    expect(rows(box())).toHaveLength(1);
-    expect(rows(editor)).toHaveLength(2);
-    // One condition: nothing to choose between yet.
-    expect(box().querySelector('[role="radiogroup"]')).toBeNull();
-
-    await press(slot(box(), 'add-to-group'));
-    expect(rows(box())).toHaveLength(2);
-    const group = (): FilterGroup => fields().filter.filters[1] as FilterGroup;
-    expect(group().filters).toHaveLength(2);
-    expect(group().filters[1]).not.toEqual(condition);
-    await press(within(box()).getByText('All conditions'));
-    expect(group().operation).toBe('and');
-    expect(fields().filter.operation).toBe('and');
-
-    // A condition of the group is changed where it is.
-    await pick(slot(rows(box())[0], 'filter-condition'), 'is empty');
-    expect(group().filters[0]).toEqual({ ...condition, condition: 'isEmpty' });
-    expect(fields().filter.filters[0]).toEqual(condition);
-
-    const withoutGroup = (): void => {
-      expect(fields().filter.filters).toHaveLength(3);
-      expect(editor.querySelector('[data-filter-group]')).toBeNull();
-    };
-    await pick(slot(box(), 'group-menu'), 'Ungroup');
-    withoutGroup();
-    expect(one(editor, '[data-tool="add-filter"]')).toHaveFocus();
-
-    await press(addGroup);
-    await pick(slot(box(), 'group-menu'), 'Delete the group');
-    withoutGroup();
-
-    // The group goes with its last condition.
-    await press(addGroup);
-    expect(fields().filter.filters).toHaveLength(4);
-    await press(one(rows(box())[0], '[data-remove]'));
-    withoutGroup();
-  });
-});
-
-describe('the sort', () => {
-  it('adds, reverses, moves and removes lines, and says what a sort turns off', async () => {
-    const { fields } = await mount('List');
-    await fireEvent.click(toolButton('sort'));
-    const editor = await screen.findByTestId('sort-editor');
-    const labelled = (name: string): HTMLElement => within(editor).getByLabelText(name);
-    expect(editor).toHaveTextContent('No sort');
-    expect(within(editor).queryByTestId('sort-notice')).toBeNull();
-
-    const add = one(editor, '[data-tool="add-sort"]');
-    // A property is sorted by once.
-    for (const [offered, name] of [
-      [['Title', 'Status', 'Owner', 'Note'], 'Status'],
-      [['Title', 'Owner', 'Note'], 'Title'],
-    ] as const) {
-      await openMenu(add);
-      await menuLine('Title');
-      expect(lineTexts()).toEqual(offered);
-      await choose(name);
-      await settled();
-    }
-    const byStatus = { propertyId: STATUS, reversed: false };
-    expect(fields().sort).toEqual([byStatus, { propertyId: '__title', reversed: false }]);
-    expect(within(editor).getByTestId('sort-notice')).toHaveTextContent('cannot be dragged');
-    expect(toolButton('sort')).toHaveAccessibleName('Sort (2)');
-
-    await press(labelled('Title: Ascending. Press to reverse.'));
-    expect(fields().sort[1]).toEqual({ propertyId: '__title', reversed: true });
-    expect(labelled('Title: Descending. Press to reverse.')).toHaveTextContent('Descending');
-
-    expect(labelled('Move Status up')).toBeDisabled();
-    expect(labelled('Move Title down')).toBeDisabled();
-    await press(labelled('Move Title up'));
-    expect(fields().sort.map((option) => option.propertyId)).toEqual(['__title', STATUS]);
-    expect(one(editor, '[role="status"]')).toHaveTextContent('Title is now number 1 of 2.');
-    // The button that was pressed is off now; the focus is on the line's other one.
-    expect(labelled('Move Title down')).toHaveFocus();
-
-    await press(labelled('Remove the sort by Title'));
-    expect(fields().sort).toEqual([byStatus]);
-    expect(add).toHaveFocus();
   });
 });
 

@@ -17,6 +17,11 @@ export interface Point {
   y: number;
 }
 
+/** What the columns of the seeded status board hold. */
+export const TASKS = ['Project schedule', 'Status board'] as const;
+export const PLANNED = ['Build', 'Write the help pages', 'Test', 'Launch'];
+export const IN_PROGRESS = ['Design the screens'];
+
 /** The configured device's viewport, less the sidebar used by its layout stage. */
 export function paneOf(info: TestInfo): number {
   const width = info.project.use.viewport?.width ?? 1280;
@@ -289,4 +294,23 @@ export class Finger {
       await this.move(await pointOn(target, down));
     }
   }
+}
+
+/** Opens the menu of a card and chooses a line. */
+export async function cardMenu(page: Page, title: string, action: string): Promise<void> {
+  await page.getByRole('button', { name: `Card menu: ${title}` }).click();
+  await choose(page, action);
+}
+
+export async function columnMenu(page: Page, name: string, action: string): Promise<void> {
+  await page.getByRole('button', { name: `Column menu: ${name}` }).click();
+  await choose(page, action);
+}
+
+/** Whether a column lies wholly inside the board's box. */
+export async function inView(page: Page, name: string): Promise<boolean> {
+  const box = await column(page, name).boundingBox();
+  const within = await kanban(page).boundingBox();
+  if (!box || !within) return false;
+  return box.x >= within.x - 1 && box.x + box.width <= within.x + within.width + 1;
 }

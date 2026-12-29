@@ -5,8 +5,11 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 
+import type { MemoryBackend } from '../src/lib/state/memory/backend.ts';
+
 import { WORKSPACE } from './address.ts';
-import { openApp, pressInBar } from './shell.support.ts';
+import { hideTree, seedCourse, serveSharedCourse } from './course.support.ts';
+import { type Dev, openApp, pressInBar } from './shell.support.ts';
 import { goInside } from './wiki.support.ts';
 
 test.describe.configure({ mode: 'parallel', timeout: 90_000 });
@@ -16,65 +19,15 @@ async function fromCourseMenu(
   page: Page,
   action: 'add-meeting' | 'add-exam' | 'edit-course' | 'delete-course',
 ): Promise<void> {
-  const opener = page.getByTestId('open-unit-tree');
-  if ((await opener.isVisible()) && (await opener.getAttribute('aria-expanded')) === 'true') {
-    await page.getByTestId('unit-tree-panel').press('Escape');
-    await expect(opener).toHaveAttribute('aria-expanded', 'false');
-  }
+  await hideTree(page);
   await pressInBar(page, action);
 }
 
-interface DevCourse {
-  createCourse(
-    workspaceId: string,
-    draft: { title: string; visibility: 'open' | 'private'; minimumRole?: 'viewer' | 'editor' },
-  ): Promise<{ id: string }>;
-  createUnit(
-    courseId: string,
-    draft: { kind?: 'unit' | 'chapter'; title?: string },
-  ): Promise<{ id: string }>;
-  meetings: {
-    create(
-      courseId: string,
-      draft: {
-        title: string;
-        startsAt: number;
-        location?: string;
-        presenterId?: string | null;
-        hostId?: string | null;
-        unitIds?: string[];
-        notes?: string;
-      },
-    ): Promise<{ id: string }>;
-    putAttendance(
-      courseId: string,
-      meetingId: string,
-      userId: string,
-      update: { status: 'present' | 'late' | 'absent' | 'excused' },
-    ): Promise<unknown>;
-  };
-  exams: {
-    create(
-      courseId: string,
-      draft: { title: string; examDate?: string | null; maxScore: number; description?: string },
-    ): Promise<{ id: string }>;
-    putMyScore(
-      courseId: string,
-      examId: string,
-      update: { score: number; note?: string },
-    ): Promise<unknown>;
-  };
-}
-
-interface Dev {
-  backend: {
-    userId: string;
-    addMember(containerId: string, userId: string, role: string): Promise<unknown>;
-    course: DevCourse;
-  };
-  someoneElse(index?: number): { userId: string; course: DevCourse };
-  notifyUpcomingMeeting(courseId: string, meetingId: string): void;
-  eraseUser(userId: string): void;
+/** What these tests ask of the page besides: which of the others, and what a server does by itself. */
+interface MeetingDev extends Dev {
+  someoneElse: (index?: number) => MemoryBackend;
+  notifyUpcomingMeeting: (courseId: string, meetingId: string) => void;
+  eraseUser: (userId: string) => void;
 }
 
 test('manages study meetings, shared attendance, exams, personal scores, tombstones, and meeting_upcoming notifications', async ({
@@ -82,28 +35,23 @@ test('manages study meetings, shared attendance, exams, personal scores, tombsto
 }) => {
   await openApp(page);
 
-  const ids = await page.evaluate(async (wsId) => {
-    const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-    const other = dev.someoneElse(0);
-    const third = dev.someoneElse(1);
-    const course = await dev.backend.course.createCourse(wsId, {
-      title: 'Operating Systems',
-      visibility: 'open',
-      minimumRole: 'viewer',
-    });
-    await dev.backend.addMember(course.id, other.userId, 'viewer');
-    await dev.backend.addMember(course.id, third.userId, 'viewer');
-    const unit = await dev.backend.course.createUnit(course.id, {
-      kind: 'unit',
-      title: 'Virtual Memory',
-    });
-    return {
-      courseId: course.id,
-      unitId: unit.id,
-      meId: dev.backend.userId,
-      otherId: other.userId,
-    };
-  }, WORKSPACE);
+  const { courseId, unitIds } = await seedCourse(
+    page,
+    'reader',
+    { title: 'Operating Systems', minimumRole: 'viewer' },
+    [{ title: 'Virtual Memory' }],
+  );
+  const ids = await page.evaluate(
+    async ([course = '', unitId = '']) => {
+      const { backend } = window.fvociDev;
+      const { someoneElse } = window.fvociDev as MeetingDev;
+      const [other, third] = [someoneElse(0), someoneElse(1)];
+      await backend.addMember(course, other.userId, 'viewer');
+      await backend.addMember(course, third.userId, 'viewer');
+      return { courseId: course, unitId, meId: backend.userId, otherId: other.userId };
+    },
+    [courseId, unitIds[0]],
+  );
 
   await goInside(page, `/w/${WORKSPACE}/courses/${ids.courseId}`);
   // No meeting and no exam yet: no tabs of them, and the course menu makes the first.
@@ -190,16 +138,15 @@ test('manages study meetings, shared attendance, exams, personal scores, tombsto
 
   // k-anonymity: with 1 other score + own score (2 total, only 1 other), average stays hidden!
   const examId = (await examCard.getAttribute('data-exam-id')) ?? '';
-  await page.evaluate(
-    async ({ courseId, eid }) => {
-      const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-      await dev.someoneElse(0).course.exams.putMyScore(courseId, eid, {
-        score: 95,
-        note: 'OTHER_SECRET_NOTE',
-      });
-    },
-    { courseId: ids.courseId, eid: examId },
-  );
+  const scoredBy = (index: number, score: number, note: string): Promise<unknown> =>
+    page.evaluate(
+      (by) =>
+        (window.fvociDev as MeetingDev)
+          .someoneElse(by.index)
+          .course.exams.putMyScore(by.courseId, by.examId, { score: by.score, note: by.note }),
+      { index, score, note, courseId, examId },
+    );
+  await scoredBy(0, 95, 'OTHER_SECRET_NOTE');
   await examCard.getByTestId('exam-my-score-input').fill('85');
   await examCard.getByTestId('exam-my-note-input').fill('Need more practice on TLBs');
   await examCard.getByTestId('exam-my-score-save').click();
@@ -211,16 +158,7 @@ test('manages study meetings, shared attendance, exams, personal scores, tombsto
   await expect(examCard).not.toContainText('OTHER_SECRET_NOTE');
 
   // 3rd member submits score (90) -> now 2 other scores exist, so average (90 / 100) is shown!
-  await page.evaluate(
-    async ({ courseId, eid }) => {
-      const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-      await dev.someoneElse(1).course.exams.putMyScore(courseId, eid, {
-        score: 90,
-        note: 'THIRD_SECRET_NOTE',
-      });
-    },
-    { courseId: ids.courseId, eid: examId },
-  );
+  await scoredBy(1, 90, 'THIRD_SECRET_NOTE');
   await page.getByTestId('course-tab-meetings').click();
   await page.getByTestId('course-tab-exams').click();
   const refreshedCard = page.getByTestId('exam-card').first();
@@ -236,11 +174,10 @@ test('manages study meetings, shared attendance, exams, personal scores, tombsto
 
   // Trigger `meeting_upcoming` notification and click it from the bell -> opens Meetings tab & focuses meeting!
   await page.evaluate(
-    ({ courseId, mid }) => {
-      const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-      dev.notifyUpcomingMeeting(courseId, mid);
+    ([course = '', meeting = '']) => {
+      (window.fvociDev as MeetingDev).notifyUpcomingMeeting(course, meeting);
     },
-    { courseId: ids.courseId, mid: meetingId },
+    [courseId, meetingId],
   );
 
   // Open notifications bell (or mobile bar menu on narrow viewport).
@@ -265,8 +202,7 @@ test('manages study meetings, shared attendance, exams, personal scores, tombsto
 
   // Erasing the other user preserves meeting presenter & attendance as "Deleted user".
   await page.evaluate((uid) => {
-    const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-    dev.eraseUser(uid);
+    (window.fvociDev as MeetingDev).eraseUser(uid);
   }, ids.otherId);
   await goInside(page, `/w/${WORKSPACE}/courses/${ids.courseId}?tab=meetings`);
   const reloadedCard = page.getByTestId('meeting-card').first();
@@ -283,29 +219,15 @@ test('isolates unjoined open-course readers and strips all meetings/exams UI & r
 }) => {
   await openApp(page);
 
-  const courseId = await page.evaluate(async (wsId) => {
-    const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-    const other = dev.someoneElse();
-    const course = await other.course.createCourse(wsId, {
-      title: 'Open Linear Algebra',
-      visibility: 'open',
-      minimumRole: 'viewer',
-    });
-    await other.course.createUnit(course.id, { kind: 'unit', title: 'Eigenvalues' });
-    await other.course.meetings.create(course.id, {
-      title: 'Open Review',
-      startsAt: Date.UTC(2026, 11, 2, 14, 0, 0),
-    });
-    const exam = await other.course.exams.create(course.id, {
-      title: 'Quiz 1',
-      maxScore: 20,
-    });
-    await other.course.exams.putMyScore(course.id, exam.id, {
-      score: 18,
-      note: 'PRIVATE_CREATOR_NOTE',
-    });
-    return course.id;
-  }, WORKSPACE);
+  const algebra = { title: 'Open Linear Algebra', minimumRole: 'viewer' } as const;
+  const { courseId } = await seedCourse(page, 'somebody', algebra, [{ title: 'Eigenvalues' }]);
+  await page.evaluate(async (id) => {
+    const { meetings, exams } = window.fvociDev.someoneElse().course;
+    const startsAt = Date.UTC(2026, 11, 2, 14, 0, 0);
+    await meetings.create(id, { title: 'Open Review', startsAt });
+    const exam = await exams.create(id, { title: 'Quiz 1', maxScore: 20 });
+    await exams.putMyScore(id, exam.id, { score: 18, note: 'PRIVATE_CREATOR_NOTE' });
+  }, courseId);
 
   // Unjoined reader sees meetings read-only with no prompt of its own, and exams average without score input or creator's note.
   await goInside(page, `/w/${WORKSPACE}/courses/${courseId}?tab=meetings`);
@@ -322,103 +244,34 @@ test('isolates unjoined open-course readers and strips all meetings/exams UI & r
   await expect(page.getByTestId('course-exams-tab')).not.toContainText('PRIVATE_CREATOR_NOTE');
 
   // Public shared link makes zero /meetings or /exams requests and shows zero tabs.
-  const sharedCourseId = '01930000-0000-7000-8000-00000000dd01';
-  const sharedUnitId = '01930000-0000-7000-8000-00000000dd02';
-  const forbiddenCalls: string[] = [];
-  await page.route('**/api/v1/**', async (route) => {
-    const pathname = new URL(route.request().url()).pathname;
-    if (pathname.includes('/meetings') || pathname.includes('/exams')) {
-      forbiddenCalls.push(pathname);
-      await route.fulfill({ status: 500, json: { detail: 'forbidden on shared link' } });
-      return;
-    }
-    if (pathname === `/api/v1/shared/${sharedCourseId}`) {
-      await route.fulfill({
-        json: {
-          id: sharedCourseId,
-          workspaceId: '',
-          kind: 'course',
-          title: 'Public Shared Course',
-          visibility: 'private',
-          icon: '',
-          description: '',
-          cardProperties: [],
-          properties: {},
-          createdBy: '',
-          modifiedBy: '',
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      });
-      return;
-    }
-    if (pathname === `/api/v1/shared/${sharedCourseId}/units`) {
-      await route.fulfill({
-        json: [
-          {
-            id: sharedUnitId,
-            kind: 'unit',
-            parentId: '',
-            title: 'Public Unit',
-            order: 'a',
-            createdAt: 1,
-            updatedAt: 1,
-          },
-        ],
-      });
-      return;
-    }
-    if (pathname === `/api/v1/shared/${sharedCourseId}/units/${sharedUnitId}`) {
-      await route.fulfill({
-        json: {
-          id: sharedUnitId,
-          courseId: sharedCourseId,
-          kind: 'unit',
-          parentId: '',
-          title: 'Public Unit',
-          order: 'a',
-          body: null,
-          createdBy: '',
-          modifiedBy: '',
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      });
-      return;
-    }
-    await route.fulfill({ status: 404, json: { detail: 'not found' } });
-  });
+  const id = '01930000-0000-7000-8000-00000000dd01';
+  const units = [{ id: '01930000-0000-7000-8000-00000000dd02', title: 'Public Unit' }];
+  const shared = { id, title: 'Public Shared Course', units };
+  const refused = await serveSharedCourse(page, shared, ['/meetings', '/exams']);
 
-  await page.goto(`/shared/${sharedCourseId}?r=tok`);
+  await page.goto(`/shared/${id}?r=tok`);
   await expect(page.getByTestId('shared-course')).toBeVisible();
   await expect(page.getByTestId('unit-title')).toHaveText('Public Unit');
   await expect(page.getByTestId('course-tabs')).toHaveCount(0);
   await expect(page.getByTestId('course-meetings-tab')).toHaveCount(0);
   await expect(page.getByTestId('course-exams-tab')).toHaveCount(0);
-  expect(forbiddenCalls).toEqual([]);
+  expect(refused).toEqual([]);
 });
 
 test('the first exam somebody else makes brings its tab as the reader comes back to the window', async ({
   page,
 }) => {
   await openApp(page);
-  const courseId = await page.evaluate(async (wsId) => {
-    const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-    const course = await dev.backend.course.createCourse(wsId, {
-      title: 'Compilers',
-      visibility: 'open',
-    });
-    await dev.backend.course.createUnit(course.id, { kind: 'unit', title: 'Parsing' });
-    return course.id;
-  }, WORKSPACE);
+  const { courseId } = await seedCourse(page, 'reader', { title: 'Compilers' }, [
+    { title: 'Parsing' },
+  ]);
   await goInside(page, `/w/${WORKSPACE}/courses/${courseId}`);
   await expect(page.getByTestId('course-screen')).toBeVisible();
   await expect(page.getByTestId('course-tabs')).toHaveCount(0);
 
   // Made elsewhere (the server tells nobody of exams): no tab while the reader is away.
   await page.evaluate(async (id) => {
-    const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-    await dev.backend.course.exams.create(id, { title: 'Final', maxScore: 50 });
+    await window.fvociDev.backend.course.exams.create(id, { title: 'Final', maxScore: 50 });
   }, courseId);
   await expect(page.getByTestId('course-tabs')).toHaveCount(0);
 

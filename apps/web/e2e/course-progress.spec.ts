@@ -7,96 +7,24 @@
  * - Public shared course (`/shared/...`) renders zero progress UI and makes zero
  *   `/progress` or `/progress/summary` network requests.
  */
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
 import { WORKSPACE } from './address.ts';
-import { barMenuLines, openApp, pressInBar, showSidebar, sidebar } from './shell.support.ts';
+import {
+  addChapter,
+  addUnit,
+  createFirstUnit,
+  hideTree,
+  newCourse,
+  seedCourse,
+  serveSharedCourse,
+  showTree,
+  unitTree,
+} from './course.support.ts';
+import { barMenuLines, openApp, pressInBar } from './shell.support.ts';
 import { goInside } from './wiki.support.ts';
 
 test.describe.configure({ mode: 'parallel', timeout: 90_000 });
-
-const ID = '[0-9a-f-]{36}';
-const ON_A_COURSE = new RegExp(`/w/${ID}/courses/(${ID})(/(${ID}))?$`);
-
-interface DevCourse {
-  createCourse(
-    workspaceId: string,
-    draft: { title: string; visibility: 'open' | 'private' },
-  ): Promise<{ id: string }>;
-  createUnit(
-    courseId: string,
-    draft: { kind?: 'unit' | 'chapter'; title?: string; parentId?: string },
-  ): Promise<{ id: string }>;
-  putUnitProgress(
-    courseId: string,
-    unitId: string,
-    update: { completed?: boolean; lastPosition?: string | null },
-  ): Promise<unknown>;
-}
-
-interface Dev {
-  backend: {
-    userId: string;
-    addMember(containerId: string, userId: string, role: string): Promise<unknown>;
-    course: DevCourse;
-  };
-  someoneElse(): {
-    userId: string;
-    course: DevCourse;
-    addMember(containerId: string, userId: string, role: string): Promise<unknown>;
-  };
-}
-
-const unitTree = (page: Page): Locator => page.getByTestId('unit-tree');
-
-async function showTree(page: Page): Promise<void> {
-  const opener = page.getByTestId('open-unit-tree');
-  if ((await opener.isVisible()) && (await opener.getAttribute('aria-expanded')) !== 'true') {
-    await opener.click();
-  }
-  await expect(unitTree(page)).toBeVisible();
-}
-
-async function hideTree(page: Page): Promise<void> {
-  const opener = page.getByTestId('open-unit-tree');
-  if (!(await opener.isVisible()) || (await opener.getAttribute('aria-expanded')) !== 'true') {
-    return;
-  }
-  await page
-    .getByTestId('unit-tree-panel')
-    .getByRole('button', { name: 'Close the units' })
-    .click();
-  await expect(opener).toHaveAttribute('aria-expanded', 'false');
-}
-
-async function newCourse(page: Page, title: string): Promise<string> {
-  await showSidebar(page);
-  await sidebar(page).getByTestId('add-board').click();
-  const picker = page.getByTestId('template-picker');
-  await picker.getByTestId('new-title').fill(title);
-  await picker.getByTestId('new-course').click();
-  await expect(page).toHaveURL(ON_A_COURSE);
-  await expect(page.getByTestId('course-screen')).toBeVisible();
-  const match = new RegExp(`/courses/(${ID})`).exec(new URL(page.url()).pathname);
-  return match?.[1] ?? '';
-}
-
-async function addChapter(page: Page, title: string): Promise<void> {
-  await showTree(page);
-  await page.getByTestId('new-chapter').click();
-  const dialog = page.getByTestId('chapter-name-dialog');
-  await dialog.getByTestId('chapter-name-input').fill(title);
-  await dialog.getByTestId('chapter-name-submit').click();
-  await expect(dialog).toBeHidden();
-}
-
-async function nameTheUnit(page: Page, title: string): Promise<void> {
-  const field = page.getByTestId('unit-title');
-  await expect(field).toBeFocused();
-  await page.keyboard.type(title);
-  await page.keyboard.press('Enter');
-  await expect(unitTree(page).locator(`[role="treeitem"][aria-label="${title}"]`)).toBeAttached();
-}
 
 test('tracks completion, retake, lastPosition, tree checkmarks (no chapter mark), and members dialog rates', async ({
   page,
@@ -115,16 +43,13 @@ test('tracks completion, retake, lastPosition, tree checkmarks (no chapter mark)
   // Add 1 chapter + 2 units.
   await addChapter(page, 'Module 1');
   await hideTree(page);
-  await page.getByTestId('course-first-unit').click();
-  await nameTheUnit(page, 'Unit One');
+  await createFirstUnit(page, 'Unit One');
 
-  await showTree(page);
-  await page.getByTestId('new-unit').click();
-  await nameTheUnit(page, 'Unit Two');
+  await addUnit(page, 'Unit Two');
 
   // Add another enrolled member so the members dialog shows multiple learners.
   await page.evaluate(async (id) => {
-    const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
+    const dev = window.fvociDev;
     await dev.backend.addMember(id, dev.someoneElse().userId, 'viewer');
   }, courseId);
 
@@ -203,23 +128,20 @@ test('keeps unjoined open-course reader read-only until joining, and isolates pu
   await openApp(page);
 
   // Another user creates an open course with 2 units and completes 1 of them.
-  const openCourseId = await page.evaluate(async (wsId) => {
-    const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-    const other = dev.someoneElse();
-    const course = await other.course.createCourse(wsId, {
-      title: 'Open Seminar',
-      visibility: 'open',
-    });
-    const u1 = await other.course.createUnit(course.id, { kind: 'unit', title: 'Reading 1' });
-    await other.course.createUnit(course.id, { kind: 'unit', title: 'Reading 2' });
-    await other.course.putUnitProgress(course.id, u1.id, {
-      completed: true,
-      lastPosition: 'private-note-99',
-    });
-    return course.id;
-  }, WORKSPACE);
+  const { courseId, unitIds } = await seedCourse(page, 'somebody', { title: 'Open Seminar' }, [
+    { title: 'Reading 1' },
+    { title: 'Reading 2' },
+  ]);
+  await page.evaluate(
+    ([course = '', unit = '']) =>
+      window.fvociDev.someoneElse().course.putUnitProgress(course, unit, {
+        completed: true,
+        lastPosition: 'private-note-99',
+      }),
+    [courseId, unitIds[0]],
+  );
 
-  await goInside(page, `/w/${WORKSPACE}/courses/${openCourseId}`);
+  await goInside(page, `/w/${WORKSPACE}/courses/${courseId}`);
   await expect(page.getByTestId('course-join')).toBeVisible();
 
   // Unjoined reader: asked by the banner alone, no toggle, no tree checkmarks, no private note.
@@ -252,98 +174,32 @@ test('keeps unjoined open-course reader read-only until joining, and isolates pu
   await expect(page.getByTestId('course-progress-text')).toHaveText('50% (1/2 units)');
 
   // Public shared course makes zero /progress or /progress/summary requests and renders no progress UI.
-  const sharedCourseId = '01930000-0000-7000-8000-00000000bb01';
-  const sharedUnitId = '01930000-0000-7000-8000-00000000bb02';
-  const progressCalls: string[] = [];
-  await page.route('**/api/v1/**', async (route) => {
-    const pathname = new URL(route.request().url()).pathname;
-    if (pathname.includes('/progress')) {
-      progressCalls.push(pathname);
-      await route.fulfill({ status: 500, json: { detail: 'forbidden on shared link' } });
-      return;
-    }
-    if (pathname === `/api/v1/shared/${sharedCourseId}`) {
-      await route.fulfill({
-        json: {
-          id: sharedCourseId,
-          workspaceId: '',
-          kind: 'course',
-          title: 'Public Study',
-          visibility: 'private',
-          icon: '',
-          description: '',
-          cardProperties: [],
-          properties: {},
-          createdBy: '',
-          modifiedBy: '',
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      });
-      return;
-    }
-    if (pathname === `/api/v1/shared/${sharedCourseId}/units`) {
-      await route.fulfill({
-        json: [
-          {
-            id: sharedUnitId,
-            kind: 'unit',
-            parentId: '',
-            title: 'Public Lesson',
-            order: 'a',
-            createdAt: 1,
-            updatedAt: 1,
-          },
-        ],
-      });
-      return;
-    }
-    if (pathname === `/api/v1/shared/${sharedCourseId}/units/${sharedUnitId}`) {
-      await route.fulfill({
-        json: {
-          id: sharedUnitId,
-          courseId: sharedCourseId,
-          kind: 'unit',
-          parentId: '',
-          title: 'Public Lesson',
-          order: 'a',
-          body: null,
-          createdBy: '',
-          modifiedBy: '',
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      });
-      return;
-    }
-    await route.fulfill({ status: 404, json: { detail: 'not found' } });
-  });
+  const id = '01930000-0000-7000-8000-00000000bb01';
+  const units = [{ id: '01930000-0000-7000-8000-00000000bb02', title: 'Public Lesson' }];
+  const refused = await serveSharedCourse(page, { id, title: 'Public Study', units }, [
+    '/progress',
+  ]);
 
-  await page.goto(`/shared/${sharedCourseId}?r=tok`);
+  await page.goto(`/shared/${id}?r=tok`);
   await expect(page.getByTestId('shared-course')).toBeVisible();
   await expect(page.getByTestId('unit-title')).toHaveText('Public Lesson');
   await expect(page.getByTestId('course-my-progress')).toHaveCount(0);
   await expect(page.getByTestId('unit-complete-toggle')).toHaveCount(0);
   await expect(page.getByTestId('unit-last-position')).toHaveCount(0);
   await expect(page.getByTestId('unit-tree-progress')).toHaveCount(0);
-  expect(progressCalls).toEqual([]);
+  expect(refused).toEqual([]);
 });
 
 test('a viewer of a course has its menu to save and print it, and nothing in it that changes it', async ({
   page,
 }) => {
   await openApp(page);
-  const courseId = await page.evaluate(async (wsId) => {
-    const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-    const other = dev.someoneElse();
-    const course = await other.course.createCourse(wsId, {
-      title: 'Read-only Seminar',
-      visibility: 'private',
-    });
-    await other.course.createUnit(course.id, { kind: 'unit', title: 'Reading 1' });
-    await other.addMember(course.id, dev.backend.userId, 'viewer');
-    return course.id;
-  }, WORKSPACE);
+  const seminar = { title: 'Read-only Seminar', visibility: 'private' } as const;
+  const { courseId } = await seedCourse(page, 'somebody', seminar, [{ title: 'Reading 1' }]);
+  await page.evaluate(async (id) => {
+    const { backend, someoneElse } = window.fvociDev;
+    await someoneElse().addMember(id, backend.userId, 'viewer');
+  }, courseId);
 
   await goInside(page, `/w/${WORKSPACE}/courses/${courseId}`);
   await expect(page.getByTestId('course-screen')).toBeVisible();

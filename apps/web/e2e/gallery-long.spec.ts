@@ -197,7 +197,8 @@ test.describe('a gallery of more cards than it draws', () => {
     const menu = page.getByRole('menu');
     await expect(menu).toBeVisible();
     await scrollBy(page, 6000);
-    await page.waitForTimeout(200);
+    // The window has followed: the cards that are in sight there are drawn.
+    await cardInSight(page);
     await expect(itemOf(page, cardId)).toBeAttached();
     await expect(menu).toBeVisible();
     await page.keyboard.press('Escape');

@@ -17,7 +17,7 @@
   import type { WorkItem } from '$lib/logic/my-work.ts';
   import { wallClockTime } from '$lib/logic/time.ts';
   import { minuteOfDay } from '$lib/logic/today-plan-items.ts';
-  import { blockKey, freeStart, placeBlock } from '$lib/logic/today-time-blocks.ts';
+  import { blockKey, freeStart } from '$lib/logic/today-time-blocks.ts';
   import { DeviceToday } from '$lib/state/device-today.svelte.ts';
   import { isGuest } from '$lib/state/people.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -60,12 +60,10 @@
   function planCard(cardId: string): PlannedCard | undefined {
     if (!plan) return undefined;
     const { timeZone } = workspace.regional;
-    const startMin = freeStart(plan.blocks, CARD_MIN, minuteOfDay(Date.now(), timeZone));
+    const from = minuteOfDay(Date.now(), timeZone);
+    const card = { kind: 'card', refId: cardId, durationMin: CARD_MIN } as const;
+    const startMin = plan.add(card, (blocks) => freeStart(blocks, CARD_MIN, from));
     if (startMin === undefined) return undefined;
-    const block = { kind: 'card', refId: cardId, startMin, durationMin: CARD_MIN } as const;
-    plan.change((blocks) => placeBlock(blocks, block));
-    // A day that is full takes no more, however much of it is free.
-    if (!planned.has(keyOf(cardId))) return undefined;
     const [hour, minute] = [Math.floor(startMin / 60), startMin % 60];
     return { at: wallClockTime(plan.place.date, hour, minute, timeZone), kept: plan.kept };
   }

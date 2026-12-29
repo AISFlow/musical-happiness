@@ -106,7 +106,7 @@ describe('the "…" of a board page', () => {
     const router = new Router('');
     const stop = router.listen();
     // A menu is placed by measuring its button, which a simulated page does not: its lines
-    // are found by their `data-action` (`header.test.ts` says more).
+    // are found by their `data-action` (`header.support.ts` says more).
     const more = async (line: string): Promise<void> => {
       const trigger = screen.getByTestId('view-header').querySelector('[data-tool="more"]');
       if (!(trigger instanceof HTMLElement)) throw new Error('no "…" in the header');

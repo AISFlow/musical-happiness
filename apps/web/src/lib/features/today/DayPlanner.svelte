@@ -29,7 +29,6 @@
     freeStart,
     MAX_BLOCKS,
     overlapsOf,
-    placeBlock,
     removeBlock,
     STEP_MIN,
     swapBlock,
@@ -106,12 +105,12 @@
     }),
   );
 
-  /** Where `item` goes when it is added; undefined where nothing that long is free. */
-  function startFor(item: PlanItem): number | undefined {
+  /** Where `item` goes among `blocks` when it is added; undefined where nothing that long is free. */
+  function startFor(item: PlanItem, blocks: readonly TimeBlock[]): number | undefined {
     if (into === 'next' && item.startMin !== undefined) return item.startMin;
     const part = DAY_PARTS.find((one) => one.part === into);
     const from = Math.max(nowMin, part?.from ?? DAY_START_MIN);
-    return freeStart(plan.blocks, item.durationMin, from, part?.to);
+    return freeStart(blocks, item.durationMin, from, part?.to);
   }
 
   /** What a block is of; no more than its kind until today's list says whether it is still on it. */
@@ -130,14 +129,12 @@
   }
 
   function add(item: PlanItem): void {
-    const startMin = startFor(item);
-    if (startMin === undefined) {
-      said = m.today_plan_no_room({ title: itemTitle(item) });
-      return;
-    }
-    const { kind, refId, durationMin } = item;
-    plan.change((blocks) => placeBlock(blocks, { kind, refId, startMin, durationMin }));
-    said = m.today_plan_added({ title: itemTitle(item), time: timeText(startMin) });
+    const title = itemTitle(item);
+    const startMin = plan.add(item, (blocks) => startFor(item, blocks));
+    said =
+      startMin === undefined
+        ? m.today_plan_no_room({ title })
+        : m.today_plan_added({ title, time: timeText(startMin) });
   }
 
   /**
@@ -281,7 +278,7 @@
         <ul class="day-plan-list day-plan-choices">
           {#each waiting as item (item.key)}
             {@const title = itemTitle(item)}
-            {@const room = !full && startFor(item) !== undefined}
+            {@const room = !full && startFor(item, plan.blocks) !== undefined}
             <li class="flex items-center gap-2 rounded-md border py-1 pr-1 pl-3">
               <span class="min-w-0 flex-1">
                 <span class="block truncate text-sm" {title}>{title}</span>

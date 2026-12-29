@@ -5,60 +5,12 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { WORKSPACE } from './address.ts';
+import { seedCourse, serveSharedCourse, utcDay } from './course.support.ts';
 import { openApp, showSidebar, sidebar } from './shell.support.ts';
 import { goInside } from './wiki.support.ts';
 
 test.describe.configure({ mode: 'parallel', timeout: 90_000 });
 test.use({ timezoneId: 'UTC' });
-
-interface DevReviews {
-  scheduleUnitReview(
-    courseId: string,
-    unitId: string,
-    request: { intervalDays?: number; scheduledDate?: string },
-  ): Promise<{ id: string }>;
-  createUnitNote(
-    courseId: string,
-    unitId: string,
-    request: { kind: 'question' | 'mistake' | 'review'; content: string },
-  ): Promise<{ id: string }>;
-}
-
-interface DevCourse {
-  createCourse(
-    workspaceId: string,
-    draft: { title: string; visibility: 'open' | 'private' },
-  ): Promise<{ id: string }>;
-  createUnit(
-    courseId: string,
-    draft: { kind?: 'unit' | 'chapter'; title?: string; parentId?: string },
-  ): Promise<{ id: string }>;
-  reviews: DevReviews;
-}
-
-interface Dev {
-  backend: {
-    userId: string;
-    course: DevCourse;
-    world: {
-      now(): number;
-      newId(): string;
-      blocks: Map<string, { id: string; containerId: string; type: string; title: string }>;
-      containers: Map<string, { id: string; workspaceId: string; kind?: string }>;
-      notifications: Map<string, unknown[]>;
-      tellUsers(userIds: readonly string[], change: { kind: 'notifications' }): void;
-    };
-  };
-  someoneElse(): { userId: string; course: DevCourse };
-}
-
-function isoDateOffset(daysOffset: number): string {
-  const now = new Date(Date.now() + daysOffset * 24 * 60 * 60 * 1000);
-  const yyyy = String(now.getUTCFullYear()).padStart(4, '0');
-  const mm = String(now.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(now.getUTCDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-}
 
 async function openCourseUnit(page: Page, courseId: string, unitId: string): Promise<void> {
   await goInside(page, `/w/${WORKSPACE}/courses/${courseId}/${unitId}`);
@@ -70,24 +22,15 @@ test('completes unit with interval suggestion, manages Today reviews, CRUDs pers
 }) => {
   await openApp(page);
 
-  const created = await page.evaluate(async (wsId) => {
-    const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-    const course = await dev.backend.course.createCourse(wsId, {
-      title: 'Spaced Repetition 101',
-      visibility: 'private',
-    });
-    const u1 = await dev.backend.course.createUnit(course.id, {
-      kind: 'unit',
-      title: 'Active Recall',
-    });
-    const u2 = await dev.backend.course.createUnit(course.id, {
-      kind: 'unit',
-      title: 'Interleaving',
-    });
-    return { courseId: course.id, u1Id: u1.id, u2Id: u2.id };
-  }, WORKSPACE);
+  const {
+    courseId,
+    unitIds: [u1Id = '', u2Id = ''],
+  } = await seedCourse(page, 'reader', { title: 'Spaced Repetition 101', visibility: 'private' }, [
+    { title: 'Active Recall' },
+    { title: 'Interleaving' },
+  ]);
 
-  await openCourseUnit(page, created.courseId, created.u1Id);
+  await openCourseUnit(page, courseId, u1Id);
 
   // 1. Complete unit -> interval suggestion bar appears with 1d recommended -> schedule 3d.
   await page.getByTestId('unit-complete-toggle').click();
@@ -141,16 +84,13 @@ test('completes unit with interval suggestion, manages Today reviews, CRUDs pers
   await expect(notesPanel.getByTestId('unit-notes-empty')).toBeVisible();
 
   // 3. Schedule an overdue review on Unit 2 -> open "Today's reviews" via sidebar <button>.
-  const pastDate = isoDateOffset(-2);
   await page.evaluate(
-    async ({ courseId, u2Id, scheduledDate }) => {
-      const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-      await dev.backend.course.reviews.scheduleUnitReview(courseId, u2Id, {
+    ([course = '', unit = '', scheduledDate = '']) =>
+      window.fvociDev.backend.course.reviews.scheduleUnitReview(course, unit, {
         scheduledDate,
         intervalDays: 1,
-      });
-    },
-    { courseId: created.courseId, u2Id: created.u2Id, scheduledDate: pastDate },
+      }),
+    [courseId, u2Id, utcDay(-2)],
   );
 
   await showSidebar(page);
@@ -169,17 +109,16 @@ test('completes unit with interval suggestion, manages Today reviews, CRUDs pers
 
   // 4. `review_due` notification jumps straight to Unit 2.
   await page.evaluate(
-    ({ courseId, u2Id }) => {
-      const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-      const world = dev.backend.world;
+    ([containerId = '', blockId = '']) => {
+      const { userId, world } = window.fvociDev.backend;
       const now = world.now();
-      const theirs = world.notifications.get(dev.backend.userId) ?? [];
+      const theirs = world.notifications.get(userId) ?? [];
       theirs.push({
         id: world.newId(),
-        recipientId: dev.backend.userId,
+        recipientId: userId,
         kind: 'review_due',
-        blockId: u2Id,
-        containerId: courseId,
+        blockId,
+        containerId,
         commentId: '',
         actorId: '',
         doers: [],
@@ -188,10 +127,10 @@ test('completes unit with interval suggestion, manages Today reviews, CRUDs pers
         updatedAt: now,
         readAt: 0,
       });
-      world.notifications.set(dev.backend.userId, theirs);
-      world.tellUsers([dev.backend.userId], { kind: 'notifications' });
+      world.notifications.set(userId, theirs);
+      world.tellUsers([userId], { kind: 'notifications' });
     },
-    { courseId: created.courseId, u2Id: created.u2Id },
+    [courseId, u2Id],
   );
 
   const openBell = page.getByTestId('open-notifications');
@@ -204,7 +143,7 @@ test('completes unit with interval suggestion, manages Today reviews, CRUDs pers
   const notifLink = page.getByTestId('notifications').getByRole('link', { name: /Interleaving/ });
   await expect(notifLink).toBeVisible();
   await notifLink.click();
-  await expect(page).toHaveURL(new RegExp(`/courses/${created.courseId}/${created.u2Id}$`));
+  await expect(page).toHaveURL(new RegExp(`/courses/${courseId}/${u2Id}$`));
   await expect(page.getByTestId('unit-title')).toHaveValue('Interleaving');
 });
 
@@ -213,23 +152,21 @@ test('isolates unjoined open-course reader and public shared links from reviews 
 }) => {
   await openApp(page);
 
-  const openCourse = await page.evaluate(async (wsId) => {
-    const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
-    const other = dev.someoneElse();
-    const course = await other.course.createCourse(wsId, {
-      title: 'Open Course Privacy',
-      visibility: 'open',
-    });
-    const u1 = await other.course.createUnit(course.id, { kind: 'unit', title: 'Lesson 1' });
-    await other.course.reviews.scheduleUnitReview(course.id, u1.id, { intervalDays: 1 });
-    await other.course.reviews.createUnitNote(course.id, u1.id, {
-      kind: 'mistake',
-      content: 'Secret mistake only for creator',
-    });
-    return { courseId: course.id, unitId: u1.id };
-  }, WORKSPACE);
+  const {
+    courseId,
+    unitIds: [unitId = ''],
+  } = await seedCourse(page, 'somebody', { title: 'Open Course Privacy' }, [{ title: 'Lesson 1' }]);
+  await page.evaluate(
+    async ([course = '', unit = '']) => {
+      const { reviews } = window.fvociDev.someoneElse().course;
+      const content = 'Secret mistake only for creator';
+      await reviews.scheduleUnitReview(course, unit, { intervalDays: 1 });
+      await reviews.createUnitNote(course, unit, { kind: 'mistake', content });
+    },
+    [courseId, unitId],
+  );
 
-  await openCourseUnit(page, openCourse.courseId, openCourse.unitId);
+  await openCourseUnit(page, courseId, unitId);
   await expect(page.getByTestId('unit-reviews-join-hint')).toHaveCount(0);
   await expect(page.getByTestId('unit-notes-join-hint')).toHaveCount(0);
   await expect(page.getByTestId('course-screen')).not.toContainText(
@@ -237,82 +174,16 @@ test('isolates unjoined open-course reader and public shared links from reviews 
   );
 
   // Public shared course makes zero /reviews, /notes, or /learning/reviews/today calls.
-  const sharedCourseId = '01930000-0000-7000-8000-00000000cc01';
-  const sharedUnitId = '01930000-0000-7000-8000-00000000cc02';
-  const forbiddenCalls: string[] = [];
-  await page.route('**/api/v1/**', async (route) => {
-    const pathname = new URL(route.request().url()).pathname;
-    if (
-      pathname.includes('/reviews') ||
-      pathname.includes('/notes') ||
-      pathname.includes('/learning/')
-    ) {
-      forbiddenCalls.push(pathname);
-      await route.fulfill({ status: 500, json: { detail: 'forbidden on shared link' } });
-      return;
-    }
-    if (pathname === `/api/v1/shared/${sharedCourseId}`) {
-      await route.fulfill({
-        json: {
-          id: sharedCourseId,
-          workspaceId: '',
-          kind: 'course',
-          title: 'Public Study',
-          visibility: 'private',
-          icon: '',
-          description: '',
-          cardProperties: [],
-          properties: {},
-          createdBy: '',
-          modifiedBy: '',
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      });
-      return;
-    }
-    if (pathname === `/api/v1/shared/${sharedCourseId}/units`) {
-      await route.fulfill({
-        json: [
-          {
-            id: sharedUnitId,
-            kind: 'unit',
-            parentId: '',
-            title: 'Public Lesson',
-            order: 'a',
-            createdAt: 1,
-            updatedAt: 1,
-          },
-        ],
-      });
-      return;
-    }
-    if (pathname === `/api/v1/shared/${sharedCourseId}/units/${sharedUnitId}`) {
-      await route.fulfill({
-        json: {
-          id: sharedUnitId,
-          courseId: sharedCourseId,
-          kind: 'unit',
-          parentId: '',
-          title: 'Public Lesson',
-          order: 'a',
-          body: null,
-          createdBy: '',
-          modifiedBy: '',
-          createdAt: 1,
-          updatedAt: 1,
-        },
-      });
-      return;
-    }
-    await route.fulfill({ status: 404, json: { detail: 'not found' } });
-  });
+  const id = '01930000-0000-7000-8000-00000000cc01';
+  const units = [{ id: '01930000-0000-7000-8000-00000000cc02', title: 'Public Lesson' }];
+  const shared = { id, title: 'Public Study', units };
+  const refused = await serveSharedCourse(page, shared, ['/reviews', '/notes', '/learning/']);
 
-  await page.goto(`/shared/${sharedCourseId}?r=tok`);
+  await page.goto(`/shared/${id}?r=tok`);
   await expect(page.getByTestId('shared-course')).toBeVisible();
   await expect(page.getByTestId('unit-title')).toHaveText('Public Lesson');
   await expect(page.getByTestId('unit-reviews-panel')).toHaveCount(0);
   await expect(page.getByTestId('unit-notes-panel')).toHaveCount(0);
   await expect(page.getByTestId('review-suggest-bar')).toHaveCount(0);
-  expect(forbiddenCalls).toEqual([]);
+  expect(refused).toEqual([]);
 });

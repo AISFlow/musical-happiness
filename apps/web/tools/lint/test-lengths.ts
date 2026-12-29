@@ -33,7 +33,7 @@ import {
 /** The folders of tests, from the web app's root. */
 export const TEST_FOLDERS = ['tests', 'e2e', 'e2e-live', 'stories'];
 /** The most lines any file of tests has, however long it was: only ever lowered. */
-export const MAX_TEST_FILE_LINES = 1000;
+export const MAX_TEST_FILE_LINES = 800;
 /** The most lines any function of tests has, however long it was: only ever lowered. */
 export const MAX_TEST_FUNCTION_LINES = 500;
 

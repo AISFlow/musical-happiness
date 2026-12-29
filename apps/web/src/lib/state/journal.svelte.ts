@@ -266,6 +266,9 @@ export class JournalStore implements ActiveJournal, Shareable {
 
   async loadMore(): Promise<void> {
     if (this.#isClosed() || !this.hasMore || this.loadingMore) return;
+    // The cursor is of the rows before a reload, which brings its own; one that failed goes first.
+    if (this.entriesStatus === 'loading') return;
+    if (this.entriesStatus === 'failed') return this.reloadEntries();
     const [beforeRecordedAt, beforeId] = [this.#nextBeforeRecordedAt, this.#nextBeforeId];
     if (beforeRecordedAt === undefined || !beforeId) return;
     const seq = this.#entriesSeq;
