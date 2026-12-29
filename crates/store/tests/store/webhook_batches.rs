@@ -10,7 +10,7 @@ use fvoci_model::{
 use serde_json::json;
 
 use crate::common::{self, TestStore};
-use crate::webhooks::{admin, board, card, endpoint, rows};
+use crate::webhooks::{Gate, Hooked, UPDATED, admin, board, card, endpoint, meet, retitled, rows};
 
 /// Counts the statements that write to `webhook_deliveries` from now on, as the owner of
 /// the tables: a trigger of each statement, which the role of the tests cannot make.
@@ -190,4 +190,25 @@ async fn cards_set_back_at_once_are_noted_in_one_statement() {
         "five set back, one statement"
     );
     assert_eq!(rows(&test).await, 5, "a change of each card");
+}
+
+/// A batch that meets a change still owed of one card and notes another's, as the
+/// endpoint they go to is deleted: the two wait for each other, and neither fails. The
+/// batch holds the endpoint before the change it meets, as the deletion does.
+#[tokio::test]
+async fn a_batch_and_a_deletion_of_its_endpoint_wait_for_each_other() {
+    let test = Hooked::hearing(UPDATED).await;
+    let cards = test.write(&["a", "b"]).await;
+    let again = retitled("a again");
+    let owed = test.patch_block(&cards[0].id, &again, &test.alice).await;
+    owed.expect("a change of a is owed");
+    let batch = BlockPatchBatch {
+        block_ids: cards.iter().map(|card| card.id.clone()).collect(),
+        block_patches: vec![retitled("a once more"), retitled("b again")],
+    };
+    let gate = Gate::before_the_row_of(&test, &cards[1].id).await;
+    let deleting = test.delete_webhook_endpoint(&test.endpoint, &test.alice);
+    let met = meet(gate, test.patch_blocks(&batch, &test.alice), deleting).await;
+    assert!(matches!(met, (Ok(()), Ok(true))), "{met:?}");
+    assert_eq!(rows(&test).await, 0, "the endpoint went with its rows");
 }

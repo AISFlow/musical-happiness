@@ -15,9 +15,9 @@
 use std::time::Duration;
 
 use fvoci_model::{
-    Block, BlockPatch, BlockPatchBatch, BlockType, Container, ContainerVisibility, DuplicateAs,
-    OrgRole, TEMPLATE_FIELD, WebhookDelivery, WebhookDeliveryError, WebhookDeliveryState,
-    WebhookEventType, WebhookPayload, WebhookPayloadFormat, new_id,
+    Block, BlockPatch, BlockType, Container, ContainerVisibility, DuplicateAs, OrgRole,
+    TEMPLATE_FIELD, WebhookDelivery, WebhookDeliveryError, WebhookDeliveryState, WebhookEventType,
+    WebhookPayload, WebhookPayloadFormat, new_id,
 };
 use fvoci_store::{
     Attempt, ClaimLimits, ClaimedDelivery, CopyChanges, CopyTitles, DeliveryLimits, EndpointChange,
@@ -38,7 +38,7 @@ const NOW: i64 = T0 * 2;
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
 const CREATED: &[WebhookEventType] = &[WebhookEventType::CardCreated];
-const UPDATED: &[WebhookEventType] = &[WebhookEventType::CardUpdated];
+pub(crate) const UPDATED: &[WebhookEventType] = &[WebhookEventType::CardUpdated];
 
 /// An administrator of the test's organization.
 pub(crate) async fn admin(test: &TestStore, username: &str) -> String {
@@ -47,13 +47,10 @@ pub(crate) async fn admin(test: &TestStore, username: &str) -> String {
     user_id
 }
 
-async fn set_org_role(store: &Store, user_id: &str, role: OrgRole) {
+async fn set_org_role(store: &Store, user: &str, role: OrgRole) {
     let role = role.as_str();
-    run(
-        store,
-        format!("UPDATE organization_members SET role = '{role}' WHERE user_id = '{user_id}'"),
-    )
-    .await;
+    let set = format!("UPDATE organization_members SET role = '{role}' WHERE user_id = '{user}'");
+    run(store, set).await;
 }
 
 /// Registers an endpoint of `store`'s organization hearing of `events`.
@@ -163,10 +160,10 @@ enum Turned {
 }
 
 /// An organization's administrator, an endpoint and a board of theirs.
-struct Hooked {
+pub(crate) struct Hooked {
     test: TestStore,
-    alice: String,
-    endpoint: String,
+    pub(crate) alice: String,
+    pub(crate) endpoint: String,
     board: String,
 }
 
@@ -180,7 +177,7 @@ impl std::ops::Deref for Hooked {
 
 impl Hooked {
     /// The endpoint hears of `events`.
-    async fn hearing(events: &[WebhookEventType]) -> Self {
+    pub(crate) async fn hearing(events: &[WebhookEventType]) -> Self {
         let test = common::setup().await;
         let alice = admin(&test, "alice").await;
         let endpoint = endpoint(&test, &alice, events).await;
@@ -201,7 +198,7 @@ impl Hooked {
     }
 
     /// Stores a card of each title, together.
-    async fn write(&self, titles: &[&str]) -> Vec<Block> {
+    pub(crate) async fn write(&self, titles: &[&str]) -> Vec<Block> {
         let cards = titles.iter().map(|title| card(&self.board, title));
         let mut cards: Vec<Block> = cards.collect();
         let stored = self.insert_blocks(&mut cards, &self.alice).await;
@@ -268,7 +265,7 @@ async fn another(test: &TestStore, name: &str) -> (Store, String, String) {
     (org, workspace_id, user_id)
 }
 
-fn retitled(title: &str) -> BlockPatch {
+pub(crate) fn retitled(title: &str) -> BlockPatch {
     BlockPatch {
         title: Some(title.to_owned()),
         ..BlockPatch::default()
@@ -278,7 +275,7 @@ fn retitled(title: &str) -> BlockPatch {
 /// Holds the statements that write `webhook_deliveries`, until [`Gate::open`]: a trigger of
 /// the test's, installed as the owner of the tables, waits for an advisory lock the gate
 /// holds.
-struct Gate {
+pub(crate) struct Gate {
     conn: sqlx::PgConnection,
     key: i64,
 }
@@ -292,7 +289,7 @@ impl Gate {
 
     /// Holds the statement that writes a row of the card `card_id` to the outbox before
     /// the row is written, with what the statement holds by then.
-    async fn before_the_row_of(test: &TestStore, card_id: &str) -> Self {
+    pub(crate) async fn before_the_row_of(test: &TestStore, card_id: &str) -> Self {
         let row = format!("ROW WHEN (NEW.card_id = '{card_id}'::uuid)");
         Self::with_seam(test, "BEFORE INSERT", &row).await
     }
@@ -354,7 +351,7 @@ impl Gate {
 
 /// Runs `first` until the gate stops it, then `second` until it waits too, for the first,
 /// and opens the gate: what the two answered.
-fn meet<A, B>(
+pub(crate) fn meet<A, B>(
     mut gate: Gate,
     first: impl Future<Output = A>,
     second: impl Future<Output = B>,
@@ -1096,27 +1093,6 @@ async fn a_delivery_asked_for_again_and_parked_takes_no_place_of_those_asked_aga
     test.endpoint = other;
     let asked = test.ask_again(&events[0], 1).await;
     assert_eq!(asked, Redelivery::Queued, "the parked one is not counted");
-}
-
-/// A batch that meets a change still owed of one card and notes another's, as the
-/// endpoint they go to is deleted: the two wait for each other, and neither fails. The
-/// batch holds the endpoint before the change it meets, as the deletion does.
-#[tokio::test]
-async fn a_batch_and_a_deletion_of_its_endpoint_wait_for_each_other() {
-    let test = Hooked::hearing(UPDATED).await;
-    let cards = test.write(&["a", "b"]).await;
-    let again = retitled("a again");
-    let owed = test.patch_block(&cards[0].id, &again, &test.alice).await;
-    owed.expect("a change of a is owed");
-    let batch = BlockPatchBatch {
-        block_ids: cards.iter().map(|card| card.id.clone()).collect(),
-        block_patches: vec![retitled("a once more"), retitled("b again")],
-    };
-    let gate = Gate::before_the_row_of(&test, &cards[1].id).await;
-    let deleting = test.delete_webhook_endpoint(&test.endpoint, &test.alice);
-    let met = meet(gate, test.patch_blocks(&batch, &test.alice), deleting).await;
-    assert!(matches!(met, (Ok(()), Ok(true))), "{met:?}");
-    assert_eq!(rows(&test).await, 0, "the endpoint went with its rows");
 }
 
 /// A member an administrator takes out of the organization left by that
