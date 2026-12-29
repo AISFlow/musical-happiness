@@ -3,20 +3,57 @@
 //! what somebody is told who names none (`visibility.rs` holds the other routes to the
 //! same rule).
 
-use fvoci_model::{
-    Container, ContainerMember, ContainerVisibility, OrgRole, UserWorkspace, Workspace,
-    WorkspaceRole,
-};
+use fvoci_model::ContainerVisibility::{Open, Private};
+use fvoci_model::WorkspaceRole::{self, Admin, Guest, Member};
+use fvoci_model::{Container, ContainerMember, OrgRole, UserWorkspace, Workspace};
 use fvoci_store::Store;
-use serde_json::{Value, json};
+use reqwest::StatusCode;
+use serde_json::Value;
 
-use crate::common::ROOT_WS;
-use crate::common::TEST_WS;
 use crate::common::{
-    ApiResponse, Client, HIDDEN_WORKSPACE_ID, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID,
-    TestServer, UNKNOWN_ID,
+    ApiResponse, Client, HIDDEN_WORKSPACE_ID, ORG_NAME, ROOT_WORKSPACE_ID, Setup,
+    TEST_WORKSPACE_ID, TestServer, UNKNOWN_ID,
 };
+use crate::steps::Steps;
 use fvoci_store::testing::time_sql;
+
+/// The workspaces of the server's organization that its users are in, oldest first.
+const OURS: [&str; 2] = [ROOT_WORKSPACE_ID, TEST_WORKSPACE_ID];
+
+/// The routes that name a workspace, `{id}`, each as a step without its answer.
+const ROUTES: &str = r#"GET /w/{id}
+GET /w/{id}/boards
+GET /w/{id}/boards/search?q=a
+GET /w/{id}/entry
+GET /w/{id}/templates
+GET /w/{id}/trash/containers
+GET /w/{id}/users
+POST /w/{id}/onboard {}
+POST /w/{id}/invitations {}
+POST /w/{id}/uploads {}
+POST /w/{id}/categories {"name": "mine", "userId": "{user}", "workspaceId": "{id}"}"#;
+
+/// The steps of a server, in which `{hidden}` is the workspace that nobody is in and
+/// `{rootid}` the identifier of the root workspace.
+fn steps_of(ts: &TestServer) -> Steps {
+    let mut steps = Steps::of(ts);
+    steps.name("hidden", format!("/w/{HIDDEN_WORKSPACE_ID}"));
+    steps.name("rootid", ROOT_WORKSPACE_ID);
+    steps
+}
+
+/// Lets the user into the workspace, as what they are to be in it.
+async fn let_into(store: &Store, workspace_id: &str, user_id: &str, role: WorkspaceRole) {
+    let let_in = store.add_workspace_member(workspace_id, user_id, role);
+    let_in.await.expect("the user is let into the workspace");
+}
+
+/// Makes the user a member of their organization and of its workspace.
+async fn join(theirs: &Store, workspace_id: &str, user_id: &str) {
+    let joined = theirs.add_organization_member(user_id, OrgRole::Member);
+    joined.await.expect("the user joins their organization");
+    let_into(theirs, workspace_id, user_id, Member).await;
+}
 
 /// The answer to a request for the boards of a workspace that is not there for the
 /// user: the problem `not-found`, and the same words whatever the reason. What names
@@ -42,61 +79,40 @@ fn ids(boards: &[Container]) -> Vec<&str> {
 #[tokio::test]
 async fn a_user_lists_the_workspaces_they_are_a_member_of() {
     let ts = Setup::native().start().await.init_basic().await;
+    let mut steps = steps_of(&ts);
 
     let (first, _) = crate::own_space::workspaces_and_own(&ts.client).await;
     let (second, _) = crate::own_space::workspaces_and_own(&ts.client2).await;
     // Whoever registers gets into the default workspace, the root workspace, which the
     // first user administers; the test server lets its users into its second workspace too.
     let of = |workspaces: &[UserWorkspace]| -> Vec<(String, WorkspaceRole)> {
-        workspaces
-            .iter()
-            .map(|workspace| (workspace.id.clone(), workspace.role))
-            .collect()
+        let each = workspaces.iter();
+        each.map(|one| (one.id.clone(), one.role)).collect()
     };
     let in_both = |root_role| {
-        vec![
-            (ROOT_WORKSPACE_ID.to_owned(), root_role),
-            (TEST_WORKSPACE_ID.to_owned(), WorkspaceRole::Member),
-        ]
+        let test = (TEST_WORKSPACE_ID.to_owned(), Member);
+        vec![(ROOT_WORKSPACE_ID.to_owned(), root_role), test]
     };
-    assert_eq!(of(&first), in_both(WorkspaceRole::Admin), "the first user");
-    assert_eq!(
-        of(&second),
-        in_both(WorkspaceRole::Member),
-        "the second user"
-    );
+    assert_eq!(of(&first), in_both(Admin), "the first user");
+    assert_eq!(of(&second), in_both(Member), "the second user");
     assert_eq!(first[0].org_id, second[0].org_id, "one organization");
-    assert_eq!(
-        ts.client.get("/users/me/workspaces").await.value()[0],
-        serde_json::json!({
-            "id": ROOT_WORKSPACE_ID,
-            "orgId": first[0].org_id,
-            "kind": "shared",
-            "name": crate::common::ORG_NAME,
-            "role": "admin",
-            "ssoRequired": false,
-            "passwordRequired": false,
-            "trashRetentionDays": 30,
-        }),
-        "the members of a workspace in the list"
-    );
+    steps.name("org", &first[0].org_id);
+    steps.name("org name", ORG_NAME);
+    // The members of a workspace in the list.
+    let listed = r#"GET /users/me/workspaces => 200 | /0 is {"id": "{rootid}", "orgId": "{org}",
+    "kind": "shared", "name": "{org name}", "role": "admin", "ssoRequired": false,
+    "passwordRequired": false, "trashRetentionDays": 30}"#;
+    steps.run(listed).await;
 
     // A further workspace of the organization shows once the user is let into it.
     let user2 = ts.client2.me().await.id;
-    ts.app
-        .store()
-        .add_workspace_member(HIDDEN_WORKSPACE_ID, &user2, WorkspaceRole::Guest)
-        .await
-        .expect("the user is let in");
+    let_into(ts.app.store(), HIDDEN_WORKSPACE_ID, &user2, Guest).await;
     let (second, _) = crate::own_space::workspaces_and_own(&ts.client2).await;
-    let mut expected = in_both(WorkspaceRole::Member);
-    expected.push((HIDDEN_WORKSPACE_ID.to_owned(), WorkspaceRole::Guest));
+    let mut expected = in_both(Member);
+    expected.push((HIDDEN_WORKSPACE_ID.to_owned(), Guest));
     assert_eq!(of(&second), expected, "oldest workspace first");
 
-    ts.anonymous()
-        .get("/users/me/workspaces")
-        .await
-        .check_unauthorized();
+    steps.run("nobody: GET /users/me/workspaces => 401").await;
     ts.teardown().await;
 }
 
@@ -106,100 +122,52 @@ async fn a_user_lists_the_workspaces_they_are_a_member_of() {
 #[tokio::test]
 async fn the_boards_of_a_workspace_are_for_its_members() {
     let ts = Setup::native().start().await.init_basic().await;
-    let open = ts
-        .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
-    let private = ts
-        .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Private)
-        .await;
+    let mut steps = steps_of(&ts);
+    let open = ts.create_board(ROOT_WORKSPACE_ID, Open).await;
+    let private = ts.create_board(ROOT_WORKSPACE_ID, Private).await;
     // A board of the hidden workspace, which no user of the test could make there.
-    let stranger = ts.stranger().await;
-    let mut elsewhere = Container {
-        id: fvoci_model::new_id(),
-        workspace_id: HIDDEN_WORKSPACE_ID.to_owned(),
-        visibility: ContainerVisibility::Open,
-        ..Container::default()
-    };
-    ts.app
-        .store()
-        .insert_container(&mut elsewhere, &stranger)
-        .await
-        .expect("a board of the hidden workspace is stored");
+    let elsewhere = open_board_in(&ts, HIDDEN_WORKSPACE_ID, Container::default()).await;
 
     // A member gets what the workspace's route gets: the boards they are on, and the open
     // ones.
-    let boards: Vec<Container> = ts.client.get(&format!("{ROOT_WS}/boards")).await.ok_json();
+    let boards: Vec<Container> = steps.run("GET {root}/boards => 200").await.json();
     assert_eq!(ids(&boards), [open.id.as_str(), private.id.as_str()]);
-    let of_the_workspace: Vec<Container> =
-        ts.client.get(&format!("{ROOT_WS}/boards")).await.ok_json();
+    let again = steps.run("GET {root}/boards => 200").await;
+    let of_the_workspace: Vec<Container> = again.json();
     assert_eq!(boards, of_the_workspace, "as the workspace's route answers");
-    let boards: Vec<Container> = ts.client2.get(&format!("{ROOT_WS}/boards")).await.ok_json();
+    let boards = steps.run("member: GET {root}/boards => 200").await;
+    let boards: Vec<Container> = boards.json();
     assert_eq!(ids(&boards), [open.id.as_str()], "the open board only");
 
     // Nobody is a member of the hidden workspace: it is there for neither user.
-    let hidden = not_there(
-        &ts.client
-            .get(&format!("/w/{HIDDEN_WORKSPACE_ID}/boards"))
-            .await,
-    );
+    let hidden = not_there(&steps.ask("GET {hidden}/boards").await);
     assert_eq!(hidden["detail"], "workspace not found", "{hidden}");
     // The system's workspace is nobody's to work in, a member's neither.
     let user1 = ts.client.me().await.id;
-    ts.system_store()
-        .add_workspace_member(
-            fvoci_store::SYSTEM_WORKSPACE_ID,
-            &user1,
-            WorkspaceRole::Member,
-        )
-        .await
-        .expect("a membership of the system's workspace is stored");
-    for nothing in [
-        UNKNOWN_ID,
-        "no-identifier",
-        "%FF",
-        fvoci_store::SYSTEM_WORKSPACE_ID,
-    ] {
+    let system = fvoci_store::SYSTEM_WORKSPACE_ID;
+    let_into(&ts.system_store(), system, &user1, Member).await;
+    for nothing in [UNKNOWN_ID, "no-identifier", "%FF", system] {
         let absent = not_there(&ts.client.get(&format!("/w/{nothing}/boards")).await);
         assert_eq!(absent, hidden, "{nothing} answers as a workspace of others");
     }
     let (listed, _own) = crate::own_space::workspaces_and_own(&ts.client).await;
     assert_eq!(listed.len(), 2, "the system's is not listed: {listed:?}");
-    ts.anonymous()
-        .get(&format!("{ROOT_WS}/boards"))
-        .await
-        .check_unauthorized();
-    ts.anonymous()
-        .get(&format!("/w/{UNKNOWN_ID}/boards"))
-        .await
-        .check_unauthorized();
+    let asked = "
+nobody: GET {root}/boards => 401
+nobody: GET /w/{unknown}/boards => 401";
+    steps.run(asked).await;
 
     // Let in, the user finds the workspace and its boards; a guest finds only the
     // boards they are on.
     let user2 = ts.client2.me().await.id;
     let store = ts.app.store();
-    store
-        .add_workspace_member(HIDDEN_WORKSPACE_ID, &user1, WorkspaceRole::Member)
-        .await
-        .expect("the first user is let in");
-    store
-        .add_workspace_member(HIDDEN_WORKSPACE_ID, &user2, WorkspaceRole::Guest)
-        .await
-        .expect("the second user is let in as a guest");
-    let boards: Vec<Container> = ts
-        .client
-        .get(&format!("/w/{HIDDEN_WORKSPACE_ID}/boards"))
-        .await
-        .ok_json();
+    let_into(store, HIDDEN_WORKSPACE_ID, &user1, Member).await;
+    let_into(store, HIDDEN_WORKSPACE_ID, &user2, Guest).await;
+    let boards: Vec<Container> = steps.run("GET {hidden}/boards => 200").await.json();
     assert_eq!(ids(&boards), [elsewhere.id.as_str()]);
-    let boards: Vec<Container> = ts
-        .client2
-        .get(&format!("/w/{HIDDEN_WORKSPACE_ID}/boards"))
-        .await
-        .ok_json();
-    assert!(
-        boards.is_empty(),
-        "an open board is not a guest's: {boards:?}"
-    );
+    // An open board is not a guest's.
+    let boards = "member: GET {hidden}/boards => 200 | is []";
+    steps.run(boards).await.json::<Vec<Container>>();
 
     ts.teardown().await;
 }
@@ -213,34 +181,27 @@ pub(crate) async fn another_organization(ts: &TestServer) -> (Store, String, Str
         title: "theirs".to_owned(),
         ..Workspace::default()
     };
-    let org_id = ts
-        .app
-        .store()
-        .create_organization("another", &workspace)
-        .await
-        .expect("a second organization is made");
-    let theirs = ts.app.store().for_org(&org_id).expect("an identifier");
+    let store = ts.app.store();
+    let org_id = store.create_organization("another", &workspace).await;
+    let org_id = org_id.expect("a second organization is made");
+    let theirs = store.for_org(&org_id).expect("an identifier");
     let mut owner = fvoci_model::User {
         id: fvoci_model::new_id(),
         username: "owner.elsewhere".to_owned(),
         email: "owner.elsewhere@sample.com".to_owned(),
         ..fvoci_model::User::default()
     };
-    theirs
-        .create_user(&mut owner)
-        .await
-        .expect("their user is stored");
+    let stored = theirs.create_user(&mut owner).await;
+    stored.expect("their user is stored");
     let mut board = Container {
         id: fvoci_model::new_id(),
         workspace_id: workspace.id.clone(),
-        visibility: ContainerVisibility::Open,
+        visibility: Open,
         title: "theirs".to_owned(),
         ..Container::default()
     };
-    theirs
-        .insert_container_with_admin(&mut board, &owner.id)
-        .await
-        .expect("their board is stored");
+    let stored = theirs.insert_container_with_admin(&mut board, &owner.id);
+    stored.await.expect("their board is stored");
     (theirs, workspace.id, board.id)
 }
 
@@ -258,113 +219,73 @@ async fn workspaces_of(client: &Client) -> Vec<String> {
 async fn a_workspace_of_another_organization_is_reached_by_its_members_only() {
     let ts = Setup::native().start().await.init_basic().await;
     let (theirs, their_workspace, their_board) = another_organization(&ts).await;
-    let mine = ts
-        .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let mine = ts.create_board(ROOT_WORKSPACE_ID, Open).await;
+    let mut steps = steps_of(&ts);
+    steps.name("theirs", format!("/w/{their_workspace}"));
+    steps.name("theirid", &their_workspace);
+    steps.name("board", &their_board);
 
-    let their_boards = format!("/w/{their_workspace}/boards");
-    let hidden = not_there(&ts.client.get(&their_boards).await);
-    let absent = not_there(&ts.client.get(&format!("/w/{UNKNOWN_ID}/boards")).await);
+    let hidden = not_there(&steps.ask("GET {theirs}/boards").await);
+    let absent = not_there(&steps.ask("GET /w/{unknown}/boards").await);
     assert_eq!(hidden, absent, "theirs answers as one nobody has");
     let mine_before = workspaces_of(&ts.client).await;
-    assert_eq!(
-        mine_before,
-        [ROOT_WORKSPACE_ID, TEST_WORKSPACE_ID],
-        "theirs is not"
-    );
+    assert_eq!(mine_before, OURS, "theirs is not");
 
     // Let into their organization and workspace, the user reaches both organizations,
     // each through its own workspace.
     let user1 = ts.client.me().await.id;
-    theirs
-        .add_organization_member(&user1, OrgRole::Member)
-        .await
-        .expect("the user joins their organization");
-    theirs
-        .add_workspace_member(&their_workspace, &user1, WorkspaceRole::Member)
-        .await
-        .expect("the user is let into their workspace");
+    join(&theirs, &their_workspace, &user1).await;
     let (listed, _own) = crate::own_space::workspaces_and_own(&ts.client).await;
-    let found: Vec<(&str, &str)> = listed
-        .iter()
-        .map(|workspace| (workspace.id.as_str(), workspace.name.as_str()))
-        .collect();
-    assert_eq!(
-        found,
-        [
-            (ROOT_WORKSPACE_ID, crate::common::ORG_NAME),
-            (TEST_WORKSPACE_ID, ""),
-            (their_workspace.as_str(), "theirs")
-        ],
-        "the older organization first"
-    );
+    let found = listed.iter();
+    let found: Vec<(&str, &str)> = found.map(|one| (&*one.id, &*one.name)).collect();
+    let (root, test) = ((ROOT_WORKSPACE_ID, ORG_NAME), (TEST_WORKSPACE_ID, ""));
+    let expected = [root, test, (their_workspace.as_str(), "theirs")];
+    assert_eq!(found, expected, "the older organization first");
     assert_ne!(listed[0].org_id, listed[2].org_id, "two organizations");
 
-    let boards: Vec<Container> = ts.client.get(&their_boards).await.ok_json();
+    let boards: Vec<Container> = steps.run("GET {theirs}/boards => 200").await.json();
     assert_eq!(ids(&boards), [their_board.as_str()], "their open board");
-    let boards: Vec<Container> = ts.client.get(&format!("{ROOT_WS}/boards")).await.ok_json();
+    let boards: Vec<Container> = steps.run("GET {root}/boards => 200").await.json();
     assert_eq!(ids(&boards), [mine.id.as_str()], "and mine in mine");
     // The second user was let into nothing.
-    not_there(&ts.client2.get(&their_boards).await);
+    not_there(&steps.ask("member: GET {theirs}/boards").await);
     // Let into the workspace as a guest, without belonging to their organization, the
     // user finds the workspace, and in it the boards they are on: none.
     let user2 = ts.client2.me().await.id;
-    theirs
-        .add_workspace_member(&their_workspace, &user2, WorkspaceRole::Guest)
-        .await
-        .expect("the second user is let in as a guest");
-    let boards: Vec<Container> = ts.client2.get(&their_boards).await.ok_json();
-    assert!(boards.is_empty(), "a guest is on no board: {boards:?}");
+    let_into(&theirs, &their_workspace, &user2, Guest).await;
+    let boards = "member: GET {theirs}/boards => 200 | is []";
+    steps.run(boards).await.json::<Vec<Container>>();
     let of_the_guest = workspaces_of(&ts.client2).await;
     assert!(of_the_guest.contains(&their_workspace), "{of_the_guest:?}");
 
     // The order of the list is by the age of the organization, not by its identifier:
     // made older than the server's, theirs comes first.
-    let aged = theirs
-        .execute_unchecked(&format!(
-            "UPDATE organizations SET created_at = {}",
-            time_sql(1)
-        ))
-        .await
-        .expect("their organization is made the older");
+    let older = format!("UPDATE organizations SET created_at = {}", time_sql(1));
+    let aged = theirs.execute_unchecked(&older).await;
+    let aged = aged.expect("their organization is made the older");
     assert_eq!(aged, 1, "their organization, and no other");
-    assert_eq!(
-        workspaces_of(&ts.client).await,
-        [
-            their_workspace.as_str(),
-            ROOT_WORKSPACE_ID,
-            TEST_WORKSPACE_ID
-        ],
-        "the older first"
-    );
+    let first = their_workspace.as_str();
+    let by_age = [first, ROOT_WORKSPACE_ID, TEST_WORKSPACE_ID];
+    assert_eq!(workspaces_of(&ts.client).await, by_age, "the older first");
 
     // Under the server's workspace their board is not there, also for a member of it;
     // under its own workspace it is.
-    theirs
-        .save_member(&ContainerMember {
-            container_id: their_board.clone(),
-            user_id: user1.clone(),
-            role: fvoci_model::ContainerRole::Editor,
-            synthetic: false,
-            inherited_role: None,
-        })
-        .await
-        .expect("the user is put on their board");
-    ts.client
-        .get(&format!("{ROOT_WS}/containers/{their_board}"))
-        .await
-        .check_not_found();
-    ts.client
-        .get(&format!("/w/{their_workspace}/containers/{their_board}"))
-        .await
-        .check_ok();
-    // A body that names their workspace under the server's is refused: the path names it.
-    let board = json!({"workspaceId": their_workspace, "visibility": "private", "title": "new"});
-    let refused = ts.client.post(&format!("{ROOT_WS}/boards"), &board).await;
-    refused.check_error(
-        reqwest::StatusCode::BAD_REQUEST,
-        "the board is made in the workspace of the path",
-    );
+    let member = ContainerMember {
+        container_id: their_board.clone(),
+        user_id: user1.clone(),
+        role: fvoci_model::ContainerRole::Editor,
+        synthetic: false,
+        inherited_role: None,
+    };
+    let saved = theirs.save_member(&member).await;
+    saved.expect("the user is put on their board");
+    let asked = r#"
+GET {root}/containers/{board} => 404
+GET {theirs}/containers/{board} => 200
+# A body that names their workspace under the server's is refused: the path names it.
+POST {root}/boards {"workspaceId": "{theirid}", "visibility": "private", "title": "new"} => 400
+    | /detail is "the board is made in the workspace of the path""#;
+    steps.run(asked).await;
 
     ts.teardown().await;
 }
@@ -375,37 +296,22 @@ async fn workspace_routes_are_available_to_members_of_another_organization() {
     let ts = Setup::native().start().await.init_basic().await;
     let (theirs, their_workspace, _) = another_organization(&ts).await;
     let user1 = ts.client.me().await.id;
-    theirs
-        .add_organization_member(&user1, OrgRole::Member)
-        .await
-        .expect("the user joins their organization");
-    theirs
-        .add_workspace_member(&their_workspace, &user1, WorkspaceRole::Member)
-        .await
-        .expect("the user is let into their workspace");
-    for path in ["", "/entry", "/templates", "/users", "/trash/containers"] {
-        ts.client
-            .get(&format!("/w/{their_workspace}{path}"))
-            .await
-            .check_ok();
-    }
-    let search = format!("/w/{their_workspace}/boards/search?q=x");
-    ts.client.get(&search).await.check_ok();
-    let category = json!({"name": "x", "userId": user1, "workspaceId": their_workspace});
-    let posted = ts
-        .client
-        .post(&format!("/w/{their_workspace}/categories"), &category)
-        .await;
-    posted.check_created();
-    let by_ids = ts
-        .client
-        .post(&format!("/w/{their_workspace}/users"), &json!([user1]))
-        .await;
-    by_ids.check_ok();
-    ts.client
-        .get(&format!("/w/{their_workspace}/boards"))
-        .await
-        .check_ok();
+    join(&theirs, &their_workspace, &user1).await;
+    let mut steps = steps_of(&ts);
+    steps.name("theirs", format!("/w/{their_workspace}"));
+    steps.name("theirid", &their_workspace);
+    steps.name("user", &user1);
+    let asked = r#"
+GET {theirs} => 200
+GET {theirs}/entry => 200
+GET {theirs}/templates => 200
+GET {theirs}/users => 200
+GET {theirs}/trash/containers => 200
+GET {theirs}/boards/search?q=x => 200
+POST {theirs}/categories {"name": "x", "userId": "{user}", "workspaceId": "{theirid}"} => 201
+POST {theirs}/users ["{user}"] => 200
+GET {theirs}/boards => 200"#;
+    steps.run(asked).await;
     ts.teardown().await;
 }
 
@@ -424,65 +330,18 @@ fn said(response: &ApiResponse) -> (reqwest::StatusCode, Value) {
 #[tokio::test]
 async fn a_workspace_the_user_is_not_in_answers_as_one_that_is_not_there() {
     let ts = Setup::native().start().await.init_basic().await;
-    let user1 = ts.client.me().await.id;
-    let nothing = json!({});
-    let category =
-        |workspace: &str| json!({"name": "mine", "userId": user1, "workspaceId": workspace});
-    for route in [
-        "",
-        "/boards",
-        "/boards/search?q=a",
-        "/entry",
-        "/templates",
-        "/trash/containers",
-        "/users",
-    ] {
-        let hidden = ts
-            .client
-            .get(&format!("/w/{HIDDEN_WORKSPACE_ID}{route}"))
-            .await;
-        let absent = ts.client.get(&format!("/w/{UNKNOWN_ID}{route}")).await;
-        assert_eq!(said(&hidden), said(&absent), "GET /w/<id>{route}");
-        hidden.check_error(reqwest::StatusCode::NOT_FOUND, "workspace not found");
+    let mut steps = steps_of(&ts);
+    steps.name("user", ts.client.me().await.id);
+    for call in ROUTES.lines() {
+        steps.name("id", HIDDEN_WORKSPACE_ID);
+        let hidden = steps.ask(call).await;
+        steps.name("id", UNKNOWN_ID);
+        let absent = steps.ask(call).await;
+        assert_eq!(said(&hidden), said(&absent), "{call}");
+        hidden.check_error(StatusCode::NOT_FOUND, "workspace not found");
     }
-    for route in ["/onboard", "/invitations", "/uploads"] {
-        let hidden = ts
-            .client
-            .post(&format!("/w/{HIDDEN_WORKSPACE_ID}{route}"), &nothing)
-            .await;
-        let absent = ts
-            .client
-            .post(&format!("/w/{UNKNOWN_ID}{route}"), &nothing)
-            .await;
-        assert_eq!(said(&hidden), said(&absent), "POST /w/<id>{route}");
-        hidden.check_error(reqwest::StatusCode::NOT_FOUND, "workspace not found");
-    }
-    let hidden = ts
-        .client
-        .post(
-            &format!("/w/{HIDDEN_WORKSPACE_ID}/categories"),
-            &category(HIDDEN_WORKSPACE_ID),
-        )
-        .await;
-    let absent = ts
-        .client
-        .post(
-            &format!("/w/{UNKNOWN_ID}/categories"),
-            &category(UNKNOWN_ID),
-        )
-        .await;
-    assert_eq!(said(&hidden), said(&absent), "POST /w/<id>/categories");
-    hidden.check_error(reqwest::StatusCode::NOT_FOUND, "workspace not found");
-    let (listed, _own) = crate::own_space::workspaces_and_own(&ts.client).await;
-    let listed: Vec<&str> = listed
-        .iter()
-        .map(|workspace| workspace.id.as_str())
-        .collect();
-    assert_eq!(
-        listed,
-        [ROOT_WORKSPACE_ID, TEST_WORKSPACE_ID],
-        "the workspaces of the user"
-    );
+    let listed = workspaces_of(&ts.client).await;
+    assert_eq!(listed, OURS, "the workspaces of the user");
     ts.teardown().await;
 }
 
@@ -493,14 +352,11 @@ async fn open_board_in(ts: &TestServer, workspace_id: &str, board: Container) ->
     let mut board = Container {
         id: fvoci_model::new_id(),
         workspace_id: workspace_id.to_owned(),
-        visibility: ContainerVisibility::Open,
+        visibility: Open,
         ..board
     };
-    ts.app
-        .store()
-        .insert_container(&mut board, &stranger)
-        .await
-        .expect("the board is stored");
+    let stored = ts.app.store().insert_container(&mut board, &stranger);
+    stored.await.expect("the board is stored");
     board
 }
 
@@ -520,95 +376,44 @@ async fn an_open_board_of_a_workspace_the_user_is_not_in_is_not_there() {
         ..titled("Concealed template")
     };
     let template = open_board_in(&ts, HIDDEN_WORKSPACE_ID, template).await;
-    let nothing = json!({});
+    let mut steps = steps_of(&ts);
+    steps.name("board", &board.id);
+    steps.name("template", &template.id);
 
-    let pair = |id: &str, rest: &str| {
-        (
-            format!("{ROOT_WS}/boards/{id}{rest}"),
-            format!("{ROOT_WS}/boards/{UNKNOWN_ID}{rest}"),
-        )
-    };
-    for (hidden, absent) in [
-        pair(&board.id, ""),
-        pair(&board.id, "/views"),
-        pair(&template.id, "/views"),
-    ] {
-        let (hidden_answer, absent_answer) =
-            (ts.client.get(&hidden).await, ts.client.get(&absent).await);
-        assert_eq!(said(&hidden_answer), said(&absent_answer), "GET {hidden}");
+    let calls = "GET {root}/boards/{board}
+GET {root}/boards/{board}/views
+GET {root}/boards/{template}/views
+POST {root}/boards/{board}/join {}
+POST {root}/boards/{template}/duplicate {}
+POST {root}/containers/{template}/duplicate?toWorkspace={rootid} {}";
+    for hidden in calls.lines() {
+        let hidden_answer = steps.ask(hidden).await;
+        let absent = hidden.replace("{board}", "{unknown}");
+        let absent = steps.ask(&absent.replace("{template}", "{unknown}")).await;
+        assert_eq!(said(&hidden_answer), said(&absent), "{hidden}");
         hidden_answer.check_not_found();
     }
-    for (hidden, absent) in [
-        pair(&board.id, "/join"),
-        pair(&template.id, "/duplicate"),
-        (
-            format!(
-                "{ROOT_WS}/containers/{}/duplicate?toWorkspace={ROOT_WORKSPACE_ID}",
-                template.id
-            ),
-            format!("{ROOT_WS}/containers/{UNKNOWN_ID}/duplicate?toWorkspace={ROOT_WORKSPACE_ID}"),
-        ),
-    ] {
-        let hidden_answer = ts.client.post(&hidden, &nothing).await;
-        let absent_answer = ts.client.post(&absent, &nothing).await;
-        assert_eq!(said(&hidden_answer), said(&absent_answer), "POST {hidden}");
-        hidden_answer.check_not_found();
-    }
-
-    for search in [
-        format!("{ROOT_WS}/boards/search?q=Concealed"),
-        format!("{ROOT_WS}/boards/search?q=Concealed"),
-    ] {
-        let found: Vec<Container> = ts.client.get(&search).await.ok_json();
-        assert!(found.is_empty(), "{search} finds {found:?}");
-    }
-    // What is in an archive: the names of its entries. One without boards holds its
-    // version and nothing else.
-    let exported = async |workspace: &str| {
-        let archive = ts
-            .client
-            .get(&format!("/w/{workspace}/archive/export"))
-            .await;
-        archive.check_ok();
-        let archive = zip::ZipArchive::new(std::io::Cursor::new(archive.body))
-            .expect("the export is an archive");
-        let mut names: Vec<String> = archive
-            .file_names()
-            .filter_map(Result::ok)
-            .map(|name| name.to_string())
-            .collect();
-        names.sort();
-        names
-    };
-    // A workspace the user is no member of exports nothing: it is not there.
-    ts.client
-        .get(&format!("/w/{HIDDEN_WORKSPACE_ID}/archive/export"))
-        .await
-        .check_not_found();
+    let asked = "
+GET {root}/boards/search?q=Concealed => 200 | is []
+GET {root}/boards/search?q=Concealed => 200 | is []
+# A workspace the user is no member of exports nothing: it is not there.
+GET {hidden}/archive/export => 404";
+    steps.run(asked).await;
 
     // To who works in the workspace, the board is found and is in the archive.
-    ts.app
-        .store()
-        .add_workspace_member(
-            HIDDEN_WORKSPACE_ID,
-            &ts.client.me().await.id,
-            WorkspaceRole::Member,
-        )
-        .await
-        .expect("the user is let into the hidden workspace");
-    let found: Vec<Container> = ts
-        .client
-        .get(&format!(
-            "/w/{HIDDEN_WORKSPACE_ID}/boards/search?q=Concealed"
-        ))
-        .await
-        .ok_json();
+    let user1 = ts.client.me().await.id;
+    let_into(ts.app.store(), HIDDEN_WORKSPACE_ID, &user1, Member).await;
+    let found = "GET {hidden}/boards/search?q=Concealed => 200";
+    let found: Vec<Container> = steps.run(found).await.json();
     assert_eq!(ids(&found), [board.id.as_str()], "a member finds it");
-    let names = exported(HIDDEN_WORKSPACE_ID).await;
-    assert!(
-        names.iter().any(|name| name.starts_with(&board.id)),
-        "and exports it: {names:?}"
-    );
+    // What is in an archive: the names of its entries.
+    let archive = steps.run("GET {hidden}/archive/export => 200").await;
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(archive.body));
+    let archive = archive.expect("the export is an archive");
+    let names = archive.file_names().filter_map(Result::ok);
+    let names: Vec<String> = names.map(|name| name.to_string()).collect();
+    let exported = names.iter().any(|name| name.starts_with(&board.id));
+    assert!(exported, "and exports it: {names:?}");
     ts.teardown().await;
 }
 
@@ -619,11 +424,8 @@ async fn an_open_board_of_a_workspace_the_user_is_not_in_is_not_there() {
 async fn a_read_token_opens_its_board_in_the_boards_organization_and_no_other() {
     let ts = Setup::local_mode().start().await.init_basic().await;
     let (theirs, their_workspace, shared) = another_organization(&ts).await;
-    let owner = theirs
-        .get_container(&shared)
-        .await
-        .expect("their board is read")
-        .created_by;
+    let owner = theirs.get_container(&shared).await;
+    let owner = owner.expect("their board is read").created_by;
     let mut card = fvoci_model::Block {
         id: fvoci_model::new_id(),
         container_id: shared.clone(),
@@ -631,20 +433,16 @@ async fn a_read_token_opens_its_board_in_the_boards_organization_and_no_other() 
         title: "their card".to_owned(),
         ..fvoci_model::Block::default()
     };
-    theirs
-        .insert_block(&mut card, &owner)
-        .await
-        .expect("their card is stored");
+    let stored = theirs.insert_block(&mut card, &owner).await;
+    stored.expect("their card is stored");
     let mut other = Container {
         id: fvoci_model::new_id(),
         workspace_id: their_workspace,
-        visibility: ContainerVisibility::Open,
+        visibility: Open,
         ..Container::default()
     };
-    theirs
-        .insert_container(&mut other, &owner)
-        .await
-        .expect("another board of theirs is stored");
+    let stored = theirs.insert_container(&mut other, &owner).await;
+    stored.expect("another board of theirs is stored");
     let token = theirs
         .set_public_link(
             &shared,
@@ -655,35 +453,27 @@ async fn a_read_token_opens_its_board_in_the_boards_organization_and_no_other() 
         .await
         .expect("their board is shared")
         .token;
+    let mut steps = steps_of(&ts);
+    steps.name("shared", format!("/shared/{shared}"));
+    steps.name("other", format!("/shared/{}", other.id));
+    steps.name("card", &card.id);
+    steps.name_redacted("token", token);
 
+    let asked = r#"
+# The card by itself (a link reads its blocks a shape at a time), and the cards.
+reader: GET {shared}/blocks?readToken={token}&blockId={card} => 200 | /*/id is ["{card}"]
+reader: GET {shared}/cards?readToken={token} => 200 | /*/id is ["{card}"]
+# The token is the one board's.
+reader: GET {other}?readToken={token} => 404
+reader: GET {other}/blocks?readToken={token} => 404
+reader: GET {other}/cards?readToken={token} => 404"#;
     // Without a session, and with the session of a user of another organization.
-    for client in [ts.anonymous(), ts.client.clone()] {
-        let board: Container = client
-            .get(&format!("/shared/{shared}?readToken={token}"))
-            .await
-            .ok_json();
+    for reader in [ts.anonymous(), ts.client.clone()] {
+        steps.person("reader", &reader);
+        let board = "reader: GET {shared}?readToken={token} => 200";
+        let board: Container = steps.run(board).await.json();
         assert_eq!(board.id, shared, "the board");
-        // The card by itself (a link reads its blocks a shape at a time), and the cards.
-        for (part, shape) in [
-            ("blocks", format!("&blockId={}", card.id)),
-            ("cards", String::new()),
-        ] {
-            let listed: Vec<Value> = client
-                .get(&format!("/shared/{shared}/{part}?readToken={token}{shape}"))
-                .await
-                .ok_json();
-            let listed: Vec<&Value> = listed.iter().map(|one| &one["id"]).collect();
-            assert_eq!(listed, [&json!(card.id)], "its {part}");
-        }
-    }
-    // The token is the one board's.
-    for path in [
-        format!("/shared/{}?readToken={token}", other.id),
-        format!("/shared/{}/blocks?readToken={token}", other.id),
-        format!("/shared/{}/cards?readToken={token}", other.id),
-    ] {
-        ts.anonymous().get(&path).await.check_not_found();
-        ts.client.get(&path).await.check_not_found();
+        steps.run(asked).await;
     }
     ts.teardown().await;
 }
@@ -695,60 +485,34 @@ async fn a_read_token_opens_its_board_in_the_boards_organization_and_no_other() 
 async fn a_board_takes_the_people_of_its_workspace() {
     let ts = Setup::native().start().await.init_basic().await;
     let user1 = ts.client.me().await.id;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let board = ts.create_board(TEST_WORKSPACE_ID, Open).await;
     // The stranger is in the root workspace, as everybody is, and not in the board's.
     let stranger = ts.stranger().await;
-    let members = format!("{TEST_WS}/containers/{}/members", board.id);
-    let add = async |user_id: &str| {
-        ts.client
-            .post(&members, &json!({"userId": user_id, "role": "editor"}))
-            .await
-    };
+    let mut steps = steps_of(&ts);
+    steps.name("board", &board.id);
+    steps.name("stranger", &stranger);
+    let add = r#"POST {ws}/containers/{board}/members {"userId": "{stranger}", "role": "editor"}"#;
 
-    let outside = add(&stranger).await;
-    assert_eq!(
-        said(&outside),
-        said(&add(UNKNOWN_ID).await),
-        "not in the workspace"
-    );
-    outside.check_error(reqwest::StatusCode::BAD_REQUEST, "no such user");
-    ts.app
-        .store()
-        .add_workspace_member(TEST_WORKSPACE_ID, &stranger, WorkspaceRole::Guest)
-        .await
-        .expect("the stranger becomes a guest of the workspace");
-    add(&stranger).await.check_ok();
+    let outside = steps.ask(add).await;
+    let nobody = steps.ask(&add.replace("{stranger}", "{unknown}")).await;
+    assert_eq!(said(&outside), said(&nobody), "not in the workspace");
+    outside.check_error(StatusCode::BAD_REQUEST, "no such user");
+    let_into(ts.app.store(), TEST_WORKSPACE_ID, &stranger, Guest).await;
+    steps.run(&format!("{add} => 200")).await;
 
     // The archive of the board names both members. Imported into a workspace that the
     // stranger is not in, the board has the importing user alone.
-    let archive = ts
-        .client
-        .get(&format!("{TEST_WS}/containers/{}/archive/export", board.id))
-        .await;
-    archive.check_ok();
+    let archive = "GET {ws}/containers/{board}/archive/export => 200";
+    let archive = steps.run(archive).await;
     let members_after_import_into = async |workspace_id: &str| {
-        crate::export::import(&ts.client, workspace_id, &archive.body)
-            .await
-            .check_ok();
-        let boards: Vec<Container> = ts
-            .client
-            .get(&format!("/w/{workspace_id}/boards"))
-            .await
-            .ok_json();
-        let imported = boards
-            .iter()
-            .rfind(|imported| imported.id != board.id)
-            .expect("the imported board is in the workspace");
-        let members: Vec<ContainerMember> = ts
-            .client
-            .get(&format!(
-                "/w/{workspace_id}/containers/{}/members",
-                imported.id
-            ))
-            .await
-            .ok_json();
+        let imported = crate::export::import(&ts.client, workspace_id, &archive.body);
+        imported.await.check_ok();
+        let boards = ts.client.get(&format!("/w/{workspace_id}/boards")).await;
+        let boards: Vec<Container> = boards.ok_json();
+        let imported = boards.iter().rfind(|imported| imported.id != board.id);
+        let imported = imported.expect("the imported board is in the workspace");
+        let members = format!("/w/{workspace_id}/containers/{}/members", imported.id);
+        let members: Vec<ContainerMember> = ts.client.get(&members).await.ok_json();
         let mut members: Vec<String> = members.into_iter().map(|one| one.user_id).collect();
         members.sort();
         members
@@ -756,11 +520,7 @@ async fn a_board_takes_the_people_of_its_workspace() {
     let mut both = vec![user1.clone(), stranger.clone()];
     both.sort();
     assert_eq!(members_after_import_into(TEST_WORKSPACE_ID).await, both);
-    ts.app
-        .store()
-        .add_workspace_member(HIDDEN_WORKSPACE_ID, &user1, WorkspaceRole::Member)
-        .await
-        .expect("the first user is let into the hidden workspace");
+    let_into(ts.app.store(), HIDDEN_WORKSPACE_ID, &user1, Member).await;
     assert_eq!(
         members_after_import_into(HIDDEN_WORKSPACE_ID).await,
         [user1]
@@ -773,24 +533,13 @@ async fn a_board_takes_the_people_of_its_workspace() {
 #[tokio::test]
 async fn a_workspace_that_is_no_text_is_not_there_and_another_parameter_is_malformed() {
     let ts = Setup::native().start().await.init_basic().await;
-    for route in [
-        "/w/%FF/entry",
-        "/w/%FF/boards",
-        "/w/%FF/containers/x",
-        "/w/%FF",
-    ] {
-        ts.client
-            .get(route)
-            .await
-            .check_error(reqwest::StatusCode::NOT_FOUND, "workspace not found");
-    }
-    ts.client
-        .patch(&format!("{ROOT_WS}/categories/%FF"), &json!({"name": "x"}))
-        .await
-        .check_error(reqwest::StatusCode::BAD_REQUEST, "the request is malformed");
-    ts.client
-        .get(&format!("{ROOT_WS}/containers/%FF"))
-        .await
-        .check_error(reqwest::StatusCode::BAD_REQUEST, "the request is malformed");
+    let asked = r#"
+GET /w/%FF/entry => 404 | /detail is "workspace not found"
+GET /w/%FF/boards => 404 | /detail is "workspace not found"
+GET /w/%FF/containers/x => 404 | /detail is "workspace not found"
+GET /w/%FF => 404 | /detail is "workspace not found"
+PATCH {root}/categories/%FF {"name": "x"} => 400 | /detail is "the request is malformed"
+GET {root}/containers/%FF => 400 | /detail is "the request is malformed""#;
+    Steps::of(&ts).run(asked).await;
     ts.teardown().await;
 }
