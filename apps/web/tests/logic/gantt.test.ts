@@ -17,6 +17,7 @@ import {
   axisOf,
   barBox,
   barsOf,
+  CHART_ZOOMS,
   DAY_WIDTH,
   GANTT_ZOOMS,
   isMilestoneSpan,
@@ -27,9 +28,9 @@ import {
   xOfDay,
   zoomOf,
   type Axis,
+  type ChartZoom,
 } from '$lib/logic/gantt.ts';
 import type { Weekday } from '$lib/logic/regional.ts';
-import type { GanttZoom } from '$lib/logic/view-members.ts';
 import { createCard, setCardProperty, type PropertyTemplate } from '$lib/logic/wire.ts';
 
 const day = (text: string): CalendarDate => text as CalendarDate;
@@ -39,7 +40,7 @@ const MONDAY = 1;
 const SATURDAY = 6;
 const TODAY = day('2026-11-10'); // a Tuesday
 
-function axis(zoom: GanttZoom, spans: Days[] = [], today = TODAY, weekStart: Weekday = SUNDAY) {
+function axis(zoom: ChartZoom, spans: Days[] = [], today = TODAY, weekStart: Weekday = SUNDAY) {
   return axisOf({ zoom, weekStart, today, spans });
 }
 
@@ -56,7 +57,8 @@ describe('the zoom', () => {
   });
 
   it('makes a day narrower at each step', () => {
-    const widths = GANTT_ZOOMS.map((zoom) => DAY_WIDTH[zoom]);
+    expect(CHART_ZOOMS.slice(0, -1)).toEqual(GANTT_ZOOMS);
+    const widths = CHART_ZOOMS.map((zoom) => DAY_WIDTH[zoom]);
     expect(widths).toEqual([...widths].sort((a, b) => b - a));
   });
 });
@@ -164,6 +166,30 @@ describe('the axis', () => {
     expect(future.days).toBeGreaterThanOrEqual(MAX_AXIS_DAYS.day);
   });
 
+  describe('with days to show besides', () => {
+    const today = day('2026-12-29');
+    const cards = [days('2025-08-20'), days('2026-12-29')];
+    const made = (also: Days[], spans = cards) =>
+      axisOf({ zoom: 'day', weekStart: SUNDAY, today, spans, also });
+    const holds = (shown: Axis, { first, last }: Days): boolean =>
+      shown.first <= first && last <= shown.last;
+
+    it('reaches out to those that fit, and to none that would take a card off it', () => {
+      const [near, far] = [days('2027-03-01', '2027-03-04'), days('2028-11-01')];
+      expect(made([far])).toEqual(made([]));
+      const shown = made([far, near]);
+      expect(cards.every((card) => holds(shown, card))).toBe(true);
+      expect([holds(shown, near), holds(shown, far)]).toEqual([true, false]);
+      expect(made([near, far])).toEqual(shown);
+      expect(holds(made([days('2025-06-01')]), days('2025-06-01'))).toBe(true);
+    });
+
+    it('is the window it was where the cards alone are too far apart', () => {
+      const apart = [days('2020-01-01'), days('2033-01-01')];
+      expect(made([days('2027-03-01')], apart)).toEqual(made([], apart));
+    });
+  });
+
   it('does not leave the years that can be written', () => {
     const early = axis('week', [], day('0001-01-03'));
     expect(early.first).toBe('0001-01-01');
@@ -239,6 +265,20 @@ describe('the marks of the axis', () => {
     expect(scale.upper[0]?.width).toBeCloseTo(61 * DAY_WIDTH.month);
   });
 
+  it('are quarters under years at the zoom `quarter`, each as wide as its days', () => {
+    const made = axis('quarter', [days('2027-12-20', '2028-03-05')], day('2028-01-15'));
+    const scale = scaleOf(made, SUNDAY);
+    expect(
+      scale.lower.map((tick) => [tick.date, Math.round(tick.width / DAY_WIDTH.quarter)]),
+    ).toEqual([
+      ['2027-07-01', 92],
+      ['2027-10-01', 92],
+      ['2028-01-01', 91],
+      ['2028-04-01', 91],
+    ]);
+    expect(scale.upper.map((tick) => tick.date)).toEqual(['2027-07-01', '2028-01-01']);
+  });
+
   it('add up to the axis and keep today on it, whatever the cards', () => {
     const date = fc
       .integer({ min: -4000, max: 4000 })
@@ -249,7 +289,7 @@ describe('the marks of the axis', () => {
     }));
     fc.assert(
       fc.property(
-        fc.constantFrom(...GANTT_ZOOMS),
+        fc.constantFrom(...CHART_ZOOMS),
         fc.constantFrom<Weekday>(SUNDAY, MONDAY, SATURDAY),
         date,
         fc.array(span, { maxLength: 6 }),
@@ -260,7 +300,8 @@ describe('the marks of the axis', () => {
           expect(made.days).toBe(daysBetween(made.first, made.last) + 1);
           expect(sum(scale.lower)).toBeCloseTo(made.width, 6);
           expect(sum(scale.upper)).toBeCloseTo(made.width, 6);
-          if (zoom === 'month') expect(made.first.slice(8)).toBe('01');
+          if (zoom === 'quarter') expect(made.first).toMatch(/-(01|04|07|10)-01$/);
+          else if (zoom === 'month') expect(made.first.slice(8)).toBe('01');
           else expect(weekdayOf(made.first)).toBe(weekStart);
           for (const each of spans) {
             const box = barBox(made, each);
@@ -373,11 +414,23 @@ describe('a bar', () => {
     const months = axis('month');
     const box = barBox(months, days('2026-11-10'));
     expect(box.width).toBe(MIN_BAR_WIDTH);
-    expect(box.x).toBeCloseTo(xOfDay(months, TODAY));
+    expect(box.x + box.width / 2).toBeCloseTo(xOfDay(months, TODAY) + months.dayWidth / 2);
     // The last day of the axis: the widened bar ends with the axis.
     const last = barBox(months, { first: months.last, last: months.last });
     expect(last.x + last.width).toBeCloseTo(months.width);
   });
+
+  it.each(['2026-12-30', '2026-12-31', '2027-01-01'])(
+    'of one day has its middle on %s at the zoom `quarter`: in its own quarter and year',
+    (date) => {
+      const quarters = axis('quarter', [days(date)]);
+      const box = barBox(quarters, days(date));
+      const middle = box.x + box.width / 2;
+      expect(middle).toBeCloseTo(xOfDay(quarters, day(date)) + quarters.dayWidth / 2);
+      const under = scaleOf(quarters, SUNDAY).lower.findLast((tick) => tick.x <= middle);
+      expect(under?.date).toBe(date < '2027' ? '2026-10-01' : '2027-01-01');
+    },
+  );
 
   it('lies on the day a moment falls on for the reader', () => {
     const due: PropertyTemplate = { id: 'due', name: 'Due', type: 'date', options: [] };

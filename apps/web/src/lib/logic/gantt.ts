@@ -72,24 +72,42 @@ export function zoomOf(stored: unknown): GanttZoom {
   return GANTT_ZOOMS.find((known) => known === stored) ?? DEFAULT_GANTT_ZOOM;
 }
 
+/**
+ * How a chart may be zoomed: the steps a view stores, and quarters, farther out
+ * than the server has a word for. Quarters are the reader's for the visit and
+ * are never written to the view.
+ */
+export type ChartZoom = GanttZoom | 'quarter';
+export const CHART_ZOOMS: readonly ChartZoom[] = [...GANTT_ZOOMS, 'quarter'];
+
 /** How wide a day is at each step, in rem. */
-export const DAY_WIDTH: Record<GanttZoom, number> = { day: 2.25, week: 0.75, month: 0.2 };
+export const DAY_WIDTH: Record<ChartZoom, number> = {
+  day: 2.25,
+  week: 0.75,
+  month: 0.2,
+  quarter: 0.07,
+};
 
 /** The empty days kept before the first card and after the last. */
-const MARGIN_DAYS: Record<GanttZoom, number> = { day: 7, week: 14, month: 31 };
+const MARGIN_DAYS: Record<ChartZoom, number> = { day: 7, week: 14, month: 31, quarter: 92 };
 
 /**
  * The most days an axis shows before it is rounded out to whole weeks or
  * months: 156 weeks of days, 624 weeks, 50 years. Each is some 1,100, 620
- * and 600 marks, and the page draws every mark.
+ * and 600 marks (200 of quarters), and the page draws every mark.
  */
-export const MAX_AXIS_DAYS: Record<GanttZoom, number> = { day: 1092, week: 4368, month: 18263 };
+export const MAX_AXIS_DAYS: Record<ChartZoom, number> = {
+  day: 1092,
+  week: 4368,
+  month: 18263,
+  quarter: 18263,
+};
 
 // ---------------------------------------------------------------- axis
 
 /** The days a chart shows, left to right. */
 export interface Axis {
-  zoom: GanttZoom;
+  zoom: ChartZoom;
   first: CalendarDate;
   last: CalendarDate;
   /** How many days, both ends included. */
@@ -109,35 +127,46 @@ function shift(date: CalendarDate, days: number): CalendarDate {
   return addDays(date, Math.min(most, Math.max(least, days)));
 }
 
-type Unit = 'day' | 'week' | 'month' | 'year';
+type Unit = ChartZoom | 'year';
 
-/** How many days from `date` to the first day of the next week, month or year. */
+/** Which quarter of its year a day is in, 1 to 4. */
+export const quarterOf = (date: CalendarDate): number => Math.ceil(monthOf(date).month / 3);
+
+/** The last day of the month, quarter or year `date` is in. */
+function endOf(unit: 'month' | 'quarter' | 'year', date: CalendarDate): CalendarDate {
+  const { year, month } = monthOf(date);
+  return lastOf({ year, month: { month, quarter: quarterOf(date) * 3, year: 12 }[unit] });
+}
+
+/** How many days from `date` to the first day of the next week, month, quarter or year. */
 function daysLeft(unit: Unit, date: CalendarDate, weekStart: Weekday): number {
   if (unit === 'day') return 1;
   if (unit === 'week') return 7 - ((weekdayOf(date) - weekStart + 7) % 7);
-  const end =
-    unit === 'month' ? lastOf(monthOf(date)) : calendarDate(Number(date.slice(0, 4)), 12, 31);
-  return daysBetween(date, end) + 1;
+  return daysBetween(date, endOf(unit, date)) + 1;
 }
 
-/** The first day of the week or month `date` is in: an axis begins and ends on whole ones. */
-function unitStart(date: CalendarDate, zoom: GanttZoom, weekStart: Weekday): CalendarDate {
-  if (zoom === 'month') return calendarDate(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 1);
+/** The first day of the week, month or quarter `date` is in: an axis begins and ends on whole ones. */
+function unitStart(date: CalendarDate, zoom: ChartZoom, weekStart: Weekday): CalendarDate {
+  const { year, month } = monthOf(date);
+  if (zoom === 'month') return calendarDate(year, month, 1);
+  if (zoom === 'quarter') return calendarDate(year, quarterOf(date) * 3 - 2, 1);
   const first = weekOf(date, weekStart)[0] ?? date;
   return first < FIRST_DAY ? FIRST_DAY : first;
 }
 
-function unitEnd(date: CalendarDate, zoom: GanttZoom, weekStart: Weekday): CalendarDate {
-  return shift(date, daysLeft(zoom === 'month' ? 'month' : 'week', date, weekStart) - 1);
+function unitEnd(date: CalendarDate, zoom: ChartZoom, weekStart: Weekday): CalendarDate {
+  return shift(date, daysLeft(zoom === 'day' ? 'week' : zoom, date, weekStart) - 1);
 }
 
 export interface AxisSource {
-  zoom: GanttZoom;
+  zoom: ChartZoom;
   weekStart: Weekday;
   /** Today on the reader's calendar: always on the axis. */
   today: CalendarDate;
   /** The days of the cards. */
   spans: Iterable<Days>;
+  /** Days to show besides, where they fit: none of them takes a card off the axis. */
+  also?: readonly Days[];
   /** The axis is at least this long: what the page has room for. */
   minDays?: number;
 }
@@ -145,12 +174,13 @@ export interface AxisSource {
 /**
  * The axis: from the first day of any card to the last, today among them,
  * with empty days at both ends, begun and ended on whole weeks (whole months
- * at the zoom `month`).
+ * at the zoom `month`, whole quarters at `quarter`).
  *
  * Cards too far apart to draw (`MAX_AXIS_DAYS`) get a window of that many
  * days instead: today a third of the way in, moved as far as it takes to
  * leave no part of the window empty. The cards outside it keep a stub at the
- * edge (`barBox`).
+ * edge (`barBox`). Where the cards leave room, each end goes out to the
+ * farthest of `also` that fits in it.
  */
 export function axisOf(source: AxisSource): Axis {
   const { zoom, weekStart, today } = source;
@@ -169,6 +199,15 @@ export function axisOf(source: AxisSource): Axis {
     const short = Math.min(back, third);
     ahead = Math.min(ahead, cap - 1 - short);
     back = Math.min(back, cap - 1 - ahead);
+  } else {
+    for (const span of source.also ?? []) {
+      const far = daysBetween(span.first, today) + margin;
+      if (far + ahead + 1 <= cap) back = Math.max(back, far);
+    }
+    for (const span of source.also ?? []) {
+      const far = daysBetween(today, span.last) + margin;
+      if (back + far + 1 <= cap) ahead = Math.max(ahead, far);
+    }
   }
   let first = unitStart(shift(today, -back), zoom, weekStart);
   let last = unitEnd(shift(today, ahead), zoom, weekStart);
@@ -200,15 +239,15 @@ export interface Tick {
 }
 
 export interface Scale {
-  /** The upper row: months, or years at the zoom `month`. */
+  /** The upper row: months, or years at the zooms `month` and `quarter`. */
   upper: Tick[];
-  /** The lower row: days, weeks or months. */
+  /** The lower row: days, weeks, months or quarters. */
   lower: Tick[];
   /** Where a line goes down the chart: at each week of days, else at each lower mark. */
   lines: number[];
 }
 
-/** The axis cut into days, weeks, months or years; the first and the last may be cut short. */
+/** The axis cut into days, weeks, months, quarters or years; the first and the last may be cut short. */
 function cut(axis: Axis, unit: Unit, weekStart: Weekday): Tick[] {
   const ticks: Tick[] = [];
   for (let at = 0; at < axis.days;) {
@@ -222,7 +261,8 @@ function cut(axis: Axis, unit: Unit, weekStart: Weekday): Tick[] {
 
 export function scaleOf(axis: Axis, weekStart: Weekday): Scale {
   const lower = cut(axis, axis.zoom, weekStart);
-  const upper = cut(axis, axis.zoom === 'month' ? 'year' : 'month', weekStart);
+  const far = axis.zoom === 'month' || axis.zoom === 'quarter';
+  const upper = cut(axis, far ? 'year' : 'month', weekStart);
   const lined = axis.zoom === 'day' ? cut(axis, 'week', weekStart) : lower;
   return { upper, lower, lines: lined.map((tick) => tick.x).filter((x) => x > 0) };
 }
@@ -271,15 +311,21 @@ export interface BarBox {
  * (a card of one day is one day wide). A card that is partly off the axis is
  * cut at the edge; one wholly off it keeps a stub at the edge it is beyond,
  * so that it still has something to press and for arrows to reach.
+ *
+ * A bar that is widened to be seen keeps its middle on its days: a day at the
+ * zoom `quarter` is a seventh of the narrowest bar, and one that grew to the
+ * right alone would show 30 December in the next year.
  */
 export function barBox(axis: Axis, span: Days): BarBox {
   const start = daysBetween(axis.first, span.first);
   const end = daysBetween(axis.first, span.last) + 1;
   const from = Math.min(axis.days, Math.max(0, start));
   const to = Math.min(axis.days, Math.max(0, end));
-  const width = Math.max((to - from) * axis.dayWidth, MIN_BAR_WIDTH);
+  const long = (to - from) * axis.dayWidth;
+  const width = Math.max(long, MIN_BAR_WIDTH);
+  const x = from * axis.dayWidth - (width - long) / 2;
   return {
-    x: Math.max(0, Math.min(from * axis.dayWidth, axis.width - width)),
+    x: Math.max(0, Math.min(x, axis.width - width)),
     width,
     fromBefore: start < 0,
     toAfter: end > axis.days,
