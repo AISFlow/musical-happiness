@@ -23,15 +23,15 @@ pub(crate) const MAX_FILE_LINES: usize = 760;
 /// the workspace has on as well, counts 100 lines of code alone; this is the stricter.)
 pub(crate) const MAX_FUNCTION_LINES: usize = 100;
 
-/// The most lines a file of tests may have (see [`is_test_file`]): more than code may,
+/// The most lines a file of tests may have (see [`has_test_limits`]): more than code may,
 /// as a test file is a list of cases that are read one at a time. It is a number of its
 /// own, so that either limit is lowered alone.
 pub(crate) const MAX_TEST_FILE_LINES: usize = 1200;
 
 /// The most lines a function of tests may have, twice what one of code may, as a test is
-/// often one long scene: one in a file of tests, or in a module named `tests`. The step
-/// refuses a module of that name that is not `#[cfg(test)]`, and a function, a type or a
-/// trait of that name, so that the name says it.
+/// often one long scene: one in a file that has the limits of tests, or in a module named
+/// `tests`. The step refuses a module of that name that is not `#[cfg(test)]`, and a
+/// function, a type or a trait of that name, so that the name says it.
 pub(crate) const MAX_TEST_FUNCTION_LINES: usize = 2 * MAX_FUNCTION_LINES;
 
 /// The name of the module that holds tests.
@@ -68,6 +68,18 @@ pub(crate) fn is_test_file(file: &str) -> bool {
     beside_src || file.rsplit('/').next() == Some("tests.rs")
 }
 
+/// Whether a file has the limits of tests: a file of tests ([`is_test_file`]), or one that
+/// a test module keeps under its directory inside `src`, `src/app/tests/scenes.rs`. The
+/// file is read alone and says nothing of what is above it, but the module whose files
+/// that directory holds is named `tests`, and the step refuses one of that name that is
+/// not `#[cfg(test)]`, in the file that declares it. (A `#[path]` keeps a module where it
+/// likes: one from code into a directory `tests`, this one or a crate's, is not looked
+/// for.)
+fn has_test_limits(file: &str) -> bool {
+    let (directories, _) = file.rsplit_once('/').unwrap_or_default();
+    is_test_file(file) || directories.split('/').any(|part| part == TEST_MODULE)
+}
+
 impl Subject {
     /// The file the subject is, or is in.
     fn file(&self) -> &str {
@@ -79,9 +91,9 @@ impl Subject {
     /// The most lines it may have without being listed.
     fn limit(&self) -> usize {
         match self {
-            Self::File(file) if is_test_file(file) => MAX_TEST_FILE_LINES,
+            Self::File(file) if has_test_limits(file) => MAX_TEST_FILE_LINES,
             Self::File(_) => MAX_FILE_LINES,
-            Self::Function { file, name } if is_test_file(file) || is_in_test_module(name) => {
+            Self::Function { file, name } if has_test_limits(file) || is_in_test_module(name) => {
                 MAX_TEST_FUNCTION_LINES
             }
             Self::Function { .. } => MAX_FUNCTION_LINES,

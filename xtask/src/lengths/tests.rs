@@ -102,11 +102,12 @@ fn a_long_file_and_a_long_function_are_refused() {
 
 #[test]
 fn only_the_tests_of_a_crate_get_the_limits_of_tests() {
+    // What is of tests by its own path. A file under a test module is so by that module.
     for (path, of_tests) in [
         ("crates/a/tests/api/main.rs", true),
         ("xtask/tests/it.rs", true),
         ("crates/a/src/app/tests.rs", true),
-        ("crates/a/src/tests/production.rs", false),
+        ("crates/a/src/app/tests/scenes.rs", false),
         ("crates/a/src/testsuite.rs", false),
         ("crates/a/src/app/contests.rs", false),
     ] {
@@ -119,10 +120,37 @@ fn only_the_tests_of_a_crate_get_the_limits_of_tests() {
         limit("crates/a/tests/it.rs", "scene"),
         MAX_TEST_FUNCTION_LINES
     );
+}
+
+#[test]
+fn what_a_test_module_keeps_under_its_directory_gets_the_limits_of_tests() {
+    let kept = "crates/a/src/app/tests/scenes.rs";
+    let measured = [
+        file(kept, MAX_TEST_FILE_LINES),
+        function_in(kept, "a_scene", MAX_TEST_FUNCTION_LINES, 1),
+        file("crates/a/src/app/contests/scenes.rs", MAX_FILE_LINES + 1),
+        function_in("crates/a/src/app/testsuite/scenes.rs", "run", 101, 1),
+    ];
+    let over = judge(&measured);
     assert_eq!(
-        limit("crates/a/src/tests/production.rs", "run"),
-        MAX_FUNCTION_LINES,
-        "a directory named tests inside src is code"
+        over.len(),
+        2,
+        "a directory of another name is code: {over:?}"
+    );
+    assert!(
+        over[0].ends_with("the limit is 760") && over[1].ends_with("the limit is 100"),
+        "{over:?}"
+    );
+    // The file does not say that it is of tests: the module above it does, or is refused.
+    assert!(
+        refused("crates/a/src/app.rs", "#[cfg(test)]\nmod tests;").is_empty()
+            && refused("crates/a/src/app.rs", "mod tests;").len() == 1,
+        "the module that keeps the directory is for tests alone"
+    );
+    assert_eq!(
+        refused(kept, "fn tests() {}").len(),
+        1,
+        "and inside src its name is kept for it, as it is not in the test directory of a crate"
     );
 }
 
