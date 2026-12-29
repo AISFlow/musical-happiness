@@ -8,24 +8,19 @@
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+import {
+  addUnit,
+  createFirstUnit,
+  hideTree,
+  newCourse,
+  showTree,
+  unitTree,
+} from './course.support.ts';
 import { focusAtEnd } from './embeds.support.ts';
 import { primaryKey } from './keyboard.support.ts';
-import { openApp, pressInBar, showSidebar, sidebar } from './shell.support.ts';
+import { openApp, pressInBar } from './shell.support.ts';
 
 test.describe.configure({ mode: 'parallel', timeout: 90_000 });
-
-const ID = '[0-9a-f-]{36}';
-const ON_A_COURSE = new RegExp(`/w/${ID}/courses/(${ID})(/(${ID}))?$`);
-
-function coursePlaceOf(address: string): { workspaceId: string; courseId: string; unitId: string } {
-  const path = new URL(address, 'http://here').pathname;
-  const match = new RegExp(`^/w/(${ID})/courses/(${ID})(?:/(${ID}))?$`).exec(path);
-  return {
-    workspaceId: match?.[1] ?? '',
-    courseId: match?.[2] ?? '',
-    unitId: match?.[3] ?? '',
-  };
-}
 
 interface Elsewhere {
   userId: string;
@@ -48,7 +43,6 @@ interface Dev {
   someoneElse(): Elsewhere;
 }
 
-const unitTree = (page: Page): Locator => page.getByTestId('unit-tree');
 const comments = (page: Page): Locator => page.getByTestId('card-comments');
 const commentRows = (page: Page): Locator => comments(page).locator('[data-comment]');
 const composer = (page: Page): Locator => page.getByTestId('comment-composer');
@@ -59,65 +53,6 @@ const paragraph = (text: string): object => ({
   type: 'doc',
   content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
 });
-
-async function showTree(page: Page): Promise<void> {
-  const opener = page.getByTestId('open-unit-tree');
-  if ((await opener.isVisible()) && (await opener.getAttribute('aria-expanded')) !== 'true') {
-    await opener.click();
-  }
-  await expect(unitTree(page)).toBeVisible();
-}
-
-async function hideTree(page: Page): Promise<void> {
-  const opener = page.getByTestId('open-unit-tree');
-  if (!(await opener.isVisible()) || (await opener.getAttribute('aria-expanded')) !== 'true') {
-    return;
-  }
-  await page.getByTestId('unit-tree-panel').press('Escape');
-  await expect(opener).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByTestId('unit-tree-panel')).toBeHidden();
-}
-
-async function newCourse(
-  page: Page,
-  title: string,
-  options: { open?: boolean; ownSpace?: boolean } = {},
-): Promise<string> {
-  await showSidebar(page);
-  await sidebar(page).getByTestId('add-board').click();
-  const picker = page.getByTestId('template-picker');
-  await expect(picker).toBeVisible();
-  await picker.getByTestId('new-title').fill(title);
-  if (!options.ownSpace) {
-    await picker
-      .getByTestId(options.open === false ? 'new-visibility-private' : 'new-visibility-open')
-      .check();
-  }
-  await picker.getByTestId('new-course').click();
-  await expect(page).toHaveURL(ON_A_COURSE);
-  return coursePlaceOf(page.url()).courseId;
-}
-
-async function nameTheUnit(page: Page, title: string): Promise<void> {
-  const field = page.getByTestId('unit-title');
-  await expect(field).toBeFocused();
-  await page.keyboard.type(title);
-  await page.keyboard.press('Enter');
-  await expect(unitTree(page).locator(`[role="treeitem"][aria-label="${title}"]`)).toBeAttached();
-}
-
-async function createFirstUnit(page: Page, title: string) {
-  await page.getByTestId('course-first-unit').click();
-  await nameTheUnit(page, title);
-  return coursePlaceOf(page.url());
-}
-
-async function addUnit(page: Page, title: string) {
-  await showTree(page);
-  await page.getByTestId('new-unit').click();
-  await nameTheUnit(page, title);
-  return coursePlaceOf(page.url());
-}
 
 test('unit comments CRUD, edit history, undo delete, live arrival, and watch toggle', async ({
   page,

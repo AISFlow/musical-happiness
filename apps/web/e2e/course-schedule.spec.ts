@@ -13,17 +13,15 @@
  * - Public shared course (`/shared/...`) renders zero schedule UI and makes
  *   zero `/schedule` or `/learning/today` requests.
  */
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 import { WORKSPACE } from './address.ts';
+import { hideTree, ON_A_COURSE, showTree, unitTree } from './course.support.ts';
 import { chooseFromMenu, openApp, showSidebar, sidebar, stageOf, strip } from './shell.support.ts';
 import { goInside } from './wiki.support.ts';
 
 test.describe.configure({ mode: 'parallel', timeout: 90_000 });
 test.use({ timezoneId: 'UTC' });
-
-const ID = '[0-9a-f-]{36}';
-const ON_A_COURSE = new RegExp(`/w/${ID}/courses/(${ID})(/(${ID}))?$`);
 
 interface DevCourse {
   createCourse(
@@ -64,28 +62,6 @@ interface Dev {
     course: DevCourse;
   };
   someoneElse(): { userId: string; course: DevCourse };
-}
-
-const unitTree = (page: Page): Locator => page.getByTestId('unit-tree');
-
-async function showTree(page: Page): Promise<void> {
-  const opener = page.getByTestId('open-unit-tree');
-  if ((await opener.isVisible()) && (await opener.getAttribute('aria-expanded')) !== 'true') {
-    await opener.click();
-  }
-  await expect(unitTree(page)).toBeVisible();
-}
-
-async function hideTree(page: Page): Promise<void> {
-  const opener = page.getByTestId('open-unit-tree');
-  if (!(await opener.isVisible()) || (await opener.getAttribute('aria-expanded')) !== 'true') {
-    return;
-  }
-  await page
-    .getByTestId('unit-tree-panel')
-    .getByRole('button', { name: 'Close the units' })
-    .click();
-  await expect(opener).toHaveAttribute('aria-expanded', 'false');
 }
 
 function isoDateOffset(daysOffset: number): string {

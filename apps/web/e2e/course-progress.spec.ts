@@ -7,16 +7,22 @@
  * - Public shared course (`/shared/...`) renders zero progress UI and makes zero
  *   `/progress` or `/progress/summary` network requests.
  */
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
 import { WORKSPACE } from './address.ts';
-import { barMenuLines, openApp, pressInBar, showSidebar, sidebar } from './shell.support.ts';
+import {
+  addChapter,
+  addUnit,
+  createFirstUnit,
+  hideTree,
+  newCourse,
+  showTree,
+  unitTree,
+} from './course.support.ts';
+import { barMenuLines, openApp, pressInBar } from './shell.support.ts';
 import { goInside } from './wiki.support.ts';
 
 test.describe.configure({ mode: 'parallel', timeout: 90_000 });
-
-const ID = '[0-9a-f-]{36}';
-const ON_A_COURSE = new RegExp(`/w/${ID}/courses/(${ID})(/(${ID}))?$`);
 
 interface DevCourse {
   createCourse(
@@ -47,57 +53,6 @@ interface Dev {
   };
 }
 
-const unitTree = (page: Page): Locator => page.getByTestId('unit-tree');
-
-async function showTree(page: Page): Promise<void> {
-  const opener = page.getByTestId('open-unit-tree');
-  if ((await opener.isVisible()) && (await opener.getAttribute('aria-expanded')) !== 'true') {
-    await opener.click();
-  }
-  await expect(unitTree(page)).toBeVisible();
-}
-
-async function hideTree(page: Page): Promise<void> {
-  const opener = page.getByTestId('open-unit-tree');
-  if (!(await opener.isVisible()) || (await opener.getAttribute('aria-expanded')) !== 'true') {
-    return;
-  }
-  await page
-    .getByTestId('unit-tree-panel')
-    .getByRole('button', { name: 'Close the units' })
-    .click();
-  await expect(opener).toHaveAttribute('aria-expanded', 'false');
-}
-
-async function newCourse(page: Page, title: string): Promise<string> {
-  await showSidebar(page);
-  await sidebar(page).getByTestId('add-board').click();
-  const picker = page.getByTestId('template-picker');
-  await picker.getByTestId('new-title').fill(title);
-  await picker.getByTestId('new-course').click();
-  await expect(page).toHaveURL(ON_A_COURSE);
-  await expect(page.getByTestId('course-screen')).toBeVisible();
-  const match = new RegExp(`/courses/(${ID})`).exec(new URL(page.url()).pathname);
-  return match?.[1] ?? '';
-}
-
-async function addChapter(page: Page, title: string): Promise<void> {
-  await showTree(page);
-  await page.getByTestId('new-chapter').click();
-  const dialog = page.getByTestId('chapter-name-dialog');
-  await dialog.getByTestId('chapter-name-input').fill(title);
-  await dialog.getByTestId('chapter-name-submit').click();
-  await expect(dialog).toBeHidden();
-}
-
-async function nameTheUnit(page: Page, title: string): Promise<void> {
-  const field = page.getByTestId('unit-title');
-  await expect(field).toBeFocused();
-  await page.keyboard.type(title);
-  await page.keyboard.press('Enter');
-  await expect(unitTree(page).locator(`[role="treeitem"][aria-label="${title}"]`)).toBeAttached();
-}
-
 test('tracks completion, retake, lastPosition, tree checkmarks (no chapter mark), and members dialog rates', async ({
   page,
 }) => {
@@ -115,12 +70,9 @@ test('tracks completion, retake, lastPosition, tree checkmarks (no chapter mark)
   // Add 1 chapter + 2 units.
   await addChapter(page, 'Module 1');
   await hideTree(page);
-  await page.getByTestId('course-first-unit').click();
-  await nameTheUnit(page, 'Unit One');
+  await createFirstUnit(page, 'Unit One');
 
-  await showTree(page);
-  await page.getByTestId('new-unit').click();
-  await nameTheUnit(page, 'Unit Two');
+  await addUnit(page, 'Unit Two');
 
   // Add another enrolled member so the members dialog shows multiple learners.
   await page.evaluate(async (id) => {

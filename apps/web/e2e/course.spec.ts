@@ -7,6 +7,23 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { boardPath, ON_A_BOARD, placeOf, WORKSPACE } from './address.ts';
+import {
+  addChapter,
+  addUnit,
+  coursePath,
+  courseScreen,
+  createFirstUnit,
+  hideTree,
+  nameTheUnit,
+  newCourse,
+  ON_A_UNIT,
+  showTree,
+  treeItem,
+  treeShape,
+  unitAction,
+  unitBody,
+  unitTree,
+} from './course.support.ts';
 import { nextFrame, pointOn, touch } from './kanban.support.ts';
 import {
   boardLink,
@@ -21,110 +38,8 @@ import {
 } from './shell.support.ts';
 import { goInside } from './wiki.support.ts';
 
-const ID = '[0-9a-f-]{36}';
-const ON_A_COURSE = new RegExp(`/w/${ID}/courses/(${ID})(/(${ID}))?$`);
-const ON_A_UNIT = new RegExp(`/w/${ID}/courses/(${ID})/(${ID})$`);
-
-function coursePath(workspaceId: string, courseId: string, unitId?: string): string {
-  return `/w/${workspaceId}/courses/${courseId}${unitId ? `/${unitId}` : ''}`;
-}
-
-function coursePlaceOf(address: string): { workspaceId: string; courseId: string; unitId: string } {
-  const path = new URL(address, 'http://here').pathname;
-  const match = new RegExp(`^/w/(${ID})/courses/(${ID})(?:/(${ID}))?$`).exec(path);
-  return {
-    workspaceId: match?.[1] ?? '',
-    courseId: match?.[2] ?? '',
-    unitId: match?.[3] ?? '',
-  };
-}
-
-const courseScreen = (page: Page): Locator => page.getByTestId('course-screen');
-const unitTree = (page: Page): Locator => page.getByTestId('unit-tree');
-const treeItem = (page: Page, name: string): Locator =>
-  unitTree(page).getByRole('treeitem', { name, exact: true });
 const row = (page: Page, name: string): Locator =>
   unitTree(page).locator(`[data-page][aria-label="${name}"]`);
-const unitBody = (page: Page): Locator =>
-  page.getByTestId('unit-body').locator('[contenteditable]').first();
-
-async function treeShape(page: Page): Promise<string[]> {
-  return unitTree(page)
-    .getByRole('treeitem')
-    .evaluateAll((items) =>
-      items.map(
-        (item) =>
-          `${'  '.repeat(Number(item.getAttribute('aria-level')) - 1)}${item.getAttribute('aria-label') ?? ''}`,
-      ),
-    );
-}
-
-async function showTree(page: Page): Promise<void> {
-  const opener = page.getByTestId('open-unit-tree');
-  if ((await opener.isVisible()) && (await opener.getAttribute('aria-expanded')) !== 'true') {
-    await opener.click();
-  }
-  await expect(unitTree(page)).toBeVisible();
-}
-
-async function hideTree(page: Page): Promise<void> {
-  const opener = page.getByTestId('open-unit-tree');
-  if (!(await opener.isVisible()) || (await opener.getAttribute('aria-expanded')) !== 'true') {
-    return;
-  }
-  await page.getByTestId('unit-tree-panel').press('Escape');
-  await expect(opener).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByTestId('unit-tree-panel')).toBeHidden();
-}
-
-async function newCourse(
-  page: Page,
-  title: string,
-  options: { open?: boolean; ownSpace?: boolean } = {},
-): Promise<string> {
-  await showSidebar(page);
-  await sidebar(page).getByTestId('add-board').click();
-  const picker = page.getByTestId('template-picker');
-  await expect(picker).toBeVisible();
-  await picker.getByTestId('new-title').fill(title);
-  if (options.ownSpace) {
-    await expect(picker.getByRole('radio')).toHaveCount(0);
-  } else {
-    await picker
-      .getByTestId(options.open === false ? 'new-visibility-private' : 'new-visibility-open')
-      .check();
-  }
-  await picker.getByTestId('new-course').click();
-  await expect(page).toHaveURL(ON_A_COURSE);
-  await expect(courseScreen(page)).toBeVisible();
-  return coursePlaceOf(page.url()).courseId;
-}
-
-async function addChapter(page: Page, title: string): Promise<void> {
-  await showTree(page);
-  await page.getByTestId('new-chapter').click();
-  const dialog = page.getByTestId('chapter-name-dialog');
-  await expect(dialog).toBeVisible();
-  await dialog.getByTestId('chapter-name-input').fill(title);
-  await dialog.getByTestId('chapter-name-submit').click();
-  await expect(dialog).toBeHidden();
-  await expect(unitTree(page).locator(`[role="treeitem"][aria-label="${title}"]`)).toBeAttached();
-}
-
-async function nameTheUnit(page: Page, title: string): Promise<void> {
-  const field = page.getByTestId('unit-title');
-  await expect(field).toBeFocused();
-  await page.keyboard.type(title);
-  await page.keyboard.press('Enter');
-  await expect(unitTree(page).locator(`[role="treeitem"][aria-label="${title}"]`)).toBeAttached();
-}
-
-async function unitAction(page: Page, label: string, action: string): Promise<void> {
-  await showTree(page);
-  await unitTree(page).getByRole('button', { name: label, exact: true }).click();
-  await page.locator(`[data-action="${action}"]`).click();
-}
-
 /** Switches to the workspace `name` from the sidebar, and waits until the address is in it. */
 async function switchWorkspace(page: Page, name: string): Promise<void> {
   const from = placeOf(page.url()).workspaceId;
@@ -178,8 +93,7 @@ test.describe('a course in a shared workspace', () => {
     await addChapter(page, 'Part 1');
     await unitAction(page, 'Menu of the chapter Part 1', 'add-child');
     await expect(page).toHaveURL(ON_A_UNIT);
-    await nameTheUnit(page, 'Unit A');
-    const unitAId = coursePlaceOf(page.url()).unitId;
+    const { unitId: unitAId } = await nameTheUnit(page, 'Unit A');
 
     // Write body content into Unit A.
     await expect(page.getByTestId('unit-body')).toHaveAttribute('data-editor', 'ready');
@@ -187,13 +101,9 @@ test.describe('a course in a shared workspace', () => {
     await page.keyboard.type('Welcome to Unit A.');
     await expect(unitBody(page)).toHaveText('Welcome to Unit A.');
 
-    await showTree(page);
-    await page.getByTestId('new-unit').click();
-    await nameTheUnit(page, 'Unit B');
+    await addUnit(page, 'Unit B');
 
-    await showTree(page);
-    await page.getByTestId('new-unit').click();
-    await nameTheUnit(page, 'Unit C');
+    await addUnit(page, 'Unit C');
 
     await showTree(page);
     await expect.poll(() => treeShape(page)).toEqual(['Part 1', '  Unit A', 'Unit B', 'Unit C']);
@@ -324,9 +234,7 @@ test.describe('a course in a shared workspace', () => {
   test('search finds a course unit and opens its unit address', async ({ page }) => {
     await openApp(page);
     const courseId = await newCourse(page, 'Searchable Course');
-    await page.getByTestId('course-first-unit').click();
-    await nameTheUnit(page, 'Quokka Orientation');
-    const unitId = coursePlaceOf(page.url()).unitId;
+    const { unitId } = await createFirstUnit(page, 'Quokka Orientation');
     // The window is named by the unit before its course.
     await expect(page).toHaveTitle('Quokka Orientation · Searchable Course — FVOCI');
 
@@ -365,12 +273,8 @@ test.describe('a course in the reader’s own space', () => {
     await page.keyboard.type('Private notes for Lesson 1.');
     await expect(unitBody(page)).toHaveText('Private notes for Lesson 1.');
 
-    await showTree(page);
-    await page.getByTestId('new-unit').click();
-    await nameTheUnit(page, 'Lesson 2');
-    await showTree(page);
-    await page.getByTestId('new-unit').click();
-    await nameTheUnit(page, 'Lesson 3');
+    await addUnit(page, 'Lesson 2');
+    await addUnit(page, 'Lesson 3');
 
     await showTree(page);
     await expect
@@ -427,8 +331,7 @@ test.describe('a course at a phone’s width', () => {
   }) => {
     await openApp(page);
     await newCourse(page, 'Mobile Study');
-    await page.getByTestId('course-first-unit').click();
-    await nameTheUnit(page, 'Intro');
+    await createFirstUnit(page, 'Intro');
 
     const opener = page.getByTestId('open-unit-tree');
     await expect(opener).toBeVisible();

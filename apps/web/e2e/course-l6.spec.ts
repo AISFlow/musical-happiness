@@ -5,41 +5,10 @@
  * - Duplicating the course via sidebar menu (units kept, personal completion excluded)
  * - Exporting the course archive and importing it back (units kept, personal completion excluded)
  */
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
+import { coursePlaceOf, hideTree, ON_A_COURSE, showTree, unitTree } from './course.support.ts';
 import { hideSidebar, openApp, showSidebar, sidebar } from './shell.support.ts';
-
-const ID = '[0-9a-f-]{36}';
-const ON_A_COURSE = new RegExp(`/w/${ID}/courses/(${ID})(/(${ID}))?$`);
-
-function courseIdOf(address: string): string {
-  const match = new RegExp(`/courses/(${ID})`).exec(new URL(address, 'http://here').pathname);
-  return match?.[1] ?? '';
-}
-
-const unitTree = (page: Page): Locator => page.getByTestId('unit-tree');
-
-async function showTree(page: Page): Promise<void> {
-  const opener = page.getByTestId('open-unit-tree');
-  await expect
-    .poll(async () => {
-      if ((await opener.isVisible()) && (await opener.getAttribute('aria-expanded')) !== 'true') {
-        await opener.click();
-      }
-      return unitTree(page).isVisible();
-    })
-    .toBe(true);
-}
-
-async function hideTree(page: Page): Promise<void> {
-  const opener = page.getByTestId('open-unit-tree');
-  if (!(await opener.isVisible()) || (await opener.getAttribute('aria-expanded')) !== 'true') {
-    return;
-  }
-  await page.getByTestId('unit-tree-panel').press('Escape');
-  await expect(opener).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByTestId('unit-tree-panel')).toBeHidden();
-}
 
 test('creates a course from built-in template, duplicates, and exports/imports without personal progress', async ({
   page,
@@ -57,7 +26,7 @@ test('creates a course from built-in template, duplicates, and exports/imports w
 
   await expect(page).toHaveURL(ON_A_COURSE);
   await expect(page.getByTestId('course-screen')).toBeVisible();
-  const originalId = courseIdOf(page.url());
+  const originalId = coursePlaceOf(page.url()).courseId;
   await showTree(page);
   await expect(page.getByTestId('course-progress-text')).toHaveText('0% (0/5 units)');
   await expect(
@@ -80,8 +49,8 @@ test('creates a course from built-in template, duplicates, and exports/imports w
     .click();
   await page.getByRole('menuitem', { name: 'Duplicate course' }).click();
   await expect(page).toHaveURL(ON_A_COURSE);
-  await expect.poll(() => courseIdOf(page.url())).not.toBe(originalId);
-  const dupId = courseIdOf(page.url());
+  await expect.poll(() => coursePlaceOf(page.url()).courseId).not.toBe(originalId);
+  const dupId = coursePlaceOf(page.url()).courseId;
   await showSidebar(page);
   await expect(sidebar(page).getByRole('link', { name: 'L6 Study Plan copy' })).toBeVisible();
   await hideSidebar(page);
@@ -108,7 +77,7 @@ test('creates a course from built-in template, duplicates, and exports/imports w
   await settings.getByRole('link', { name: 'L6 Study Plan' }).first().click();
   await expect(settings).toBeHidden();
   await expect(page).toHaveURL(ON_A_COURSE);
-  await expect.poll(() => courseIdOf(page.url())).not.toBe(dupId);
+  await expect.poll(() => coursePlaceOf(page.url()).courseId).not.toBe(dupId);
   await expect(page.getByTestId('course-screen')).toBeVisible();
   await showTree(page);
   await expect(page.getByTestId('course-progress-text')).toHaveText('0% (0/5 units)');
