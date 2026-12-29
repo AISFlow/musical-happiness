@@ -10,6 +10,7 @@ import {
   rollupOf,
   withDraft,
   type DraftWords,
+  type LinkedBoard,
 } from '$lib/logic/goal-rollup.ts';
 import type { GoalView, KeyResultView } from '$lib/logic/goal-wire.ts';
 import { workBoard } from '$lib/logic/my-work.ts';
@@ -28,6 +29,7 @@ const BOARD = {
   id: 'b1',
   title: 'Secret launch',
   kind: 'board',
+  visibility: 'open',
   doneWhen: { kind: 'checkbox', propertyId: 'ok' },
   dueDatePropertyId: 'due',
   cardProperties: [
@@ -89,29 +91,42 @@ describe('the draft of a check-in', () => {
   const view = (keyResults: KeyResultView[]): GoalView =>
     ({ progressPercent: 45, keyResults, latestCheckin: { progressPercent: 33 } }) as GoalView;
   const board = linkedBoard(workBoard(BOARD, true), CARDS, reader);
-  const pace = { state: 'behind', progress: 45, window: { daysLeft: 3 } } as GoalPace;
+  const pace: GoalPace = { state: 'behind', progress: 45, elapsed: 90, deadline: undefined };
+  const undated: GoalPace = { ...pace, state: 'no_window', elapsed: undefined };
 
   it('says the progress and what it gained, the pace, the key results and how many cards', () => {
-    const draft = draftOf(view([kr({})]), { pace, rollup: rollupOf([board]) }, words);
+    const draft = draftOf(view([kr({})]), { pace, boards: [board] }, words);
     expect(draft).toBe('- at 45, 12 more\n- behind\n- Cards\n- 1 of 3');
     // Everyone who reads the goal reads the check-in, whether they read the board or not.
     expect(draft).not.toContain(BOARD.title);
   });
 
+  it('counts no card of a board that is not open to everyone who reads the check-in', () => {
+    const closed = { ...BOARD, visibility: 'private' } as Container;
+    const hidden = linkedBoard(workBoard(closed, true), [...CARDS, ...CARDS], reader);
+    const linkedLine = (...boards: LinkedBoard[]) =>
+      draftOf(view([]), { pace: undated, boards }, words).split('\n')[1];
+    expect(hidden).toMatchObject({ total: 6, open: false });
+    expect(linkedLine(hidden)).toBeUndefined();
+    expect(linkedLine(hidden, board)).toBe('- 1 of 3');
+  });
+
   it('says no gain where the last check-in made the progress, and nothing it does not know', () => {
-    expect(draftOf(view([]), { pace: undefined, rollup: rollupOf([]) }, words)).toBe('- at 45');
+    const none = { pace: undated, boards: [] };
+    expect(draftOf(view([]), none, words)).toBe('- at 45');
     const still = { ...view([kr({})]), progressPercent: 33 };
-    const lines = draftOf(still, { pace: undefined, rollup: undefined }, words);
-    expect(lines).toBe('- at 33\n- Cards');
+    expect(draftOf(still, none, words)).toBe('- at 33\n- Cards');
     const many = Array.from({ length: 9 }, () => kr({}));
-    expect(draftOf(view(many), { pace, rollup: undefined }, words).split('\n')).toHaveLength(7);
+    expect(draftOf(view(many), none, words).split('\n')).toHaveLength(6);
   });
 
   it.each([
     ['fills what is empty', '', '', '- new'],
     ['goes after what is written', 'Mine\n\n', '', 'Mine\n- new'],
     ['takes the place of the one before it', 'Mine\n- old\nMore', '- old', 'Mine\n- new\nMore'],
-    ['leaves one that was written on', 'Mine\n- o1d', '- old', 'Mine\n- o1d\n- new'],
+    ['leaves one that was written on', '- old, and more', '- old', '- old, and more\n- new'],
+    ['leaves one that was written before', 'So - old\nMore', '- old', 'So - old\nMore\n- new'],
+    ['finds the one on lines of its own', '- old one\n- old', '- old', '- old one\n- new'],
   ])('%s', (_name, note, before, whole) => {
     expect(withDraft(note, '- new', { before, max: 99 })).toBe(whole);
   });

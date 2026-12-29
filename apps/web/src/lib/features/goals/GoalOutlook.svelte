@@ -5,12 +5,13 @@
   nothing is posted here.
 -->
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { untrack } from 'svelte';
 
   import NotebookPenIcon from '@lucide/svelte/icons/notebook-pen';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
+  import type { CalendarDate } from '$lib/logic/dates.ts';
   import { displayCalendarDate } from '$lib/logic/format.ts';
   import { forecastOf, type GoalPace, type ReaderDay } from '$lib/logic/goal-forecast.ts';
   import { boardResults, draftOf, rollupOf } from '$lib/logic/goal-rollup.ts';
@@ -39,53 +40,57 @@
   let full = $state(false);
 
   const forecast = $derived(forecastOf(pace, detail.history, day));
+  const dateText = (date: CalendarDate): string =>
+    displayCalendarDate(date, { locale, timeZone: day.timeZone });
   const outcome = $derived.by(() => {
     const { velocity, finish } = forecast;
     if (velocity === undefined) return m.goal_rate_unknown();
     if (finish === undefined) return m.goal_forecast_never();
-    const date = displayCalendarDate(finish, { locale, timeZone: day.timeZone });
-    if (!pace.window) return m.goal_forecast_done({ date });
-    return finish > pace.window.due
+    const date = dateText(finish);
+    if (!pace.deadline) return m.goal_forecast_done({ date });
+    return finish > pace.deadline.due
       ? m.goal_forecast_late({ date })
       : m.goal_forecast_in_time({ date });
   });
   const weekly = (points: number, signed = false): string =>
     m.goal_rate_weekly({ points: pointsText(points, locale, signed) });
+  /** With less than a week left a rate a week says little: it is what is left, and by when. */
+  const needed = $derived.by(() => {
+    const { required, left } = forecast;
+    if (!pace.deadline || required === undefined) return undefined;
+    const { due, daysLeft } = pace.deadline;
+    if (daysLeft >= 7) return weekly(required);
+    return m.goal_rate_by_due({ points: pointsText(left, locale), date: dateText(due) });
+  });
 
   // Neither the workspace nor the reader changes under the page (`GoalsPage` keys it).
   const linked = untrack(() => new LinkedBoards(workspace));
-  onDestroy(() => {
-    linked.stop();
-  });
-  const results = $derived(boardResults(detail.view.keyResults, workspace.containers));
-  /**
-   * What the cards are counted by; empty where none are. Every write reads the goal anew, which
-   * alone brings no new count: a value the server counted otherwise does, and another day.
-   */
-  const counting = $derived(
-    results.length === 0
-      ? ''
-      : [
-          day.today,
-          day.timeZone,
-          ...results.map((kr) => `${kr.sourceContainerId}:${kr.currentValue}`),
-        ].join(' '),
-  );
-  function count(): void {
-    void linked.read([...new Set(results.map((kr) => kr.sourceContainerId))], day);
+  /** New with each reading of the goal: cards come, go and fall due without moving a value. */
+  const boardIds = $derived([
+    ...new Set(
+      boardResults(detail.view.keyResults, workspace.containers).map((kr) => kr.sourceContainerId),
+    ),
+  ]);
+  function count(ids: readonly string[], on: ReaderDay): void {
+    void linked.read(ids, on);
   }
   $effect(() => {
-    if (counting) untrack(count);
+    const [ids, on] = [boardIds, day];
+    untrack(() => {
+      count(ids, on);
+    });
+    return () => {
+      linked.stop();
+    };
   });
-  /** None once a count failed: the one before it is neither shown nor drafted from. */
+  /** None once a count failed: the one before it is no longer known to hold. */
   const rollup = $derived(
-    counting && linked.status !== 'failed' && linked.boards.length > 0
-      ? rollupOf(linked.boards)
-      : undefined,
+    linked.status !== 'failed' && linked.boards.length > 0 ? rollupOf(linked.boards) : undefined,
   );
 
   function draft(): void {
-    full = !onDraft(draftOf(detail.view, { pace, rollup }, draftWords(locale)));
+    const known = { pace, boards: linked.settled };
+    full = !onDraft(draftOf(detail.view, known, draftWords(locale)));
   }
 </script>
 
@@ -94,13 +99,13 @@
     <h3 id="{uid}-pace">{m.goal_pace_label()}</h3>
     <GoalPacePill {pace} />
   </div>
-  {#if pace.window}
+  {#if pace.elapsed !== undefined}
     <div class="track" aria-hidden="true">
       <span class="fill" style:width="{wholePercent(pace.progress)}%"></span>
-      <span class="now" style:left="{pace.window.elapsed}%"></span>
+      <span class="now" style:left="{pace.elapsed}%"></span>
     </div>
-    <p>{elapsedText(pace.progress, pace.window)}</p>
-  {:else if pace.state === 'no_window'}
+    <p>{elapsedText(pace.progress, pace.elapsed)}</p>
+  {:else if pace.state !== 'completed'}
     <p>{m.goal_pace_set_dates()}</p>
   {/if}
   {#if pace.state !== 'completed'}
@@ -111,10 +116,10 @@
           <dd>{weekly(forecast.velocity, true)}</dd>
         </div>
       {/if}
-      {#if forecast.required !== undefined}
+      {#if needed}
         <div>
           <dt>{m.goal_rate_needed()}</dt>
-          <dd>{weekly(forecast.required)}</dd>
+          <dd>{needed}</dd>
         </div>
       {/if}
       <div>
@@ -124,18 +129,25 @@
     </dl>
   {/if}
 
-  {#if counting && (rollup !== undefined || linked.status !== 'ready')}
+  {#if rollup !== undefined || linked.partial || linked.status !== 'ready'}
     <div class="linked" aria-busy={linked.status === 'reading'} data-testid="goal-linked">
       <h4>{m.goal_linked_title()}</h4>
       {#if linked.status === 'failed'}
         <p role="alert">{m.goal_linked_failed()}</p>
-        <Button variant="outline" size="sm" class="roomy:min-h-touch" onclick={count}>
+        <Button
+          variant="outline"
+          size="sm"
+          class="roomy:min-h-touch"
+          onclick={() => {
+            count(boardIds, day);
+          }}
+        >
           {m.app_retry()}
         </Button>
-      {:else if rollup}
-        {#if rollup.percent === undefined}
-          <p>{m.goal_linked_empty()}</p>
-        {:else}
+      {:else if linked.status === 'reading' && !rollup}
+        <p role="status">{m.goal_linked_reading()}</p>
+      {:else}
+        {#if rollup?.percent !== undefined}
           <p class="figures">
             <span>
               {m.goal_linked_done({
@@ -148,12 +160,17 @@
               <span class="late">{m.goal_linked_overdue({ count: rollup.overdue })}</span>
             {/if}
           </p>
+        {:else if rollup}
+          <p>{m.goal_linked_empty()}</p>
         {/if}
         {#each linked.boards.filter(({ ruled }) => !ruled) as board (board.id)}
           <p>{m.goal_linked_no_rule({ title: board.title })}</p>
         {/each}
-      {:else}
-        <p role="status">{m.goal_linked_reading()}</p>
+        {#if linked.partial}
+          <p>{m.goal_linked_partial()}</p>
+        {:else if linked.boards.some(({ open }) => !open)}
+          <p>{m.goal_linked_private()}</p>
+        {/if}
       {/if}
     </div>
   {/if}

@@ -1,6 +1,6 @@
 /** The words of a goal's pace, of its rates and of the check-in drafted from them. */
 import { m } from '$lib/i18n/paraglide/messages.js';
-import type { GoalPace, GoalWindow, PaceState } from '$lib/logic/goal-forecast.ts';
+import type { GoalPace, PaceState } from '$lib/logic/goal-forecast.ts';
 import type { DraftWords } from '$lib/logic/goal-rollup.ts';
 import { keyResultFigure, wholePercent } from '$lib/logic/goal-view.ts';
 
@@ -12,10 +12,11 @@ export const PACE_LABELS: Record<PaceState, () => string> = {
   no_window: m.goal_pace_no_window,
 };
 
-/** The days a goal has left, for one that is not done; none where it has no days. */
-export function leftText({ state, window }: GoalPace): string | undefined {
-  if (state === 'completed' || !window) return undefined;
-  return window.daysLeft > 0 ? m.goal_pace_left({ days: window.daysLeft }) : m.goal_pace_past_due();
+/** The days a goal has left, for one that is not done; none where it is due on no day. */
+export function leftText({ state, deadline }: GoalPace): string | undefined {
+  if (state === 'completed' || !deadline) return undefined;
+  const { daysLeft } = deadline;
+  return daysLeft > 0 ? m.goal_pace_left({ days: daysLeft }) : m.goal_pace_past_due();
 }
 
 /** Points of progress to a tenth; `signed` where they tell a change. */
@@ -26,7 +27,7 @@ export function pointsText(points: number, locale: string, signed = false): stri
   }).format(points);
 }
 
-export function elapsedText(progress: number, { elapsed }: GoalWindow): string {
+export function elapsedText(progress: number, elapsed: number): string {
   return m.goal_pace_elapsed({
     elapsed: wholePercent(elapsed),
     progress: wholePercent(progress),
@@ -39,11 +40,11 @@ export function draftWords(locale: string): DraftWords {
       gained === undefined
         ? m.goal_draft_progress({ percent })
         : m.goal_draft_gained({ percent, points: pointsText(gained, locale, true) }),
-    pace: ({ state, window }) =>
+    pace: ({ state, elapsed, deadline }) =>
       m.goal_draft_pace({
         state: PACE_LABELS[state](),
-        elapsed: wholePercent(window?.elapsed ?? 0),
-        days: window?.daysLeft ?? 0,
+        elapsed: wholePercent(elapsed ?? 0),
+        days: deadline?.daysLeft ?? 0,
       }),
     keyResult: (kr) => `${kr.title}: ${keyResultFigure(kr, locale)}`,
     linked: ({ done, total, overdue }) => m.goal_draft_linked({ done, total, count: overdue }),

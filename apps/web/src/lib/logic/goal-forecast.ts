@@ -32,10 +32,8 @@ const RATE_SPAN_DAYS = 4;
 /** A forecast further away than this says no more than that the goal hardly moves. */
 const FORECAST_DAYS = 3650;
 
-export interface GoalWindow {
+export interface GoalDeadline {
   readonly due: CalendarDate;
-  /** How much of its days had gone by as today began, in percent. */
-  readonly elapsed: number;
   /** The days until it is over, today and the due day among them; 0 once it is past due. */
   readonly daysLeft: number;
 }
@@ -44,14 +42,21 @@ export interface GoalPace {
   readonly state: PaceState;
   /** In percent. */
   readonly progress: number;
-  /** Undefined for a goal without both of its days, or with the due day before the start. */
-  readonly window: GoalWindow | undefined;
+  /**
+   * How much of its days had gone by as today began, in percent; undefined for a goal without
+   * both of its days, or with the due day before the start.
+   */
+  readonly elapsed: number | undefined;
+  /** Undefined for a goal without a due day; one without a start still has it to keep. */
+  readonly deadline: GoalDeadline | undefined;
 }
 
 export interface GoalForecast {
   /** Points of progress a week by its recent check-ins; undefined where they tell none. */
   readonly velocity: number | undefined;
-  /** Points a week it takes from today to be done by the due day; undefined without days left. */
+  /** Points left to be done. */
+  readonly left: number;
+  /** Points a week it takes from today to be done on the due day; undefined without days left. */
   readonly required: number | undefined;
   /** The day it is done at `velocity`; undefined where it does not get there. */
   readonly finish: CalendarDate | undefined;
@@ -60,24 +65,26 @@ export interface GoalForecast {
 const clamp = (value: number, low: number, high: number): number =>
   Math.min(high, Math.max(low, value));
 
-function windowOf({ startDate, dueDate }: Goal, today: CalendarDate): GoalWindow | undefined {
+function deadlineOf({ dueDate }: Goal, today: CalendarDate): GoalDeadline | undefined {
+  const due = parseCalendarDate(dueDate ?? '');
+  return due && { due, daysLeft: Math.max(0, daysBetween(today, due) + 1) };
+}
+
+function elapsedOf({ startDate, dueDate }: Goal, today: CalendarDate): number | undefined {
   const start = parseCalendarDate(startDate ?? '');
   const due = parseCalendarDate(dueDate ?? '');
   if (!start || !due || due < start) return undefined;
   const days = daysBetween(start, due) + 1;
-  const gone = clamp(daysBetween(start, today), 0, days);
-  return {
-    due,
-    elapsed: (gone / days) * 100,
-    daysLeft: Math.max(0, daysBetween(today, due) + 1),
-  };
+  return (clamp(daysBetween(start, today), 0, days) / days) * 100;
 }
 
-function stateOf(progress: number, window: GoalWindow | undefined): PaceState {
+function stateOf({ progress, elapsed, deadline }: Omit<GoalPace, 'state'>): PaceState {
   if (progress >= 100) return 'completed';
-  if (!window) return 'no_window';
-  const short = window.elapsed - progress;
-  if (window.daysLeft === 0 || short > AT_RISK_WITHIN) return 'behind';
+  // Past due is late, whether or not it is known when the goal began.
+  if (deadline?.daysLeft === 0) return 'behind';
+  if (elapsed === undefined) return 'no_window';
+  const short = elapsed - progress;
+  if (short > AT_RISK_WITHIN) return 'behind';
   return short > ON_TRACK_WITHIN ? 'at_risk' : 'on_track';
 }
 
@@ -86,9 +93,8 @@ export function paceOf(view: GoalView, today: CalendarDate): GoalPace | undefine
   const { goal } = view;
   if (goal.archivedAt !== null || goal.status === 'dropped') return undefined;
   const progress = Number.isFinite(view.progressPercent) ? clamp(view.progressPercent, 0, 100) : 0;
-  const window = windowOf(goal, today);
-  const state = goal.status === 'achieved' ? 'completed' : stateOf(progress, window);
-  return { state, progress, window };
+  const known = { progress, elapsed: elapsedOf(goal, today), deadline: deadlineOf(goal, today) };
+  return { ...known, state: goal.status === 'achieved' ? 'completed' : stateOf(known) };
 }
 
 /** How many of `paces` are in each state. */
@@ -118,20 +124,26 @@ function velocityOf(
   return ((last.progressPercent - first.progressPercent) / days) * 7;
 }
 
+/**
+ * The days `left` takes at `velocity` points a week, today the first of them: at the very rate
+ * it takes, that is the days left, and what the division is off by makes it no day more.
+ */
+const daysAt = (velocity: number, left: number): number =>
+  Math.max(1, Math.ceil((left / velocity) * 7 - 1e-9));
+
 export function forecastOf(
-  { progress, window }: GoalPace,
+  { progress, deadline }: GoalPace,
   history: readonly GoalProgressPoint[],
   day: ReaderDay,
 ): GoalForecast {
   const left = 100 - progress;
   const velocity = velocityOf(history, day);
-  // In the last week, all that is left: no rate a week can ask for more.
-  const required =
-    window && window.daysLeft > 0 ? left / Math.max(1, window.daysLeft / 7) : undefined;
-  const days = velocity !== undefined && velocity > 0 ? Math.ceil((left / velocity) * 7) : Infinity;
+  const daysLeft = deadline?.daysLeft ?? 0;
+  const days = velocity !== undefined && velocity > 0 ? daysAt(velocity, left) : Infinity;
   return {
     velocity,
-    required,
-    finish: days <= FORECAST_DAYS ? addDays(day.today, days) : undefined,
+    left,
+    required: daysLeft > 0 ? (left / daysLeft) * 7 : undefined,
+    finish: days <= FORECAST_DAYS ? addDays(day.today, days - 1) : undefined,
   };
 }

@@ -1,7 +1,7 @@
 /** The pace of a goal by its days and its progress, and where its check-ins say it is going. */
 import { describe, expect, it } from 'vitest';
 
-import { dateOfInstant, type CalendarDate } from '$lib/logic/dates.ts';
+import { addDays, dateOfInstant, type CalendarDate } from '$lib/logic/dates.ts';
 import { forecastOf, paceCounts, paceOf, type GoalPace } from '$lib/logic/goal-forecast.ts';
 import type { Goal, GoalView } from '$lib/logic/goal-wire.ts';
 
@@ -35,6 +35,7 @@ describe('the pace of a goal', () => {
     ['said to be achieved', 60, { ...TEN, status: 'achieved' }, SIXTH, 'completed'],
     ['of one day', 0, { startDate: SIXTH, dueDate: SIXTH }, SIXTH, 'on_track'],
     ['without a start', 10, { dueDate: '2026-12-10' }, SIXTH, 'no_window'],
+    ['without a start, past due', 99, { dueDate: '2026-12-05' }, SIXTH, 'behind'],
     ['due before it starts', 10, { startDate: '2026-12-10', dueDate: SIXTH }, SIXTH, 'no_window'],
     ['with a day that is none', 10, { ...TEN, dueDate: '2026-02-30' }, SIXTH, 'no_window'],
   ])('%s', (_name, progress, goal, today, state) => {
@@ -47,12 +48,18 @@ describe('the pace of a goal', () => {
   });
 
   it('counts the days left with today, and is of the day it is for the reader', () => {
-    expect(pace(0).window).toEqual({ due: '2026-12-10', elapsed: 50, daysLeft: 5 });
+    const deadline = { due: '2026-12-10', daysLeft: 5 };
+    expect(pace(0)).toMatchObject({ elapsed: 50, deadline });
+    expect(pace(0, { dueDate: '2026-12-10' })).toMatchObject({ elapsed: undefined, deadline });
+    expect(pace(0, { startDate: '2026-12-01' }).deadline).toBeUndefined();
     // Noon on the 10th in Los Angeles is the 11th in Seoul: past due there alone.
     const noon = Date.UTC(2026, 11, 10, 20);
     const at = (zone: string) => pace(95, TEN, dateOfInstant(noon, zone));
-    expect(at('America/Los_Angeles')).toMatchObject({ state: 'on_track', window: { daysLeft: 1 } });
-    expect(at('Asia/Seoul')).toMatchObject({ state: 'behind', window: { daysLeft: 0 } });
+    expect(at('America/Los_Angeles')).toMatchObject({
+      state: 'on_track',
+      deadline: { daysLeft: 1 },
+    });
+    expect(at('Asia/Seoul')).toMatchObject({ state: 'behind', deadline: { daysLeft: 0 } });
   });
 
   it('is counted by state, those nobody is at too', () => {
@@ -86,11 +93,11 @@ describe('the forecast of a goal', () => {
     // prettier-ignore
     ['two within days of each other', [[3, 40], [0, 60]], undefined, undefined],
     // prettier-ignore
-    ['two a week apart', [[7, 40], [0, 60]], 20, '2026-12-25'],
+    ['two a week apart', [[7, 40], [0, 60]], 20, '2026-12-24'],
     // prettier-ignore
     ['only older than six weeks', [[60, 10], [50, 60]], undefined, undefined],
     // prettier-ignore
-    ['one that is too old beside two', [[60, 59], [14, 40], [0, 60]], 10, '2027-01-08'],
+    ['one that is too old beside two', [[60, 59], [14, 40], [0, 60]], 10, '2027-01-07'],
     // prettier-ignore
     ['no progress between them', [[7, 60], [0, 60]], 0, undefined],
     // prettier-ignore
@@ -104,14 +111,35 @@ describe('the forecast of a goal', () => {
     expect(found.finish).toBe(finish);
   });
 
-  it('asks for what is left over the weeks left, and in the last week for all of it', () => {
+  it('asks for what is left over the days left, by a due day alone too', () => {
+    const required = (dueDate: string | null, startDate: string | null = DAYS.startDate) =>
+      forecastOf(pace(40, { startDate, dueDate }, TODAY), [], reader).required;
     // The 11th to the 31st: three weeks.
-    expect(forecast(40).required).toBeCloseTo(20);
-    const required = (dueDate: string) =>
-      forecastOf(pace(40, { ...DAYS, dueDate }, TODAY), [], reader).required;
-    expect(required('2026-12-12')).toBe(60);
+    expect(required('2026-12-31')).toBeCloseTo(20);
+    expect(required('2026-12-31', null)).toBeCloseTo(20);
+    // Two days are not a week: what is left is asked for in them.
+    expect(required('2026-12-12')).toBeCloseTo(210);
     expect(required('2026-12-10')).toBeUndefined();
-    expect(forecastOf(pace(40, {}, TODAY), [], reader).required).toBeUndefined();
+    expect(required(null)).toBeUndefined();
+  });
+
+  it('is done on the due day at the very rate it takes, and later at less', () => {
+    for (let daysLeft = 7; daysLeft <= 60; daysLeft += 1) {
+      const due = addDays(TODAY, daysLeft - 1);
+      for (const progress of [10, 40, 66.7]) {
+        // A check-in a week ago and one today, the progress between them what a week takes.
+        const weekly = ((100 - progress) / daysLeft) * 7;
+        const found = forecastOf(
+          pace(progress, { dueDate: due }, TODAY),
+          history([7, progress - weekly], [0, progress]),
+          reader,
+        );
+        expect(found.velocity).toBeCloseTo(found.required ?? 0, 9);
+        expect(found.finish, `${daysLeft} days, ${progress}%`).toBe(due);
+      }
+    }
+    const slower = forecastOf(pace(40, DAYS, TODAY), history([7, 21], [0, 40]), reader);
+    expect(slower.finish).toBe('2027-01-02');
   });
 
   it('counts the days between check-ins on the clock of the reader', () => {

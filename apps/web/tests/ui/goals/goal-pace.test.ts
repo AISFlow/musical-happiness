@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GOALS } from '$lib/api/contract-bounds.ts';
 import GoalCheckins from '$lib/features/goals/GoalCheckins.svelte';
 import GoalsWorkspace from '$lib/features/goals/GoalsWorkspace.svelte';
-import { LinkedBoards } from '$lib/features/goals/linked-boards.svelte.ts';
+import { LINKED_CARDS, LinkedBoards } from '$lib/features/goals/linked-boards.svelte.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { CalendarDate } from '$lib/logic/dates.ts';
 import { displayCalendarDate } from '$lib/logic/format.ts';
@@ -32,6 +32,7 @@ const BOARD = {
   id: 'b1',
   title: 'Secret launch',
   kind: 'board',
+  visibility: 'open',
   doneWhen: { kind: 'checkbox', propertyId: 'ok' },
   dueDatePropertyId: 'due',
   cardProperties: [
@@ -96,7 +97,7 @@ const HISTORY: GoalProgressPoint[] = [
   { postedAt: Date.UTC(2026, 11, 5, 3), progressPercent: 25, status: 'on_track' },
 ];
 
-function apiOf(views: GoalView[], checkIn = vi.fn()): GoalsApi {
+function apiOf(views: GoalView[], postCheckin = vi.fn()): GoalsApi {
   return {
     list: () =>
       Promise.resolve({ goals: views, periods: [], activeCount: views.length, activeLimit: 200 }),
@@ -107,20 +108,25 @@ function apiOf(views: GoalView[], checkIn = vi.fn()): GoalsApi {
         history: HISTORY,
       }),
     checkins: () => Promise.resolve({ checkins: [], nextCursor: null }),
-    checkIn,
+    postCheckin,
   } as unknown as GoalsApi;
 }
 
-function open(views: GoalView[], goalId?: string, cards = vi.fn(() => Promise.resolve(CARDS))) {
-  const [checkIn, report] = [vi.fn(), vi.fn()];
-  const api = apiOf(views, checkIn);
+function open(
+  views: GoalView[],
+  goalId?: string,
+  cards = vi.fn(() => Promise.resolve(CARDS)),
+  board: object = BOARD,
+) {
+  const [postCheckin, report] = [vi.fn(() => Promise.resolve()), vi.fn()];
+  const api = apiOf(views, postCheckin);
   const workspace = {
     me: { id: 'u1', username: 'bob', displayName: 'Bob' },
     info: { id: 'w1', name: 'Product', role: 'member' },
     containers: [BOARD],
     backend: {
       goals: () => Promise.resolve(api),
-      container: (id: string) => Promise.resolve({ ...BOARD, id }),
+      container: (id: string) => Promise.resolve({ ...board, id }),
       cards,
     },
     learnUsers: () => Promise.resolve(),
@@ -140,7 +146,7 @@ function open(views: GoalView[], goalId?: string, cards = vi.fn(() => Promise.re
   };
   const { rerender } = render(GoalsWorkspace, props);
   const go = (id: string) => rerender({ ...props, goalId: id });
-  return { go, checkIn, report };
+  return { go, postCheckin, report };
 }
 
 const cardsShown = () =>
@@ -163,9 +169,12 @@ describe('the strip of paces', () => {
     expect(strip.getAllByRole('button').map((one) => one.textContent.trim())).toEqual([
       expect.stringMatching(/On pace\s+1/),
       expect.stringMatching(/Behind pace\s+2/),
-      expect.stringMatching(/No dates\s+1/),
+      expect.stringMatching(/Dates missing\s+1/),
     ]);
     expect(cardsShown()).toHaveLength(5);
+    const late = within(screen.getAllByTestId('goal-card')[1] ?? document.body);
+    expect(late.getByTestId('goal-pace')).toHaveTextContent('Behind pace');
+    expect(late.getByText(m.goal_pace_left({ days: 5 }))).toBeInTheDocument();
     const behind = strip.getByTestId('goal-pace-behind');
     await fireEvent.click(behind);
     expect(behind).toHaveAttribute('aria-pressed', 'true');
@@ -191,18 +200,31 @@ describe('the strip of paces', () => {
 });
 
 describe('the forecast of a goal', () => {
+  const dated = (text: string) =>
+    displayCalendarDate(text as CalendarDate, { locale: 'en', timeZone: DAY.timeZone });
+  // 75% are left at 20 a week: 27 days, the 6th the first of them.
+  const date = dated('2027-01-01');
+
   it.each([
-    ['in time', { ...TEN, dueDate: '2027-01-31' }, m.goal_forecast_in_time],
-    ['late', TEN, m.goal_forecast_late],
-    ['and neither without a due day', {}, m.goal_forecast_done],
+    ['in time', { ...TEN, dueDate: '2027-01-01' }, m.goal_forecast_in_time],
+    ['late', { ...TEN, dueDate: '2026-12-31' }, m.goal_forecast_late],
+    ['in time, by a due day alone', { dueDate: '2027-01-01' }, m.goal_forecast_in_time],
+    ['late, by a due day alone', { dueDate: '2026-12-31' }, m.goal_forecast_late],
+    ['and neither without a due day', { startDate: '2026-12-01' }, m.goal_forecast_done],
   ])('says when it would be done: %s', async (_name, days, words) => {
     open([goal('one', 25, days)], 'one');
     const forecast = await screen.findByTestId('goal-forecast');
     expect(forecast).toHaveTextContent('+20% a week');
-    // 75% are left at 20 a week: 27 days from the 6th.
-    const done = '2027-01-02' as CalendarDate;
-    const date = displayCalendarDate(done, { locale: 'en', timeZone: DAY.timeZone });
     expect(within(forecast).getByText(words({ date }))).toBeInTheDocument();
+  });
+
+  it.each([
+    ['a week', { dueDate: '2026-12-26' }, '25% a week'],
+    ['the days left, of which there are no seven', TEN, `75% by ${dated('2026-12-10')}`],
+  ])('says what it takes in %s', async (_name, days, text) => {
+    open([goal('one', 25, days)], 'one');
+    const needed = (await screen.findByText(m.goal_rate_needed())).nextElementSibling;
+    expect(needed).toHaveTextContent(text);
   });
 });
 
@@ -244,14 +266,46 @@ describe('the boards of a goal', () => {
     expect(screen.getByTestId('goal-linked')).toHaveTextContent(whole);
   });
 
-  it('are those of the last reading, whichever is answered last', async () => {
+  it('are counted anew when the goal is read anew, though no key result moved', async () => {
+    const cards = vi.fn(() => Promise.resolve(CARDS));
+    open([goal('one', 25, TEN, true)], 'one', cards);
+    await screen.findByText(/1 of 3 cards done/);
+    cards.mockResolvedValue([...CARDS, card('2026-12-03')]);
+    await fireEvent.click(screen.getByTestId('checkin-submit'));
+    expect(await screen.findByText(/1 of 4 cards done/)).toBeInTheDocument();
+    expect(screen.getByText(m.goal_linked_overdue({ count: 2 }))).toBeInTheDocument();
+  });
+
+  it.each([
+    ['has no rule', { doneWhen: null }, m.goal_linked_no_rule({ title: BOARD.title }), true],
+    ['is private', { visibility: 'private' }, m.goal_linked_private(), false],
+  ])('say so where one %s, and are drafted from where all may read it', async (...row) => {
+    const [, change, line, drafted] = row;
+    const cards = vi.fn(() => Promise.resolve(CARDS));
+    open([goal('one', 25, TEN, true)], 'one', cards, { ...BOARD, ...change });
+    expect(await screen.findByText(line)).toBeInTheDocument();
+    await draft();
+    expect(progress().value.includes('Linked cards')).toBe(drafted);
+  });
+
+  /** The boards read by hand: each asked for its cards is answered by its turn in `answers`. */
+  function byHand() {
     const answers: ((cards: typeof CARDS) => void)[] = [];
-    const linked = new LinkedBoards({
+    const bounds: { limit: number; signal: AbortSignal }[] = [];
+    const workspace = {
       backend: {
-        container: () => Promise.resolve(BOARD),
-        cards: () => new Promise<typeof CARDS>((resolve) => answers.push(resolve)),
+        container: (id: string) => Promise.resolve({ ...BOARD, id }),
+        cards: (_id: string, bound: { limit: number; signal: AbortSignal }) => {
+          bounds.push(bound);
+          return new Promise<typeof CARDS>((resolve) => answers.push(resolve));
+        },
       },
-    } as unknown as Workspace);
+    } as unknown as Workspace;
+    return { answers, bounds, linked: new LinkedBoards(workspace) };
+  }
+
+  it('are those of the last reading, whichever is answered last', async () => {
+    const { answers, linked } = byHand();
     const [first, second] = [linked.read(['b1'], DAY), linked.read(['b1'], DAY)];
     answers[1]?.([card('2026-12-20')]);
     await second;
@@ -259,6 +313,36 @@ describe('the boards of a goal', () => {
     await first;
     expect(linked.status).toBe('ready');
     expect(linked.boards).toMatchObject([{ total: 1, done: 0 }]);
+  });
+
+  it('are gone at once when none counts them, and in no draft until counted anew', async () => {
+    const { answers, bounds, linked } = byHand();
+    const both = linked.read(['b1', 'b2'], DAY);
+    answers[0]?.(CARDS);
+    await settle();
+    answers[1]?.(CARDS);
+    await both;
+    expect(linked.settled.map(({ id }) => id)).toEqual(['b1', 'b2']);
+    void linked.read(['b2'], DAY);
+    expect(linked.boards.map(({ id }) => id)).toEqual(['b2']);
+    expect(linked.settled).toEqual([]);
+    void linked.read([], DAY);
+    expect([linked.boards, linked.status]).toEqual([[], 'ready']);
+    expect(bounds.at(-1)?.signal.aborted).toBe(true);
+  });
+
+  it('are read up to a number of cards in all, and drafted from only when counted whole', async () => {
+    const { answers, bounds, linked } = byHand();
+    const reading = linked.read(['b1', 'b2', 'b3'], DAY);
+    answers[0]?.(CARDS);
+    await settle();
+    const room = LINKED_CARDS - CARDS.length;
+    expect(bounds.map(({ limit }) => limit)).toEqual([LINKED_CARDS + 1, room + 1]);
+    answers[1]?.(Array.from({ length: room + 1 }, () => card('2026-12-20')));
+    await reading;
+    expect(bounds).toHaveLength(2);
+    expect(linked).toMatchObject({ partial: true, status: 'ready', settled: [] });
+    expect(linked.boards.map(({ id }) => id)).toEqual(['b1']);
   });
 
   it('are counted anew for another reader, who is shown nothing asked for before them', async () => {
@@ -305,7 +389,7 @@ describe('the boards of a goal', () => {
 
 describe('the draft of a check-in', () => {
   it('is put after what is written, to go over, and posted by nobody', async () => {
-    const { checkIn } = open([goal('one', 25, TEN, true)], 'one');
+    const { postCheckin } = open([goal('one', 25, TEN, true)], 'one');
     await screen.findByText(/1 of 3 cards done/);
     await fireEvent.input(progress(), { target: { value: 'Mine' } });
     await draft();
@@ -323,7 +407,11 @@ describe('the draft of a check-in', () => {
     // Asked for again, it takes its own place.
     await draft();
     expect(progress()).toHaveValue(drafted);
-    expect(checkIn).not.toHaveBeenCalled();
+    expect(postCheckin).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByTestId('checkin-submit'));
+    await waitFor(() => {
+      expect(postCheckin).toHaveBeenCalledOnce();
+    });
   });
 
   it('says that it has no room, and leaves what is written', async () => {
@@ -376,5 +464,12 @@ describe('the draft of a check-in', () => {
     expect(checkIn.mock.calls[0]?.[1].progressNote).toBe('- new');
     await fireEvent.click(screen.getByTestId('checkin-open'));
     expect(await screen.findByTestId('checkin-progress')).toHaveValue('');
+
+    // The draft was posted: the same words written since are the reader's own.
+    await fireEvent.input(progress(), { target: { value: '- new' } });
+    expect(put('- newer')).toBe(true);
+    await waitFor(() => {
+      expect(progress()).toHaveValue('- new\n- newer');
+    });
   });
 });

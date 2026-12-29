@@ -65,7 +65,7 @@
 
   async function checkIn(request: CreateGoalCheckinRequest): Promise<boolean> {
     const posted = await save(() => store.checkIn(goal.id, request));
-    if (posted) sheet = false;
+    if (posted) [sheet, drafted] = [false, ''];
     return posted;
   }
 </script>
