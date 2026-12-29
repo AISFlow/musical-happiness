@@ -5,6 +5,7 @@ mod spooled;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ContainerVisibility::Open;
 use bytes::Bytes;
 use futures_util::stream;
 use fvoci_model::{BLOB_PART_BYTES, ContainerVisibility};
@@ -32,21 +33,68 @@ enum BodyFraming {
     Chunked,
 }
 
+/// What feeds the body of a request that is streamed.
+type Feed = mpsc::Sender<Result<Bytes, std::io::Error>>;
+
 fn pattern(size: usize, seed: u8) -> Vec<u8> {
+    let byte = |i: usize| (i.wrapping_mul(31) + usize::from(seed) + (i >> 12)) % 251;
     (0..size)
-        .map(|i| {
-            u8::try_from((i.wrapping_mul(31) + usize::from(seed) + (i >> 12)) % 251).expect("byte")
-        })
+        .map(|i| u8::try_from(byte(i)).expect("byte"))
         .collect()
 }
 
 fn multipart_prefix(filename: &str) -> Vec<u8> {
-    format!(
+    let prefix = format!(
         "--{BOUNDARY}\r\n\
          Content-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n\
          Content-Type: application/octet-stream\r\n\r\n"
-    )
-    .into_bytes()
+    );
+    prefix.into_bytes()
+}
+
+/// A request that sends a file to the board, whose body is of this module's boundary.
+fn multipart_request(client: &Client, board_id: &str) -> reqwest::RequestBuilder {
+    let files = format!("{TEST_WS}/containers/{board_id}/files");
+    let content_type = format!("multipart/form-data; boundary={BOUNDARY}");
+    let request = client.request(Method::POST, &files);
+    request.header("Content-Type", content_type)
+}
+
+/// Feeds the body of a streamed request its next bytes.
+async fn feed(tx: &Feed, bytes: Vec<u8>) {
+    let fed = tx.send(Ok(Bytes::from(bytes))).await;
+    fed.expect("the body is still read");
+}
+
+/// Opens an upload of a file of the board in parts, of `size` bytes, as the first user:
+/// the upload's identifier.
+async fn opened(ts: &TestServer, board_id: &str, name: &str, size: usize) -> String {
+    let created = tus_create_file(&ts.client, TEST_WORKSPACE_ID, board_id, name, size).await;
+    created.check_created();
+    created.header("fvoci-upload-id")
+}
+
+/// Sends the upload the bytes at the offset, with no checksum, as the first user.
+async fn patch(ts: &TestServer, uid: &str, offset: usize, slice: &[u8]) -> ApiResponse {
+    tus_patch(&ts.client, TEST_WORKSPACE_ID, uid, offset, slice, None).await
+}
+
+/// The offset the server says the upload is at.
+async fn offset_of(ts: &TestServer, uid: &str) -> String {
+    let head = tus_head(&ts.client, TEST_WORKSPACE_ID, uid).await;
+    head.header("upload-offset")
+}
+
+/// Uploads a file to the board in parts, as the first user: the file's identifier.
+async fn tus_file(ts: &TestServer, board_id: &str, name: &str, data: &[u8]) -> String {
+    let uploaded = tus_upload_file(&ts.client, TEST_WORKSPACE_ID, board_id, name, data);
+    uploaded.await.0
+}
+
+/// What the first user downloads as the file of the board.
+async fn downloaded(ts: &TestServer, board_id: &str, file_id: &str) -> ApiResponse {
+    let path = format!("{TEST_WS}/containers/{board_id}/files/{file_id}");
+    ts.client.get(&path).await
 }
 
 fn multipart_suffix() -> Vec<u8> {
@@ -90,15 +138,7 @@ fn generated_multipart_request(
         },
     );
 
-    let mut req = client
-        .request(
-            Method::POST,
-            &format!("{TEST_WS}/containers/{board_id}/files"),
-        )
-        .header(
-            "Content-Type",
-            format!("multipart/form-data; boundary={BOUNDARY}"),
-        );
+    let mut req = multipart_request(client, board_id);
     if framing == BodyFraming::FixedLength {
         req = req.header("Content-Length", total_len.to_string());
     }
@@ -112,37 +152,29 @@ async fn org_store(ts: &TestServer) -> fvoci_store::Store {
 }
 
 async fn org_counters(ts: &TestServer) -> fvoci_store::OrgStorageCounters {
-    org_store(ts)
-        .await
-        .org_storage_counters()
-        .await
-        .expect("counters")
+    let store = org_store(ts).await;
+    store.org_storage_counters().await.expect("counters")
+}
+
+/// The bytes the organization holds back for uploads that are not done.
+async fn reserved(ts: &TestServer) -> i64 {
+    org_counters(ts).await.reserved_bytes
 }
 
 async fn aborted_metric(ts: &TestServer, reason: &str) -> f64 {
     let scraped = crate::metrics::scrape(ts).await;
-    crate::metrics::sample(
-        &scraped,
-        "fvoci_uploads_aborted_total",
-        &[("reason", reason)],
-    )
-    .unwrap_or(0.0)
+    let labels = [("reason", reason)];
+    let aborted = crate::metrics::sample(&scraped, "fvoci_uploads_aborted_total", &labels);
+    aborted.unwrap_or(0.0)
 }
 
 async fn delete_and_purge(ts: &TestServer, board_id: &str) {
-    ts.client
-        .delete(&format!("{TEST_WS}/containers/{board_id}"))
-        .await
-        .check_no_content();
-    ts.app
-        .store()
-        .purge_trash(i64::MAX)
-        .await
-        .expect("purge trash");
-    ts.app
-        .remove_doomed_objects(i64::MAX)
-        .await
-        .expect("remove doomed");
+    let board = format!("{TEST_WS}/containers/{board_id}");
+    ts.client.delete(&board).await.check_no_content();
+    let purged = ts.app.store().purge_trash(i64::MAX).await;
+    purged.expect("purge trash");
+    let removed = ts.app.remove_doomed_objects(i64::MAX).await;
+    removed.expect("remove doomed");
 }
 
 async fn post_multipart_bytes(
@@ -154,42 +186,18 @@ async fn post_multipart_bytes(
     let mut body = multipart_prefix(name);
     body.extend_from_slice(&data);
     body.extend_from_slice(&multipart_suffix());
-    Client::send(
-        client
-            .request(
-                Method::POST,
-                &format!("{TEST_WS}/containers/{board_id}/files"),
-            )
-            .header(
-                "Content-Type",
-                format!("multipart/form-data; boundary={BOUNDARY}"),
-            )
-            .body(body),
-    )
-    .await
+    Client::send(multipart_request(client, board_id).body(body)).await
 }
 
 fn spawn_stream_upload(
     client: &Client,
     board_id: &str,
-) -> (
-    mpsc::Sender<Result<Bytes, std::io::Error>>,
-    tokio::task::JoinHandle<ApiResponse>,
-) {
+) -> (Feed, tokio::task::JoinHandle<ApiResponse>) {
     let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(4);
     let body = Body::wrap_stream(stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|item| (item, rx))
     }));
-    let req = client
-        .request(
-            Method::POST,
-            &format!("{TEST_WS}/containers/{board_id}/files"),
-        )
-        .header(
-            "Content-Type",
-            format!("multipart/form-data; boundary={BOUNDARY}"),
-        )
-        .body(body);
+    let req = multipart_request(client, board_id).body(body);
     (tx, tokio::spawn(async move { Client::send(req).await }))
 }
 
@@ -208,43 +216,31 @@ async fn r2_equal_part_guard_rejects_unequal_non_trailing_parts_on_fake_s3_and_s
     // 1. Pure guard unit checks.
     assert!(validate_r2_part_sizes(&[10 * MIB_U64, 10 * MIB_U64, 1]).is_ok());
     assert!(validate_r2_part_sizes(&[10 * MIB_U64, 10 * MIB_U64]).is_ok());
-    assert!(matches!(
-        validate_r2_part_sizes(&[6 * MIB_U64, 7 * MIB_U64, 1]),
-        Err(StorageError::InvalidPart(_))
-    ));
-    assert!(matches!(
-        validate_r2_part_sizes(&[4 * MIB_U64, 1024]),
-        Err(StorageError::InvalidPart(_))
-    ));
+    let unequal = validate_r2_part_sizes(&[6 * MIB_U64, 7 * MIB_U64, 1]);
+    assert!(matches!(unequal, Err(StorageError::InvalidPart(_))));
+    let small = validate_r2_part_sizes(&[4 * MIB_U64, 1024]);
+    assert!(matches!(small, Err(StorageError::InvalidPart(_))));
 
     // 2. Direct negative test against S3Files AND FakeS3 HTTP harness.
     let s3 = FakeS3::start().await;
     let client = S3Files::new(&s3.config()).expect("S3Files");
     let key = "blobs/r2-negative-guard";
-    let mp_id = client
-        .create_multipart(key)
-        .await
-        .expect("create multipart");
-    let e1 = client
-        .put_part(key, &mp_id, 0, vec![Bytes::from(vec![b'1'; 6 * MIB])])
-        .await
-        .expect("p1");
-    let e2 = client
-        .put_part(key, &mp_id, 1, vec![Bytes::from(vec![b'2'; 7 * MIB])])
-        .await
-        .expect("p2");
-    let e3 = client
-        .put_part(key, &mp_id, 2, vec![Bytes::from(vec![b'3'; MIB])])
-        .await
-        .expect("p3");
+    let mp_id = client.create_multipart(key).await;
+    let mp_id = mp_id.expect("create multipart");
+    let part = |fill: u8, size: usize| vec![Bytes::from(vec![fill; size])];
+    let e1 = client.put_part(key, &mp_id, 0, part(b'1', 6 * MIB)).await;
+    let e1 = e1.expect("p1");
+    let e2 = client.put_part(key, &mp_id, 1, part(b'2', 7 * MIB)).await;
+    let e2 = e2.expect("p2");
+    let e3 = client.put_part(key, &mp_id, 2, part(b'3', MIB)).await;
+    let e3 = e3.expect("p3");
 
-    let err = client
-        .complete_multipart_with_sizes(
-            key,
-            &mp_id,
-            vec![e1.clone(), e2.clone(), e3.clone()],
-            Some(&[6 * MIB_U64, 7 * MIB_U64, MIB_U64]),
-        )
+    let (parts, sizes) = (
+        vec![e1.clone(), e2.clone(), e3.clone()],
+        [6 * MIB_U64, 7 * MIB_U64, MIB_U64],
+    );
+    let done = client.complete_multipart_with_sizes(key, &mp_id, parts, Some(&sizes));
+    let err = done
         .await
         .expect_err("S3Files must reject unequal non-trailing parts");
     assert!(matches!(err, StorageError::InvalidPart(_)), "got {err:?}");
@@ -254,51 +250,35 @@ async fn r2_equal_part_guard_rejects_unequal_non_trailing_parts_on_fake_s3_and_s
          <Part><PartNumber>2</PartNumber><ETag>{e2}</ETag></Part>\
          <Part><PartNumber>3</PartNumber><ETag>{e3}</ETag></Part></CompleteMultipartUpload>"
     );
-    let raw = reqwest::Client::new()
-        .post(format!(
-            "http://{}/fvoci-fake-bucket/{key}?uploadId={mp_id}",
-            s3.endpoint()
-        ))
-        .body(xml)
-        .send()
-        .await
-        .expect("raw complete request");
-    assert_eq!(
-        raw.status(),
-        StatusCode::BAD_REQUEST,
-        "FakeS3 must enforce R2 400 InvalidPart"
+    let complete = format!(
+        "http://{}/fvoci-fake-bucket/{key}?uploadId={mp_id}",
+        s3.endpoint()
     );
+    let raw = reqwest::Client::new().post(complete).body(xml).send().await;
+    let raw = raw.expect("raw complete request");
+    // FakeS3 must enforce R2's 400 `InvalidPart`.
+    assert_eq!(raw.status(), StatusCode::BAD_REQUEST, "FakeS3's 400");
     assert!(raw.text().await.unwrap().contains("InvalidPart"));
 
-    client
-        .abort_multipart(key, &mp_id)
-        .await
-        .expect("cleanup abort");
+    let aborted = client.abort_multipart(key, &mp_id).await;
+    aborted.expect("cleanup abort");
     assert_eq!(s3.open_multipart_count(), 0);
 }
 
 async fn s3_server() -> (FakeS3, TestServer, fvoci_model::Container) {
     let s3 = FakeS3::start().await;
-    let ts = Setup::native()
-        .s3(s3.config())
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let setup = Setup::native().s3(s3.config());
+    let ts = setup.start().await.init_basic().await;
+    let board = ts.create_board(TEST_WORKSPACE_ID, Open).await;
     (s3, ts, board)
 }
 
 fn tus_tail_lens(ts: &TestServer, uid: &str) -> Vec<u64> {
     let prefix = format!("{uid}.");
-    std::fs::read_dir(ts.app.config().tmp_dir().join("tus-tails"))
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+    let tails = std::fs::read_dir(ts.app.config().tmp_dir().join("tus-tails"));
+    let tails = tails.ok().into_iter().flatten().filter_map(Result::ok);
+    let tails = tails.filter(|e| e.file_name().to_string_lossy().starts_with(&prefix));
+    tails
         .map(|e| e.metadata().expect("tail meta").len())
         .collect()
 }
@@ -323,62 +303,30 @@ async fn blob_dedup_hit_and_miss_both_sides_of_10mib_and_zero_put_on_short_hit()
     let f1 = crate::files::uploaded_id(&r1);
     let c1 = s3.counts();
     assert_eq!(c1.puts - c0.puts, 1);
-    assert_eq!(
-        c1.multipart_creates - c0.multipart_creates + c1.gets - c0.gets,
-        0
-    );
-
-    let (f2, _) = tus_upload_file(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &board.id,
-        "short2.bin",
-        &short_data,
-    )
-    .await;
+    let others = c1.multipart_creates - c0.multipart_creates + c1.gets - c0.gets;
+    assert_eq!(others, 0);
+    let f2 = tus_file(&ts, &board.id, "short2.bin", &short_data).await;
     let c2 = s3.counts();
-    assert_eq!(
-        c2.puts - c1.puts + c2.multipart_creates - c1.multipart_creates + c2.gets - c1.gets,
-        0
-    );
+    let creates = c2.multipart_creates - c1.multipart_creates;
+    assert_eq!(c2.puts - c1.puts + creates + c2.gets - c1.gets, 0);
     let rec1 = store.get_file_record(&board.id, &f1).await.unwrap();
     let rec2 = store.get_file_record(&board.id, &f2).await.unwrap();
     assert_eq!((&rec1.blob_id, &rec1.path), (&rec2.blob_id, &rec2.path));
     assert!(rec1.path.starts_with("blobs/"));
-    assert_eq!(
-        org_counters(&ts).await.used_bytes,
-        i64::try_from(short_data.len() * 2).unwrap()
-    );
+    let both_short = i64::try_from(short_data.len() * 2).unwrap();
+    assert_eq!(org_counters(&ts).await.used_bytes, both_short);
 
     // Long (> 10 MiB): miss flushes [10 MiB, 2 MiB]; hit deduplicates and removes duplicate object.
-    let b1 = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
-    let b2 = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let b1 = ts.create_board(TEST_WORKSPACE_ID, Open).await;
+    let b2 = ts.create_board(TEST_WORKSPACE_ID, Open).await;
     let long_data = pattern(12 * MIB, 2);
-    let (l1, _) = tus_upload_file(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &b1.id,
-        "long1.bin",
-        &long_data,
-    )
-    .await;
+    let l1 = tus_file(&ts, &b1.id, "long1.bin", &long_data).await;
     let c3 = s3.counts();
-    assert_eq!(
-        (
-            c3.multipart_creates - c2.multipart_creates,
-            c3.gets - c2.gets
-        ),
-        (1, 0)
-    );
+    let creates = c3.multipart_creates - c2.multipart_creates;
+    assert_eq!((creates, c3.gets - c2.gets), (1, 0));
     let lrec1 = store.get_file_record(&b1.id, &l1).await.unwrap();
-    assert_eq!(
-        s3.recorded_part_sizes(&lrec1.path),
-        Some(vec![BLOB_PART_BYTES, 2 * MIB])
-    );
+    let parts = s3.recorded_part_sizes(&lrec1.path);
+    assert_eq!(parts, Some(vec![BLOB_PART_BYTES, 2 * MIB]));
 
     let r_l2 = crate::files::upload(&ts.client, &b2.id, "long2.bin", &long_data).await;
     r_l2.check_created();
@@ -393,18 +341,12 @@ async fn blob_dedup_hit_and_miss_both_sides_of_10mib_and_zero_put_on_short_hit()
     let del_before = s3.counts().deletes;
     delete_and_purge(&ts, &b1.id).await;
     assert_eq!(s3.counts().deletes, del_before);
-    let dl = ts
-        .client
-        .get(&format!("{TEST_WS}/containers/{}/files/{l2}", b2.id))
-        .await;
+    let dl = downloaded(&ts, &b2.id, &l2).await;
     dl.check_ok();
     assert_eq!(Sha256::digest(&dl.body), Sha256::digest(&long_data));
     delete_and_purge(&ts, &b2.id).await;
     assert_eq!(s3.counts().deletes, del_before + 1);
-    assert_eq!(
-        org_counters(&ts).await.used_bytes,
-        i64::try_from(short_data.len() * 2).unwrap()
-    );
+    assert_eq!(org_counters(&ts).await.used_bytes, both_short);
     ts.teardown().await;
 }
 
@@ -415,32 +357,14 @@ async fn tus_aligned_and_unaligned_patches_flush_strict_10mib_r2_parts() {
 
     // 1. Aligned 10 MiB + 10 MiB = 20 MiB.
     let aligned = pattern(20 * MIB, 3);
-    let (aid, _) = tus_upload_file(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &board.id,
-        "aligned.bin",
-        &aligned,
-    )
-    .await;
+    let aid = tus_file(&ts, &board.id, "aligned.bin", &aligned).await;
     let arec = store.get_file_record(&board.id, &aid).await.unwrap();
-    assert_eq!(
-        s3.recorded_part_sizes(&arec.path),
-        Some(vec![BLOB_PART_BYTES, BLOB_PART_BYTES])
-    );
+    let parts = s3.recorded_part_sizes(&arec.path);
+    assert_eq!(parts, Some(vec![BLOB_PART_BYTES, BLOB_PART_BYTES]));
 
     // 2. Unaligned 7 + 7 + 3 MiB = 17 MiB -> strictly [10 MiB, 7 MiB].
     let unaligned = pattern(17 * MIB, 4);
-    let created = tus_create_file(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &board.id,
-        "unaligned.bin",
-        unaligned.len(),
-    )
-    .await;
-    created.check_created();
-    let uid = created.header("fvoci-upload-id");
+    let uid = opened(&ts, &board.id, "unaligned.bin", unaligned.len()).await;
 
     let p0 = s3.counts().multipart_parts;
     patch_checked(&ts.client, &uid, 0, &unaligned[..7 * MIB]).await;
@@ -454,23 +378,13 @@ async fn tus_aligned_and_unaligned_patches_flush_strict_10mib_r2_parts() {
     let done = patch_checked(&ts.client, &uid, 14 * MIB, &unaligned[14 * MIB..]).await;
     let file_id = done.header("fvoci-file-id");
     assert_eq!(decode_file_name(&done), "unaligned.bin");
-    assert!(
-        tus_tail_lens(&ts, &uid).is_empty(),
-        "residual tail removed on completion"
-    );
+    let tails = tus_tail_lens(&ts, &uid);
+    assert!(tails.is_empty(), "residual tail removed on completion");
 
     let urec = store.get_file_record(&board.id, &file_id).await.unwrap();
-    assert_eq!(
-        s3.recorded_part_sizes(&urec.path),
-        Some(vec![BLOB_PART_BYTES, 7 * MIB])
-    );
-    let dl = ts
-        .client
-        .get(&format!(
-            "{TEST_WS}/containers/{}/files/{file_id}",
-            board.id
-        ))
-        .await;
+    let parts = s3.recorded_part_sizes(&urec.path);
+    assert_eq!(parts, Some(vec![BLOB_PART_BYTES, 7 * MIB]));
+    let dl = downloaded(&ts, &board.id, &file_id).await;
     dl.check_ok();
     assert_eq!(Sha256::digest(&dl.body), Sha256::digest(&unaligned));
     ts.teardown().await;
@@ -481,32 +395,14 @@ async fn tus_concurrent_patch_409_and_460_before_flush_and_racing_identical_uplo
     let (s3, ts, board) = s3_server().await;
 
     // 1. 460 Checksum Mismatch on a full 10 MiB slice BEFORE flushing any S3 part.
-    let created =
-        tus_create_file(&ts.client, TEST_WORKSPACE_ID, &board.id, "cs.bin", 12 * MIB).await;
-    created.check_created();
-    let uid = created.header("fvoci-upload-id");
+    let uid = opened(&ts, &board.id, "cs.bin", 12 * MIB).await;
     let p_before = s3.counts().multipart_parts;
-    let bad = tus_patch(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &uid,
-        0,
-        &vec![b'x'; BLOB_PART_BYTES],
-        Some(&tus_checksum(b"wrong-digest")),
-    )
-    .await;
+    let (full, wrong) = (vec![b'x'; BLOB_PART_BYTES], tus_checksum(b"wrong-digest"));
+    let bad = tus_patch(&ts.client, TEST_WORKSPACE_ID, &uid, 0, &full, Some(&wrong)).await;
     bad.check_status(StatusCode::from_u16(460).unwrap());
-    assert_eq!(
-        s3.counts().multipart_parts,
-        p_before,
-        "460 must abort before flushing S3 part"
-    );
-    assert_eq!(
-        tus_head(&ts.client, TEST_WORKSPACE_ID, &uid)
-            .await
-            .header("upload-offset"),
-        "0"
-    );
+    let flushed = s3.counts().multipart_parts;
+    assert_eq!(flushed, p_before, "460 must abort before flushing S3 part");
+    assert_eq!(offset_of(&ts, &uid).await, "0");
 
     // 2. Concurrent PATCH -> second caller gets 409 Conflict while first holds the PG lease.
     let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(2);
@@ -523,7 +419,8 @@ async fn tus_concurrent_patch_409_and_460_before_flush_and_racing_identical_uplo
     ));
     let first_req = ts
         .client
-        .request(Method::PATCH, &format!("{TEST_WS}/uploads/{uid}"))
+        .request(Method::PATCH, &format!("{TEST_WS}/uploads/{uid}"));
+    let first_req = first_req
         .header("Tus-Resumable", "1.0.0")
         .header("Upload-Offset", "0")
         .header("Content-Type", "application/offset+octet-stream")
@@ -533,16 +430,11 @@ async fn tus_concurrent_patch_409_and_460_before_flush_and_racing_identical_uplo
     tx.send(Ok(Bytes::from_static(b"hello"))).await.unwrap();
     // Wait briefly until first PATCH has acquired the DB lease.
     tokio::time::sleep(Duration::from_millis(80)).await;
-    let second = tus_patch(&ts.client, TEST_WORKSPACE_ID, &uid, 0, b"world", None).await;
+    let second = patch(&ts, &uid, 0, b"world").await;
     second.check_status(StatusCode::CONFLICT);
     drop(tx);
     first_task.await.unwrap().check_no_content();
-    assert_eq!(
-        tus_head(&ts.client, TEST_WORKSPACE_ID, &uid)
-            .await
-            .header("upload-offset"),
-        "5"
-    );
+    assert_eq!(offset_of(&ts, &uid).await, "5");
 
     // 3. Racing identical single-request uploads share one canonical blob.
     let payload = Arc::new(pattern(256 * 1024, 9));
@@ -565,30 +457,21 @@ async fn tus_concurrent_patch_409_and_460_before_flush_and_racing_identical_uplo
     let store = org_store(&ts).await;
     let rec_a = store.get_file_record(&board.id, &id_a).await.unwrap();
     let rec_b = store.get_file_record(&board.id, &id_b).await.unwrap();
-    assert_eq!(
-        rec_a.blob_id, rec_b.blob_id,
-        "racing identical uploads share one blob"
-    );
+    // Racing identical uploads share one blob.
+    assert_eq!(rec_a.blob_id, rec_b.blob_id, "one blob for both");
     ts.teardown().await;
 }
 
 #[tokio::test]
 async fn per_file_413_declared_and_undeclared_aborts_multipart_and_cleans_up() {
     let s3 = FakeS3::start().await;
-    let ts = Setup::native()
-        .metrics_at("127.0.0.1:0")
-        .s3(s3.config())
-        .configure(|c| {
-            c.max_file_bytes = 12 * MIB_I64;
-            c.max_org_storage_bytes = 256 * MIB_U64;
-        })
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let setup = Setup::native().metrics_at("127.0.0.1:0").s3(s3.config());
+    let setup = setup.configure(|c| {
+        c.max_file_bytes = 12 * MIB_I64;
+        c.max_org_storage_bytes = 256 * MIB_U64;
+    });
+    let ts = setup.start().await.init_basic().await;
+    let board = ts.create_board(TEST_WORKSPACE_ID, Open).await;
 
     // 1. Declared Content-Length over ceiling -> 413 before creating any S3 multipart.
     let c0 = s3.counts();
@@ -597,271 +480,141 @@ async fn per_file_413_declared_and_undeclared_aborts_multipart_and_cleans_up() {
     declared.check_status(StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(declared.error_reason(), "file_too_large");
     assert_eq!(s3.counts().multipart_creates, c0.multipart_creates);
-    assert_eq!(org_counters(&ts).await.reserved_bytes, 0);
+    assert_eq!(reserved(&ts).await, 0);
 
     // 2. Undeclared chunked stream crosses 10 MiB (flushes S3 Part 1!) then hits 12 MiB ceiling -> 413 + abort.
     let aborts_before = s3.counts().multipart_aborts;
-    let undeclared = Client::send(generated_multipart_request(
-        &ts.client,
-        &board.id,
-        "undecl.bin",
-        13 * MIB_U64,
-        6,
-        BodyFraming::Chunked,
-    ))
-    .await;
+    let (name, size, chunked) = ("undecl.bin", 13 * MIB_U64, BodyFraming::Chunked);
+    let undeclared = generated_multipart_request(&ts.client, &board.id, name, size, 6, chunked);
+    let undeclared = Client::send(undeclared).await;
     undeclared.check_status(StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(undeclared.error_reason(), "file_too_large");
-    assert_eq!(
-        s3.open_multipart_count(),
-        0,
-        "413 mid-stream must abort S3 multipart"
-    );
-    assert!(
-        s3.counts().multipart_aborts > aborts_before,
-        "AbortMultipartUpload called"
-    );
-    assert_eq!(
-        org_counters(&ts).await.reserved_bytes,
-        0,
-        "reservation released on 413"
-    );
+    // A 413 in the middle of the stream must abort the S3 multipart.
+    assert_eq!(s3.open_multipart_count(), 0, "the multipart is aborted");
+    let aborts = s3.counts().multipart_aborts;
+    assert!(aborts > aborts_before, "AbortMultipartUpload called");
+    assert_eq!(reserved(&ts).await, 0, "reservation released on 413");
     assert!(aborted_metric(&ts, "payload_too_large").await >= 1.0);
 
     // 3. TUS PATCH overflow past declared Upload-Length after flushing 10 MiB Part 1 -> 413 + abort + tail removed.
-    let created = tus_create_file(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &board.id,
-        "over.bin",
-        11 * MIB,
-    )
-    .await;
-    created.check_created();
-    let uid = created.header("fvoci-upload-id");
-    tus_patch(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &uid,
-        0,
-        &vec![b'a'; BLOB_PART_BYTES],
-        None,
-    )
-    .await
-    .check_no_content();
+    let uid = opened(&ts, &board.id, "over.bin", 11 * MIB).await;
+    let first = patch(&ts, &uid, 0, &vec![b'a'; BLOB_PART_BYTES]).await;
+    first.check_no_content();
     assert_eq!(s3.open_multipart_count(), 1);
-    let over = tus_patch(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &uid,
-        BLOB_PART_BYTES,
-        &vec![b'b'; 2 * MIB],
-        None,
-    )
-    .await;
+    let over = patch(&ts, &uid, BLOB_PART_BYTES, &vec![b'b'; 2 * MIB]).await;
     over.check_status(StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(
         s3.open_multipart_count(),
         0,
         "TUS 413 must abort S3 multipart"
     );
-    assert_eq!(
-        org_counters(&ts).await.reserved_bytes,
-        0,
-        "TUS 413 must release reservation"
-    );
-    assert!(
-        tus_tail_lens(&ts, &uid).is_empty(),
-        "TUS 413 must delete staged tails"
-    );
+    assert_eq!(reserved(&ts).await, 0, "TUS 413 must release reservation");
+    let tails = tus_tail_lens(&ts, &uid);
+    assert!(tails.is_empty(), "TUS 413 must delete staged tails");
     ts.teardown().await;
 }
 
 #[tokio::test]
 async fn kill_client_mid_part_releases_reservation_aborts_multipart_and_counts_metric() {
     let s3 = FakeS3::start().await;
-    let ts = Setup::native()
-        .metrics_at("127.0.0.1:0")
-        .s3(s3.config())
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let setup = Setup::native().metrics_at("127.0.0.1:0").s3(s3.config());
+    let ts = setup.start().await.init_basic().await;
+    let board = ts.create_board(TEST_WORKSPACE_ID, Open).await;
     let (tx, client_task) = spawn_stream_upload(&ts.client, &board.id);
 
     // Push prefix + 10 MiB + 64 KiB so the server opens an S3 multipart upload, flushes Part 1,
     // and holds a storage reservation, then keep the channel open.
-    tx.send(Ok(Bytes::from(multipart_prefix("killed.bin"))))
-        .await
-        .unwrap();
-    tx.send(Ok(Bytes::from(vec![b'k'; BLOB_PART_BYTES])))
-        .await
-        .unwrap();
-    tx.send(Ok(Bytes::from(vec![b'k'; 64 * 1024])))
-        .await
-        .unwrap();
+    feed(&tx, multipart_prefix("killed.bin")).await;
+    feed(&tx, vec![b'k'; BLOB_PART_BYTES]).await;
+    feed(&tx, vec![b'k'; 64 * 1024]).await;
 
-    wait_until(async || {
-        s3.open_multipart_count() == 1 && org_counters(&ts).await.reserved_bytes > 0
-    })
-    .await;
-    assert_eq!(
-        s3.open_multipart_count(),
-        1,
-        "multipart must be open before killing client"
-    );
-    assert!(
-        org_counters(&ts).await.reserved_bytes > 0,
-        "reservation must be held"
-    );
+    wait_until(async || s3.open_multipart_count() == 1 && reserved(&ts).await > 0).await;
+    // The multipart must be open before the client is killed.
+    assert_eq!(s3.open_multipart_count(), 1, "the multipart is open");
+    assert!(reserved(&ts).await > 0, "reservation must be held");
 
     // Kill the client mid-part!
     client_task.abort();
     drop(tx);
 
-    wait_until(async || {
-        s3.open_multipart_count() == 0 && org_counters(&ts).await.reserved_bytes == 0
-    })
-    .await;
-    assert_eq!(
-        s3.open_multipart_count(),
-        0,
-        "multipart aborted immediately on disconnect"
-    );
-    assert_eq!(
-        org_counters(&ts).await.reserved_bytes,
-        0,
-        "reservation released on disconnect"
-    );
+    wait_until(async || s3.open_multipart_count() == 0 && reserved(&ts).await == 0).await;
+    // The multipart is aborted immediately on disconnect.
+    assert_eq!(s3.open_multipart_count(), 0, "the multipart is aborted");
+    assert_eq!(reserved(&ts).await, 0, "reservation released on disconnect");
     assert!(s3.counts().multipart_aborts >= 1);
-    assert!(
-        aborted_metric(&ts, "client_disconnect").await >= 1.0,
-        "client_disconnect abort metric incremented"
-    );
+    let counted = aborted_metric(&ts, "client_disconnect").await;
+    assert!(counted >= 1.0, "client_disconnect abort metric incremented");
     ts.teardown().await;
 }
 
 #[tokio::test]
 async fn planted_stale_multipart_is_aborted_by_sweep_and_counted_by_metric() {
     let s3 = FakeS3::start().await;
-    let ts = Setup::native()
-        .metrics_at("127.0.0.1:0")
-        .s3(s3.config())
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let setup = Setup::native().metrics_at("127.0.0.1:0").s3(s3.config());
+    let ts = setup.start().await.init_basic().await;
     s3.plant_multipart("blobs/stale-orphan-uuid", "stale-mp-id-42");
     assert_eq!(s3.open_multipart_count(), 1);
-    ts.app
-        .clean_up_uploads(fvoci_server::auth::now_millis())
-        .await
-        .expect("cleanup");
-    assert_eq!(
-        s3.open_multipart_count(),
-        0,
-        "sweep aborted planted stale multipart"
-    );
+    let now = fvoci_server::auth::now_millis();
+    ts.app.clean_up_uploads(now).await.expect("cleanup");
+    // The sweep aborted the stale multipart that was planted.
+    assert_eq!(s3.open_multipart_count(), 0, "the planted one is aborted");
+    let counts = s3.counts();
     assert!(
-        s3.counts().list_multiparts >= 1,
+        counts.list_multiparts >= 1,
         "sweep called ListMultipartUploads"
     );
     assert!(
-        s3.counts().multipart_aborts >= 1,
+        counts.multipart_aborts >= 1,
         "sweep called AbortMultipartUpload"
     );
-    assert!(
-        aborted_metric(&ts, "orphan_multipart").await >= 1.0,
-        "orphan_multipart abort metric incremented"
-    );
+    let counted = aborted_metric(&ts, "orphan_multipart").await;
+    assert!(counted >= 1.0, "orphan_multipart abort metric incremented");
     ts.teardown().await;
 }
 
 #[tokio::test]
 async fn concurrent_large_uploads_over_cap_return_429_with_retry_after() {
     let s3 = FakeS3::start().await;
-    let ts = Setup::native()
-        .s3(s3.config())
-        .configure(|c| {
-            c.uploads.max_concurrent_large_uploads = 2;
-            c.uploads.max_concurrent_large_uploads_per_org = 1;
-        })
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let setup = Setup::native().s3(s3.config()).configure(|c| {
+        c.uploads.max_concurrent_large_uploads = 2;
+        c.uploads.max_concurrent_large_uploads_per_org = 1;
+    });
+    let ts = setup.start().await.init_basic().await;
+    let board = ts.create_board(TEST_WORKSPACE_ID, Open).await;
     let (tx, holder) = spawn_stream_upload(&ts.client, &board.id);
-    tx.send(Ok(Bytes::from(multipart_prefix("holder.bin"))))
-        .await
-        .unwrap();
-    tx.send(Ok(Bytes::from(vec![b'h'; BLOB_PART_BYTES])))
-        .await
-        .unwrap();
-    tx.send(Ok(Bytes::from(vec![b'h'; 4096]))).await.unwrap();
+    feed(&tx, multipart_prefix("holder.bin")).await;
+    feed(&tx, vec![b'h'; BLOB_PART_BYTES]).await;
+    feed(&tx, vec![b'h'; 4096]).await;
 
     wait_until(async || s3.open_multipart_count() > 0).await;
-    assert_eq!(
-        s3.open_multipart_count(),
-        1,
-        "holder must acquire large-upload slot"
-    );
+    // The holder must acquire the slot of a large upload.
+    assert_eq!(s3.open_multipart_count(), 1, "the holder has the slot");
+    let retry_after = |busy: &ApiResponse| {
+        let after = busy.header("retry-after").parse::<u64>();
+        after.expect("Retry-After")
+    };
 
     // Second concurrent large upload via TUS PATCH (> 10 MiB) -> 429 with Retry-After.
-    let tus_up = tus_create_file(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &board.id,
-        "second.bin",
-        11 * MIB,
-    )
-    .await;
-    tus_up.check_created();
-    let tus_id = tus_up.header("fvoci-upload-id");
-    let busy_tus = tus_patch(&ts.client, TEST_WORKSPACE_ID, &tus_id, 0, b"probe", None).await;
+    let tus_id = opened(&ts, &board.id, "second.bin", 11 * MIB).await;
+    let busy_tus = patch(&ts, &tus_id, 0, b"probe").await;
     busy_tus.check_status(StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(busy_tus.error_reason(), "uploads_busy");
-    assert!(
-        busy_tus
-            .header("retry-after")
-            .parse::<u64>()
-            .expect("Retry-After")
-            >= 1
-    );
+    assert!(retry_after(&busy_tus) >= 1);
 
     // Second concurrent large upload via declared-Content-Length uploadFile -> 429 with Retry-After.
-    let busy_single = post_multipart_bytes(
-        &ts.client,
-        &board.id,
-        "second-single.bin",
-        vec![b's'; 11 * MIB],
-    )
-    .await;
+    let (name, large) = ("second-single.bin", vec![b's'; 11 * MIB]);
+    let busy_single = post_multipart_bytes(&ts.client, &board.id, name, large).await;
     busy_single.check_status(StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(busy_single.error_reason(), "uploads_busy");
-    assert!(
-        busy_single
-            .header("retry-after")
-            .parse::<u64>()
-            .expect("Retry-After")
-            >= 1
-    );
+    assert!(retry_after(&busy_single) >= 1);
 
     // Finish first upload and verify slot is freed.
-    tx.send(Ok(Bytes::from(multipart_suffix()))).await.unwrap();
+    feed(&tx, multipart_suffix()).await;
     drop(tx);
     holder.await.unwrap().check_created();
-    tus_patch(&ts.client, TEST_WORKSPACE_ID, &tus_id, 0, b"after", None)
-        .await
-        .check_no_content();
-    crate::uploads::tus_terminate(&ts.client, TEST_WORKSPACE_ID, &tus_id)
-        .await
-        .check_no_content();
+    patch(&ts, &tus_id, 0, b"after").await.check_no_content();
+    let ended = crate::uploads::tus_terminate(&ts.client, TEST_WORKSPACE_ID, &tus_id).await;
+    ended.check_no_content();
     ts.teardown().await;
 }
 
