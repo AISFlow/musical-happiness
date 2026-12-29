@@ -17,7 +17,18 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { ON_A_CARD, ON_A_VIEW, WORKSPACE } from './address.ts';
 import { MORNING, openDiary, year } from './diary.support.ts';
-import { boardLink, FIRST_BOARD, openApp, showSidebar, sidebar, topBar } from './shell.support.ts';
+import {
+  atRest,
+  boardLink,
+  FIRST_BOARD,
+  openApp,
+  pressAtRest,
+  scrim,
+  shell,
+  showSidebar,
+  sidebar,
+  topBar,
+} from './shell.support.ts';
 import { editor, openVersions, rows, versions } from './versions.support.ts';
 import { goInside } from './wiki.support.ts';
 
@@ -29,6 +40,27 @@ async function closeCardDialog(page: Page): Promise<void> {
   if (await close.isVisible()) await close.click();
   else await page.getByTestId('card-back').click();
   await expect(page.getByTestId('card-dialog')).toHaveCount(0);
+}
+
+/**
+ * Opens a board from the list, and is done once the list is out of the way: a drawer goes
+ * as its link is pressed, and a press on the board while it still slides can end on it.
+ */
+async function openBoard(page: Page, title: string): Promise<void> {
+  await showSidebar(page);
+  await boardLink(page, title).click();
+  await expect(topBar(page).getByTestId('board-title')).toHaveValue(title);
+  await expect(page).toHaveURL(ON_A_VIEW);
+  await expect(shell(page)).not.toHaveAttribute('data-sidebar', 'drawer');
+  await expect(scrim(page)).toHaveCount(0);
+  await atRest(sidebar(page));
+}
+
+/** Presses a card of the board shown, once it is there and nothing moves it. */
+async function openCard(page: Page, title: string): Promise<void> {
+  const card = page.locator('[data-card]', { hasText: title }).first();
+  await expect(card).toBeVisible();
+  await pressAtRest(card);
 }
 
 test('1. /today restores Workspace A context (sidebar & tabs) on goBack() after opening a Workspace B card', async ({
@@ -130,16 +162,11 @@ test('2. stacked card navigation (Board -> Card A -> Subcard B) preserves Back/F
   const firstBoardUrl = page.url();
 
   // Navigate to a second board so a final goBack() after Close proves neither Card A nor B resurrects.
-  await showSidebar(page);
-  await boardLink(page, 'Getting started with FVOCI').click();
-  await expect(topBar(page).getByTestId('board-title')).toHaveValue('Getting started with FVOCI');
-  await expect(page).toHaveURL(ON_A_VIEW);
+  await openBoard(page, 'Getting started with FVOCI');
   const secondBoardUrl = page.url();
 
   // Open Card A from the board.
-  const cardA = page.locator('[data-card]', { hasText: 'Open a card' }).first();
-  await expect(cardA).toBeVisible();
-  await cardA.click();
+  await openCard(page, 'Open a card');
   const dialog = page.getByTestId('card-dialog');
   await expect(dialog).toBeVisible();
   await expect(page).toHaveURL(ON_A_CARD);
@@ -187,10 +214,7 @@ test('3. board view search query and filtered cards restore on goBack() from ano
   page,
 }) => {
   await openApp(page);
-  await showSidebar(page);
-  await boardLink(page, 'Getting started with FVOCI').click();
-  await expect(topBar(page).getByTestId('board-title')).toHaveValue('Getting started with FVOCI');
-  await expect(page).toHaveURL(ON_A_VIEW);
+  await openBoard(page, 'Getting started with FVOCI');
   const kanbanUrl = page.url();
 
   const cards = page.locator('[data-card]');
@@ -316,16 +340,11 @@ test('5. nested overlays over stacked cards peel one layer per goBack() while pr
   page,
 }) => {
   await openApp(page);
-  await showSidebar(page);
-  await boardLink(page, 'Getting started with FVOCI').click();
-  await expect(topBar(page).getByTestId('board-title')).toHaveValue('Getting started with FVOCI');
-  await expect(page).toHaveURL(ON_A_VIEW);
+  await openBoard(page, 'Getting started with FVOCI');
   const boardUrl = page.url();
 
   // Open Card A (`Open a card`) from the board.
-  const cardA = page.locator('[data-card]', { hasText: 'Open a card' }).first();
-  await expect(cardA).toBeVisible();
-  await cardA.click();
+  await openCard(page, 'Open a card');
   const dialog = page.getByTestId('card-dialog');
   await expect(dialog).toBeVisible();
   await expect(page.getByTestId('card-title')).toHaveValue('Open a card');

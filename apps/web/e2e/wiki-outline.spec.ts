@@ -34,6 +34,26 @@ async function bodyElsewhere(
   return typeAsSomebodyElse(page, place, waitFor, '');
 }
 
+/**
+ * Waits until `target` has stood at one place for some frames: a scroll to it has ended,
+ * and what the outline makes of one (in the frame after) is there.
+ */
+async function atStandstill(target: Locator): Promise<void> {
+  await target.evaluate(
+    (element) =>
+      new Promise<void>((resolve) => {
+        let [top, still] = [element.getBoundingClientRect().top, 0];
+        const look = (): void => {
+          const now = element.getBoundingClientRect().top;
+          [top, still] = [now, now === top ? still + 1 : 0];
+          if (still >= 6) resolve();
+          else requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      }),
+  );
+}
+
 test.describe('in a wide window', () => {
   test.use({ viewport: { width: 1600, height: 900 } });
 
@@ -79,7 +99,7 @@ test.describe('in a wide window', () => {
       .toBeLessThanOrEqual(1);
     await expect(currentItem(page)).toHaveText('Section 18');
     await expect.poll(() => caretIn(page)).toEqual([true, 'Section 18']);
-    await page.waitForTimeout(100);
+    await atStandstill(bodyHeading(page, 'Section 18'));
     expect(await caretIn(page)).toEqual([true, 'Section 18']);
 
     // The last cannot come up to the head of the page, and is the one marked all the same.
@@ -123,7 +143,7 @@ test.describe('in a wide window', () => {
           () => (window as unknown as { scrolledThrough: Set<number> }).scrolledThrough.size,
         ),
       ).toBeGreaterThan(2);
-      await page.waitForTimeout(300);
+      await atStandstill(bodyHeading(page, 'Section 18'));
       expect(Math.abs((await headingBelowTop(page, 'Section 18')) - 16)).toBeLessThanOrEqual(1);
       await expect(currentItem(page)).toHaveText('Section 18');
     });
@@ -312,7 +332,7 @@ async function watchTyping(page: Page): Promise<void> {
 async function timedTyping(page: Page, place: Locator, typed: string) {
   await place.click();
   await page.keyboard.press('End');
-  await page.waitForTimeout(100);
+  await atStandstill(place);
   const typing = () =>
     page.evaluate(
       () =>
@@ -326,7 +346,8 @@ async function timedTyping(page: Page, place: Locator, typed: string) {
     [watch.timing, watch.changes, watch.times] = [true, 0, []];
   });
   await page.keyboard.type(typed, { delay: 60 });
-  await page.waitForTimeout(200);
+  // Two frames after the last key, one after the outline would have been drawn again.
+  await expect.poll(async () => (await typing()).times.length).toBe(typed.length);
   const seen = await typing();
   await page.evaluate(() => {
     (window as unknown as { typing: { timing: boolean } }).typing.timing = false;

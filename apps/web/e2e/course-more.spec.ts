@@ -39,6 +39,7 @@ interface Elsewhere {
 interface Dev {
   backend: {
     addMember(containerId: string, userId: string, role: string): Promise<unknown>;
+    course: { unit(courseId: string, unitId: string): Promise<{ body: unknown }> };
   };
   someoneElse(): Elsewhere;
 }
@@ -180,8 +181,14 @@ test('[[ unit reference links between units and renders backlinks', async ({ pag
   await expect(chip).toHaveAttribute('data-kind', 'unit');
   await expect(chip).toHaveText('Lesson Beta');
 
-  // Wait for room flush so backlinks index sees the reference, then click chip to navigate.
-  await page.waitForTimeout(2300);
+  // The backlinks are read from what is stored: the room has written the reference, a while
+  // after the last key.
+  const stored = (): Promise<string> =>
+    page.evaluate(async ({ courseId, unitId }) => {
+      const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
+      return JSON.stringify((await backend.course.unit(courseId, unitId)).body);
+    }, u1);
+  await expect.poll(stored, { timeout: 15_000 }).toContain(u2.unitId);
   await chip.getByRole('link').click();
   await expect(page).toHaveURL(new RegExp(`/courses/${u2.courseId}/${u2.unitId}$`));
   await expect(page.getByTestId('unit-title')).toHaveValue('Lesson Beta');

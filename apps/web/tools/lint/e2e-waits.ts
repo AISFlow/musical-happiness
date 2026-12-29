@@ -21,9 +21,9 @@ import ts from 'typescript';
 import { measuredFiles } from './lengths.ts';
 
 /** The most calls of `waitForTimeout`: only ever lowered. */
-export const MAX_WAIT_FOR_TIMEOUT = 21;
+export const MAX_WAIT_FOR_TIMEOUT = 12;
 /** The most waits for `networkidle`: only ever lowered. */
-export const MAX_NETWORKIDLE = 12;
+export const MAX_NETWORKIDLE = 7;
 
 const FOLDERS = ['e2e', 'e2e-live'];
 
