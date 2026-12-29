@@ -91,7 +91,14 @@ it('lets no title, name or tag write marks or HTML, and leaves out an empty inde
     { title: hostile, facts: [hostile], entries: [entry({ title: hostile, author: hostile })] },
     WORDS,
   );
-  expect(written).not.toMatch(/(?<!\\)<(?!a id="entry-1">|\/a>)|(?<!\\)\*|\n# \\\*/);
+  // What is left once the anchor of the entry and what is escaped are taken out.
+  const bare = ['<a id="entry-1"></a>', '\\<', '\\*'].reduce(
+    (text, safe) => text.replaceAll(safe, ''),
+    written,
+  );
+  expect(bare).not.toContain('<');
+  expect(bare).not.toContain('*');
+  expect(written).not.toContain('\n# \\*');
   expect(written).toContain('\\]');
   expect(written).not.toContain('index');
 });
