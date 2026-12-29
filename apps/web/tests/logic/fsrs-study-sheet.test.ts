@@ -65,17 +65,17 @@ describe('a quiz sheet', () => {
     };
     const { asked, key } = sheet('quiz', [
       cloze(CAPITAL, notes),
-      cloze(CAPITAL.replace('c2', 'C02'), { clozeIndex: 2 }),
+      cloze('Not {{c1::Lyon}} but {{C02::Bonn}}.', { clozeIndex: 2 }),
       cloze('{{one}} and {{c1::$\\frac{1}{2}$}} make'),
       card(),
     ]);
     expect(asked).toEqual([
       'Paris is the capital of [country], not of Spain.',
-      'Paris is the capital of France, not of _____.',
+      'Not Lyon but _____.',
       '_____ and _____ make',
       'River through Vienna?',
     ]);
-    expect(key).toEqual(['FranceNotesSince 987', 'Spain', 'one / $\\frac{1}{2}$', 'The Danube']);
+    expect(key).toEqual(['FranceNotesSince 987', 'Bonn', 'one / $\\frac{1}{2}$', 'The Danube']);
   });
 
   it('asks the cards of one text as one question, which hides what any of them hides', () => {
@@ -97,6 +97,19 @@ describe('a quiz sheet', () => {
       /^\.blank \{ white-space: nowrap; \}$/m,
     );
     expect(sheet('study', [cloze(three), cloze(three, { clozeIndex: 2 })]).asked).toHaveLength(2);
+  });
+
+  it('hides what another card asks for in a sibling whose text was reworded since', () => {
+    const { asked, key } = sheet('quiz', [
+      cloze(CAPITAL),
+      cloze('Not {{c1::ＦＲＡＮＣＥ}} but {{c2::Spain}} has {{c3::Madrid}}.', { clozeIndex: 2 }),
+    ]);
+    expect(asked).toEqual([
+      'Paris is the capital of [country], not of _____.',
+      'Not _____ but _____ has Madrid.',
+    ]);
+    // The key has an answer for each blank.
+    expect(key).toEqual(['France / Spain', 'ＦＲＡＮＣＥ / Spain']);
   });
 
   it('hides every deletion of a card whose own its text does not have', () => {

@@ -174,8 +174,8 @@ describe('the leeches', () => {
     expect(screen.getByTestId('fsrs-review-front')).toHaveTextContent('Due now');
   });
 
-  it('are not drilled while another filter is read, nor left for a source asked for before', async () => {
-    const { api, list, onJumpSource } = await studio();
+  it('are not drilled while another filter is read', async () => {
+    const { list } = await studio();
     await readAll();
     holdNext(list);
     await press('fsrs-filter-due');
@@ -184,15 +184,23 @@ describe('the leeches', () => {
     await waitFor(() => {
       expect(screen.getByTestId('fsrs-leech-drill')).toBeEnabled();
     });
+  });
+
+  it.each([
+    ['drill', 'review-session'],
+    ['edit', 'edit-dialog'],
+  ])('are not left in their %s for a source asked for before', async (act, opened) => {
+    const { api, onJumpSource } = await studio();
+    await readAll();
     await press('fsrs-leech-toggle');
     const jump = held<FsrsSourceJump>();
     vi.spyOn(api, 'resolveSource').mockReturnValue(jump.promise);
     await press('fsrs-leech-jump');
-    await press('fsrs-leech-drill');
+    await fireEvent.click(part(`fsrs-leech-${act}`));
     jump.answer({ available: true } as FsrsSourceJump);
     await settle();
     expect(onJumpSource).not.toHaveBeenCalled();
-    expect(screen.getByTestId('fsrs-review-session')).toBeVisible();
+    expect(screen.getByTestId(`fsrs-${opened}`)).toBeVisible();
   });
 
   it('are shown twenty at a time, and said to be of a part where the deck was cut', async () => {

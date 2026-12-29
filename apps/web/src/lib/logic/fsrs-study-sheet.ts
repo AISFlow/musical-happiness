@@ -78,18 +78,31 @@ const detailLine = (details: readonly Detail[]): string =>
     ? ''
     : `<p class="about">${details.map(([name, value]) => shown(`${name}: ${value}`)).join(' · ')}</p>`;
 
+/** An answer to tell from another one, whatever its case, its spacing and the form of its letters. */
+const plain = (answer: string): string =>
+  answer.normalize('NFKC').replace(/\s+/gu, ' ').trim().toLowerCase();
+
 /**
- * The parts of the cloze text `front`, those that `asks` names active. Where it names one
- * the text does not have, all are: a quiz never tells the answers it was to hide.
+ * The parts of the cloze text `front`, those that `asks` names active, and those whose answer
+ * is among `tested`. Where `asks` names one the text does not have, all are: a quiz never
+ * tells the answers it was to hide.
  */
-function askedSegments(front: string, asks: ReadonlySet<number>): ClozeSegment[] {
+function askedSegments(
+  front: string,
+  asks: ReadonlySet<number>,
+  tested: ReadonlySet<string> = new Set(),
+): ClozeSegment[] {
   const segments = parseClozeSegments(front);
   const has = new Set(segments.map((each) => (each.kind === 'cloze' ? each.index : 0)));
   const all = [...asks].some((index) => !has.has(index));
-  return segments.map((each) =>
-    each.kind === 'cloze' ? { ...each, active: all || asks.has(each.index) } : each,
-  );
+  return segments.map((each) => {
+    if (each.kind === 'text') return each;
+    return { ...each, active: all || asks.has(each.index) || tested.has(plain(each.answer)) };
+  });
 }
+
+const activeAnswers = (segments: readonly ClozeSegment[]): string[] =>
+  segments.flatMap((each) => (each.kind === 'cloze' && each.active ? [each.answer] : []));
 
 const clozeHtml = (
   segments: readonly ClozeSegment[],
@@ -129,6 +142,19 @@ function questionsOf(cards: readonly ExportedCard[]): Question[] {
   return questions;
 }
 
+/**
+ * The answers the clozes of a quiz ask for. A card shows the deletions it does not ask for,
+ * and a sibling whose text was reworded is a question of its own: what one of them asks for
+ * is hidden in all of them.
+ */
+const testedAnswers = (questions: readonly Question[]): Set<string> =>
+  new Set(
+    questions
+      .filter(({ card }) => card.cloze)
+      .flatMap(({ card, asks }) => activeAnswers(askedSegments(card.front, asks)))
+      .map(plain),
+  );
+
 const marked = (answer: string): string => `<mark>${shown(answer)}</mark>`;
 
 /** A card with its answer: the blanks of a cloze filled in, and marked. */
@@ -142,20 +168,22 @@ function studyItem(card: ExportedCard, words: StudySheet['words']): string {
 }
 
 /** What is asked, and nothing else of the card: its notes, source and tags may tell the answer. */
-function quizItem({ card, asks }: Question): string {
+function quizItem({ card, asks }: Question, tested: ReadonlySet<string>): string {
   if (!card.cloze) return `<li>${textBlock(shown(card.front))}<div class="lines"></div></li>`;
   const blank = (hint: string | undefined): string =>
     hint === undefined
       ? `<span class="blank">${BLANK}</span>`
       : `<span class="hint">${shown(`[${hint}]`)}</span>`;
-  return `<li>${textBlock(clozeHtml(askedSegments(card.front, asks), blank))}</li>`;
+  return `<li>${textBlock(clozeHtml(askedSegments(card.front, asks, tested), blank))}</li>`;
 }
 
-function keyItem({ card, asks, notes }: Question, words: StudySheet['words']): string {
+function keyItem(
+  { card, asks, notes }: Question,
+  tested: ReadonlySet<string>,
+  words: StudySheet['words'],
+): string {
   if (!card.cloze) return `<li>${textBlock(shown(card.back))}</li>`;
-  const answers = askedSegments(card.front, asks).flatMap((each) =>
-    each.kind === 'cloze' && each.active ? [marked(each.answer)] : [],
-  );
+  const answers = activeAnswers(askedSegments(card.front, asks, tested)).map(marked);
   const noted = labelled(words.notes, [...notes].filter(Boolean).join('\n'));
   return `<li>${textBlock(answers.join(' / '))}${noted}</li>`;
 }
@@ -166,8 +194,10 @@ export function studySheetHtml(sheet: StudySheet): string {
   const list = (items: readonly string[]): string => `<ol>\n${items.join('\n')}\n</ol>`;
   const quiz = (): string => {
     const questions = questionsOf(cards);
-    const key = list(questions.map((question) => keyItem(question, words)));
-    return `${list(questions.map(quizItem))}\n<section class="key">\n<h2>${shown(words.key)}</h2>\n${key}\n</section>`;
+    const tested = testedAnswers(questions);
+    const asked = list(questions.map((question) => quizItem(question, tested)));
+    const key = list(questions.map((question) => keyItem(question, tested, words)));
+    return `${asked}\n<section class="key">\n<h2>${shown(words.key)}</h2>\n${key}\n</section>`;
   };
   const body = sheet.mode === 'study' ? list(cards.map((card) => studyItem(card, words))) : quiz();
   return `<!doctype html>

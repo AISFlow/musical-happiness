@@ -149,7 +149,9 @@
     reviewing = cards;
   }
 
+  /** Opens the editor. A source still being looked up does not leave with what is typed in it. */
   function editCard(card: FsrsCardView): void {
+    jumpGen += 1;
     edited = card;
     editOpen = true;
   }
