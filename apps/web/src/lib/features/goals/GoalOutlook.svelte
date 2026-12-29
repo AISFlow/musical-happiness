@@ -44,14 +44,15 @@
     if (velocity === undefined) return m.goal_rate_unknown();
     if (finish === undefined) return m.goal_forecast_never();
     const date = displayCalendarDate(finish, { locale, timeZone: day.timeZone });
-    return pace.window && finish > pace.window.due
+    if (!pace.window) return m.goal_forecast_done({ date });
+    return finish > pace.window.due
       ? m.goal_forecast_late({ date })
       : m.goal_forecast_in_time({ date });
   });
   const weekly = (points: number, signed = false): string =>
     m.goal_rate_weekly({ points: pointsText(points, locale, signed) });
 
-  // The workspace never changes under the page (`GoalsPage` keys it).
+  // Neither the workspace nor the reader changes under the page (`GoalsPage` keys it).
   const linked = untrack(() => new LinkedBoards(workspace));
   onDestroy(() => {
     linked.stop();

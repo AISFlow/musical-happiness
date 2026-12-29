@@ -33,7 +33,7 @@
   }
 </script>
 
-{#key workspaceId}
+{#key `${workspaceId} ${workspace.me?.id ?? ''}`}
   <GoalsWorkspace
     {workspace}
     {workspaceId}

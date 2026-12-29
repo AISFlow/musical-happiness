@@ -69,7 +69,7 @@ export function rollupOf(boards: readonly LinkedBoard[]): Rollup {
 
 /** The lines of a draft in the reader's language. */
 export interface DraftWords {
-  /** `gained`: points since the last check-in, where there was one to gain on. */
+  /** `gained`: points since the last check-in, where there is a change to tell. */
   readonly progress: (percent: number, gained: number | undefined) => string;
   readonly pace: (pace: GoalPace) => string;
   readonly keyResult: (kr: KeyResultView) => string;
@@ -88,8 +88,9 @@ export function draftOf(
   const percent = wholePercent(view.progressPercent);
   // Without key results the progress is the last check-in's own: nothing moved it since.
   const last = view.keyResults.length > 0 ? view.latestCheckin : null;
+  const gained = last ? percent - wholePercent(last.progressPercent) : 0;
   const lines = [
-    words.progress(percent, last ? percent - last.progressPercent : undefined),
+    words.progress(percent, gained === 0 ? undefined : gained),
     ...(pace?.window ? [words.pace(pace)] : []),
     ...view.keyResults.slice(0, RESULTS_NAMED).map(words.keyResult),
     ...(rollup && rollup.total > 0 ? [words.linked(rollup)] : []),

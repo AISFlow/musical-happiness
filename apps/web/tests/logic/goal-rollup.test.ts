@@ -100,6 +100,9 @@ describe('the draft of a check-in', () => {
 
   it('says no gain where the last check-in made the progress, and nothing it does not know', () => {
     expect(draftOf(view([]), { pace: undefined, rollup: rollupOf([]) }, words)).toBe('- at 45');
+    const still = { ...view([kr({})]), progressPercent: 33 };
+    const lines = draftOf(still, { pace: undefined, rollup: undefined }, words);
+    expect(lines).toBe('- at 33\n- Cards');
     const many = Array.from({ length: 9 }, () => kr({}));
     expect(draftOf(view(many), { pace, rollup: undefined }, words).split('\n')).toHaveLength(7);
   });

@@ -11,9 +11,10 @@ import GoalsWorkspace from '$lib/features/goals/GoalsWorkspace.svelte';
 import { LinkedBoards } from '$lib/features/goals/linked-boards.svelte.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { CalendarDate } from '$lib/logic/dates.ts';
-import type { Goal, GoalView, KeyResultView } from '$lib/logic/goal-wire.ts';
+import { displayCalendarDate } from '$lib/logic/format.ts';
+import type { Goal, GoalProgressPoint, GoalView, KeyResultView } from '$lib/logic/goal-wire.ts';
 import { BackendError } from '$lib/state/backend.ts';
-import type { GoalDetail, GoalsApi } from '$lib/state/goal-types.ts';
+import type { CreateGoalCheckinRequest, GoalDetail, GoalsApi } from '$lib/state/goal-types.ts';
 import type { GoalsStore } from '$lib/state/goals.svelte.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -85,6 +86,12 @@ const card = (due: string, done = false) => ({
 });
 const CARDS = [card('2026-12-01'), card('2026-12-20'), card('2026-12-02', true)];
 
+/** Two check-ins a week apart, the later one yesterday: 20 points of progress between them. */
+const HISTORY: GoalProgressPoint[] = [
+  { postedAt: Date.UTC(2026, 10, 28, 3), progressPercent: 5, status: 'on_track' },
+  { postedAt: Date.UTC(2026, 11, 5, 3), progressPercent: 25, status: 'on_track' },
+];
+
 function open(views: GoalView[], goalId?: string, cards = vi.fn(() => Promise.resolve(CARDS))) {
   const [checkIn, report] = [vi.fn(), vi.fn()];
   const api = {
@@ -94,7 +101,7 @@ function open(views: GoalView[], goalId?: string, cards = vi.fn(() => Promise.re
       Promise.resolve({
         view: views.find((view) => view.goal.id === id),
         childGoalIds: [],
-        history: [],
+        history: HISTORY,
       }),
     checkins: () => Promise.resolve({ checkins: [], nextCursor: null }),
     checkIn,
@@ -172,6 +179,22 @@ describe('the strip of paces', () => {
     });
     expect(screen.getByTestId('goals-all')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('goal-pace-on_track')).toHaveAttribute('aria-pressed', 'false');
+  });
+});
+
+describe('the forecast of a goal', () => {
+  it.each([
+    ['in time', { ...TEN, dueDate: '2027-01-31' }, m.goal_forecast_in_time],
+    ['late', TEN, m.goal_forecast_late],
+    ['and neither without a due day', {}, m.goal_forecast_done],
+  ])('says when it would be done: %s', async (_name, days, words) => {
+    open([goal('one', 25, days)], 'one');
+    const forecast = await screen.findByTestId('goal-forecast');
+    expect(forecast).toHaveTextContent('+20% a week');
+    // 75% are left at 20 a week: 27 days from the 6th.
+    const done = '2027-01-02' as CalendarDate;
+    const date = displayCalendarDate(done, { locale: 'en', timeZone: DAY.timeZone });
+    expect(within(forecast).getByText(words({ date }))).toBeInTheDocument();
   });
 });
 
@@ -289,23 +312,39 @@ describe('the draft of a check-in', () => {
     expect(screen.queryByTestId('goal-outlook')).toBeNull();
   });
 
-  it('opens the sheet of the composer on a compact page', async () => {
+  it('opens the sheet of the composer on a compact page, which is empty once posted', async () => {
     const workspace = { me: { id: 'u1' } } as unknown as Workspace;
-    const store = { checkins: [], nextCursor: null, saving: false } as unknown as GoalsStore;
+    const checkIn = vi.fn((_goalId: string, _request: CreateGoalCheckinRequest) => undefined);
+    const store = {
+      checkins: [],
+      nextCursor: null,
+      saving: false,
+      checkIn,
+    } as unknown as GoalsStore;
     const detail = { view: goal('one', 25), childGoalIds: [], history: [] } as GoalDetail;
-    const save = vi.fn();
     const made = render(GoalCheckins, {
       workspace,
       store,
       detail,
       compact: true,
       sheet: false,
-      save,
+      save: async (write: () => Promise<unknown>) => {
+        await write();
+        return true;
+      },
     });
     expect(screen.queryByTestId('checkin-progress')).toBeNull();
     const { draft: put } = made.component as { draft: (text: string) => boolean };
     expect(put('- new')).toBe(true);
     expect(await screen.findByTestId('checkin-progress')).toHaveValue('- new');
-    expect(save).not.toHaveBeenCalled();
+    expect(checkIn).not.toHaveBeenCalled();
+
+    await fireEvent.click(screen.getByTestId('checkin-submit'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('checkin-progress')).toBeNull();
+    });
+    expect(checkIn.mock.calls[0]?.[1].progressNote).toBe('- new');
+    await fireEvent.click(screen.getByTestId('checkin-open'));
+    expect(await screen.findByTestId('checkin-progress')).toHaveValue('');
   });
 });

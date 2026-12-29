@@ -6321,6 +6321,7 @@
   "goal_rate_weekly": "주당 {points}%p",
   "goal_rate_unknown": "며칠 간격으로 체크인이 쌓이면 보입니다",
   "goal_forecast_label": "최근 속도대로라면",
+  "goal_forecast_done": "{date}쯤 완료",
   "goal_forecast_in_time": "{date}쯤 완료, 마감 안",
   "goal_forecast_late": "{date}쯤 완료, 마감 뒤",
   "goal_forecast_never": "완료에 가까워지지 않고 있음",

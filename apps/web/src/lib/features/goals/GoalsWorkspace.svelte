@@ -141,7 +141,7 @@
 
   function showAll(): void {
     paceChosen = undefined;
-    void store.load({ ...store.query, status: undefined });
+    if (store.query.status) void store.load({ ...store.query, status: undefined });
   }
 </script>
 
