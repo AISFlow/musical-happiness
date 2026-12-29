@@ -156,7 +156,7 @@ describe('the baseline', () => {
   it('stays cleared for the visit where the device does not let go of it', async () => {
     const board = await open();
     await choose('gantt-baseline', 'baseline-take');
-    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+    const refuse = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
       throw new DOMException('no', 'SecurityError');
     });
     await choose('gantt-baseline', 'baseline-clear');
@@ -165,7 +165,7 @@ describe('the baseline', () => {
     // Taken again, it is kept as any other.
     await choose('gantt-baseline', 'baseline-take');
     expect(said()).toEqual(['Baseline of December 16', 'No end date has moved']);
-    vi.mocked(Storage.prototype.removeItem).mockRestore();
+    refuse.mockRestore();
     await choose('gantt-baseline', 'baseline-clear');
   });
 
