@@ -14,7 +14,7 @@ import { googleMapsUrl, placed, starsText } from './catalog.ts';
  * `text` on one line, with what Markdown would read as markup escaped. The backtick is written
  * by its code: `check-keys.ts` would read it as the start of a text and miss the keys after it.
  */
-const plain = (text: string): string =>
+export const plain = (text: string): string =>
   text
     .replace(/\s+/g, ' ')
     .trim()

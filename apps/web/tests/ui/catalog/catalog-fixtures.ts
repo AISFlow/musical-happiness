@@ -5,7 +5,12 @@ import { vi } from 'vitest';
 import { CatalogHub } from '$lib/features/catalog/catalog-hub.svelte.ts';
 import { NO_FILTERS, PAGE_SIZE, type CatalogSort } from '$lib/features/catalog/catalog.ts';
 import CatalogEntries from '$lib/features/catalog/CatalogEntries.svelte';
-import type { CatalogEntry, CatalogEntryQuery, CatalogsApi } from '$lib/state/catalog-types.ts';
+import type {
+  CatalogEntry,
+  CatalogEntryQuery,
+  CatalogRecap,
+  CatalogsApi,
+} from '$lib/state/catalog-types.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 /** The pages after the first, held until they are let go. */
@@ -44,6 +49,25 @@ export function entry(id: string, change: Partial<CatalogEntry> = {}): CatalogEn
     createdBy: 'u',
     createdAt: 1,
     updatedAt: 1,
+    ...change,
+  };
+}
+
+export function recapOf(change: Partial<CatalogRecap> = {}): CatalogRecap {
+  return {
+    year: 2026,
+    totalCount: 12,
+    placedCount: 7,
+    ratedCount: 12,
+    photoCount: 3,
+    averageRatingHalf: 8.2,
+    ratingHistogram: [0, 0, 0, 0, 0, 0, 0, 4, 8, 0],
+    monthlyCounts: [2, 0, 4, 0, 0, 6, 0, 0, 0, 0, 0, 0],
+    topEntries: [entry('onion', { title: 'Onion', ratingHalf: 9 })],
+    topCountries: [{ name: 'KR', count: 7 }],
+    topRegions: [{ name: 'Seongsu', count: 5 }],
+    firstDay: '2026-01-02',
+    lastDay: '2026-06-30',
     ...change,
   };
 }

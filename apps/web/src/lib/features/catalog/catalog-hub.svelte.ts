@@ -12,7 +12,14 @@ import type {
   CatalogsApi,
 } from '$lib/state/catalog-types.ts';
 
-import { appendPage, MAP_PAGE_SIZE, matchesQuery, READ_MOST } from './catalog.ts';
+import {
+  appendPage,
+  MAP_PAGE_SIZE,
+  matchesQuery,
+  READ_MOST,
+  topTags,
+  type TagCount,
+} from './catalog.ts';
 
 export type Loading = 'loading' | 'ready' | 'failed';
 
@@ -35,6 +42,11 @@ export class CatalogHub {
   loadingMore = $state(false);
   /** The last page after those shown could not be read; pressing again asks again. */
   moreFailed = $state(false);
+  /**
+   * The tags most of the entries read have, to narrow them by. One chosen, the entries are its
+   * own: the others stay as they were, to choose from and in their places.
+   */
+  topTags = $state.raw<readonly TagCount[]>([]);
   recap = $state.raw<CatalogRecap | undefined>(undefined);
   recapStatus = $state<Loading>('loading');
 
@@ -42,6 +54,8 @@ export class CatalogHub {
   #entriesTurn = 0;
   #recapTurn = 0;
   #asked: CatalogEntryQuery = {};
+  /** The catalog the tags are of. */
+  #taggedIn: string | undefined;
   /** The next page on its way, and every page: who asks meanwhile waits for the same. */
   #more: Promise<void> | undefined;
   #all: Promise<EveryEntry> | undefined;
@@ -88,6 +102,7 @@ export class CatalogHub {
       if (turn !== this.#entriesTurn) return;
       this.entries = page.entries;
       this.next = page.nextCursor;
+      this.#offerTags();
       this.entriesStatus = 'ready';
     } catch {
       if (turn !== this.#entriesTurn) return;
@@ -139,11 +154,19 @@ export class CatalogHub {
       if (turn !== this.#entriesTurn) return;
       this.entries = appendPage(this.entries, page.entries);
       this.next = page.nextCursor;
+      this.#offerTags();
     } catch {
       if (turn === this.#entriesTurn) this.moreFailed = true;
     } finally {
       if (turn === this.#entriesTurn) this.loadingMore = false;
     }
+  }
+
+  #offerTags(): void {
+    const { catalogId, tag } = this.#asked;
+    if (tag !== undefined && catalogId === this.#taggedIn) return;
+    this.#taggedIn = catalogId;
+    this.topTags = topTags(this.entries);
   }
 
   async loadRecap(catalogId: string | undefined, year: number | undefined): Promise<void> {

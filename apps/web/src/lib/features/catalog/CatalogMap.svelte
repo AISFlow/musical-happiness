@@ -3,10 +3,14 @@
   (`VectorMap`, its engine fetched with this file), beside the list of the
   places. A pin or a place chosen shows its entry with links to it in Google
   Maps and Apple Maps, which the reader follows: nothing here asks a map
-  service. Without WebGL or a basemap, the list alone is shown.
+  service. Many places may be gathered into clusters (`catalog-map-clusters.ts`),
+  each opened to the places in it, and narrowed to a region, which the map then
+  goes to. Without WebGL or a basemap, the list alone is shown, and does it all.
 -->
 <script lang="ts">
+  import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
   import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
+  import { tick } from 'svelte';
 
   import VectorMap from '$lib/components/vector-map/VectorMap.svelte';
   import type { VectorBasemapConfig, VectorMapPin } from '$lib/components/vector-map/types.ts';
@@ -15,7 +19,16 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import {
+    clusterPlaces,
+    CLUSTERS_FROM,
+    regionTallies,
+    type PlaceCluster,
+    type PlacedEntry,
+  } from './catalog-map-clusters.ts';
   import { appleMapsUrl, googleMapsUrl, placed, starsNumber, starsText } from './catalog.ts';
+  import CatalogMapCluster from './CatalogMapCluster.svelte';
+  import CatalogMapTools from './CatalogMapTools.svelte';
 
   interface Props {
     workspace: Workspace;
@@ -26,9 +39,15 @@
 
   let { workspace, entries, catalogName, onOpen }: Props = $props();
 
+  const REGIONS_OFFERED = 8;
+
   let basemap = $state<VectorBasemapConfig>({ basePath: '', available: false });
   let vectorFailed = $state(false);
   let chosenId = $state<string | undefined>(undefined);
+  let clusterId = $state<string | undefined>(undefined);
+  let gathered = $state(false);
+  let picked = $state('');
+  let detail = $state<HTMLElement | undefined>(undefined);
 
   $effect(() => {
     const source = workspace.backend;
@@ -48,9 +67,31 @@
   });
 
   const places = $derived(entries.filter(placed));
-  const chosen = $derived(places.find((entry) => entry.id === chosenId));
+  /** The regions offered: none where one holds every place, which would tell nothing apart. */
+  const regions = $derived.by(() => {
+    const most = regionTallies(places).slice(0, REGIONS_OFFERED);
+    return most[0]?.count === places.length ? [] : most;
+  });
+  // A region the places of other filters are not in narrows nothing.
+  const region = $derived(regions.some(({ name }) => name === picked) ? picked : '');
+  const shown = $derived(
+    region === '' ? places : places.filter((entry) => entry.region.trim() === region),
+  );
+  const chosen = $derived(shown.find((entry) => entry.id === chosenId));
+
+  const canCluster = $derived(places.length >= CLUSTERS_FROM);
+  const clusters = $derived(gathered && canCluster ? clusterPlaces(shown) : undefined);
+  const cluster = $derived(clusters?.find(({ id }) => id === clusterId));
+
   const pins = $derived<VectorMapPin[]>(
-    places.map((entry) => ({
+    clusters
+      ? clusters.flatMap((one) => (one.count === 1 ? one.entries.map(pinOf) : [clusterPin(one)]))
+      : shown.map(pinOf),
+  );
+  const fitKey = $derived(shown.map((entry) => entry.id).join('|'));
+
+  function pinOf(entry: PlacedEntry): VectorMapPin {
+    return {
       id: entry.id,
       lat: entry.lat,
       lng: entry.lng,
@@ -58,10 +99,69 @@
       badge: entry.ratingHalf === null ? undefined : starsNumber(entry.ratingHalf),
       kind: 'card',
       selected: entry.id === chosenId,
-    })),
-  );
-  const fitKey = $derived(places.map((entry) => entry.id).join('|'));
+    };
+  }
+
+  function clusterPin(one: PlaceCluster): VectorMapPin {
+    return {
+      id: one.id,
+      lat: one.lat,
+      lng: one.lng,
+      label: `${areaName(one)} · ${m.catalog_map_count({ count: one.count })}`,
+      badge: String(one.count),
+      kind: 'card',
+      selected: one.id === clusterId || one.entries.some((entry) => entry.id === chosenId),
+    };
+  }
+
+  /** The region of a cluster, and what it is near where that is no name of its own. */
+  function areaName({ id, regionLabel, topTitle }: PlaceCluster): string {
+    const isShared = clusters?.some((one) => one.id !== id && one.regionLabel === regionLabel);
+    if (regionLabel !== '' && !isShared) return regionLabel;
+    return [regionLabel, m.catalog_map_near({ title: topTitle })].filter(Boolean).join(' · ');
+  }
+  const placeOf = (entry: PlacedEntry): string =>
+    entry.placeName || entry.region || catalogName(entry);
+
+  function choosePin(id: string): void {
+    const isCluster = clusters?.some((one) => one.id === id) ?? false;
+    clusterId = isCluster ? id : undefined;
+    chosenId = isCluster ? undefined : id;
+  }
+
+  function pickRegion(name: string): void {
+    picked = name;
+    clusterId = undefined;
+    chosenId = undefined;
+  }
+
+  /**
+   * From a cluster to a place in it (none: back again). The button pressed goes with what it
+   * was in: the focus goes to what is shown in its place, and brings it into view on a phone.
+   */
+  async function turnTo(entry: PlacedEntry | undefined): Promise<void> {
+    chosenId = entry?.id;
+    await tick();
+    detail?.focus();
+  }
 </script>
+
+{#snippet place(entry: PlacedEntry)}
+  <li>
+    <button
+      type="button"
+      class="place"
+      data-testid="catalog-map-place"
+      aria-pressed={entry.id === chosenId}
+      onclick={() => {
+        choosePin(entry.id);
+      }}
+    >
+      <span class="name">{entry.title}</span>
+      <span class="sub">{placeOf(entry)}</span>
+    </button>
+  </li>
+{/snippet}
 
 <div class="taste-map" data-testid="catalog-map">
   <div class="stage">
@@ -73,7 +173,7 @@
         ariaLabel={m.catalog_map_label()}
         emptyMessage={m.catalog_map_empty()}
         pinTestIdPrefix="catalog-map"
-        onSelectPin={(id: string) => (chosenId = id)}
+        onSelectPin={choosePin}
         onUnavailable={() => (vectorFailed = true)}
       />
     {:else}
@@ -84,69 +184,111 @@
   </div>
 
   <aside class="side" aria-label={m.catalog_map_places()}>
-    {#if chosen}
-      <section class="chosen" data-testid="catalog-map-chosen" aria-live="polite">
-        <p class="kicker">{catalogName(chosen)}</p>
-        <h2>{chosen.title}</h2>
-        {#if chosen.ratingHalf !== null}
-          <p
-            class="stars"
-            aria-label={m.catalog_rating_label({ stars: starsNumber(chosen.ratingHalf) })}
+    <CatalogMapTools
+      {canCluster}
+      bind:clustered={gathered}
+      {regions}
+      {region}
+      onRegion={pickRegion}
+    />
+    <div class="detail" tabindex="-1" bind:this={detail}>
+      {#if chosen}
+        <section class="chosen" data-testid="catalog-map-chosen" aria-live="polite">
+          {#if cluster}
+            <Button
+              variant="ghost"
+              size="sm"
+              data-testid="catalog-map-back"
+              onclick={() => void turnTo(undefined)}
+            >
+              <ArrowLeftIcon aria-hidden="true" />
+              {m.catalog_map_back({ area: areaName(cluster) })}
+            </Button>
+          {/if}
+          <p class="kicker">{catalogName(chosen)}</p>
+          <h2>{chosen.title}</h2>
+          {#if chosen.ratingHalf !== null}
+            <p
+              class="stars"
+              aria-label={m.catalog_rating_label({ stars: starsNumber(chosen.ratingHalf) })}
+            >
+              {starsText(chosen.ratingHalf)}
+            </p>
+          {/if}
+          {#if chosen.oneLiner}<p class="line">{chosen.oneLiner}</p>{/if}
+          {#if chosen.placeName || chosen.formattedAddress}
+            <p class="where">{chosen.placeName || chosen.formattedAddress}</p>
+          {/if}
+          <div class="links">
+            <a
+              href={googleMapsUrl(chosen)}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="catalog-map-google"
+            >
+              {m.catalog_open_google()}
+              <ExternalLinkIcon aria-hidden="true" />
+            </a>
+            <a
+              href={appleMapsUrl(chosen)}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="catalog-map-apple"
+            >
+              {m.catalog_open_apple()}
+              <ExternalLinkIcon aria-hidden="true" />
+            </a>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onclick={() => {
+              onOpen(chosen);
+            }}
           >
-            {starsText(chosen.ratingHalf)}
-          </p>
-        {/if}
-        {#if chosen.oneLiner}<p class="line">{chosen.oneLiner}</p>{/if}
-        {#if chosen.placeName || chosen.formattedAddress}
-          <p class="where">{chosen.placeName || chosen.formattedAddress}</p>
-        {/if}
-        <div class="links">
-          <a
-            href={googleMapsUrl(chosen)}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="catalog-map-google"
-          >
-            {m.catalog_open_google()}
-            <ExternalLinkIcon aria-hidden="true" />
-          </a>
-          <a
-            href={appleMapsUrl(chosen)}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="catalog-map-apple"
-          >
-            {m.catalog_open_apple()}
-            <ExternalLinkIcon aria-hidden="true" />
-          </a>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onclick={() => {
-            onOpen(chosen);
-          }}
-        >
-          {m.catalog_open_entry()}
-        </Button>
-      </section>
-    {/if}
-    <p class="count">{m.catalog_map_count({ count: places.length })}</p>
+            {m.catalog_open_entry()}
+          </Button>
+        </section>
+      {:else if cluster}
+        <CatalogMapCluster
+          {cluster}
+          name={areaName(cluster)}
+          {placeOf}
+          onChoose={(entry: PlacedEntry) => void turnTo(entry)}
+        />
+      {/if}
+    </div>
+    <p class="count">{m.catalog_map_count({ count: shown.length })}</p>
     <ul class="places">
-      {#each places as entry (entry.id)}
-        <li>
-          <button
-            type="button"
-            class="place"
-            data-testid="catalog-map-place"
-            aria-pressed={entry.id === chosenId}
-            onclick={() => (chosenId = entry.id)}
-          >
-            <span class="name">{entry.title}</span>
-            <span class="sub">{entry.placeName || entry.region || catalogName(entry)}</span>
-          </button>
-        </li>
-      {/each}
+      {#if clusters}
+        {#each clusters as one (one.id)}
+          {#if one.count === 1}
+            {#each one.entries as entry (entry.id)}{@render place(entry)}{/each}
+          {:else}
+            <li>
+              <button
+                type="button"
+                class="place"
+                data-testid="catalog-map-cluster"
+                aria-pressed={one.id === clusterId}
+                onclick={() => {
+                  choosePin(one.id);
+                }}
+              >
+                <span class="name">{areaName(one)}</span>
+                <span class="sub">
+                  {m.catalog_map_count({ count: one.count })}
+                  {#if one.averageRatingHalf !== null}
+                    · {m.catalog_map_average({ stars: starsNumber(one.averageRatingHalf) })}
+                  {/if}
+                </span>
+              </button>
+            </li>
+          {/if}
+        {/each}
+      {:else}
+        {#each shown as entry (entry.id)}{@render place(entry)}{/each}
+      {/if}
     </ul>
   </aside>
 </div>
@@ -184,6 +326,13 @@
     min-width: 0;
     max-height: clamp(22rem, 68dvh, 60rem);
     overflow-y: auto;
+  }
+  .detail {
+    flex: none;
+    outline: none;
+  }
+  .detail:empty {
+    display: none;
   }
   .chosen {
     display: flex;
