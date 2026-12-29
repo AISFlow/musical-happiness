@@ -36,6 +36,19 @@ pub(crate) async fn sync_req(
     (status, bytes)
 }
 
+/// What `/library/sync` answers the holder of a token who pushes `batch` to it.
+pub(crate) async fn pushed(
+    (base_url, token): (&str, &str),
+    batch: &Value,
+) -> (StatusCode, Vec<u8>) {
+    sync_req(base_url, Method::POST, "/library/sync", token, Some(batch)).await
+}
+
+/// What a `GET` of `path` answers the holder of a token.
+pub(crate) async fn read((base_url, token): (&str, &str), path: &str) -> (StatusCode, Vec<u8>) {
+    sync_req(base_url, Method::GET, path, token, None).await
+}
+
 pub(crate) fn sample_batch(version: i64, title: &str) -> Value {
     json!({
         "libraryId": "users/1",
@@ -103,17 +116,12 @@ async fn seed_zotero_attachment_zip(base_url: &str, token: &str) {
 }
 
 async fn assert_sync_bounds_refused(base_url: &str, token: &str) {
+    let sync = (base_url, token);
     let too_many: Vec<Value> = (0..101)
         .map(|i| json!({"itemKey": format!("ITEM{i:04}"), "itemVersion": 1}))
         .collect();
-    let (status, _) = sync_req(
-        base_url,
-        Method::POST,
-        "/library/sync",
-        token,
-        Some(&json!({"libraryId": "users/1", "cursorVersion": 1, "items": too_many})),
-    )
-    .await;
+    let batch = json!({"libraryId": "users/1", "cursorVersion": 1, "items": too_many});
+    let (status, _) = pushed(sync, &batch).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "> 100 items refused");
 
     let orphan_ann = json!({
@@ -127,14 +135,7 @@ async fn assert_sync_bounds_refused(base_url: &str, token: &str) {
             "itemVersion": 13
         }]
     });
-    let (status, _) = sync_req(
-        base_url,
-        Method::POST,
-        "/library/sync",
-        token,
-        Some(&orphan_ann),
-    )
-    .await;
+    let (status, _) = pushed(sync, &orphan_ann).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "orphan annotation refused");
 
     let bad_pos = json!({
@@ -148,14 +149,7 @@ async fn assert_sync_bounds_refused(base_url: &str, token: &str) {
             "itemVersion": 13
         }]
     });
-    let (status, _) = sync_req(
-        base_url,
-        Method::POST,
-        "/library/sync",
-        token,
-        Some(&bad_pos),
-    )
-    .await;
+    let (status, _) = pushed(sync, &bad_pos).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "negative page refused");
 }
 
@@ -167,66 +161,32 @@ async fn sync_cursor_idempotency_attachment_linking_and_bounds() {
         json!({"name": "Zotero Desktop", "scopes": ["dav", "library_sync"]}),
     )
     .await;
+    let sync = (ts.base_url.as_str(), tok.token.as_str());
     seed_zotero_attachment_zip(&ts.base_url, &tok.token).await;
 
-    let (status, body) = sync_req(
-        &ts.base_url,
-        Method::GET,
-        "/library/sync/cursor?libraryId=users/1",
-        &tok.token,
-        None,
-    )
-    .await;
+    let (status, body) = read(sync, "/library/sync/cursor?libraryId=users/1").await;
     assert_eq!(status, StatusCode::OK);
     let initial: LibrarySyncCursor = serde_json::from_slice(&body).expect("cursor");
     assert_eq!(initial.cursor_version.as_i64(), 0);
     assert_eq!(initial.updated_at, None);
 
     let batch_v12 = sample_batch(12, "Attention Is All You Need");
-    let (status, body) = sync_req(
-        &ts.base_url,
-        Method::POST,
-        "/library/sync",
-        &tok.token,
-        Some(&batch_v12),
-    )
-    .await;
+    let (status, body) = pushed(sync, &batch_v12).await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let res: LibrarySyncResult = serde_json::from_slice(&body).expect("sync result");
     assert_eq!(res.upserted_items, 1);
     assert_eq!(res.upserted_annotations, 1);
     assert_eq!(res.cursor_version.as_i64(), 12);
 
-    let (status, _) = sync_req(
-        &ts.base_url,
-        Method::POST,
-        "/library/sync",
-        &tok.token,
-        Some(&batch_v12),
-    )
-    .await;
+    let (status, _) = pushed(sync, &batch_v12).await;
     assert_eq!(status, StatusCode::OK);
     let stale_v5 = sample_batch(5, "Stale Regression Title");
-    let (status, body) = sync_req(
-        &ts.base_url,
-        Method::POST,
-        "/library/sync",
-        &tok.token,
-        Some(&stale_v5),
-    )
-    .await;
+    let (status, body) = pushed(sync, &stale_v5).await;
     assert_eq!(status, StatusCode::OK);
     let stale_res: LibrarySyncResult = serde_json::from_slice(&body).expect("stale res");
     assert_eq!(stale_res.cursor_version.as_i64(), 12);
 
-    let (status, body) = sync_req(
-        &ts.base_url,
-        Method::GET,
-        "/library/sync/items?libraryId=users/1",
-        &tok.token,
-        None,
-    )
-    .await;
+    let (status, body) = read(sync, "/library/sync/items?libraryId=users/1").await;
     assert_eq!(status, StatusCode::OK);
     let page: SyncedLibraryItemsPage = serde_json::from_slice(&body).expect("items page");
     assert_eq!(page.next_cursor, None);
@@ -287,12 +247,9 @@ async fn revoking_device_token_cuts_off_webdav_and_library_sync_at_once() {
     )
     .await;
 
-    let (status, body) = sync_req(
-        &ts.base_url,
-        Method::GET,
+    let (status, body) = read(
+        (&ts.base_url, &dav_only.token),
         "/library/sync/cursor?libraryId=users/1",
-        &dav_only.token,
-        None,
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -305,14 +262,7 @@ async fn revoking_device_token_cuts_off_webdav_and_library_sync_at_once() {
         dav_personal_status(&ts.base_url, &both.token).await,
         StatusCode::MULTI_STATUS
     );
-    let (ws_status, ws_body) = sync_req(
-        &ts.base_url,
-        Method::GET,
-        "/library/sync/workspaces",
-        &both.token,
-        None,
-    )
-    .await;
+    let (ws_status, ws_body) = read((&ts.base_url, &both.token), "/library/sync/workspaces").await;
     assert_eq!(ws_status, StatusCode::OK);
     let listed: LibrarySyncWorkspacesResponse =
         serde_json::from_slice(&ws_body).expect("workspaces");
@@ -342,14 +292,8 @@ async fn revoking_device_token_cuts_off_webdav_and_library_sync_at_once() {
         let (st, _) = sync_req(&ts.base_url, method, path, &both.token, None).await;
         assert_eq!(st, StatusCode::UNAUTHORIZED, "revoked on {path}");
     }
-    let (st, _) = sync_req(
-        &ts.base_url,
-        Method::POST,
-        "/library/sync",
-        &both.token,
-        Some(&sample_batch(1, "After Revoke")),
-    )
-    .await;
+    let batch = sample_batch(1, "After Revoke");
+    let (st, _) = pushed((&ts.base_url, &both.token), &batch).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED, "revoked POST /library/sync");
 }
 
@@ -361,6 +305,7 @@ async fn concurrent_stale_versions_never_corrupt_and_failed_batch_rolls_back_ato
         json!({"name": "Zotero Race", "scopes": ["dav", "library_sync"]}),
     )
     .await;
+    let sync = (ts.base_url.as_str(), tok.token.as_str());
 
     // 25 brand-new key races + 15 pre-existing v1 key races (40 total).
     for round in 0..40_usize {
@@ -370,14 +315,7 @@ async fn concurrent_stale_versions_never_corrupt_and_failed_batch_rolls_back_ato
                 "libraryId": "users/1",
                 "items": [{"itemKey": key, "itemVersion": 1, "title": "SEED_V1"}]
             });
-            let (st, _) = sync_req(
-                &ts.base_url,
-                Method::POST,
-                "/library/sync",
-                &tok.token,
-                Some(&seed),
-            )
-            .await;
+            let (st, _) = pushed(sync, &seed).await;
             assert_eq!(st, StatusCode::OK);
         }
         let v5 = json!({
@@ -388,34 +326,12 @@ async fn concurrent_stale_versions_never_corrupt_and_failed_batch_rolls_back_ato
             "libraryId": "users/1",
             "items": [{"itemKey": key, "itemVersion": 10, "title": "NEWER_V10"}]
         });
-        let ((st_a, _), (st_b, _)) = tokio::join!(
-            sync_req(
-                &ts.base_url,
-                Method::POST,
-                "/library/sync",
-                &tok.token,
-                Some(&v5)
-            ),
-            sync_req(
-                &ts.base_url,
-                Method::POST,
-                "/library/sync",
-                &tok.token,
-                Some(&v10)
-            )
-        );
+        let ((st_a, _), (st_b, _)) = tokio::join!(pushed(sync, &v5), pushed(sync, &v10));
         assert_eq!(st_a, StatusCode::OK);
         assert_eq!(st_b, StatusCode::OK);
     }
 
-    let (st, body) = sync_req(
-        &ts.base_url,
-        Method::GET,
-        "/library/sync/items?libraryId=users/1&limit=100",
-        &tok.token,
-        None,
-    )
-    .await;
+    let (st, body) = read(sync, "/library/sync/items?libraryId=users/1&limit=100").await;
     assert_eq!(st, StatusCode::OK);
     let page: SyncedLibraryItemsPage = serde_json::from_slice(&body).expect("items page");
     assert_eq!(page.items.len(), 40);
@@ -435,24 +351,18 @@ async fn concurrent_stale_versions_never_corrupt_and_failed_batch_rolls_back_ato
 /// The cursor of `users/1`, as the plugin reads it before a sync.
 async fn cursor_of_users_1(base_url: &str, token: &str) -> LibrarySyncCursor {
     let path = "/library/sync/cursor?libraryId=users/1";
-    let (st, body) = sync_req(base_url, Method::GET, path, token, None).await;
+    let (st, body) = read((base_url, token), path).await;
     assert_eq!(st, StatusCode::OK, "read the cursor");
     serde_json::from_slice(&body).expect("a cursor")
 }
 
 async fn assert_failed_batch_rolls_back(base_url: &str, token: &str) {
+    let sync = (base_url, token);
     let seed_keep = json!({
         "libraryId": "users/1",
         "items": [{"itemKey": "KEEP2345", "itemVersion": 1, "title": "Must Survive"}]
     });
-    let (st, _) = sync_req(
-        base_url,
-        Method::POST,
-        "/library/sync",
-        token,
-        Some(&seed_keep),
-    )
-    .await;
+    let (st, _) = pushed(sync, &seed_keep).await;
     assert_eq!(st, StatusCode::OK, "seed KEEP2345");
     let cursor_before = cursor_of_users_1(base_url, token).await;
 
@@ -469,14 +379,7 @@ async fn assert_failed_batch_rolls_back(base_url: &str, token: &str) {
             "itemVersion": 2
         }]
     });
-    let (st, _) = sync_req(
-        base_url,
-        Method::POST,
-        "/library/sync",
-        token,
-        Some(&failing_batch),
-    )
-    .await;
+    let (st, _) = pushed(sync, &failing_batch).await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "orphan annotation batch fails");
     // Its cursor of 999 would have the plugin skip every version up to it for good.
     let cursor_after = cursor_of_users_1(base_url, token).await;
@@ -485,14 +388,7 @@ async fn assert_failed_batch_rolls_back(base_url: &str, token: &str) {
         "the cursor rolled back"
     );
 
-    let (st, body) = sync_req(
-        base_url,
-        Method::GET,
-        "/library/sync/items?libraryId=users/1&limit=100",
-        token,
-        None,
-    )
-    .await;
+    let (st, body) = read(sync, "/library/sync/items?libraryId=users/1&limit=100").await;
     assert_eq!(st, StatusCode::OK, "list items after rollback");
     let after: SyncedLibraryItemsPage = serde_json::from_slice(&body).expect("items page");
     assert!(
@@ -519,6 +415,7 @@ async fn explicit_cursor_only_nul_byte_400_and_stale_dav_node_clearing() {
         json!({"name": "Zotero Hygiene", "scopes": ["dav", "library_sync"]}),
     )
     .await;
+    let sync = (ts.base_url.as_str(), tok.token.as_str());
     seed_zotero_attachment_zip(&ts.base_url, &tok.token).await;
 
     // P1-4: omitting cursorVersion never advances library_sync_cursors.
@@ -526,27 +423,13 @@ async fn explicit_cursor_only_nul_byte_400_and_stale_dav_node_clearing() {
         "libraryId": "users/1",
         "items": [{"itemKey": "STKY2345", "itemVersion": 500, "attachmentKey": "ATTK6789", "title": "V1"}]
     });
-    let (st, body) = sync_req(
-        &ts.base_url,
-        Method::POST,
-        "/library/sync",
-        &tok.token,
-        Some(&no_cursor),
-    )
-    .await;
+    let (st, body) = pushed(sync, &no_cursor).await;
     assert_eq!(st, StatusCode::OK);
     let res: LibrarySyncResult = serde_json::from_slice(&body).expect("res");
     assert_eq!(res.cursor_version.as_i64(), 0);
     assert_eq!(res.linked_dav_nodes, 1);
 
-    let (st, body) = sync_req(
-        &ts.base_url,
-        Method::GET,
-        "/library/sync/cursor?libraryId=users/1",
-        &tok.token,
-        None,
-    )
-    .await;
+    let (st, body) = read(sync, "/library/sync/cursor?libraryId=users/1").await;
     assert_eq!(st, StatusCode::OK);
     let cur: LibrarySyncCursor = serde_json::from_slice(&body).expect("cursor");
     assert_eq!(cur.cursor_version.as_i64(), 0);
@@ -557,28 +440,15 @@ async fn explicit_cursor_only_nul_byte_400_and_stale_dav_node_clearing() {
 }
 
 async fn assert_stale_dav_node_clearing(base_url: &str, token: &str) {
+    let sync = (base_url, token);
     let replaced = json!({
         "libraryId": "users/1",
         "cursorVersion": 501,
         "items": [{"itemKey": "STKY2345", "itemVersion": 501, "attachmentKey": "NEWK9999", "title": "V2"}]
     });
-    let (st, _) = sync_req(
-        base_url,
-        Method::POST,
-        "/library/sync",
-        token,
-        Some(&replaced),
-    )
-    .await;
+    let (st, _) = pushed(sync, &replaced).await;
     assert_eq!(st, StatusCode::OK, "replace attachmentKey");
-    let (_, body) = sync_req(
-        base_url,
-        Method::GET,
-        "/library/sync/items?libraryId=users/1",
-        token,
-        None,
-    )
-    .await;
+    let (_, body) = read(sync, "/library/sync/items?libraryId=users/1").await;
     let page: SyncedLibraryItemsPage = serde_json::from_slice(&body).expect("page");
     assert_eq!(
         page.items[0]
@@ -597,23 +467,9 @@ async fn assert_stale_dav_node_clearing(base_url: &str, token: &str) {
         "libraryId": "users/1",
         "items": [{"itemKey": "STKY2345", "itemVersion": 502, "attachmentKey": "ATTK6789", "title": "V3"}]
     });
-    let (st, _) = sync_req(
-        base_url,
-        Method::POST,
-        "/library/sync",
-        token,
-        Some(&relink),
-    )
-    .await;
+    let (st, _) = pushed(sync, &relink).await;
     assert_eq!(st, StatusCode::OK, "relink ATTK6789");
-    let (_, body) = sync_req(
-        base_url,
-        Method::GET,
-        "/library/sync/items?libraryId=users/1",
-        token,
-        None,
-    )
-    .await;
+    let (_, body) = read(sync, "/library/sync/items?libraryId=users/1").await;
     let page: SyncedLibraryItemsPage = serde_json::from_slice(&body).expect("page");
     assert!(
         page.items[0].dav_node_id.is_some(),
@@ -623,23 +479,9 @@ async fn assert_stale_dav_node_clearing(base_url: &str, token: &str) {
         "libraryId": "users/1",
         "items": [{"itemKey": "STKY2345", "itemVersion": 503, "title": "V4"}]
     });
-    let (st, _) = sync_req(
-        base_url,
-        Method::POST,
-        "/library/sync",
-        token,
-        Some(&removed),
-    )
-    .await;
+    let (st, _) = pushed(sync, &removed).await;
     assert_eq!(st, StatusCode::OK, "remove attachmentKey");
-    let (_, body) = sync_req(
-        base_url,
-        Method::GET,
-        "/library/sync/items?libraryId=users/1",
-        token,
-        None,
-    )
-    .await;
+    let (_, body) = read(sync, "/library/sync/items?libraryId=users/1").await;
     let page: SyncedLibraryItemsPage = serde_json::from_slice(&body).expect("page");
     assert_eq!(page.items[0].attachment_key, None, "attachmentKey cleared");
     assert_eq!(
@@ -664,14 +506,7 @@ async fn assert_nul_bytes_refused(base_url: &str, token: &str) {
             }]
         }),
     ] {
-        let (st, body) = sync_req(
-            base_url,
-            Method::POST,
-            "/library/sync",
-            token,
-            Some(&payload),
-        )
-        .await;
+        let (st, body) = pushed((base_url, token), &payload).await;
         assert_eq!(
             st,
             StatusCode::BAD_REQUEST,
@@ -694,6 +529,7 @@ async fn library_items_and_annotations_paginate_with_limit_and_after_cursor() {
         json!({"name": "Zotero Pages", "scopes": ["library_sync"]}),
     )
     .await;
+    let sync = (ts.base_url.as_str(), tok.token.as_str());
 
     let items: Vec<Value> = (0..5)
         .map(|i| json!({"itemKey": format!("PAGE000{i}"), "itemVersion": i + 1, "title": format!("Item {i}")}))
@@ -708,24 +544,12 @@ async fn library_items_and_annotations_paginate_with_limit_and_after_cursor() {
     // Two batches a few milliseconds apart: the pages cross from the newer `updatedAt`
     // to the older, so the cursor's `updated_at <` branch is walked as well.
     let (older, newer) = items.split_at(3);
-    let (st, _) = sync_req(
-        &ts.base_url,
-        Method::POST,
-        "/library/sync",
-        &tok.token,
-        Some(&json!({"libraryId": "users/1", "items": older, "annotations": annotations})),
-    )
-    .await;
+    let batch = json!({"libraryId": "users/1", "items": older, "annotations": annotations});
+    let (st, _) = pushed(sync, &batch).await;
     assert_eq!(st, StatusCode::OK);
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    let (st, _) = sync_req(
-        &ts.base_url,
-        Method::POST,
-        "/library/sync",
-        &tok.token,
-        Some(&json!({"libraryId": "users/1", "cursorVersion": 5, "items": newer})),
-    )
-    .await;
+    let batch = json!({"libraryId": "users/1", "cursorVersion": 5, "items": newer});
+    let (st, _) = pushed(sync, &batch).await;
     assert_eq!(st, StatusCode::OK);
 
     let mut seen_items = Vec::new();
@@ -735,7 +559,7 @@ async fn library_items_and_annotations_paginate_with_limit_and_after_cursor() {
             Some(cur) => format!("/library/sync/items?libraryId=users/1&limit=2&after={cur}"),
             None => "/library/sync/items?libraryId=users/1&limit=2".to_owned(),
         };
-        let (st, body) = sync_req(&ts.base_url, Method::GET, &q, &tok.token, None).await;
+        let (st, body) = read(sync, &q).await;
         assert_eq!(st, StatusCode::OK);
         let page: SyncedLibraryItemsPage = serde_json::from_slice(&body).expect("items page");
         seen_items.extend(
@@ -761,7 +585,7 @@ async fn library_items_and_annotations_paginate_with_limit_and_after_cursor() {
             Some(cur) => format!("/library/sync/annotations?libraryId=users/1&limit=2&after={cur}"),
             None => "/library/sync/annotations?libraryId=users/1&limit=2".to_owned(),
         };
-        let (st, body) = sync_req(&ts.base_url, Method::GET, &q, &tok.token, None).await;
+        let (st, body) = read(sync, &q).await;
         assert_eq!(st, StatusCode::OK);
         let page: LibraryAnnotationsPage = serde_json::from_slice(&body).expect("anns page");
         seen_anns.extend(
@@ -787,7 +611,7 @@ async fn library_items_and_annotations_paginate_with_limit_and_after_cursor() {
         "/library/sync/annotations?libraryId=users/1&limit=201",
         "/library/sync/annotations?libraryId=users/1&after=bad.cursor",
     ] {
-        let (st, _) = sync_req(&ts.base_url, Method::GET, bad, &tok.token, None).await;
+        let (st, _) = read(sync, bad).await;
         assert_eq!(
             st,
             StatusCode::BAD_REQUEST,
