@@ -22,6 +22,7 @@
 //! who makes the template of the tests' databases and owns their tables.
 //! `FVOCI_TEST_CPUS` sets the number of test threads ([`crate::cpus`]).
 
+mod arguments;
 mod harness;
 mod report;
 mod shards;
@@ -35,6 +36,9 @@ use std::time::Instant;
 
 use anyhow::{Context as _, Result, bail};
 
+#[cfg(test)]
+use self::arguments::exact_names;
+use self::arguments::{build_arguments, chose_wrongly, ensure_subunit_filter};
 use self::report::UnitResult;
 pub(crate) use self::shards::base_name as base_unit_name;
 pub(crate) use self::units::Part;
@@ -397,45 +401,6 @@ impl Run<'_> {
     }
 }
 
-/// Refuses to run a split subunit whose `filter` was not populated first, so a bug never
-/// silently runs the whole binary in every shard.
-fn ensure_subunit_filter(unit: &Unit) -> Result<()> {
-    if unit.slice.is_some() && unit.filter.is_empty() {
-        bail!(
-            "subunit `{}` has no harness filter populated before running",
-            unit.name
-        );
-    }
-    Ok(())
-}
-
-/// The `cargo test --no-run` that builds what the chosen units run, if anything: all of
-/// the suite's packages' tests when every unit runs, as `cargo test` builds them, else
-/// the targets of the chosen units. Documentation tests are built as they run.
-fn build_arguments(suite: Suite, all: &[Unit], chosen: &[Unit]) -> Option<Vec<String>> {
-    let mut arguments: Vec<String> = ["test", "--locked", "--no-run"]
-        .iter()
-        .chain(suite.packages())
-        .map(|&argument| argument.to_owned())
-        .collect();
-    if suite != Suite::S3 && chosen == all {
-        return Some(arguments);
-    }
-    let mut seen: Vec<&[String]> = Vec::new();
-    let mut targets = Vec::new();
-    for unit in chosen.iter().filter(|unit| !unit.is_doc()) {
-        if !seen.contains(&unit.targets.as_slice()) {
-            seen.push(&unit.targets);
-            targets.extend(unit.targets.iter().cloned());
-        }
-    }
-    if targets.is_empty() {
-        return None;
-    }
-    arguments.extend(targets);
-    Some(arguments)
-}
-
 /// The services of the tests, prepared when a unit first needs them. Dropped, it stops
 /// the containers the run started.
 struct Backends {
@@ -512,65 +477,6 @@ impl Backends {
             };
         self.object_store = Some(store.clone());
         Ok(store)
-    }
-}
-
-/// What is wrong with the tests that `arguments` for the harness chose, which ran in
-/// `results`, the units of `suite`: they were none, or some of the names of a rerun
-/// line (`-- --exact` and names) are of no test the harness named (run or ignored).
-/// Either proves nothing. When a binary of a unit is not accounted for (it died, a
-/// signal stopped it, cargo's count was not read), its tests are not all known, and
-/// nothing is said of them: the unit failed.
-fn chose_wrongly(suite: Suite, arguments: &[String], results: &[&UnitResult]) -> Option<String> {
-    if arguments.is_empty()
-        || !results
-            .iter()
-            .all(|result| result.every_binary_accounted_for())
-    {
-        return None;
-    }
-    let seen = |name: &String| {
-        results
-            .iter()
-            .any(|result| result.run.report.seen_tests.contains(name))
-    };
-    if results.iter().all(|result| {
-        let report = &result.run.report;
-        report.passed == 0 && report.failed == 0 && report.seen_tests.is_empty()
-    }) {
-        return Some(format!(
-            "`{}` chose no test of {}",
-            arguments.join(" "),
-            suite.name()
-        ));
-    }
-    let unseen: Vec<&str> = exact_names(arguments)
-        .unwrap_or_default()
-        .iter()
-        .filter(|name| !seen(name))
-        .map(String::as_str)
-        .collect();
-    (!unseen.is_empty()).then(|| {
-        format!(
-            "no test of {} is named {}: a name that moved, or a rerun of another source",
-            suite.name(),
-            unseen.join(", ")
-        )
-    })
-}
-
-/// The names of arguments for the harness that are `--exact` and names only, as the
-/// rerun lines of the summary give them.
-fn exact_names(arguments: &[String]) -> Option<&[String]> {
-    match arguments {
-        [exact, names @ ..]
-            if exact == "--exact"
-                && !names.is_empty()
-                && names.iter().all(|name| !name.starts_with('-')) =>
-        {
-            Some(names)
-        }
-        _ => None,
     }
 }
 
