@@ -1,11 +1,9 @@
 <!--
   One course (`/w/<workspace>/courses/<course>/<unit>`): its chapters and units
-  as a depth-2 tree on the left, and the open unit's title, collaborative body,
-  backlinks, comments, and body versions in the center. Composes
-  `features/course/`, `features/wiki/` (`PageTree`, `MovePageDialog`,
-  `PageViewers`, `OutlineButton`, `OutlineColumns`), `features/card/`
-  (`CardBody`, `CardBacklinks`, `CardComments`, `CommentComposer`,
-  `BodyVersions`), and `features/shell/` (`TrashDialog`, `ShareDialog`).
+  as a depth-2 tree on the left, and in the center the open unit's title,
+  collaborative body, backlinks, comments, and body versions, or another tab of
+  the course (`CourseSectionPanels`). Composes `features/course/`,
+  `features/wiki/`, `features/card/`, and `features/shell/`.
 -->
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
@@ -14,20 +12,12 @@
   import { holdSaveKey } from '$lib/editor/save-key.ts';
   import AiAssist from '$lib/features/ai/AiAssist.svelte';
   import { unitVersions, VersionsReading } from '$lib/features/card/body-versions.svelte.ts';
-  import {
-    courseExamsTabChunk,
-    courseMeetingsTabChunk,
-  } from '$lib/features/course/course-chunks.ts';
   import CourseProgressBar from '$lib/features/course/CourseProgressBar.svelte';
   import { hasCourseScheduleSummary } from '$lib/features/course/course-schedule-labels.ts';
   import CourseSchedulePanel from '$lib/features/course/CourseSchedulePanel.svelte';
   import CourseScreen from '$lib/features/course/CourseScreen.svelte';
   import UnitMenu from '$lib/features/course/UnitMenu.svelte';
   import { UnitOpenings } from '$lib/features/course/unit-openings.svelte.ts';
-  import {
-    courseBarTools,
-    registerContainerBarTools,
-  } from '$lib/features/shell/container-bar-tools.svelte.ts';
   import OutlineButton from '$lib/features/wiki/OutlineButton.svelte';
   import OutlineColumns from '$lib/features/wiki/OutlineColumns.svelte';
   import { PageOutline } from '$lib/features/wiki/page-outline.svelte.ts';
@@ -35,7 +25,6 @@
   import { TreeOpen } from '$lib/features/wiki/tree-open.svelte.ts';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { afterOwnSteps } from '$lib/layout/back.svelte.ts';
   import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { courseTreeRules, type PagePlace } from '$lib/logic/page-moves.ts';
@@ -50,8 +39,9 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import { AssistedBody } from './assisted-body.ts';
-  import { CoursePageState, redirectUnitIfNeeded } from './course-page-state.svelte.ts';
+  import { CoursePageState, leaveUnit, redirectUnitIfNeeded } from './course-page-state.svelte.ts';
   import CourseDialogs from './CourseDialogs.svelte';
+  import CourseSectionPanels from './CourseSectionPanels.svelte';
   import CourseUnitContent from './CourseUnitContent.svelte';
   import CourseUnitTree from './CourseUnitTree.svelte';
   import LazyView from './LazyView.svelte';
@@ -131,49 +121,7 @@
     let unregisterTools: (() => void) | undefined;
     untrack(() => {
       deactivate = workspace.activateContainer(store);
-      unregisterTools = registerContainerBarTools(workspace, store.courseId, () =>
-        store.status === 'ready' && !store.missing
-          ? courseBarTools({
-              title: store.course?.title || m.course_untitled(),
-              canEdit: store.canEdit,
-              canManage: store.canManage,
-              canShare: store.canShare,
-              workspace,
-              containerId: store.courseId,
-              joinable: store.joinable,
-              onShare:
-                !isSharedRoute(router.route) && !store.course?.isTemplate
-                  ? () => {
-                      page.openShare(store);
-                    }
-                  : undefined,
-              onTrash: () => {
-                page.openTrash(store);
-              },
-              // Opened once the tab's entry is in: on a phone the bar's menu steps
-              // back as it closes, and the tab waits for that, so a dialog opened at
-              // once would take its entry under the tab's, and "back" would leave it.
-              onNewMeeting: () => {
-                router.openCourseTab('meetings');
-                afterOwnSteps(() => {
-                  page.makingMeeting = true;
-                });
-              },
-              onNewExam: () => {
-                router.openCourseTab('exams');
-                afterOwnSteps(() => {
-                  page.makingExam = true;
-                });
-              },
-              onEdit: () => {
-                page.settingsOpen = true;
-              },
-              onDelete: () => {
-                page.deleteCourseOpen = true;
-              },
-            })
-          : undefined,
-      );
+      unregisterTools = page.registerBarTools(store);
       page.resetForCourse();
       void store.load({ unitId, activeTab });
     });
@@ -184,7 +132,7 @@
     };
   });
 
-  // Refresh meetings or exams only when switching to those tabs (§1.3.1).
+  // Refresh the schedule, meetings or exams only when switching to those tabs (§1.3.1).
   $effect(() => {
     const shown = course;
     const tab = activeTab;
@@ -195,8 +143,9 @@
   });
 
   // Without a unit in the address (or if it points at a chapter): open the first unit on the Units tab.
+  // Not under the bulk dialog, whose history entry the address would take the place of.
   $effect(() => {
-    if (course?.status !== 'ready' || activeTab !== 'units') return;
+    if (course?.status !== 'ready' || activeTab !== 'units' || page.addingLectures) return;
     redirectUnitIfNeeded(course, unitId, router);
   });
 
@@ -219,7 +168,7 @@
     if (removed.by === 'others') {
       page.notice = m.course_unit_gone({ title: removed.title || m.course_unit_untitled() });
     }
-    router.openUnit(firstUnit(course.units)?.id, { replace: true });
+    leaveUnit(course, router);
   });
 
   $effect.pre(() => {
@@ -329,9 +278,10 @@
         }}
       />
     {/if}
-    {#snippet progressHeader()}<CourseProgressBar course={store} /><CourseSchedulePanel
-        course={store}
-      />{/snippet}
+    {#snippet progressHeader()}
+      <CourseProgressBar course={store} />
+      <CourseSchedulePanel course={store} onOpenTab={page.openSchedule} />
+    {/snippet}
     <div data-print-document-title data-testid="print-document-title" class="hidden">
       {store.course?.title || m.course_untitled()}
     </div>
@@ -352,6 +302,7 @@
         onCreateFirstUnit={() => void page.createUnit(store, {})}
         bind:makingMeeting={page.makingMeeting}
         bind:makingExam={page.makingExam}
+        bind:addingLectures={page.addingLectures}
         showBar={outline.mode === 'button' || (reading && outline.where === 'button')}
         stickyBar={outline.mode === 'button'}
         scrollAttach={outline.follow}
@@ -360,19 +311,16 @@
           ? progressHeader
           : undefined}
       >
-        {#snippet meetingsTab()}
-          <LazyView chunk={courseMeetingsTabChunk}>
-            {#snippet children(CourseMeetingsTab)}
-              <CourseMeetingsTab course={store} {focusMeetingId} onOpenUnit={page.openUnit} />
-            {/snippet}
-          </LazyView>
-        {/snippet}
-        {#snippet examsTab()}
-          <LazyView chunk={courseExamsTabChunk}>
-            {#snippet children(CourseExamsTab)}
-              <CourseExamsTab course={store} />
-            {/snippet}
-          </LazyView>
+        {#snippet section(tab: Exclude<CourseTab, 'units'>)}
+          <CourseSectionPanels
+            {workspace}
+            {store}
+            {tab}
+            {focusMeetingId}
+            {unitHref}
+            onOpenUnit={page.openUnit}
+            onBulkAdd={page.openBulkAdd}
+          />
         {/snippet}
         {#snippet quickImport()}<QuickImportLink format="common_cartridge" />{/snippet}
         {#snippet tree({ closeDrawer }: { closeDrawer: (restoreFocus?: boolean) => void })}
@@ -388,6 +336,7 @@
               void page.createUnit(store, draft, onCreated);
             }}
             onNewChapter={page.openNewChapter}
+            onBulkAdd={page.openBulkAdd}
             onRenameChapter={page.openRenameChapter}
             onDeleteItem={page.openDeleteItem}
             onMoveUnit={(id: string, to: PagePlace) => page.moveUnit(store, id, to)}

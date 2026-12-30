@@ -64,7 +64,7 @@ const formatters = new Map<string, Intl.DateTimeFormat>();
 
 /** The first and the last day a date can be: the years 1 to 9999, as the server has them. */
 const FIRST_DATE = '0001-01-01' as CalendarDate;
-const LAST_DATE = '9999-12-31' as CalendarDate;
+export const LAST_DATE = '9999-12-31' as CalendarDate;
 
 /**
  * The day a moment falls on for a reader in `timeZone`. A moment of the

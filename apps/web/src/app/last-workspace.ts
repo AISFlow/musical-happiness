@@ -159,6 +159,7 @@ export function forgetUser(userId: string): void {
       key.startsWith(`${PLACE_KEY}${userId}:`) ||
       key.startsWith(`fvoci:wiki-open:${userId}:`) ||
       key.startsWith(`fvoci:course-open:${userId}:`) ||
+      key.startsWith(`fvoci:lecture-pace:${userId}:`) ||
       key.startsWith(`${QUICK_FILTERS_KEY}${userId}:`) ||
       key.startsWith(`${STUDIO_DRAFTS}${userId}:`) ||
       key.startsWith(VIEW_KEYS),

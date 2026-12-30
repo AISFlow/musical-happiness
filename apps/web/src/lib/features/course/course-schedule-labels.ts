@@ -4,6 +4,9 @@
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { ScheduleWindowIssue } from '$lib/logic/course-schedule.ts';
+import { parseCalendarDate } from '$lib/logic/dates.ts';
+import { displayWeekday } from '$lib/logic/format.ts';
+import { speedLabel, type LecturePace, type StudyLoad } from '$lib/logic/lecture-pacing.ts';
 import type { BackendError } from '$lib/state/backend.ts';
 import {
   MAX_SCHEDULE_SPAN_DAYS,
@@ -87,6 +90,30 @@ export function formatAmountShort(
     default:
       return String(amount);
   }
+}
+
+/** `2h 15m` of a number of minutes. */
+export function minutesText(total: number): string {
+  const [hours, minutes] = [Math.floor(total / 60), total % 60];
+  if (hours > 0 && minutes > 0) return m.time_duration_hm({ hours, minutes });
+  return hours > 0 ? m.time_duration_h({ hours }) : m.time_duration_m({ minutes });
+}
+
+/** How long `load` is as recorded, and what the learner's pace makes of it where that differs. */
+export function runtimeText(load: StudyLoad, pace: LecturePace): string {
+  const raw = minutesText(load.rawMinutes);
+  if (load.minutes === load.rawMinutes) return raw;
+  return m.course_plan_runtime({
+    raw,
+    speed: speedLabel(pace.speed),
+    effective: minutesText(load.minutes),
+  });
+}
+
+/** `2027-03-02 (Tue)`. */
+export function dayWithWeekday(isoDate: string, locale: string): string {
+  const date = parseCalendarDate(isoDate);
+  return date ? `${date} (${displayWeekday(date, locale)})` : isoDate;
 }
 
 /** Compact `MM-DD` label from a `YYYY-MM-DD` calendar date string. */

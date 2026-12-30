@@ -187,8 +187,13 @@ export class HierarchyWriteQueue<
     }
   }
 
-  async create(draft: TDraft, stepName: string): Promise<TDetail | undefined> {
+  /**
+   * Makes a node of `draft`. One made in a group (`groupId`) is brought back by a redo as the
+   * node it was, not made anew: what the group made under it still names it as its parent.
+   */
+  async create(draft: TDraft, stepName: string, groupId?: string): Promise<TDetail | undefined> {
     let kept: TDetail | undefined;
+    let undone: TDetail | undefined;
     try {
       return await this.#host.workspace.undo.perform(
         async () => {
@@ -196,6 +201,12 @@ export class HierarchyWriteQueue<
             const again = kept;
             kept = undefined;
             return again;
+          }
+          if (undone && groupId !== undefined) {
+            const back = await this.#host.restore(undone.id);
+            this.remember([back]);
+            this.#host.takeNode(back);
+            return undone;
           }
           const made = await this.#host.create(draft);
           this.#host.takeNode(made);
@@ -209,8 +220,10 @@ export class HierarchyWriteQueue<
           const subtree = [...withDescendants(this.#host.nodes(), made.id)];
           await unlessGone(() => this.#deleteNode(made.id, subtree));
           this.forget([made.id], 'reader');
+          undone = made;
         },
         stepName,
+        groupId,
       );
     } catch (error) {
       this.#host.workspace.report('save', error);

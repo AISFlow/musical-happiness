@@ -3,7 +3,9 @@
  * chapters and units (`pageTree`), and the open `UnitStore`, built on
  * `TreeContainer` (`joinsByWrite: false` so learners enroll explicitly).
  */
+import { readStoredJson, writeStored } from '../device-storage.ts';
 import { isEmptyDoc } from '../editor/schema.ts';
+import { lecturePaceKey, lecturePaceOf, type LecturePace } from '../logic/lecture-pacing.ts';
 import type { PagePlace } from '../logic/page-moves.ts';
 import type { Container } from '../logic/wire.ts';
 
@@ -36,7 +38,7 @@ import { UnitStore } from './unit.svelte.ts';
 import type { Workspace } from './workspace.svelte.ts';
 import { take } from './write.ts';
 
-export type CourseStoreTab = 'units' | 'meetings' | 'exams';
+export type CourseStoreTab = 'units' | 'schedule' | 'meetings' | 'exams';
 
 /** Where a unit was marked complete: the toggle in its head, or the bar at its foot. */
 export type UnitCompletePlace = 'head' | 'foot';
@@ -66,6 +68,10 @@ export class CourseStore
    * once skipped, when the unit is marked incomplete again, or when another unit is shown.
    */
   reviewOffer = $state.raw<ReviewOffer | undefined>(undefined);
+
+  readonly #paceKey = $derived.by(() => lecturePaceKey(this.workspace.me?.id ?? '', this.courseId));
+  /** How the reader plays this course's lectures, as this browser keeps it. */
+  #pace = $derived(lecturePaceOf(readStoredJson(this.#paceKey)));
 
   #activeTab: CourseStoreTab = 'units';
   #watchingIds: Set<string> | undefined;
@@ -273,8 +279,21 @@ export class CourseStore
   }
 
   #refreshActiveTab(): void {
-    if (this.#activeTab === 'meetings') void this.events.refreshMeetings();
+    if (this.#activeTab === 'schedule') {
+      void this.schedule.refresh();
+      void this.events.refreshExams();
+    } else if (this.#activeTab === 'meetings') void this.events.refreshMeetings();
     else if (this.#activeTab === 'exams') void this.events.refreshExams();
+  }
+
+  get lecturePace(): LecturePace {
+    return this.#pace;
+  }
+
+  /** Taken for this page at once, and kept for the next one where the browser keeps things. */
+  setLecturePace(pace: LecturePace): void {
+    this.#pace = pace;
+    if (this.workspace.me) writeStored(this.#paceKey, JSON.stringify(pace));
   }
 
   async load(options: { unitId?: string; activeTab?: CourseStoreTab } = {}): Promise<void> {
@@ -372,8 +391,18 @@ export class CourseStore
     else shown.unitChanged(unit);
   }
 
-  createUnit(draft: UnitDraft): Promise<CourseUnitDetail | undefined> {
-    return this.writes.create(draft, 'createUnit');
+  /** `groupId`: made as a part of one step of undo with others. */
+  createUnit(draft: UnitDraft, groupId?: string): Promise<CourseUnitDetail | undefined> {
+    return this.writes.create(draft, 'createUnit', groupId);
+  }
+
+  /** The outline as the server has it now, shown from here on. Throws where it cannot be read. */
+  async rereadUnits(): Promise<readonly CourseUnit[]> {
+    const before = this.units.map((unit) => unit.id);
+    const mark = this.writes.forgettings;
+    const units = await this.#courses.units(this.courseId);
+    if (!this.isClosed()) this.applyRefreshedItems(units, before, mark);
+    return units;
   }
 
   moveUnit(unitId: string, to: PagePlace): Promise<boolean> {
