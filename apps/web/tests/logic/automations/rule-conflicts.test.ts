@@ -164,6 +164,11 @@ function dueIn(days: number): AutomationAction {
   return { type: 'setProperty', propertyId: 'due', value: { kind: 'today', days } };
 }
 
+const assignedTo = (propertyId?: string): AutomationTrigger => ({
+  type: 'assigned',
+  ...(propertyId && { propertyId }),
+});
+
 describe('two rules set off alike', () => {
   const overlap = (some: AutomationCondition[], others: AutomationCondition[]): string[] =>
     found(
@@ -189,16 +194,23 @@ describe('two rules set off alike', () => {
       [CREATED, { type: 'cardCreated', from: 'form' }, true],
       [changed('status'), changed('status', 'a'), true],
       [changed('status', 'a'), changed('status', 'b'), false],
-      [changed('status'), changed('due'), false],
+      // One write may add both tags, or change two properties.
+      [changed('tags', 'a'), changed('tags', 'b'), true],
+      [changed('status', 'a'), changed('phase', 'b'), true],
       [anyone, owner, true],
-      [{ ...owner, propertyId: 'team' }, owner, false],
+      [{ ...owner, propertyId: 'team' }, owner, true],
+      [owner, { type: 'unassigned', propertyId: 'team' }, true],
       // One write that puts another person in the place of someone does both, of several too.
       [anyone, { type: 'unassigned' }, true],
       [{ ...owner, propertyId: 'team' }, { type: 'unassigned' }, true],
       [changed('owner'), owner, true],
-      [changed('team', 'u1'), { type: 'unassigned' }, true],
-      [changed('team'), owner, false],
-      [changed('status'), anyone, false],
+      [changed('team'), { type: 'unassigned' }, true],
+      [changed('team'), owner, true],
+      [changed('status'), anyone, true],
+      // Nobody is ever assigned by a property that holds no people.
+      [changed('status'), { ...owner, propertyId: 'status' }, false],
+      [{ type: 'commentAdded' }, anyone, false],
+      [{ type: 'commentAdded' }, { type: 'commentAdded' }, true],
       [CREATED, anyone, true],
       [CREATED, { type: 'unassigned' }, false],
       [CREATED, changed('due'), false],
@@ -232,6 +244,15 @@ describe('two rules set off alike', () => {
     expect(overlap([empty('owner')], [ada])).toEqual([]);
     expect(overlap([empty('phase')], [equals('phase', 'false')])).toEqual([]);
     expect(overlap([equals('phase', 'a')], [equals('phase', 'b')])).toEqual([]);
+    // What a trigger says of the card counts as well: who was assigned is there.
+    const [nobody, owned, anyone] = [empty('owner'), assignedTo('owner'), assignedTo()];
+    const both = (other: AutomationTrigger) =>
+      found(
+        rule('A', CREATED, [set('phase', 'a')], { conditions: [nobody] }),
+        rule('B', other, [set('phase', 'b')]),
+      );
+    expect(both(owned)).toEqual([]);
+    expect(both(anyone)).toHaveLength(1);
     // A card may hold both tags, and an empty checkbox is an unchecked one.
     expect(overlap([equals('tags', 'a')], [equals('tags', 'b')])).toHaveLength(1);
     expect(overlap([equals('flag', 'false')], [empty('flag')])).toHaveLength(1);

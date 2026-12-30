@@ -18,7 +18,7 @@
  *     each rule: which of two zones is later is not the list's to say.
  *
  * A rule that is off or paused runs with no other, and neither does one whose
- * own conditions no card can meet: each is read for its own contradictions
+ * own trigger and conditions no card can meet: each is read for its own contradictions
  * alone. A property that holds several values gains an option or a person
  * beside the others: that takes no other's place.
  */
@@ -128,10 +128,11 @@ class Reader {
     return { rule, left, undone };
   }
 
-  /** Whether no card can be as both lists of conditions ask; of one list twice, as it asks. */
-  neverBoth(some: readonly AutomationCondition[], others: readonly AutomationCondition[]): boolean {
-    return some.some((one) =>
-      others.some((other) => this.#excludes(one, other) || this.#excludes(other, one)),
+  /** Whether no card can be as both rules ask of it; of one rule twice, as it asks. */
+  neverBoth(some: ReadRule, others: ReadRule): boolean {
+    const asked = askedAfter(others);
+    return askedAfter(some).some((one) =>
+      asked.some((other) => this.#excludes(one, other) || this.#excludes(other, one)),
     );
   }
 
@@ -169,36 +170,27 @@ class Reader {
     return met?.[0];
   }
 
-  /** Whether one thing that happens to a card may set off both: what a trigger leaves open is any. */
+  /**
+   * Whether one thing that happens to a card may set off both: what a trigger leaves open is any.
+   * One write may change several properties, put one option or person in the place of another,
+   * and add several to a property that holds several; each trigger is asked of all of it.
+   */
   mayFireBoth({ trigger: one }: ReadRule, { trigger: other }: ReadRule): boolean {
-    if (one.type === 'propertyChanged' && other.type === 'propertyChanged') {
-      return one.propertyId === other.propertyId && meet(one.to, other.to);
+    const by = this.#setOffBy(one);
+    if (by === undefined || by !== this.#setOffBy(other)) return false;
+    if (one.type === 'cardCreated' || other.type === 'cardCreated') {
+      // A new card had no value to change and nobody to lose; it may have someone on it.
+      return [one, other].every(({ type }) => type === 'cardCreated' || type === 'assigned');
     }
-    if (one.type === 'assigned' || one.type === 'unassigned') {
-      if (other.type === one.type) return meet(one.propertyId, other.propertyId);
-    }
-    // Of new cards, one trigger names those of a form, and the other names them or any.
-    if (one.type === other.type) return true;
-    return this.#setsOffToo(one, other) || this.#setsOffToo(other, one);
+    return true;
   }
 
-  /** Whether what sets off `one` may put someone on the card or take them away, as `other` waits for. */
-  #setsOffToo(one: AutomationTrigger, other: AutomationTrigger): boolean {
-    if (other.type !== 'assigned' && other.type !== 'unassigned') return false;
-    switch (one.type) {
-      case 'cardCreated':
-        // A new card may have someone on it; it has nobody to lose.
-        return other.type === 'assigned';
-      case 'propertyChanged':
-        return this.#holdsPeople(one.propertyId) && meet(one.propertyId, other.propertyId);
-      case 'assigned':
-        // Someone put in the place of another, as one write of a property of one or of several.
-        return [...this.#types.keys()].some(
-          (id) => this.#holdsPeople(id) && meet(one.propertyId, id) && meet(other.propertyId, id),
-        );
-      default:
-        return false;
-    }
+  /** What sets it off: a write of the card, or the event of its name; nothing where it waits for people and the property holds none. */
+  #setOffBy(trigger: AutomationTrigger): string | undefined {
+    if (trigger.type === 'dueReached' || trigger.type === 'commentAdded') return trigger.type;
+    if (trigger.type === 'cardCreated' || trigger.type === 'propertyChanged') return 'write';
+    const ids = trigger.propertyId ? [trigger.propertyId] : [...this.#types.keys()];
+    return ids.some((id) => this.#holdsPeople(id)) ? 'write' : undefined;
   }
 }
 
@@ -243,8 +235,18 @@ function askedOf(condition: AutomationCondition): string | undefined {
   return condition.type === 'assigneeIncludes' ? condition.userId : undefined;
 }
 
-const meet = (one: string | null | undefined, other: string | null | undefined): boolean =>
-  !one || !other || one === other;
+/** What a rule asks of the card as it is after what set the rule off: its conditions, and what its trigger says. */
+function askedAfter({ trigger, conditions }: ReadRule): readonly AutomationCondition[] {
+  const { type } = trigger;
+  if (type === 'propertyChanged' && trigger.to) {
+    const { propertyId, to: value } = trigger;
+    return [...conditions, { type: 'propertyEquals', propertyId, value }];
+  }
+  if (type === 'assigned' && trigger.propertyId) {
+    return [...conditions, { type: 'propertyNotEmpty', propertyId: trigger.propertyId }];
+  }
+  return conditions;
+}
 
 /** Whether one of the two takes away what the other put there. */
 function undo(one: Left, other: Left): boolean {
@@ -257,7 +259,7 @@ function undo(one: Left, other: Left): boolean {
 function betweenTwo(reader: Reader, first: Reading, second: Reading): RuleNotice[] {
   const [one, other] = [first.rule, second.rule];
   const found: RuleNotice[] = [];
-  if (reader.mayFireBoth(one, other) && !reader.neverBoth(one.conditions, other.conditions)) {
+  if (reader.mayFireBoth(one, other) && !reader.neverBoth(one, other)) {
     const propertyIds = [...second.left].flatMap(([propertyId, left]) => {
       const before = first.left.get(propertyId);
       return before && undo(before, left) ? [propertyId] : [];
@@ -291,8 +293,7 @@ export function ruleNotices(
   const reader = new Reader(properties);
   const readings = rules.map((rule) => reader.read(rule));
   const running = readings.filter(
-    ({ rule }) =>
-      rule.enabled && !rule.paused && !reader.neverBoth(rule.conditions, rule.conditions),
+    ({ rule }) => rule.enabled && !rule.paused && !reader.neverBoth(rule, rule),
   );
   const found = [
     ...readings.flatMap(({ rule, undone }) =>
