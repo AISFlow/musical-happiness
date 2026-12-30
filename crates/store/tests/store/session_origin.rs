@@ -43,6 +43,22 @@ fn provider(issuer: &str) -> StoredProvider {
     }
 }
 
+/// The first provider of the organization, of the issuer `https://one.example`, as
+/// `admin` writes it where none is stored.
+async fn first_provider(store: &Store, admin: &str) -> StoredProvider {
+    store
+        .put_oidc_provider_as_read(
+            &provider("https://one.example"),
+            None,
+            admin,
+            Duration::ZERO,
+        )
+        .await
+        .expect("stored")
+        .expect("new")
+        .provider
+}
+
 /// Stores a session of the user, made through `login` or with a password, and answers
 /// the digest it is found by.
 async fn open(store: &Store, user_id: &str, login: Option<LoginOrigin>) -> String {
@@ -87,18 +103,7 @@ fn origin(provider: &StoredProvider) -> LoginOrigin {
 async fn a_session_keeps_its_origin() {
     let test = common::setup().await;
     let user = person(&test, "someone").await;
-    let fvoci_store::ProviderPut {
-        provider: stored, ..
-    } = test
-        .put_oidc_provider_as_read(
-            &provider("https://one.example"),
-            None,
-            &user,
-            Duration::ZERO,
-        )
-        .await
-        .expect("stored")
-        .expect("new");
+    let stored = first_provider(&test, &user).await;
     let through = open(&test, &user, Some(origin(&stored))).await;
     let password = open(&test, &user, None).await;
     let read = test.get_session(&through, T0, 0).await.expect("read");
@@ -117,16 +122,7 @@ async fn the_providers_sessions_end_with_its_removal_or_its_issuer() {
     let test = common::setup().await;
     let first = person(&test, "first").await;
     let second = person(&test, "second").await;
-    let fvoci_store::ProviderPut { provider: one, .. } = test
-        .put_oidc_provider_as_read(
-            &provider("https://one.example"),
-            None,
-            &first,
-            Duration::ZERO,
-        )
-        .await
-        .expect("stored")
-        .expect("new");
+    let one = first_provider(&test, &first).await;
     let mut elsewhere = origin(&one);
     elsewhere.org_id = new_id();
     let firsts = open(&test, &first, Some(origin(&one))).await;
@@ -183,18 +179,7 @@ async fn unlinking_ends_the_users_sessions_of_that_issuer() {
     let test = common::setup().await;
     let user = person(&test, "linked").await;
     let other = person(&test, "other").await;
-    let fvoci_store::ProviderPut {
-        provider: stored, ..
-    } = test
-        .put_oidc_provider_as_read(
-            &provider("https://one.example"),
-            None,
-            &user,
-            Duration::ZERO,
-        )
-        .await
-        .expect("stored")
-        .expect("new");
+    let stored = first_provider(&test, &user).await;
     test.add_identity(
         &user,
         Identity {
@@ -243,18 +228,7 @@ async fn unlinking_ends_the_users_sessions_of_that_issuer() {
 async fn unlinking_ends_the_sessions_of_that_identity_only() {
     let test = common::setup().await;
     let user = person(&test, "linked twice").await;
-    let fvoci_store::ProviderPut {
-        provider: stored, ..
-    } = test
-        .put_oidc_provider_as_read(
-            &provider("https://one.example"),
-            None,
-            &user,
-            Duration::ZERO,
-        )
-        .await
-        .expect("stored")
-        .expect("new");
+    let stored = first_provider(&test, &user).await;
     for subject in ["first", "second"] {
         test.add_identity(
             &user,
@@ -389,18 +363,7 @@ async fn postgres_rejects_oidc_sessions_and_tokens_missing_subject_or_revision()
 async fn a_sign_in_that_ends_after_the_unlinking_is_refused() {
     let test = common::setup().await;
     let user = person(&test, "linked").await;
-    let fvoci_store::ProviderPut {
-        provider: stored, ..
-    } = test
-        .put_oidc_provider_as_read(
-            &provider("https://one.example"),
-            None,
-            &user,
-            Duration::ZERO,
-        )
-        .await
-        .expect("stored")
-        .expect("new");
+    let stored = first_provider(&test, &user).await;
     let identity = Identity {
         issuer: "https://one.example",
         subject: "subject",
@@ -447,18 +410,7 @@ async fn a_sign_in_that_ends_after_the_unlinking_is_refused() {
 async fn a_change_of_what_signing_in_takes_raises_the_revision() {
     let test = common::setup().await;
     let user = person(&test, "admin").await;
-    let fvoci_store::ProviderPut {
-        provider: first, ..
-    } = test
-        .put_oidc_provider_as_read(
-            &provider("https://one.example"),
-            None,
-            &user,
-            Duration::ZERO,
-        )
-        .await
-        .expect("stored")
-        .expect("new");
+    let first = first_provider(&test, &user).await;
     let mut next = first.clone();
     let mut revisions = vec![first.revision];
     let mut read = first;
