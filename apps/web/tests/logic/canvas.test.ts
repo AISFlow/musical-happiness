@@ -205,10 +205,13 @@ describe('the arrows of card relations', () => {
       curveBetween(cardBox({ x: -10000, y: n - 10000 }), cardBox({ x: 10000, y: n + 10000 })),
     );
     const measured = vi.spyOn(Math, 'hypot');
-    expect(arrows.some((arrow) => isNearCurve(arrow, { x: 0, y: 5000 }, 3))).toBe(false);
-    // An arrow is 259 straight pieces: none is measured, only how fast the arrow turns.
-    expect(measured.mock.calls.length).toBeLessThanOrEqual(2 * arrows.length);
-    measured.mockRestore();
+    try {
+      expect(arrows.some((arrow) => isNearCurve(arrow, { x: 0, y: 5000 }, 3))).toBe(false);
+      // An arrow is 259 straight pieces: none is measured, only how fast the arrow turns.
+      expect(measured.mock.calls.length).toBeLessThanOrEqual(2 * arrows.length);
+    } finally {
+      measured.mockRestore();
+    }
     expect(arrows.every((arrow) => isNearCurve(arrow, arrow.middle, 3))).toBe(true);
   });
 });
