@@ -6,10 +6,14 @@
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { CanvasState, type CanvasSource } from '$lib/features/canvas/canvas-state.svelte.ts';
+import { Whiteboard } from '$lib/features/canvas/whiteboard.svelte.ts';
 import type { ArrowLine } from '$lib/features/views/gantt/arrow-lines.ts';
 import { ChartWindow, type WindowSource } from '$lib/features/views/gantt/chart-window.svelte.ts';
 import { arrowsNear, BLOCK, chartPieces } from '$lib/features/views/gantt/chart-window.ts';
 import type { Bar } from '$lib/logic/gantt.ts';
+import { relationLink } from '$lib/logic/relations.ts';
+import { createCard, type Card } from '$lib/logic/wire.ts';
 
 import { watched } from '../../state/watched.svelte.ts';
 
@@ -17,6 +21,19 @@ import { fakeFrames, fakeResizeObservers, scrollingBox } from './window-fakes.ts
 
 const MANY = 5000;
 const ids = Array.from({ length: MANY }, (_, at) => `c${String(at)}`);
+
+/** Card `at`, which comes after the one before it. */
+function cardAt(id: string, at: number): Card {
+  const before = ids[at - 1];
+  const properties = before === undefined ? {} : { after: [relationLink(before)] };
+  return createCard({ id, title: id, type: 'card', fields: { properties } } as never);
+}
+
+/** The names of what is another object than it was. */
+function madeAnew<One extends { id: string }>(was: readonly One[], is: readonly One[]): string[] {
+  expect(is).toHaveLength(was.length);
+  return is.filter((one, at) => one !== was[at]).map((one) => one.id);
+}
 
 beforeEach(() => {
   fakeFrames();
@@ -119,5 +136,51 @@ describe('a chart of 5,000 rows', () => {
     expect(win.windowed).toBe(true);
     stop();
     detach();
+  });
+});
+
+describe('a canvas of 5,000 cards', () => {
+  it('makes anew only the node selected or moved, and the lines to it', () => {
+    const cards = ids.map(cardAt);
+    const property = { id: 'after', name: 'After', type: 'relation', options: [] };
+    const source = {
+      board: { workspace: {}, realCards: cards, board: { cardProperties: [property] } },
+      view: { id: 'v', fields: { canvasPositions: { c7: { x: 5000, y: 0 } } } },
+      cards,
+    } as unknown as CanvasSource;
+    const canvas = new CanvasState(() => source);
+    const use = { writes: true, reached: true };
+    const whiteboard = new Whiteboard(
+      canvas,
+      () => cards,
+      () => use,
+      'uid',
+    );
+    let drawn = { nodes: whiteboard.nodes, edges: whiteboard.edges };
+    let draws = 0;
+    const stop = watched(() => {
+      drawn = { nodes: whiteboard.nodes, edges: whiteboard.edges };
+      draws += 1;
+    });
+    const after = (change: () => void): [string[], string[]] => {
+      const was = drawn;
+      change();
+      flushSync();
+      return [madeAnew(was.nodes, drawn.nodes), madeAnew(was.edges, drawn.edges)];
+    };
+    expect(drawn.edges).toHaveLength(MANY - 1);
+    expect(after(() => whiteboard.selected.add('c100'))).toEqual([['c100'], []]);
+    // A step of a drag: the card, and the lines that come to it and leave it.
+    const drag = () => {
+      canvas.preview('c100', { x: 9, y: 9 });
+    };
+    expect(after(drag)).toEqual([['c100'], ['c99>c100', 'c100>c101']]);
+    // A plane that moves or is zoomed asks for nothing at all.
+    const before = draws;
+    after(() => {
+      canvas.look({ x: 40, y: -300, zoom: 0.5 });
+    });
+    expect(draws).toBe(before);
+    stop();
   });
 });
