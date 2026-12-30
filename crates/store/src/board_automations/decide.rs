@@ -163,6 +163,53 @@ impl Standings {
     }
 }
 
+/// Whom the rules that fire on one event of a card tell, each person once: by the last
+/// rule that names them, as the list of notifications keeps one row of a person and a
+/// card, which names the rule that noted it last. A write and a dry run both say so.
+#[derive(Debug)]
+pub(super) struct Tellings<R> {
+    /// The rules that tell somebody, in the order they fired.
+    rules: Vec<R>,
+    /// Each person told, with the place among `rules` of the last that names them.
+    last: HashMap<String, usize>,
+}
+
+impl<R> Tellings<R> {
+    pub(super) fn new() -> Self {
+        Self {
+            rules: Vec::new(),
+            last: HashMap::new(),
+        }
+    }
+
+    /// Notes that `rule`, which fired after those noted before, tells `people`: those a
+    /// rule before it tells too are its to tell.
+    pub(super) fn record(&mut self, rule: R, people: Vec<String>) {
+        let place = self.rules.len();
+        self.rules.push(rule);
+        for person in people {
+            self.last.insert(person, place);
+        }
+    }
+
+    /// Each rule noted, in their order, with the people it is the last to name, in the
+    /// order of their identifiers: nobody, where a later rule names all of its people.
+    pub(super) fn into_each(self) -> Vec<(R, Vec<String>)> {
+        let mut each: Vec<(R, Vec<String>)> = self
+            .rules
+            .into_iter()
+            .map(|rule| (rule, Vec::new()))
+            .collect();
+        for (person, place) in self.last {
+            each[place].1.push(person);
+        }
+        for (_, people) in &mut each {
+            people.sort();
+        }
+        each
+    }
+}
+
 /// `effects` with whom a rule told being `told`: none where it told nobody.
 pub(super) fn told(effects: Vec<AutomationEffect>, told: &[String]) -> Vec<AutomationEffect> {
     effects

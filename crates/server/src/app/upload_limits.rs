@@ -148,17 +148,17 @@ struct OrgPermit {
 
 impl Drop for OrgPermit {
     fn drop(&mut self) {
-        let Some(permit) = self.permit.take() else {
-            return;
-        };
-        let sem = Arc::clone(permit.semaphore());
-        drop(permit);
+        // The map stays locked from before the permit goes until its entry is looked
+        // at: of two slots of an organization that end together, each counted the
+        // other's semaphore otherwise, and both left the entry.
         let mut map = self
             .map
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // One reference in `map` + one in local `sem` means no other slot or waiter exists.
-        if Arc::strong_count(&sem) == 2 {
+        drop(self.permit.take());
+        // Held by `map` alone: no slot is left, and no slot is being taken.
+        let unused = |sem: &Arc<Semaphore>| Arc::strong_count(sem) == 1;
+        if map.get(&self.org_id).is_some_and(unused) {
             map.remove(&self.org_id);
         }
     }
@@ -327,5 +327,98 @@ mod tests {
             "{dir:?} is not removed as a file"
         );
         std::fs::remove_dir(&dir).expect("the scratch directory is removed");
+    }
+
+    /// How many organizations' slots are taken and let go together, and by how many
+    /// holders each: the entry of an organization was left behind only when two of its
+    /// slots ended within the same few instructions. That takes holders that run at the
+    /// same time, so the test is sure to tell only with more cores than holders: with
+    /// fewer it may pass with the fault in as well, and waits without holding the cores.
+    /// Three holders run so on a machine of four cores, which a test of a pull request
+    /// has; of a thousand rounds some end together on nearly every run.
+    const ROUNDS: usize = 1000;
+    const HOLDERS: usize = 3;
+    /// How long the rounds are begun one after another. Beside other tests a round
+    /// waits for the scheduler, and a thousand of them for seconds: after this long the
+    /// rounds left are let through at once, whose holders end apart and tell nothing,
+    /// so that the test takes no longer on a busy machine than on an idle one.
+    const TOGETHER_FOR: std::time::Duration = std::time::Duration::from_millis(50);
+    /// How long the holders and the test wait for each other: a holder that ended
+    /// without a slot is not waited for for ever.
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+    /// A holder reads the clock once in so many waits: read in each, it would hold
+    /// the ends of the holders apart.
+    const WAITS_A_LOOK: u32 = 4096;
+
+    #[test]
+    fn the_slots_of_an_organization_that_end_together_leave_no_entry_of_it() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use super::{LargeUploadSlot, UploadConcurrency};
+        use crate::config::UploadSettings;
+
+        let slots = u32::try_from(HOLDERS).expect("few holders");
+        let limiter = UploadConcurrency::new(UploadSettings {
+            max_concurrent_large_uploads: slots,
+            max_concurrent_large_uploads_per_org: slots,
+            ..UploadSettings::default()
+        });
+        let orgs: Vec<String> = (0..ROUNDS).map(|_| new_id()).collect();
+        // The holders of a round wait for it in a loop, not asleep: woken from a sleep
+        // they would end one after the other. With no more cores than holders, or an
+        // unknown number of them, the loop gives its core away.
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let wait: fn() = if cores > HOLDERS {
+            std::hint::spin_loop
+        } else {
+            std::thread::yield_now
+        };
+        let started = std::time::Instant::now();
+        let (holding, begun) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|scope| {
+            for _ in 0..HOLDERS {
+                scope.spawn(|| {
+                    for (round, org) in orgs.iter().enumerate() {
+                        // The slot of the organization alone: the server's is let go
+                        // before the round, so that the holders end on nothing else.
+                        let slot = limiter.try_acquire_large(Some(org));
+                        let LargeUploadSlot {
+                            _server: of_server,
+                            _org: of_org,
+                        } = slot.expect("every holder has a slot");
+                        drop(of_server);
+                        holding.fetch_add(1, Ordering::SeqCst);
+                        let mut waits = 0_u32;
+                        while begun.load(Ordering::Acquire) <= round {
+                            waits = waits.wrapping_add(1);
+                            let in_time =
+                                !waits.is_multiple_of(WAITS_A_LOOK) || started.elapsed() < PATIENCE;
+                            assert!(in_time, "round {round} did not begin in {PATIENCE:?}");
+                            wait();
+                        }
+                        drop(of_org);
+                    }
+                });
+            }
+            // This thread only has to see that all hold: it gives its core away meanwhile.
+            for round in 0..ROUNDS {
+                while holding.load(Ordering::SeqCst) < HOLDERS * (round + 1) {
+                    if started.elapsed() > PATIENCE {
+                        // The holders that wait for a round are let through every round
+                        // first: the test fails when they have ended, and not before.
+                        begun.store(ROUNDS, Ordering::Release);
+                        panic!("round {round}: a holder took no slot in {PATIENCE:?}");
+                    }
+                    std::thread::yield_now();
+                }
+                if started.elapsed() > TOGETHER_FOR {
+                    begun.store(ROUNDS, Ordering::Release);
+                    break;
+                }
+                begun.store(round + 1, Ordering::Release);
+            }
+        });
+        let kept = limiter.org_large.lock().expect("not poisoned").len();
+        assert_eq!(kept, 0, "organizations left in the map of {ROUNDS}");
     }
 }

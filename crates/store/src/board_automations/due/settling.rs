@@ -337,7 +337,7 @@ async fn live_workspace(scope: &mut Scope<'_>, workspace_id: &str) -> Result<boo
 
 /// The deadline of the card `card_id` of the board `board_id` as it is stored now:
 /// `None` for a card that is done, has no deadline, or is not there.
-async fn still_due(
+pub(in crate::board_automations) async fn still_due(
     scope: &mut Scope<'_>,
     board_id: &str,
     card_id: &str,

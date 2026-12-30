@@ -11,6 +11,8 @@ use fvoci_store::{Paging, Store};
 use crate::account_erasure::{T0, erase, founder};
 use crate::common::{self, TestStore};
 
+mod sweep;
+
 async fn create_course(store: &Store, workspace_id: &str, admin: &str) -> String {
     let mut course = Container {
         id: new_id(),
