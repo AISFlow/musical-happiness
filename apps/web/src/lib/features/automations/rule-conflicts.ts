@@ -192,10 +192,9 @@ class Reader {
       case 'propertyChanged':
         return this.#holdsPeople(one.propertyId) && meet(one.propertyId, other.propertyId);
       case 'assigned':
-        // One person put in the place of another: only where the property holds one.
-        return [...this.#types].some(
-          ([id, type]) =>
-            type === 'person' && meet(one.propertyId, id) && meet(other.propertyId, id),
+        // Someone put in the place of another, as one write of a property of one or of several.
+        return [...this.#types.keys()].some(
+          (id) => this.#holdsPeople(id) && meet(one.propertyId, id) && meet(other.propertyId, id),
         );
       default:
         return false;

@@ -168,7 +168,8 @@ describe("a batch the server refuses a record of", () => {
 
   it("moves the cursor though it takes none, and the notice names a dozen papers to fit a screen", async () => {
     const papers = Array.from({ length: 30 }, (_, i) => regularItem({ id: 1000 + i, key: `PAPER${String(i).padStart(3, "0")}` }));
-    const { z, server } = await longHighlights(0, { extra: papers });
+    // The paper of the annotations goes, and with it every batch that held nothing else.
+    const { z, server } = await longHighlights(1500, { extra: papers });
     z.env.fetch = refusing(server, new Set([...papers.map((p) => p.key), "PARENT01"]));
     await syncMod.syncLibrary(z.env);
     assert.deepEqual(server.batches.map((b) => [b.items.length, b.cursorVersion]), [[0, 9]]);
@@ -207,7 +208,7 @@ describe("a preview of a sync", () => {
 });
 
 describe("a request that did not go through", () => {
-  // Answers in turn with each of `answers`: a status, with `Retry-After`, or no answer at all.
+  // Answers in turn with each of `answers`: a status, with `Retry-After` and a reason, or no answer.
   async function asked(answers, call) {
     const waits = [];
     let sent = 0;
@@ -216,10 +217,10 @@ describe("a request that did not go through", () => {
       token: "fvoci_dav_retry",
       sleepImpl: async (ms) => waits.push(ms),
       fetchImpl: async () => {
-        const [status, after] = answers[sent] ?? [200];
+        const [status, after, reason] = answers[sent] ?? [200];
         sent += 1;
         if (!status) throw new Error("connection reset");
-        return new Response("{}", { status, headers: after === undefined ? {} : { "Retry-After": after } });
+        return new Response(JSON.stringify({ reason }), { status, headers: after === undefined ? {} : { "Retry-After": after } });
       },
     });
     const error = await call(client).then(() => null, (err) => err);
@@ -236,15 +237,27 @@ describe("a request that did not go through", () => {
 
   it("waits as long as the server asks, in seconds or until a date, and never less", async () => {
     assert.deepEqual((await asked([[429, "45"]], sync)).waits, [45_000]);
-    const [wait] = (await asked([[503, new Date(Date.now() + 20_000).toUTCString()]], sync)).waits;
-    assert.ok(wait > 15_000 && wait <= 20_000, `until the date: ${wait}`);
-    assert.deepEqual((await asked([[503, "-5"]], sync)).waits, [300], "what is neither is not a wait");
+    // A date in each of the three forms of HTTP; what is neither is not a wait.
+    const [name, day, month, year, time] = new Date(Date.now() + 20_000).toUTCString().split(/,? /);
+    const long = { Mon: "Monday", Tue: "Tuesday", Wed: "Wednesday", Thu: "Thursday", Fri: "Friday", Sat: "Saturday", Sun: "Sunday" }[name];
+    for (const [date, least, most] of [
+      [`${name}, ${day} ${month} ${year} ${time} GMT`, 15_000, 20_000],
+      [`${long}, ${day}-${month}-${year.slice(2)} ${time} GMT`, 15_000, 20_000],
+      [`${name} ${month} ${day.replace(/^0/, " ")} ${time} ${year}`, 15_000, 20_000],
+      ["Sunday, 06-Nov-94 08:49:37 GMT", 0, 0],
+      ["tomorrow", 300, 300],
+      ["-5", 300, 300],
+    ]) {
+      const { waits } = await asked([[503, date]], sync);
+      assert.ok(waits[0] >= least && waits[0] <= most, `${date}: ${waits}`);
+    }
     const longer = String(LONGEST_WAIT_MS / 1000 + 1);
     assert.deepEqual(await asked([[429, longer]], sync), { waits: [], sent: 1, status: 429 });
   });
 
   it("cites once: a citation whose answer was lost may be there already", async () => {
-    for (const answer of [[], [500], [502], [504]]) assert.equal((await asked([answer], cite)).sent, 1, String(answer));
-    assert.equal((await asked([[503], [429, "1"]], cite)).sent, 3, "refused before anything was done");
+    // A bare 503 is a proxy's, which may have lost a server that did it.
+    for (const answer of [[], [500], [502], [503, "1"], [504]]) assert.equal((await asked([answer], cite)).sent, 1, String(answer));
+    assert.equal((await asked([[503, "1", "database_busy"], [429, "1"]], cite)).sent, 3, "refused before anything was done");
   });
 });

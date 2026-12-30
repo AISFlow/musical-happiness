@@ -23,16 +23,36 @@ export class FvociApiError extends Error {
 // What the server may answer otherwise in a moment. One that does not know the method or the
 // HTTP version (501, 505) never will.
 const isRetryable = (s) => s === 429 || (s >= 500 && s !== 501 && s !== 505);
-// Refused before anything was done of it.
-const isUntouched = (s) => s === 429 || s === 503;
+// Refused before anything was done of it. A 503 says so only with the server's own reason: a
+// proxy answers with a bare one where it lost a server that may have done it.
+const isUntouched = (status, reason) => status === 429 || (status === 503 && reason === "database_busy");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const HTTP_DATES = [
+  /^\w{3}, (?<day>\d\d) (?<month>\w{3}) (?<year>\d{4}) (?<time>\d\d:\d\d:\d\d) GMT$/,
+  /^\w{6,9}, (?<day>\d\d)-(?<month>\w{3})-(?<year>\d\d) (?<time>\d\d:\d\d:\d\d) GMT$/,
+  /^\w{3} (?<month>\w{3}) (?<day>[ \d]\d) (?<time>\d\d:\d\d:\d\d) (?<year>\d{4})$/,
+];
+
+// A date of HTTP in any of its three forms (RFC 9110, 5.6.7), all of them in UTC; NaN for others.
+function httpDate(text) {
+  const { day, month, year, time } = HTTP_DATES.map((form) => form.exec(text)?.groups).find(Boolean) ?? {};
+  if (!MONTHS.includes(month)) return NaN;
+  const at = (y) => Date.UTC(y, MONTHS.indexOf(month), Number(day), ...time.split(":").map(Number));
+  if (year.length === 4) return at(Number(year));
+  // Two digits are of this century, but of the one before where that is over 50 years ahead.
+  const now = new Date();
+  const near = now.getUTCFullYear() - (now.getUTCFullYear() % 100) + Number(year);
+  return at(near) > new Date(now).setUTCFullYear(now.getUTCFullYear() + 50) ? at(near - 100) : at(near);
+}
 
 // `Retry-After` in seconds or as a date (RFC 9110, 10.2.3); null where it says neither.
 function retryAfterMs(hdr) {
   const text = hdr?.trim();
   if (!text) return null;
   if (/^\d+$/.test(text)) return Number(text) * 1000;
-  const at = text.endsWith(" GMT") ? Date.parse(text) : NaN;
+  const at = httpDate(text);
   return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
 }
 
@@ -109,7 +129,7 @@ export function createApiClient({ serverUrl, token, fetchImpl = fetch, sleepImpl
       const { detail, reason, pointers } = await readError(resp);
       const delay = retryAfterMs(resp.headers?.get?.("retry-after")) ?? (BASE_BACKOFF_MS * (2 ** attempt));
       // Asked to wait longer than that, it is given up now rather than sent before its time.
-      const again = once ? isUntouched(resp.status) : retryable;
+      const again = once ? isUntouched(resp.status, reason) : retryable;
       if (again && attempt < MAX_RETRIES && delay <= LONGEST_WAIT_MS) {
         await sleepImpl(delay);
         continue;

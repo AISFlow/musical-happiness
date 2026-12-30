@@ -100,9 +100,11 @@ function splitRefused(step, queue, skip) {
   return [];
 }
 
-// The annotations of a paper left out go with it: the server takes none without its paper.
+// The annotations of a paper left out go with it: the server takes none without its paper. A
+// step that held nothing else goes too.
 function leaveOutAnnotations(steps, papers) {
   for (const step of steps) step.annotations = step.annotations.filter((a) => !papers.has(a.itemKey));
+  steps.splice(0, steps.length, ...steps.filter((step) => recordCount(step) + deletionCount(step)));
 }
 
 // A batch is applied whole or not at all, and a 400 names each record it was refused for:
@@ -122,9 +124,10 @@ function withoutRefused(step, err, queue, skip) {
   }
   if (!refused.size) return null;
   const papers = new Set(step.items.filter((rec) => refused.has(rec)).map((rec) => rec.itemKey));
-  const rest = { ...step, items: step.items.filter((r) => !refused.has(r)), annotations: step.annotations.filter((r) => !refused.has(r)) };
-  leaveOutAnnotations([rest, ...queue], papers);
-  return recordCount(rest) + deletionCount(rest) ? [rest] : [];
+  const rest = [{ ...step, items: step.items.filter((r) => !refused.has(r)), annotations: step.annotations.filter((r) => !refused.has(r)) }];
+  leaveOutAnnotations(rest, papers);
+  leaveOutAnnotations(queue, papers);
+  return rest;
 }
 
 const recordCount = (step) => step.items.length + step.annotations.length;

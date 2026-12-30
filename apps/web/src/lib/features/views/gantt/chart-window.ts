@@ -9,7 +9,7 @@
  * opened last). An arrow is drawn while any part of its way is near what is in
  * sight, whether or not the rows at its two ends are.
  */
-import type { Bar } from '$lib/logic/gantt.ts';
+import { arrowPoints, type Bar } from '$lib/logic/gantt.ts';
 
 import type { ArrowLine } from './arrow-lines.ts';
 
@@ -55,9 +55,10 @@ export function chartPieces(rows: number, band: Band, pins: readonly number[]): 
 }
 
 /**
- * The arrows with a part of their way within `down` (rows) and `across` (days), and those `kept`.
- * An arrow goes no farther than its two bars, but for the half rem it turns in: `down` and
- * `across` reach half a screen past what is in sight, so none is missing where it turns.
+ * The arrows with a straight piece of their way within `down` (rows) and `across` (days), and
+ * those `kept`. One that only goes around what is in sight is none of them, though its two bars
+ * lie on either side. `down` and `across` reach half a screen past what is in sight, which
+ * holds the head, the badge and the room for the pointer of any piece that comes into it.
  */
 export function arrowsNear(
   arrows: readonly ArrowLine[],
@@ -70,11 +71,19 @@ export function arrowsNear(
     if (kept.includes(arrow.key)) return true;
     const [from, to] = [bars.get(arrow.from), bars.get(arrow.to)];
     if (!from || !to) return false;
-    return (
-      Math.min(from.row, to.row) < down.to &&
-      Math.max(from.row, to.row) >= down.from &&
-      Math.min(from.x, to.x) < across.to &&
-      Math.max(from.x + from.width, to.x + to.width) > across.from
-    );
+    // No piece leaves the rows of the two bars: most arrows of a long chart are told by that.
+    if (Math.min(from.row, to.row) >= down.to || Math.max(from.row, to.row) + 1 <= down.from) {
+      return false;
+    }
+    const corners = arrowPoints(from, to, Infinity, arrow.kind);
+    return corners.slice(1).some(([x, y], at) => {
+      const [wasX, wasY] = corners[at] ?? [x, y];
+      return (
+        Math.min(y, wasY) < down.to &&
+        Math.max(y, wasY) >= down.from &&
+        Math.min(x, wasX) < across.to &&
+        Math.max(x, wasX) > across.from
+      );
+    });
   });
 }

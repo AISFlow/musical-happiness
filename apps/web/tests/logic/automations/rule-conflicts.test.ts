@@ -192,9 +192,9 @@ describe('two rules set off alike', () => {
       [changed('status'), changed('due'), false],
       [anyone, owner, true],
       [{ ...owner, propertyId: 'team' }, owner, false],
-      // Another person in the place of the one of "owner" does both; "team" holds several.
+      // One write that puts another person in the place of someone does both, of several too.
       [anyone, { type: 'unassigned' }, true],
-      [{ ...owner, propertyId: 'team' }, { type: 'unassigned' }, false],
+      [{ ...owner, propertyId: 'team' }, { type: 'unassigned' }, true],
       [changed('owner'), owner, true],
       [changed('team', 'u1'), { type: 'unassigned' }, true],
       [changed('team'), owner, false],

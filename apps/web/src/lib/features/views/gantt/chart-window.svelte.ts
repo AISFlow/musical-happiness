@@ -71,7 +71,7 @@ export class ChartWindow {
     return arrowsNear(arrows, bars, this.#down, this.#across, this.#source.keptArrows());
   });
 
-  /** Follows the box that scrolls, and the focus in it. */
+  /** Follows the box that scrolls, the column of titles that takes from its width, and the focus. */
   attach(scroller: HTMLElement): () => void {
     const follow = (): void => {
       const rem = this.#source.rem();
@@ -108,6 +108,8 @@ export class ChartWindow {
       });
     });
     observer.observe(scroller);
+    const titles = scroller.querySelector('[data-gantt-corner]');
+    if (titles) observer.observe(titles);
     return () => {
       stop();
       stopFocus();

@@ -186,13 +186,14 @@ export class CanvasState {
   /** The notes, frames, shapes and references as they are drawn. */
   readonly #stored = $derived.by(() => storedItems(this.#source().view.fields.canvasItems));
   readonly items: Items = $derived(changedItems(this.#stored, this.itemChanges));
+  /** Read once for the view, so that an edge nobody changed stays the same object in a drag. */
+  readonly #storedEdges = $derived.by(() => storedEdges(this.#source().view.fields.canvasEdges));
 
   /** The drawn edges between what is drawn: one to a card the view hides is not. */
   readonly edges: [string, DrawnEdge][] = $derived.by(() => {
     const { items } = this;
     const settled = this.#settled;
-    const stored = storedEdges(this.#source().view.fields.canvasEdges);
-    return edgesBetween(changedEdges(stored, this.edgeChanges), {
+    return edgesBetween(changedEdges(this.#storedEdges, this.edgeChanges), {
       has: (id) => settled.has(id) || id in items,
     });
   });

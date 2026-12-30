@@ -3,6 +3,7 @@
  * scroll, a selection or a change to one card makes anew only what it touches.
  * What was not made anew is told by its being the same object; no time is measured.
  */
+import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,16 +20,33 @@ import type { RowList } from '$lib/features/views/table/row-lists.ts';
 import { TableWindow } from '$lib/features/views/table/table-window.svelte.ts';
 import type { ArrowLine } from '$lib/features/views/gantt/arrow-lines.ts';
 import { ChartWindow, type WindowSource } from '$lib/features/views/gantt/chart-window.svelte.ts';
-import { arrowsNear, BLOCK, chartPieces } from '$lib/features/views/gantt/chart-window.ts';
+import {
+  arrowsNear,
+  BLOCK,
+  chartPieces,
+  type Band,
+} from '$lib/features/views/gantt/chart-window.ts';
 import type { Bar } from '$lib/logic/gantt.ts';
 import { getVisibleAndHiddenGroups } from '$lib/logic/group.ts';
 import { keptList } from '$lib/logic/kept-list.ts';
+import { newEdgeName } from '$lib/logic/canvas-items.ts';
 import { relationLink } from '$lib/logic/relations.ts';
 import { createCard, type Card } from '$lib/logic/wire.ts';
 
+import { openFirstBoard, setup } from '../../state/support.ts';
 import { watched } from '../../state/watched.svelte.ts';
+import KanbanHarness from '../kanban/KanbanHarness.svelte';
 
-import { fakeFrames, fakeResizeObservers, placed, scrollingBox } from './window-fakes.ts';
+import { PLAN, viewCalled } from './plan-seed.ts';
+
+import {
+  FakeResizeObserver,
+  fakeFrames,
+  fakeResizeObservers,
+  placed,
+  scrollingBox,
+  type Frames,
+} from './window-fakes.ts';
 
 const MANY = 5000;
 const ids = Array.from({ length: MANY }, (_, at) => `c${String(at)}`);
@@ -46,11 +64,14 @@ function madeAnew<One extends { id: string }>(was: readonly One[], is: readonly 
   return is.filter((one, at) => one !== was[at]).map((one) => one.id);
 }
 
+let frames: Frames;
 beforeEach(() => {
-  fakeFrames();
+  frames = fakeFrames();
   fakeResizeObservers();
 });
 afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -98,9 +119,13 @@ describe('a chart of 5,000 rows', () => {
     // Off the days in sight there is none, but the one the Tab key stops on.
     const across = { from: 3000, to: 3100 };
     expect(keys(arrowsNear(arrows, bars, down, across, ['c0>c2', undefined]))).toEqual(['c0>c2']);
-    // Neither of its bars is near, and its way passes between them.
+    // Neither bar is near: it goes down beside the first, then across the row of the last. The
+    // days between the two that it only goes around have nothing of it.
     const long = arrow('c0', 'c4999');
-    expect(arrowsNear([long], bars, down, { from: 50, to: 60 }, [])).toEqual([long]);
+    const passes = (rows: Band, days: Band) => arrowsNear([long], bars, rows, days, []).length > 0;
+    expect(passes(down, { from: 0, to: 10 })).toBe(true);
+    expect(passes({ from: 4990, to: MANY }, across)).toBe(true);
+    expect(passes(down, across)).toBe(false);
   });
 
   it('makes nothing anew until half a screen is scrolled, and keeps the row of the focus', () => {
@@ -109,15 +134,16 @@ describe('a chart of 5,000 rows', () => {
       lines.slice(at * BLOCK, (at + 1) * BLOCK),
     );
     const chart = { arrows, bars, blocks, lines } as unknown as ReturnType<WindowSource['chart']>;
+    let room = 100;
     const win = new ChartWindow({
       chart: () => chart,
       pins: () => [],
       keptArrows: () => [],
-      room: () => 800,
+      room: () => room,
       rem: () => 10,
     });
     const box = scrollingBox(450, MANY * 22.5);
-    box.innerHTML = '<div data-row="c1"><button></button></div>';
+    box.innerHTML = '<div data-gantt-corner></div><div data-row="c1"><button></button></div>';
     const detach = win.attach(box);
     const made: unknown[] = [];
     const stop = watched(() => {
@@ -129,6 +155,17 @@ describe('a chart of 5,000 rows', () => {
       flushSync();
       return win.pieces.flatMap((piece) => (piece.kind === 'block' ? [piece.at] : []));
     };
+    // The column of titles gives the days more room: their arrows come without a scroll.
+    const titles = box.querySelector('[data-gantt-corner]') ?? box;
+    const drawsFarther = () => win.arrows.some(({ key }) => key === 'c2030>c2032');
+    box.scrollLeft = 20_000;
+    scrollTo(2010);
+    expect([win.arrows.length > 0, drawsFarther()]).toEqual([true, false]);
+    room = 800;
+    FakeResizeObserver.of(titles).resize([titles, 10]);
+    frames.run();
+    expect(drawsFarther()).toBe(true);
+    scrollTo(0);
     // 20 rows are in sight, and drawn with a screen on either side.
     expect(scrollTo(2000)).toEqual([198, 199, 200, 201, 202, 203]);
     expect(win.arrows.length).toBeLessThan(70);
@@ -154,9 +191,16 @@ describe('a canvas of 5,000 cards', () => {
   it('makes anew only the node selected or moved, and the lines to it', () => {
     const cards = ids.map(cardAt);
     const property = { id: 'after', name: 'After', type: 'relation', options: [] };
+    const drawnByHand = newEdgeName();
     const source = {
       board: { workspace: {}, realCards: cards, board: { cardProperties: [property] } },
-      view: { id: 'v', fields: { canvasPositions: { c7: { x: 5000, y: 0 } } } },
+      view: {
+        id: 'v',
+        fields: {
+          canvasPositions: { c7: { x: 5000, y: 0 } },
+          canvasEdges: { [drawnByHand]: { from: 'c200', to: 'c300' } },
+        },
+      },
       cards,
     } as unknown as CanvasSource;
     const canvas = new CanvasState(() => source);
@@ -179,7 +223,7 @@ describe('a canvas of 5,000 cards', () => {
       flushSync();
       return [madeAnew(was.nodes, drawn.nodes), madeAnew(was.edges, drawn.edges)];
     };
-    expect(drawn.edges).toHaveLength(MANY - 1);
+    expect(drawn.edges).toHaveLength(MANY);
     expect(after(() => whiteboard.selected.add('c100'))).toEqual([['c100'], []]);
     // A step of a drag: the card, and the lines that come to it and leave it.
     const drag = () => {
@@ -298,6 +342,21 @@ describe('a board of 5,000 cards', () => {
     const after = columns.map((column) => column());
     expect(after.map((list, column) => list === before[column])).toEqual([false, true, true]);
     expect(after[0]?.[1]?.title).toBe('Changed');
+  });
+
+  it('goes on watching the box of a column as it scrolls, and does not begin again', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400);
+    const [first] = PLAN.cards;
+    const many = ids.slice(0, 200).map((id) => ({ ...first, id }) as (typeof PLAN.cards)[number]);
+    const { board: store } = await openFirstBoard(setup([{ ...PLAN, cards: many }]));
+    render(KanbanHarness, { props: { board: store, viewId: viewCalled(store, 'Board').id } });
+    const box = document.querySelector('[data-column-cards="todo"]') ?? document.body;
+    const drawn = () => [...box.querySelectorAll('[data-card]')].at(-1)?.getAttribute('data-card');
+    const before = [FakeResizeObserver.made.length, drawn()];
+    box.scrollTop = 9000;
+    await fireEvent.scroll(box);
+    expect(FakeResizeObserver.made).toHaveLength(Number(before[0]));
+    expect(drawn()).not.toBe(before[1]);
   });
 
   it('draws of a column the cards that reach the band, and stands for every other', () => {

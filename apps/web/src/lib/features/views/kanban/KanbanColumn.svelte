@@ -149,7 +149,12 @@
   const isAtEnd = (el: HTMLElement): boolean =>
     el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
   const watchViewport = watchColumnViewport((height) => {
-    band = bandFor(band, scrolled, height);
+    // Not followed: read as the box is attached, it would attach the box anew at every move.
+    band = bandFor(
+      untrack(() => band),
+      scrolled,
+      height,
+    );
   });
   const cardHeights = new WindowHeights(
     (cardId) => guesses?.get(cardId),
