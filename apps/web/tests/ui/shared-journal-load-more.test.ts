@@ -75,16 +75,30 @@ it('keeps the rows loaded where more of them fail to come, and asks for the same
   expect(notice).toHaveTextContent('This could not be loaded.');
   expect(shown()).toEqual(['A']);
 
-  // Gone while it asks again, back where that fails too, and gone for good once the rows are there.
-  listEntries.mockRejectedValueOnce(new Error('offline'));
-  await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  await screen.findByTestId('shared-journal-more-failed');
+  // The same button stays while it asks again, taking no second press, and keeps the focus where
+  // that fails too; once the rows are there it goes, and the first of them has the focus.
+  const again = screen.getByRole('button', { name: 'Try again' });
+  again.focus();
+  const reading = holdNext(listEntries);
+  await fireEvent.click(again);
+  expect(again).toHaveAttribute('aria-disabled', 'true');
+  expect(notice).toHaveTextContent('Loading…');
+  await fireEvent.click(again);
+  reading.refuse(new Error('offline'));
+  await waitFor(() => {
+    expect(notice).toHaveTextContent('This could not be loaded.');
+  });
+  expect(again).toHaveFocus();
+  expect(again).not.toHaveAttribute('aria-disabled');
   listEntries.mockResolvedValueOnce(pageOf('B'));
-  await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await fireEvent.click(again);
   await waitFor(() => {
     expect(shown()).toEqual(['A', 'B']);
   });
-  expect(screen.queryByTestId('shared-journal-more-failed')).toBeNull();
+  expect(again).not.toBeInTheDocument();
+  await waitFor(() => {
+    expect(screen.getAllByTestId('journal-timeline-item')[1]).toHaveFocus();
+  });
   expect(asked()).toEqual([undefined, 'a', 'a', 'a']);
 });
 

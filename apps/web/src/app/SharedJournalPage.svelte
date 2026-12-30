@@ -3,7 +3,7 @@
   loaded lazily by `SharedApp.svelte`. Author identities are redacted by the server.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
 
   import BodyView from '$lib/editor/BodyView.svelte';
   import type { ReferenceDrawing } from '$lib/editor/reference-chip.ts';
@@ -42,7 +42,10 @@
   let tags = $state.raw<JournalTagCount[]>([]);
   let hasMore = $state(false);
   let loadingMore = $state(false);
-  /** The last "Load more" failed: the rows loaded stay, and the same ones can be asked for again. */
+  /**
+   * The last "Load more" failed: the rows loaded stay, and the same ones can be asked for again.
+   * It is so until they come or the list is read anew, so that "Try again" keeps the focus.
+   */
   let moreFailed = $state(false);
   let nextBeforeRecordedAt: number | undefined;
   let nextBeforeId: string | undefined;
@@ -171,7 +174,6 @@
     if (nextBeforeRecordedAt === undefined || !nextBeforeId) return;
     const seq = listSeq;
     loadingMore = true;
-    moreFailed = false;
     const bounds = monthBounds(monthFilter);
     try {
       const api = await backend.sharedJournal();
@@ -189,11 +191,23 @@
       hasMore = page.hasMore;
       nextBeforeRecordedAt = page.nextBeforeRecordedAt;
       nextBeforeId = page.nextBeforeId;
+      moreFailed = false;
     } catch {
       if (seq === listSeq) moreFailed = true;
     } finally {
       if (seq === listSeq) loadingMore = false;
     }
+  }
+
+  /** "Try again": once the rows are there it goes, and the focus it had is on the first of them. */
+  async function retryMore(button: HTMLElement): Promise<void> {
+    const focused = document.activeElement === button;
+    const loaded = entries.length;
+    await loadMore();
+    await tick();
+    const next = entries[loaded];
+    if (!focused || button.isConnected || !next) return;
+    document.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(next.id)}"]`)?.focus();
   }
 
   $effect(() => {
@@ -254,13 +268,18 @@
     class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t p-3"
     data-testid="shared-journal-more-failed"
   >
-    <p class="text-sm text-destructive" role="alert">{m.app_problem_load()}</p>
+    <!-- Said again where it fails again: the words change while the rows are asked for. -->
+    <p class={['text-sm', !loadingMore && 'text-destructive']} role="alert">
+      {loadingMore ? m.app_loading() : m.app_problem_load()}
+    </p>
+    <!-- Not `disabled` meanwhile: a browser takes the focus from a button that is. -->
     <Button
       variant="outline"
       size="sm"
-      class="roomy:min-h-touch"
-      onclick={() => {
-        void loadMore();
+      class="aria-disabled:opacity-50 roomy:min-h-touch"
+      aria-disabled={loadingMore ? 'true' : undefined}
+      onclick={(event: MouseEvent & { currentTarget: HTMLElement }) => {
+        void retryMore(event.currentTarget);
       }}
     >
       {m.app_retry()}

@@ -331,7 +331,7 @@ test('a property is added, named, changed to another kind after a warning, and d
 
   // To a select: the text becomes an option. The reader is told what happens to the values and confirms.
   await choose('type');
-  await types.locator('[data-type="select"]').click();
+  await pressAtRest(types.locator('[data-type="select"]'));
   await expect(confirm).toContainText('from "Text" to "Select"');
   await expect(confirm).toContainText('Values kept: 1. Values removed: 0.');
   await answer('Change property');
@@ -344,9 +344,9 @@ test('a property is added, named, changed to another kind after a warning, and d
   // To a date: nothing of an option can be a date. The reader is told, and may still say no.
   await notes.getByTestId('property-name').click();
   await expect(menu.locator('[data-action="type"]')).toContainText('Select');
-  await menu.locator('[data-action="type"]').click();
+  await pressAtRest(menu.locator('[data-action="type"]'));
   await expect(types.locator('[data-type="select"]')).toHaveAttribute('aria-checked', 'true');
-  await types.locator('[data-type="date"]').click();
+  await pressAtRest(types.locator('[data-type="date"]'));
   await expect(confirm).toContainText('Values kept: 0. Values removed: 1.');
   await answer('Cancel');
   await expect(notes).toHaveAttribute('data-property-type', 'select');
@@ -373,8 +373,8 @@ test('a name typed into the menu is kept when a kind is chosen right after', asy
   await chooseFromMenu(page, page.getByTestId('add-property'), 'url');
   const menu = page.getByTestId('property-menu');
   await menu.getByRole('textbox', { name: 'Property name' }).fill('Source');
-  await menu.locator('[data-action="type"]').click();
-  await page.getByTestId('property-types').locator('[data-type="text"]').click();
+  await pressAtRest(menu.locator('[data-action="type"]'));
+  await pressAtRest(page.getByTestId('property-types').locator('[data-type="text"]'));
   await expect(page.getByTestId('confirm-dialog')).toHaveCount(0);
   await expect(property(page, 'Source')).toHaveAttribute('data-property-type', 'text');
   await expect(property(page, 'URL')).toHaveCount(0);
