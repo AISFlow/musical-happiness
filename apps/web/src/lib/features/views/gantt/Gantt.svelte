@@ -41,6 +41,7 @@
   import { BarDrag } from './bar-drag.svelte.ts';
   import { BarFocus } from './bar-focus.svelte.ts';
   import { GanttChart } from './chart.svelte.ts';
+  import { ChartWindow } from './chart-window.svelte.ts';
   import { GanttDateChange } from './date-change.svelte.ts';
   import { DaysHold } from './days-hold.svelte.ts';
   import { DaysInSight } from './days-in-sight.svelte.ts';
@@ -209,7 +210,9 @@
     const detach = drag.attach(element);
     const lookAway = sight.attach(element);
     const letGo = hold.attach(element);
+    const unwatch = win.attach(element);
     return () => {
+      unwatch();
       detach();
       lookAway();
       letGo();
@@ -289,6 +292,13 @@
     focusBar: (cardId) => {
       focus.focusBar(cardId);
     },
+  });
+  const win = new ChartWindow({
+    chart: () => chart,
+    pins: () => [focus.stop, focus.opened, dragged?.id],
+    keptArrows: () => [arrowEdit.stop, arrowEdit.activeKey],
+    room: daysRoom,
+    rem,
   });
   const toggleParent = (cardId: string): void => {
     arrowEdit.close(cardId);
@@ -377,6 +387,7 @@
       <GanttCanvas
         {board}
         {chart}
+        {win}
         {plan}
         {axis}
         {today}

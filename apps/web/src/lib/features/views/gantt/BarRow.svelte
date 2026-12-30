@@ -58,6 +58,8 @@
 
   interface Props {
     line: CardLine;
+    /** Where the row stands among all of the list, while not all of them are drawn. */
+    place?: { at: number; of: number };
     /** Width of the chart axis in rem, used to keep milestone labels inside the canvas. */
     axisWidth?: number;
     /** Whether single-day point cards render as milestone diamonds (`◆`). */
@@ -100,6 +102,7 @@
 
   let {
     line,
+    place,
     axisWidth = Infinity,
     milestones = true,
     current,
@@ -197,6 +200,8 @@
 
 <li
   data-row={line.id}
+  aria-posinset={place?.at}
+  aria-setsize={place?.of}
   data-level={line.showIndent ? line.level : undefined}
   class="group/row group/card relative z-1 flex h-(--gantt-row) border-b border-border/60 can-hover:hover:bg-muted/40"
 >

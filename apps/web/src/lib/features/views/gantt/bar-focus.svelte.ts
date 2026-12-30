@@ -44,9 +44,9 @@ export class BarFocus {
    * (`data-card`), and the card gives the focus back to it when it closes:
    * that is where the card is listed now.
    */
-  #opened = $state<string | undefined>(undefined);
+  opened = $state<string | undefined>(undefined);
   readonly openedUndated = $derived.by(() => {
-    const opened = this.#opened;
+    const opened = this.opened;
     return opened !== undefined && !this.#source.chart().bars.has(opened) ? opened : undefined;
   });
 
@@ -112,7 +112,7 @@ export class BarFocus {
   };
 
   readonly openCard = (cardId: string): void => {
-    this.#opened = cardId;
+    this.opened = cardId;
     this.#source.onOpenCard(cardId);
   };
 
@@ -149,13 +149,19 @@ export class BarFocus {
     if (hidden > 0) scroller.scrollLeft -= hidden + this.#source.rem() / 2;
   };
 
+  /** Focuses a bar: at once where it is drawn, else once it is, as the bar the Tab key stops on. */
   focusBar(cardId: string | undefined): void {
     if (cardId === undefined) return;
     this.#focused = cardId;
-    this.#source
-      .scroller()
-      ?.querySelector<HTMLElement>(`[data-bar="${CSS.escape(cardId)}"]`)
-      ?.focus();
+    const bar = (): HTMLElement | null | undefined =>
+      this.#source.scroller()?.querySelector<HTMLElement>(`[data-bar="${CSS.escape(cardId)}"]`);
+    const drawn = bar();
+    if (drawn) drawn.focus();
+    else {
+      void tick().then(() => {
+        if (this.#focused === cardId) bar()?.focus();
+      });
+    }
   }
 
   /**

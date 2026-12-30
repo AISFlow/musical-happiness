@@ -19,6 +19,8 @@
   import type { BarFocus } from './bar-focus.svelte.ts';
   import BarRow from './BarRow.svelte';
   import type { GanttChart } from './chart.svelte.ts';
+  import type { ChartWindow } from './chart-window.svelte.ts';
+  import { BLOCK } from './chart-window.ts';
   import GroupRow from './GroupRow.svelte';
   import type { GanttPlan } from './plan.svelte.ts';
 
@@ -34,6 +36,7 @@
   interface Props {
     board: BoardStore;
     chart: GanttChart;
+    win: ChartWindow;
     plan: GanttPlan;
     axis: Axis;
     today: CalendarDate;
@@ -56,6 +59,7 @@
   let {
     board,
     chart,
+    win,
     plan,
     axis,
     today,
@@ -110,7 +114,7 @@
         ></div>
       </div>
       <Arrows
-        arrows={chart.arrows}
+        arrows={win.arrows}
         width={axis.width}
         rows={chart.rows.length}
         activeKey={arrowEdit.activeKey}
@@ -120,39 +124,48 @@
         <div class="sticky left-0 h-full w-(--gantt-title) border-r bg-background"></div>
       </div>
       <ul role="list" aria-label={m.gantt_rows()} class="relative">
-        {#each chart.blocks as block, at (at)}
-          <div
-            role="presentation"
-            class="[contain-intrinsic-block-size:calc(var(--gantt-row)*var(--rows))] [content-visibility:auto]"
-            style:--rows={block.length}
-          >
-            {#each block as line (`${line.kind}:${line.id}`)}
-              {#if line.kind === 'group'}
-                <GroupRow {line} />
-              {:else}
-                <BarRow
-                  {line}
-                  axisWidth={axis.width}
-                  {milestones}
-                  current={line.id === focus.stop}
-                  href={cardHref(line.id)}
-                  viaTitle={line.id === focus.viaTitle}
-                  pointed={line.id === focus.pointed}
-                  onopen={focus.openCard}
-                  onopentitle={focus.openFromTitle}
-                  onkeys={focus.barKeys}
-                  onfocused={focus.barFocused}
-                  onpressed={focus.barPressed}
-                  {ontoggle}
-                  draggable={writable}
-                  menu={board.canEdit ? rowMenu : undefined}
-                  critical={plan.isCritical(line.id)}
-                  ghost={plan.ghostOf(line.id)}
-                  dragged={dragged?.id === line.id ? dragged : undefined}
-                />
-              {/if}
-            {/each}
-          </div>
+        {#each win.pieces as piece (piece.kind === 'block' ? piece.at : piece.key)}
+          {@const block = piece.kind === 'block' ? (chart.blocks[piece.at] ?? []) : []}
+          {#if piece.kind === 'blank'}
+            <div role="presentation" style:height="calc(var(--gantt-row) * {piece.rows})"></div>
+          {:else}
+            <div
+              role="presentation"
+              class="[contain-intrinsic-block-size:calc(var(--gantt-row)*var(--rows))] [content-visibility:auto]"
+              style:--rows={block.length}
+            >
+              {#each block as line, index (`${line.kind}:${line.id}`)}
+                {@const place = win.windowed
+                  ? { at: piece.at * BLOCK + index + 1, of: chart.lines.length }
+                  : undefined}
+                {#if line.kind === 'group'}
+                  <GroupRow {line} {place} />
+                {:else}
+                  <BarRow
+                    {line}
+                    {place}
+                    axisWidth={axis.width}
+                    {milestones}
+                    current={line.id === focus.stop}
+                    href={cardHref(line.id)}
+                    viaTitle={line.id === focus.viaTitle}
+                    pointed={line.id === focus.pointed}
+                    onopen={focus.openCard}
+                    onopentitle={focus.openFromTitle}
+                    onkeys={focus.barKeys}
+                    onfocused={focus.barFocused}
+                    onpressed={focus.barPressed}
+                    {ontoggle}
+                    draggable={writable}
+                    menu={board.canEdit ? rowMenu : undefined}
+                    critical={plan.isCritical(line.id)}
+                    ghost={plan.ghostOf(line.id)}
+                    dragged={dragged?.id === line.id ? dragged : undefined}
+                  />
+                {/if}
+              {/each}
+            </div>
+          {/if}
         {:else}
           <li
             data-testid="gantt-empty"
@@ -164,7 +177,7 @@
         {/each}
       </ul>
       <ArrowControls
-        arrows={chart.arrows}
+        arrows={win.arrows}
         width={axis.width}
         rows={chart.rows.length}
         editable={relationsEditable}
@@ -172,6 +185,8 @@
         selectedKey={arrowEdit.open ? arrowEdit.editing?.key : undefined}
         hoveredKey={arrowEdit.hovered}
         focusedKey={arrowEdit.focused}
+        stopKey={arrowEdit.stop}
+        onkeys={arrowEdit.arrowKeys}
         onhover={arrowEdit.setHovered}
         onfocuskey={arrowEdit.setFocused}
         onselect={arrowEdit.select}

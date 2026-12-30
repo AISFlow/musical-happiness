@@ -42,6 +42,7 @@ import type { BoardStore } from '$lib/state/board.svelte.ts';
 import { Placed } from '../calendar/placed.ts';
 
 import { buildArrowLines, type ArrowLine } from './arrow-lines.ts';
+import { BLOCK } from './chart-window.ts';
 import { Kept } from './kept.ts';
 import { daysLabel } from './names.ts';
 
@@ -115,9 +116,6 @@ export interface GroupLine {
 }
 
 export type ChartLine = CardLine | GroupLine;
-
-/** How many rows stand in one block of the list (Gantt.svelte). */
-const BLOCK = 25;
 
 const PERSON_KINDS: readonly string[] = ['person', 'createdBy', 'updatedBy'];
 
@@ -412,7 +410,7 @@ export class GanttChart {
     this.#keptLines.keep(this.#linesNow(), (line) => `${line.kind}:${line.id}`),
   );
 
-  /** The rows in blocks, for the list to skip the ones that are out of view. */
+  /** The rows in blocks, for the list to leave out the ones that are out of view (chart-window.ts). */
   readonly blocks = $derived.by<ChartLine[][]>(() => {
     const blocks: ChartLine[][] = [];
     for (let at = 0; at < this.lines.length; at += BLOCK) {

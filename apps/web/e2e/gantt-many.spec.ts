@@ -1,8 +1,9 @@
 /**
- * A Gantt view of a board of 2,000 cards on the in-memory backend: every bar
- * and arrow is drawn, and how long the chart takes to draw, to scroll a
- * frame, to take a change to one card and to draw a frame while a bar is
- * dragged is measured and printed (`[gantt 2000] …`, for a person to read).
+ * A Gantt view of a board of 5,000 cards on the in-memory backend: the bars
+ * and arrows near what is in sight are drawn and no others, and how long the
+ * chart takes to draw, to scroll a frame, to take a change to one card and to
+ * draw a frame while a bar is dragged is measured and printed
+ * (`[gantt 5000] …`, for a person to read).
  */
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 
@@ -11,14 +12,16 @@ import { arrows, bar, bars, gantt, scroller, type Backend, type Dev } from './ga
 import { fitPane, nextFrame, paneOf } from './kanban.support.ts';
 
 // No trace: it takes a picture of the page at every action of the test, and
-// at 2,000 rows each picture takes a third of a second of the page's frames,
+// at thousands of rows each picture takes a third of a second of the page's frames,
 // which a drag (an action at every step) would be measured with.
 test.use({ timezoneId: 'Asia/Seoul', locale: 'en-US', trace: 'off' });
 
-const MANY = 2000;
+const MANY = 5000;
+/** More rows than are ever drawn at once: three screens, and those by the focus and the first. */
+const DRAWN = 200;
 
 /**
- * Gives a board the page is not showing 2,000 dated cards, each coming after
+ * Gives a board the page is not showing 5,000 dated cards, each coming after
  * the one before it, and a Gantt view of them; then shows that view, by the
  * app's own way of going to an address. Answers how long the view took to
  * be drawn, in milliseconds.
@@ -83,13 +86,13 @@ async function openMany(page: Page, info: TestInfo): Promise<number> {
   const path = boardPath(made.boardId, made.viewId);
   // Timed on the page, from the change of address to the second frame after the last bar is there.
   const drawn = await page.evaluate(
-    ([address, count]) =>
+    (address) =>
       new Promise<number>((resolve) => {
         const started = performance.now();
         history.pushState(null, '', address);
         window.dispatchEvent(new PopStateEvent('popstate'));
         const look = (): void => {
-          if (document.querySelectorAll('[data-bar]').length < count) {
+          if (!document.querySelector('[data-bar]')) {
             requestAnimationFrame(look);
             return;
           }
@@ -101,10 +104,9 @@ async function openMany(page: Page, info: TestInfo): Promise<number> {
         };
         requestAnimationFrame(look);
       }),
-    [path, MANY] as const,
+    path,
   );
   await expect(gantt(page)).toBeVisible();
-  expect(await bars(page).count()).toBeGreaterThanOrEqual(MANY);
   return drawn;
 }
 
@@ -184,13 +186,111 @@ function summary(times: number[]): { median: number; p95: number; max: number } 
   return { median: at(0.5), p95: at(0.95), max: at(1) };
 }
 
-test('a board of 2,000 cards draws every bar and arrow, and scrolls in frames that are measured', async ({
+/** How many rows and arrows are drawn, and whether a bar is in the middle of what is in sight. */
+const drawnNow = (page: Page): Promise<{ rows: number; arrows: number; inSight: boolean }> =>
+  scroller(page).evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const at = (part: number) => box.top + box.height * part;
+    const middles = [...element.querySelectorAll('[data-row]')].map((row) => {
+      const { top, bottom } = row.getBoundingClientRect();
+      return (top + bottom) / 2;
+    });
+    return {
+      rows: middles.length,
+      arrows: element.querySelectorAll('[data-arrow]').length,
+      inSight: middles.some((middle) => middle > at(0.4) && middle < at(0.6)),
+    };
+  });
+/** Something is drawn in the middle of what is in sight, and no more than a window of the chart. */
+async function isWindow(page: Page): Promise<void> {
+  await expect.poll(async () => (await drawnNow(page)).inSight).toBe(true);
+  const { rows, arrows } = await drawnNow(page);
+  expect(rows).toBeLessThan(DRAWN);
+  expect(arrows).toBeLessThan(DRAWN);
+}
+
+/** Scrolls the chart down to `part` of its height. */
+async function scrollTo(page: Page, part: number): Promise<void> {
+  await scroller(page).evaluate((element, to) => {
+    element.scrollTop = element.scrollHeight * to;
+  }, part);
+}
+
+test('a board of 5,000 cards draws the rows and arrows near sight, and loses no focus', async ({
+  page,
+}, info) => {
+  test.setTimeout(180_000);
+  await openMany(page, info);
+  await expect(gantt(page)).toHaveAttribute('data-edges', String(MANY - 1));
+  await isWindow(page);
+  await expect(arrows(page)).not.toHaveCount(0);
+
+  // The focus stays in a row scrolled far away, and the keys go to rows not drawn.
+  await scrollTo(page, 0);
+  await isWindow(page);
+  await bars(page).first().focus();
+  await scrollTo(page, 0.5);
+  await isWindow(page);
+  await expect(bars(page).first()).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(bars(page).last()).toBeFocused();
+  await expect(bars(page).last()).toBeInViewport();
+  // The board had dated cards of its own besides.
+  const last = gantt(page).locator('[data-row]').last();
+  const [row, rows] = await last.evaluate((row) => [row.ariaPosInSet, row.ariaSetSize]);
+  expect(row).toBe(rows);
+  expect(Number(rows)).toBeGreaterThanOrEqual(MANY);
+
+  // The arrows are drawn as high as the rows are, also after blocks of rows
+  // were drawn and left out again on the way down.
+  const heights = async (): Promise<{ rows: number; arrows: number }> => ({
+    rows: (await gantt(page).getByRole('list').boundingBox())?.height ?? 0,
+    arrows: (await page.getByTestId('gantt-arrows').boundingBox())?.height ?? -1,
+  });
+  await scrollTo(page, 0);
+  expect((await heights()).arrows).toBeCloseTo((await heights()).rows, 0);
+
+  // A focused bar keeps the focus when a card above it leaves the chart and
+  // its row moves from one block of rows to the one before.
+  const kept = bars(page).nth(10);
+  const keptId = (await kept.getAttribute('data-bar')) ?? '';
+  await kept.focus();
+  await page.evaluate(async () => {
+    const store = (window as unknown as { fvociDev: Dev }).fvociDev.workspace.board;
+    const due = store.board.cardProperties.find((property) => property.name === 'Publishing day');
+    const first = document.querySelector('[data-bar]')?.getAttribute('data-bar');
+    if (!due || !first) throw new Error('nothing to take the date from');
+    await store.setCardProperty(first, due.id, undefined);
+  });
+  await expect(bars(page).nth(9)).toHaveAttribute('data-bar', keptId);
+  await expect(bars(page).nth(9)).toBeFocused();
+  // So does the title of a row, which has the focus after a card opened from it has closed.
+  const title = gantt(page).locator('[data-row-title]').nth(10);
+  const titleText = await title.textContent();
+  await title.click();
+  const cardDialog = page.getByTestId('card-dialog');
+  await expect(cardDialog.locator('[data-card-title]')).toBeVisible();
+  await cardDialog.press('Escape');
+  await expect(cardDialog).toHaveCount(0);
+  await expect(title).toBeFocused();
+  await page.evaluate(async () => {
+    const store = (window as unknown as { fvociDev: Dev }).fvociDev.workspace.board;
+    const due = store.board.cardProperties.find((property) => property.name === 'Publishing day');
+    const first = document.querySelector('[data-bar]')?.getAttribute('data-bar');
+    if (!due || !first) throw new Error('nothing to take the date from');
+    await store.setCardProperty(first, due.id, undefined);
+  });
+  const moved = gantt(page).locator('[data-row-title]').nth(9);
+  await expect(moved).toHaveText(titleText ?? '');
+  await expect(moved).toBeFocused();
+  expect((await heights()).arrows).toBeCloseTo((await heights()).rows, 0);
+});
+
+test('a board of 5,000 cards scrolls, edits and drags in frames that are measured', async ({
   page,
 }, info) => {
   test.setTimeout(180_000);
   const drawn = await openMany(page, info);
-  await expect(gantt(page)).toHaveAttribute('data-edges', String(MANY - 1));
-  await expect(arrows(page)).toHaveCount(MANY - 1);
   // The frames are the page's own.
   expect(await page.evaluate(() => String(Reflect.get(window, 'requestAnimationFrame')))).toContain(
     '[native code]',
@@ -207,51 +307,7 @@ test('a board of 2,000 cards draws every bar and arrow, and scrolls in frames th
   expect(to.top - from.top).toBeGreaterThanOrEqual(120 * 90);
   expect(to.left - from.left).toBeGreaterThanOrEqual(120 * 40);
 
-  // The arrows are drawn as high as the rows are, also after blocks of rows
-  // were drawn and skipped again on the way down.
-  const heights = async (): Promise<{ rows: number; arrows: number }> => ({
-    rows: (await gantt(page).getByRole('list').boundingBox())?.height ?? 0,
-    arrows: (await page.getByTestId('gantt-arrows').boundingBox())?.height ?? -1,
-  });
-  await scroller(page).evaluate((element) => {
-    element.scrollTop = 0;
-  });
-  expect((await heights()).arrows).toBeCloseTo((await heights()).rows, 0);
-
-  // A focused bar keeps the focus when a card above it leaves the chart and
-  // its row moves from one block of rows to the one before.
-  const kept = bars(page).nth(25);
-  const keptId = (await kept.getAttribute('data-bar')) ?? '';
-  await kept.focus();
-  await page.evaluate(async () => {
-    const store = (window as unknown as { fvociDev: Dev }).fvociDev.workspace.board;
-    const due = store.board.cardProperties.find((property) => property.name === 'Publishing day');
-    const first = document.querySelector('[data-bar]')?.getAttribute('data-bar');
-    if (!due || !first) throw new Error('nothing to take the date from');
-    await store.setCardProperty(first, due.id, undefined);
-  });
-  await expect(bars(page).nth(24)).toHaveAttribute('data-bar', keptId);
-  await expect(bars(page).nth(24)).toBeFocused();
-  // So does the title of a row, which has the focus after a card opened from it has closed.
-  const title = gantt(page).locator('[data-row-title]').nth(25);
-  const titleText = await title.textContent();
-  await title.click();
-  const cardDialog = page.getByTestId('card-dialog');
-  await expect(cardDialog.locator('[data-card-title]')).toBeVisible();
-  await cardDialog.press('Escape');
-  await expect(cardDialog).toHaveCount(0);
-  await expect(title).toBeFocused();
-  await page.evaluate(async () => {
-    const store = (window as unknown as { fvociDev: Dev }).fvociDev.workspace.board;
-    const due = store.board.cardProperties.find((property) => property.name === 'Publishing day');
-    const first = document.querySelector('[data-bar]')?.getAttribute('data-bar');
-    if (!due || !first) throw new Error('nothing to take the date from');
-    await store.setCardProperty(first, due.id, undefined);
-  });
-  const moved = gantt(page).locator('[data-row-title]').nth(24);
-  await expect(moved).toHaveText(titleText ?? '');
-  await expect(moved).toBeFocused();
-  expect((await heights()).arrows).toBeCloseTo((await heights()).rows, 0);
+  await isWindow(page);
 
   // One card renamed: how long the page is busy before it can draw again.
   const renamed = await page.evaluate(async () => {
@@ -267,10 +323,11 @@ test('a board of 2,000 cards draws every bar and arrow, and scrolls in frames th
         };
       }
     ).fvociDev.workspace.board;
-    const card = store.cards.find((each) => each.title === 'Task 1000');
+    const shown = document.querySelectorAll('[data-bar]')[5]?.getAttribute('data-bar');
+    const card = store.cards.find((each) => each.id === shown);
     if (!card) throw new Error('no card to rename');
     const started = performance.now();
-    const written = store.setCardTitle(card.id, 'Task 1000, renamed');
+    const written = store.setCardTitle(card.id, 'One of many, renamed');
     await new Promise((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(resolve));
     });
@@ -278,12 +335,10 @@ test('a board of 2,000 cards draws every bar and arrow, and scrolls in frames th
     await written;
     return Math.round(busy);
   });
-  await expect(bar(page, 'Task 1000, renamed')).toHaveCount(1);
+  await expect(bar(page, 'One of many, renamed')).toHaveCount(1);
 
   // A bar dragged across 240 pixels, a step a frame, after the same moves without a press.
-  await scroller(page).evaluate((element) => {
-    element.scrollTop = 0;
-  });
+  await scrollTo(page, 0);
   const dragged = bars(page).nth(3);
   await dragged.scrollIntoViewIfNeeded();
   // Its middle in the middle of the days in sight: not under the titles, nor near an edge.
@@ -312,8 +367,8 @@ test('a board of 2,000 cards draws every bar and arrow, and scrolls in frames th
     dragFrameMs: drag,
   };
   // Printed for a person to read, with the output of the run.
-  process.stdout.write(`[gantt 2000] ${JSON.stringify(figures)}\n`);
-  info.annotations.push({ type: 'gantt 2000', description: JSON.stringify(figures) });
+  process.stdout.write(`[gantt ${String(MANY)}] ${JSON.stringify(figures)}\n`);
+  info.annotations.push({ type: `gantt ${String(MANY)}`, description: JSON.stringify(figures) });
   // Generous bounds: the figures are for reading, the bounds catch a chart that stopped scrolling.
   expect(down.median).toBeLessThan(100);
   expect(across.median).toBeLessThan(100);

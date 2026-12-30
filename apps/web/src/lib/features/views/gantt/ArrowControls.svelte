@@ -29,6 +29,10 @@
     selectedKey?: string;
     hoveredKey?: string;
     focusedKey?: string;
+    /** The arrow the Tab key stops on; the first drawn unless said. */
+    stopKey?: string;
+    /** A key pressed on the button of an arrow. */
+    onkeys?: (event: KeyboardEvent, key: string) => void;
     onhover?: (key: string | undefined) => void;
     onfocuskey?: (key: string | undefined) => void;
     onselect?: (arrow: ArrowLine, anchor: HTMLElement) => void;
@@ -46,6 +50,8 @@
     selectedKey,
     hoveredKey,
     focusedKey,
+    stopKey,
+    onkeys,
     onhover,
     onfocuskey,
     onselect,
@@ -54,14 +60,8 @@
   }: Props = $props();
 
   let overlay: HTMLDivElement | undefined;
-  let lastFocusedKey = $state<string | undefined>(undefined);
 
-  const tabStopKey = $derived.by(() => {
-    if (lastFocusedKey !== undefined && arrows.some((arrow) => arrow.key === lastFocusedKey)) {
-      return lastFocusedKey;
-    }
-    return arrows[0]?.key;
-  });
+  const tabStopKey = $derived(stopKey ?? arrows[0]?.key);
 
   function syncClip(node: HTMLDivElement): (() => void) | undefined {
     overlay = node;
@@ -90,25 +90,6 @@
         `[data-arrow-trigger][data-from="${CSS.escape(arrow.from)}"][data-to="${CSS.escape(arrow.to)}"]`,
       ) ?? null
     );
-  }
-
-  function triggerKeys(event: KeyboardEvent, index: number): void {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const last = arrows.length - 1;
-    const nextIndex = {
-      ArrowDown: Math.min(last, index + 1),
-      ArrowRight: Math.min(last, index + 1),
-      ArrowUp: Math.max(0, index - 1),
-      ArrowLeft: Math.max(0, index - 1),
-      Home: 0,
-      End: last,
-    }[event.key];
-    if (nextIndex === undefined) return;
-    event.preventDefault();
-    const target = arrows[nextIndex];
-    if (!target) return;
-    lastFocusedKey = target.key;
-    triggerFor(target)?.focus();
   }
 </script>
 
@@ -155,7 +136,7 @@
       </svg>
     {/if}
 
-    {#each arrows as arrow, index (arrow.key)}
+    {#each arrows as arrow (arrow.key)}
       {@const active =
         hoveredKey === arrow.key || focusedKey === arrow.key || selectedKey === arrow.key}
       {@const warning = arrow.late || arrow.loop}
@@ -198,7 +179,6 @@
             onpressed?.(event.currentTarget);
           }}
           onfocus={(event) => {
-            lastFocusedKey = arrow.key;
             onfocuskey?.(arrow.key);
             onfocused?.(event.currentTarget);
           }}
@@ -206,7 +186,7 @@
             if (focusedKey === arrow.key) onfocuskey?.(undefined);
           }}
           onkeydown={(event) => {
-            triggerKeys(event, index);
+            onkeys?.(event, arrow.key);
           }}
           onclick={(event) => {
             onselect?.(arrow, event.currentTarget);

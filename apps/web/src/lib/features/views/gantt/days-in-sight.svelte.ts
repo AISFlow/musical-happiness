@@ -26,10 +26,18 @@ export class DaysInSight {
     this.#source = source;
   }
 
-  /** The first and the last of them; undefined before the box is drawn. */
-  readonly days = $derived.by<Days | undefined>(() =>
-    daysInSight(this.#source.axis(), this.#box.left, this.#box.room),
-  );
+  /** The days last worked out. Not reactive. */
+  #last: Days | undefined;
+
+  /**
+   * The first and the last of them; undefined before the box is drawn. The same object while
+   * they are the same days: most scrolls move no day in or out, and nothing is said anew then.
+   */
+  readonly days = $derived.by<Days | undefined>(() => {
+    const next = daysInSight(this.#source.axis(), this.#box.left, this.#box.room);
+    if (next?.first !== this.#last?.first || next?.last !== this.#last?.last) this.#last = next;
+    return this.#last;
+  });
 
   /** Follows the box that scrolls, and the column of titles that takes from its width. */
   attach(scroller: HTMLElement): () => void {
