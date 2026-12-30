@@ -367,6 +367,8 @@ impl Deletion {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use fvoci_model::new_id;
     use fvoci_store::Tenant;
 
@@ -434,6 +436,46 @@ mod tests {
                 .expect("structures")
                 .is_empty(),
             "c1 structure lock pruned once last guard drops"
+        );
+    }
+
+    /// How many gates are taken and let go together, and by how many holders each: the
+    /// entry of a gate was left behind only when two of its holders ended within the
+    /// same few instructions, which a quarter of this many rounds did.
+    const ROUNDS: usize = 500;
+    const HOLDERS: usize = 4;
+
+    #[test]
+    fn a_gate_is_forgotten_when_its_holders_let_go_at_the_same_moment() {
+        let collab = test_collab();
+        let containers: Vec<String> = (0..ROUNDS).map(|_| new_id()).collect();
+        // The holders of a round wait for it in a loop, not asleep: woken from a sleep
+        // they would end one after the other.
+        let (holding, begun) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|scope| {
+            for _ in 0..HOLDERS {
+                scope.spawn(|| {
+                    for (round, container) in containers.iter().enumerate() {
+                        let held = collab.gate(Tenant::System, container);
+                        holding.fetch_add(1, Ordering::SeqCst);
+                        while begun.load(Ordering::Acquire) <= round {
+                            std::hint::spin_loop();
+                        }
+                        drop(held);
+                    }
+                });
+            }
+            for round in 0..ROUNDS {
+                while holding.load(Ordering::SeqCst) < HOLDERS * (round + 1) {
+                    std::hint::spin_loop();
+                }
+                begun.store(round + 1, Ordering::Release);
+            }
+        });
+        let left = collab.inner.gates.lock().expect("gates").len();
+        assert_eq!(
+            left, 0,
+            "of {ROUNDS} gates that {HOLDERS} holders let go together, {left} stayed in the map"
         );
     }
 

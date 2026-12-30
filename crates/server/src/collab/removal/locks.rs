@@ -37,19 +37,28 @@ impl LockMap {
 }
 
 /// Tracks one reference to a per-container [`RwLock`] and removes its map entry on drop
-/// when no other caller holds or waits on that key (`strong_count == 2` while the map
-/// mutex is held).
+/// when no other caller holds or waits on that key: the reference is let go while the
+/// map mutex is held, and the entry goes if the map's is then the only one.
 #[derive(Debug)]
 pub(super) struct TrackedLock {
     inner: Arc<super::super::Inner>,
     which: LockMap,
     key: (Tenant, String),
-    lock: Arc<RwLock<()>>,
+    /// `None` only once [`Drop::drop`] has let it go, under the map mutex.
+    lock: Option<Arc<RwLock<()>>>,
 }
 
 impl TrackedLock {
+    fn lock(&self) -> Arc<RwLock<()>> {
+        Arc::clone(
+            self.lock
+                .as_ref()
+                .expect("the lock is held until the tracked lock is dropped"),
+        )
+    }
+
     pub(super) async fn read_owned(self) -> ContainerReadGuard {
-        let guard = Arc::clone(&self.lock).read_owned().await;
+        let guard = self.lock().read_owned().await;
         ContainerReadGuard {
             _guard: guard,
             _tracked: self,
@@ -57,7 +66,7 @@ impl TrackedLock {
     }
 
     pub(super) async fn write_owned(self) -> ContainerWriteGuard {
-        let guard = Arc::clone(&self.lock).write_owned().await;
+        let guard = self.lock().write_owned().await;
         ContainerWriteGuard {
             _guard: guard,
             _tracked: self,
@@ -72,9 +81,16 @@ impl Drop for TrackedLock {
             .of(&self.inner)
             .lock()
             .expect("container locks are not poisoned");
-        // The map entry plus `self.lock`: nobody else holds or waits on this `RwLock`,
-        // and nobody can clone it out of the map while `map` is locked.
-        if Arc::strong_count(&self.lock) == 2 {
+        // Let go under the map mutex, not after it: a holder that ends at the same
+        // moment would count this reference while it waits to be dropped, and each of
+        // the two would leave the entry to the other.
+        drop(self.lock.take());
+        // The map's reference alone: nobody else holds or waits on this `RwLock`, and
+        // nobody can clone it out of the map while `map` is locked.
+        if map
+            .get(&self.key)
+            .is_some_and(|lock| Arc::strong_count(lock) == 1)
+        {
             map.remove(&self.key);
         }
     }
@@ -158,7 +174,7 @@ impl Collab {
             inner: Arc::clone(&self.inner),
             which,
             key,
-            lock,
+            lock: Some(lock),
         }
     }
 
