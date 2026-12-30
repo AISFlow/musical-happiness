@@ -1,5 +1,6 @@
 //! Measures one Rust source: the lines of the file and of every function in it.
 
+mod directory;
 mod include;
 mod kept;
 
@@ -10,7 +11,8 @@ use syn::ext::IdentExt as _;
 use syn::spanned::Spanned as _;
 use syn::visit::{self, Visit};
 
-use self::kept::{Declared, Directory};
+use self::directory::Directory;
+use self::kept::Declared;
 use super::{
     Kept, Length, Measured, Subject, TEST_MODULE, has_test_limits, is_example_file, is_test_file,
 };
@@ -139,17 +141,34 @@ impl Meter<'_> {
         ));
     }
 
+    /// Where and how `module` is declared, its files read from `directories`.
+    fn declared<'d>(&self, module: &syn::ItemMod, directories: &'d [Directory]) -> Declared<'d> {
+        Declared {
+            directories,
+            of_tests: is_for_tests(&module.attrs),
+            is_code: !(self.in_tests || self.is_example),
+            test_names_are_free: self.test_names_are_free,
+        }
+    }
+
+    /// Refuses a directory that a `#[path]` names for what is inside the inline module
+    /// `module`, read from `inside`, where no module may be kept
+    /// ([`kept::problem_of_directories`]).
+    fn refuse_directories(&mut self, module: &syn::ItemMod, inside: &[Directory]) {
+        let name = &module.ident;
+        if let Some(problem) = kept::problem_of_directories(&self.declared(module, inside)) {
+            let line = name.span().start().line;
+            (self.measured.refused)
+                .push(format!("{}:{line}: the module {name} {problem}", self.file));
+        }
+    }
+
     /// Refuses each file that the module `module`, declared without a body, is kept in
     /// where a module may not be ([`kept::problems_of`]), and notes the others, which
     /// have to be where they are read ([`Kept`]).
     fn refuse_kept(&mut self, module: &syn::ItemMod) {
         let name = &module.ident;
-        let declared = Declared {
-            directories: &self.directories,
-            of_tests: is_for_tests(&module.attrs),
-            is_code: !(self.in_tests || self.is_example),
-            test_names_are_free: self.test_names_are_free,
-        };
+        let declared = self.declared(module, &self.directories);
         let kept = kept::kept_paths(&module.attrs);
         let at = format!("{}:{}", self.file, name.span().start().line);
         let problems = kept::problems_of(&name.unraw().to_string(), &kept, &declared);
@@ -223,6 +242,7 @@ impl<'ast> Visit<'ast> for Meter<'_> {
             // A `#[path]` on an inline module names the directory of the modules inside.
             let named = kept::kept_paths(&node.attrs);
             let inside = Directory::inside(&self.directories, &name, &named);
+            self.refuse_directories(node, &inside);
             Some(std::mem::replace(&mut self.directories, inside))
         } else {
             self.refuse_kept(node);

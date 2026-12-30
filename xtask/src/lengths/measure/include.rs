@@ -29,6 +29,11 @@ pub(super) fn is_called_by(path: &syn::Path) -> bool {
 /// lets through the macro where a crate exports it itself (`pub use std::include;`) and
 /// another module imports that export under another name, and where `std` or `core`
 /// has another name itself (`use std as base; use base::include as bring;`).
+///
+/// Not seen either, as only the expansion would show it: such a `use` written by a
+/// macro (`macro_rules! alias { () => { use std::include as bring; }; }`). Only the
+/// `use` items of the source are read, and among the tokens of a macro `include as`
+/// may as well be a value of that name in a cast.
 pub(super) fn aliases_in(item: &syn::ItemUse) -> Vec<usize> {
     fn aliases(tree: &syn::UseTree, root: Option<&syn::Ident>, lines: &mut Vec<usize>) {
         match tree {

@@ -139,41 +139,6 @@ fn a_path_on_an_inline_module_names_the_directory_of_what_is_inside() {
     ] {
         assert_read_at(depth, file, around);
     }
-    // A module inside is where its name says, below the directory that was named.
-    for (source, read_as) in [
-        (
-            "#[path = \"../../../vendor\"]\nmod outer {\n    mod big;\n}",
-            "kept in big.rs, read as vendor/big.rs",
-        ),
-        (
-            "#[path = \"../../../vendor\"]\nmod outer {\n    mod inner { mod big; }\n}",
-            "kept in big.rs, read as vendor/inner/big.rs",
-        ),
-        (
-            "#[cfg_attr(unix, path = \"../../../vendor\")]\nmod outer {\n    mod big;\n}",
-            "kept in big.rs, read as vendor/big.rs",
-        ),
-        (
-            "#[path = \"/srv\"]\nmod outer {\n    mod big;\n}",
-            "kept in big.rs, read as /srv/big.rs",
-        ),
-        (
-            "#[path = \"tests\"]\nmod outer {\n    mod big;\n}",
-            "kept in big.rs, under a directory `tests`",
-        ),
-        (
-            "#[path = \"../examples\"]\nmod outer {\n    mod big;\n}",
-            "kept in big.rs, among the examples of a crate",
-        ),
-    ] {
-        let problems = refused(CODE, source);
-        assert_eq!(problems.len(), 1, "{source}: {problems:?}");
-        assert!(
-            problems[0].starts_with("crates/a/src/lib.rs:3: the module big is")
-                && problems[0].contains(read_as),
-            "{source}: {problems:?}"
-        );
-    }
     for (source, what) in [
         (
             "#[path = \"named\"]\nmod outer {\n    mod fine;\n    mod inner { mod fine; }\n}",
@@ -188,8 +153,13 @@ fn a_path_on_an_inline_module_names_the_directory_of_what_is_inside() {
             "a directory of tests, for a module of tests",
         ),
         (
-            "#[path = \"../../../vendor\"]\nmod outer {\n    fn kept_here() {}\n}",
-            "a directory with no module in it keeps no code",
+            "#[cfg_attr(test, path = \"tests\")]\nmod outer {\n    #[cfg(test)]\n    mod scenes;\n}",
+            "a directory of tests that only a build of tests reads from",
+        ),
+        (
+            "macro_rules! declare { ($name:ident) => { mod $name; }; }\n\
+             #[path = \"named\"]\nmod outer {\n    declare!(fine);\n}",
+            "a module that a macro declares, in a directory that is measured",
         ),
         ("mod outer {\n    mod fine;\n}", "no directory was named"),
     ] {
@@ -292,4 +262,63 @@ fn a_kept_file_has_to_be_where_the_measure_reads_it() {
             "{problems:?}"
         );
     }
+}
+
+#[test]
+fn a_file_that_only_some_builds_read_is_asked_for_where_each_reads_it() {
+    let empty = ("xtask/src/main.rs", "fn main() {}\n");
+    let imp = "fn imp() {}\n";
+    // No build reads `app/os/imp.rs`: the conditions leave none that takes neither. The
+    // measure cannot tell, so it asks for the file and says which build would read it.
+    let chosen = "#[cfg_attr(unix, path = \"unix\")]\n#[cfg_attr(not(unix), path = \"other\")]\n\
+                  mod os {\n    #[path = \"imp.rs\"]\n    pub mod imp;\n}\n";
+    let there = [
+        ("crates/a/src/unix/imp.rs", imp),
+        ("crates/a/src/other/imp.rs", imp),
+        empty,
+    ];
+    let problems = refused_in(
+        "lengths-chosen-directories",
+        &[&[(MODULE_FILE, chosen)], &there[..]].concat(),
+    );
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].starts_with(
+            "crates/a/src/app.rs:5: the module imp is kept in imp.rs, read as \
+             crates/a/src/app/os/imp.rs, where there is no file: a build that takes none of \
+             the #[cfg_attr]s"
+        ),
+        "{problems:?}"
+    );
+    // With one of the two written without its condition, no build reads it by the name.
+    let always = chosen.replace(
+        "#[cfg_attr(not(unix), path = \"other\")]",
+        "#[path = \"other\"]",
+    );
+    let problems = refused_in(
+        "lengths-one-directory-always",
+        &[&[(MODULE_FILE, always.as_str())], &there[..]].concat(),
+    );
+    assert_eq!(problems, Vec::<String>::new());
+
+    // The same of a module itself: every `#[path]` of it is chosen, so a build that
+    // takes none reads it by its name, below the directory that was named.
+    let named = "#[path = \"named\"]\nmod outer {\n    #[cfg_attr(unix, path = \"unix.rs\")]\n    mod big;\n}\n";
+    let unix = ("crates/a/src/named/unix.rs", imp);
+    let problems = refused_in("lengths-chosen-file", &[(CODE, named), unix, empty]);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].starts_with(
+            "crates/a/src/lib.rs:4: the module big is kept in big.rs, read as \
+             crates/a/src/named/big.rs or crates/a/src/named/big/mod.rs, where there is no \
+             file: a build that takes none of the #[cfg_attr]s"
+        ),
+        "{problems:?}"
+    );
+    let by_name = ("crates/a/src/named/big.rs", imp);
+    let problems = refused_in(
+        "lengths-chosen-file-and-name",
+        &[(CODE, named), unix, by_name, empty],
+    );
+    assert_eq!(problems, Vec::<String>::new());
 }

@@ -5,6 +5,7 @@ use crate::files::testing::{scratch, write};
 mod directories;
 mod include;
 mod kept;
+mod named;
 
 const CODE: &str = "crates/a/src/lib.rs";
 
