@@ -304,13 +304,9 @@ describe('a board of 5,000 cards', () => {
     const heights = cards.map(() => 92);
     const inSight = cardsBetween(topsOf(heights), 200_000, 202_400);
     const pieces = piecesOf(cards, [], -1, drawnRuns(MANY, inSight, [7]), heights);
-    const drawn = pieces.flatMap((piece) => (piece.kind === 'card' ? [piece.position] : []));
-    expect(drawn).toEqual([...range(4, 11), ...range(2000, 2024)]);
+    const drawn = pieces.flatMap((piece) => (piece.kind === 'card' ? [piece.card.id] : []));
+    expect(drawn).toEqual([...ids.slice(4, 11), ...ids.slice(2000, 2024)]);
     const left = pieces.reduce((sum, piece) => sum + (piece.kind === 'blank' ? piece.cards : 0), 0);
     expect(left + drawn.length).toBe(MANY);
   });
-
-  function range(from: number, to: number): number[] {
-    return Array.from({ length: to - from }, (_, step) => from + step);
-  }
 });
