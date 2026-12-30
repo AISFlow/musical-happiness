@@ -19,6 +19,7 @@ import {
   todayInTimeZone,
 } from '../../logic/course-schedule.ts';
 import { daysBetween, parseCalendarDate, type CalendarDate } from '../../logic/dates.ts';
+import { effectiveTimeZone } from '../schedule-day.svelte.ts';
 import {
   MAX_SCHEDULE_SPAN_DAYS,
   type CourseSchedule,
@@ -59,8 +60,9 @@ function mustBeEnrolled(world: World, userId: string, courseId: string): void {
   }
 }
 
+/** In the zone of the settings, or where those say `auto` in the one a request names: the device's. */
 function callerToday(world: World, userId: string): CalendarDate {
-  return todayInTimeZone(world.now(), settingsOf(world, userId).timeZone);
+  return todayInTimeZone(world.now(), effectiveTimeZone(settingsOf(world, userId).timeZone));
 }
 
 function checkDateField(field: string, raw: string): CalendarDate {
@@ -381,6 +383,7 @@ export function memoryGetWorkspaceLearningToday(
         scheduledDate,
         myPlannedDate,
         effectiveDate,
+        lastPosition: row?.lastPosition ?? null,
       };
       if (effectiveDate === today) todayUnits.push(item);
       else if (effectiveDate < today) overdueUnits.push(item);

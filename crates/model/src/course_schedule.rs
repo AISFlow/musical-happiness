@@ -164,6 +164,13 @@ impl StudyDays {
         };
         (self.0 & bit) != 0
     }
+
+    /// Returns the first study day from `day` on, `day` among them; `None` past the calendar.
+    #[must_use]
+    pub fn first_from(self, day: DiaryDate) -> Option<DiaryDate> {
+        let mut week = (0..7).map_while(|offset| day.plus_days(offset));
+        week.find(|&day| self.includes_date(day))
+    }
 }
 
 /// Tri-state patch change for an optional field: keep existing, clear (`null`), or set.
@@ -475,11 +482,7 @@ fn validate_schedule_window(
 }
 
 fn has_study_day_in_range(start: DiaryDate, target: DiaryDate, days: StudyDays) -> bool {
-    (0..7).any(|offset| {
-        start
-            .plus_days(offset)
-            .is_some_and(|d| d <= target && days.includes_date(d))
-    })
+    days.first_from(start).is_some_and(|day| day <= target)
 }
 
 #[cfg(test)]

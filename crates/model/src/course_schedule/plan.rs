@@ -176,6 +176,10 @@ pub struct LearningTodayItem {
     pub my_planned_date: Option<String>,
     /// Effective date (`myPlannedDate` if set, otherwise `scheduledDate`).
     pub effective_date: String,
+    /// Where the caller last stopped reading or watching the unit, at most 256 characters
+    /// (`UnitProgress.lastPosition`); omitted when none is saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_position: Option<String>,
 }
 
 /// Caller's today and overdue incomplete units across enrolled courses in a workspace.
@@ -444,6 +448,7 @@ pub fn build_workspace_learning_today(
                 scheduled_date: node.scheduled_date.clone(),
                 my_planned_date,
                 effective_date,
+                last_position: row.and_then(|p| p.last_position.clone()),
             };
             if item.effective_date == today_str {
                 today_units.push(item);

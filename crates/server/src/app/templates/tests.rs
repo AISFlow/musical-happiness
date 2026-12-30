@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use fvoci_model::{ContainerKind, ContainerVisibility};
+use fvoci_model::{BlockType, ContainerKind, ContainerVisibility, DiaryDate, StudyDays};
 
 use super::*;
 
@@ -217,23 +217,19 @@ fn every_template_file_is_read_with_a_welcome_board_in_each_language() {
             })
             .count();
         assert_eq!(marked, 1, "one welcome board in {}", language.tag());
-        let courses = boards
+        let courses: Vec<Option<&str>> = boards
             .iter()
             .filter(|board| {
-                written_in(board) == Some(language) && board.kind == ContainerKind::Course
+                written_in(board) == Some(language)
+                    && board.kind == ContainerKind::Course
+                    && board.properties.contains_key(TEMPLATE_SCHEDULE_PROPERTY)
             })
-            .collect::<Vec<_>>();
+            .map(|board| board.properties.get_str(TEMPLATE_KEY_PROPERTY))
+            .collect();
         assert_eq!(
-            courses.len(),
-            1,
-            "one built-in course template in {}",
-            language.tag()
-        );
-        assert!(
-            courses[0]
-                .properties
-                .contains_key(TEMPLATE_SCHEDULE_PROPERTY),
-            "course template carries example schedule in {}",
+            courses,
+            [Some("course-study-plan"), Some("csat-lecture-planner")],
+            "the course templates with an example schedule in {}",
             language.tag()
         );
     }
@@ -264,6 +260,75 @@ fn every_template_is_written_in_every_language_and_differs_in_its_words_only() {
         let first = skeletons.next().expect("a language");
         for other in skeletons {
             assert_eq!(other, first, "{key} is the same template in each language");
+        }
+    }
+}
+
+/// The example dates of a course template are days its schedule studies on, within its
+/// period, and no lecture comes before the one above it.
+#[test]
+fn the_units_of_a_course_template_are_on_study_days_in_the_order_of_the_outline() {
+    let day = |value: &Value| -> DiaryDate {
+        let text = value.as_str().expect("a date");
+        text.parse().expect("a day of the calendar")
+    };
+    for (key, written) in files_by_key() {
+        let file = &written["ko"];
+        if file["board"]["kind"] != "course" {
+            continue;
+        }
+        let schedule = &file["schedule"];
+        let bits = schedule["studyDays"].as_u64().expect("the study days");
+        let study_days = u8::try_from(bits).ok().and_then(StudyDays::try_new);
+        let study_days = study_days.expect("a mask of weekdays");
+        // The files list the units as the outline does: chapter by chapter, by their order.
+        let units = file["units"].as_array().expect("the units");
+        let dates: Vec<DiaryDate> = units
+            .iter()
+            .map(|unit| day(&unit["fields"]["scheduledDate"]))
+            .collect();
+        assert!(dates.is_sorted(), "{key}: {dates:?}");
+        assert_eq!(dates.first(), Some(&day(&schedule["startDate"])), "{key}");
+        assert_eq!(dates.last(), Some(&day(&schedule["targetDate"])), "{key}");
+        for date in dates {
+            assert!(study_days.includes_date(date), "{key}: no study on {date}");
+        }
+    }
+}
+
+/// Whatever weekday a course template is copied on, its lectures are on study days, as many
+/// a day as in the template and in its order, up to the target date.
+#[test]
+fn a_course_template_copied_on_any_weekday_keeps_its_days_off() {
+    let mut templates = builtin_templates("t-root").expect("the embedded template files are read");
+    for board in &mut templates.boards_and_blocks.containers {
+        if board.kind != ContainerKind::Course {
+            continue;
+        }
+        board.is_builtin = true;
+        for days in 0..14 {
+            let mut schedule = board.copied_schedule(None, days);
+            let mut units = templates.boards_and_blocks.blocks.clone();
+            units.retain(|block| {
+                block.container_id == board.id && block.block_type == BlockType::Unit
+            });
+            let lectures = units.len();
+            schedule.move_days(&mut units, &board.card_properties, days);
+            let given = schedule.schedule.expect("the example schedule");
+            let dates: Vec<DiaryDate> = units
+                .iter()
+                .filter_map(|unit| unit.fields.get_str("scheduledDate")?.parse().ok())
+                .collect();
+            let copy = format!("{} from {}: {dates:?}", board.title, given.start_date);
+            assert_eq!(dates.len(), lectures, "{copy}");
+            assert!(
+                dates.is_sorted_by(|a, b| a < b),
+                "one a day, in order: {copy}"
+            );
+            let is_study_day = |date: &DiaryDate| given.study_days.includes_date(*date);
+            assert!(dates.iter().all(is_study_day), "{copy}");
+            assert!(dates.first() >= Some(&given.start_date), "{copy}");
+            assert!(dates.last() <= Some(&given.target_date), "{copy}");
         }
     }
 }

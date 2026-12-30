@@ -1,16 +1,28 @@
-//! A new account's first board: a copy of the built-in welcome board.
+//! A new account's first board: a copy of the built-in welcome board. And the first course
+//! of who learns from lectures: a copy of the built-in lecture planner.
 
-use fvoci_model::{Block, BlockType, Container, ContainerVisibility, new_id};
+use fvoci_model::{
+    Block, BlockType, Container, ContainerVisibility, DiaryDate, DuplicateAs, StudyDays, new_id,
+};
+use fvoci_server::app::Device;
 use serde_json::{Value, json};
 
 use crate::common::ROOT_WS;
 use crate::common::TEST_WS;
 use crate::common::{Client, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TestServer};
-use crate::templates::with_templates;
+use crate::steps::Steps;
+use crate::templates::{template_files, with_templates};
 
 /// The title of the built-in welcome board, in English and in Korean.
 const WELCOME_TITLE: &str = "Getting started with FVOCI";
 const WELCOME_TITLE_KO: &str = "FVOCI 시작하기";
+
+/// The key of the built-in lecture planner.
+const LECTURE_PLANNER: &str = "csat-lecture-planner";
+
+/// 2026-12-31 20:00 UTC, a Thursday, and the Sunday after it.
+const NEW_YEARS_EVE: i64 = 1_798_747_200_000;
+const SUNDAY: i64 = NEW_YEARS_EVE + 3 * 86_400_000;
 
 /// The client's user is onboarded in the workspace: the board that was made for them.
 async fn onboard(client: &Client, workspace: &str) -> String {
@@ -361,8 +373,111 @@ async fn concurrent_onboarding_stores_the_templates_once() {
         .expect("the built-in templates are read");
     assert_eq!(
         templates.len(),
-        18,
+        20,
         "not stored twice over, and every onboarding found its welcome board"
     );
+    ts.teardown().await;
+}
+
+/// Each lecture's title, the title of its chapter and its minutes, in the order of both.
+fn outline(chapters: &[Value], lectures: &[Value], minutes: &str) -> Vec<Value> {
+    let row = |lecture: &Value| {
+        let mut chapters = chapters.iter();
+        let chapter = chapters.find(|chapter| chapter["id"] == lecture["parentId"]);
+        let amount = lecture.pointer(minutes).expect("an amount");
+        json!([
+            lecture["title"],
+            chapter.expect("a chapter")["title"],
+            amount
+        ])
+    };
+    lectures.iter().map(row).collect()
+}
+
+/// The course the first user makes of the built-in template `template` at `now`.
+async fn course_made_of(ts: &TestServer, template: &str, now: i64) -> String {
+    let (user, device) = (ts.client.me().await.id, Device::default());
+    let to = ROOT_WORKSPACE_ID;
+    let copy = ts
+        .app
+        .duplicate_container_at(template, &user, to, DuplicateAs::Copy, &device, now);
+    copy.await.expect("copied").0.containers[0].id.clone()
+}
+
+/// The lectures of a schedule are on days from Monday to Saturday, one a day in the order of
+/// the outline, up to its target date.
+fn check_study_days(view: &Value) {
+    let day =
+        |date: &Value| -> DiaryDate { date.as_str().expect("a date").parse().expect("a day") };
+    let study_days = StudyDays::try_new(63).expect("Monday to Saturday");
+    let units = view["units"].as_array().expect("the units");
+    let days: Vec<DiaryDate> = units
+        .iter()
+        .map(|unit| day(&unit["scheduledDate"]))
+        .collect();
+    assert_eq!(days.len(), 14, "every lecture has a day");
+    for date in &days {
+        assert!(
+            study_days.includes_date(*date),
+            "{date} is a Sunday: {days:?}"
+        );
+    }
+    assert!(days.is_sorted_by(|a, b| a < b), "in order: {days:?}");
+    assert!(
+        days.last() <= Some(&day(&view["schedule"]["targetDate"])),
+        "{days:?}"
+    );
+}
+
+/// A course made of the lecture planner has the chapters and the minutes of its file, and its
+/// example schedule from the day it is made, whose Sundays stay free; today's learning tells
+/// where a lecture was paused.
+#[tokio::test]
+async fn the_lecture_planner_is_copied_whole_and_today_tells_where_a_lecture_was_paused() {
+    let ts = with_templates().await;
+    ts.app.set_schedule_now_millis(Some(NEW_YEARS_EVE));
+    let mut steps = Steps::of(&ts);
+    steps
+        .run(r#"PATCH /users/me/settings {"language": "ko"} => 200"#)
+        .await;
+    let listed: Vec<Container> = steps.run("GET {root}/templates => 200").await.ok_json();
+    let mut listed = listed.iter();
+    let planner = listed.find(|one| one.properties.get_str("templateKey") == Some(LECTURE_PLANNER));
+    let planner = planner.expect("the planner is listed");
+    steps.name("c", course_made_of(&ts, &planner.id, NEW_YEARS_EVE).await);
+    steps.name("sunday", course_made_of(&ts, &planner.id, SUNDAY).await);
+
+    let mut files = template_files().into_iter();
+    let file = files.find(|file| file["key"] == LECTURE_PLANNER && file["language"] == "ko");
+    let file = file.expect("the file of the planner");
+    let [chapters, lectures] =
+        ["chapters", "units"].map(|part| file[part].as_array().expect("a list").clone());
+    let made = steps.run("GET {root}/courses/{c}/units => 200").await;
+    let made: Vec<Value> = made.ok_json();
+    let (made_chapters, mut made): (Vec<Value>, Vec<Value>) =
+        made.into_iter().partition(|node| node["kind"] == "chapter");
+    let titles = lectures.iter().map(|lecture| &lecture["title"]);
+    made.sort_by_key(|unit| titles.clone().position(|title| *title == unit["title"]));
+    assert_eq!((made_chapters.len(), made.len()), (4, 14), "nothing lost");
+    assert_eq!(
+        outline(&made_chapters, &made, "/amount"),
+        outline(&chapters, &lectures, "/fields/amount"),
+    );
+
+    let asked = r#"
+GET {root}/courses/{c}/schedule => 200 | /units len 14 | /units/0/amountUnit is "minutes"
+  | /schedule has {"startDate": "2026-12-31", "targetDate": "2027-01-25", "studyDays": 63}
+  | /units/0/scheduledDate is "2026-12-31" | /units/13/scheduledDate is "2027-01-25"
+GET {root}/learning/today => 200 | /todayUnits len 1 | /todayUnits/0 lacks lastPosition | first=/todayUnits/0/unitId
+PUT {root}/courses/{c}/units/{first}/progress {"lastPosition": "24:15"} => 200
+GET {root}/learning/today => 200 | /todayUnits/0 has {"amount": 40, "lastPosition": "24:15"}"#;
+    steps.run(asked).await;
+
+    let thursdays = steps.run("GET {root}/courses/{c}/schedule => 200").await;
+    check_study_days(&thursdays.ok_json());
+    let asked = r#"
+GET {root}/courses/{sunday}/schedule => 200 | /schedule/startDate is "2027-01-03"
+  | /units/0/scheduledDate is "2027-01-04" | /units/1/scheduledDate is "2027-01-05""#;
+    check_study_days(&steps.run(asked).await.ok_json());
     ts.teardown().await;
 }

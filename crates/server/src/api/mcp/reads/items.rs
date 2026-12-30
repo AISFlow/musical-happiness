@@ -149,14 +149,8 @@ async fn files_of_body(
     container_id: &str,
     body: Option<&Body>,
 ) -> Result<Vec<ListedFile>, AppError> {
-    let mut files = Vec::new();
-    for file_id in body.map_or_default(Body::file_ids) {
-        if let Some(record) = app.file_record(container_id, file_id).await? {
-            files.push(ListedFile::from(record));
-        }
-    }
-    files.sort_by(|a, b| (a.created_at, &a.file_id).cmp(&(b.created_at, &b.file_id)));
-    Ok(files)
+    app.files_named(container_id, &body.map_or_default(Body::file_ids))
+        .await
 }
 
 /// The item of a page or unit: what it is in, and its identifier.
@@ -275,4 +269,66 @@ async fn card_item(ws: &InWorkspace, arguments: &GetItemArguments) -> McpResult 
         "hasMoreChildren": has_more,
         "files": files,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    //! An item read for a model, with the files it shows.
+
+    use std::sync::atomic::Ordering;
+
+    use serde_json::{Value, json};
+
+    use super::{GetItemArguments, ToolError, get_item};
+    use crate::app::{App, Caller};
+
+    /// The arguments that name a page.
+    fn page(workspace: &str, container: &str, id: &str) -> GetItemArguments {
+        let named = json!({
+            "workspaceId": workspace,
+            "kind": "page",
+            "containerId": container,
+            "id": id,
+        });
+        serde_json::from_value(named).expect("the arguments of get_item")
+    }
+
+    /// A page that shows four files of its wiki is read with them listed as a lookup of
+    /// each listed them, and a page that shows twelve takes the store as many calls. An
+    /// entry of the reader's own diary is no page to read: the answer is that of a page
+    /// that is not there.
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: cargo xtask test runs it"]
+    async fn a_page_is_read_with_its_files_in_as_many_calls_whatever_their_number() {
+        // The future of a read is large: on the heap, as clippy asks.
+        Box::pin(App::with_test_upload_org(1, |app| async move {
+            let shown = app.test_pages_that_show_files().await;
+            let reader = Caller::from(shown.reader.clone());
+            let took = || shown.calls.swap(0, Ordering::SeqCst);
+            took();
+
+            let few = page(&shown.workspace, &shown.wiki, &shown.few);
+            let few: Value = get_item(&app, &reader, few).await.expect("read").0;
+            let calls = took();
+            assert_eq!(few["kind"], "page");
+            assert_eq!(few["item"]["id"], json!(shown.few));
+            assert_eq!(few["files"], json!(shown.few_listed), "as a lookup of each");
+            assert_eq!(few["files"].as_array().map(Vec::len), Some(4));
+
+            let many = page(&shown.workspace, &shown.wiki, &shown.many);
+            let many: Value = get_item(&app, &reader, many).await.expect("read").0;
+            assert_eq!(took(), calls, "three times the files");
+            assert_eq!(many["files"].as_array().map(Vec::len), Some(12));
+
+            let no_page = page(&shown.workspace, &shown.wiki, &shown.entry);
+            let entry = page(&shown.own_workspace, &shown.diary, &shown.entry);
+            for (what, named) in [("no page of the wiki", no_page), ("the entry", entry)] {
+                let Err(ToolError::App(refused)) = get_item(&app, &reader, named).await else {
+                    panic!("{what} was read as a page");
+                };
+                assert_eq!(refused.status(), 404, "{what}");
+            }
+        }))
+        .await;
+    }
 }

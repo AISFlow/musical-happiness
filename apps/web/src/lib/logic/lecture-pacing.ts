@@ -121,6 +121,12 @@ export interface GoalTarget {
    * `date` gives one more than the goal; undefined where every such day keeps to it.
    */
   readonly peakMinutes: number | undefined;
+  /**
+   * The most lectures a day is given, where that is more than a goal of lectures: short ones
+   * after long ones come together. `peakMinutes` is then what such a day takes at most, of the
+   * lectures whose length is known: 0 where it is of none.
+   */
+  readonly peakLectures?: number;
 }
 
 /** Days tried after the fewest, for one the units are dealt out over within the goal. */
@@ -139,21 +145,24 @@ function packedDays(units: readonly TimedUnit[], pace: LecturePace, perDay: numb
   return days;
 }
 
-/** The minutes of the fullest day of two timed lectures or more; 0 where no day has two. */
-function fullestShared(
+/** What each day comes to that `units` are dealt out over. */
+function dealtLoads(
   units: readonly StudyUnit[],
   window: RedistributionWindow,
   pace: LecturePace,
-): number {
+): StudyLoad[] {
   const dealt = new Map(distributeUnits(units, window.from, window.target, window.studyDays));
   const days = new Map<string, StudyUnit[]>();
   for (const unit of units) {
     const date = dealt.get(unit.unitId) ?? '';
     days.set(date, [...(days.get(date) ?? []), unit]);
   }
-  const loads = [...days.values()].map((there) => studyLoad(there, pace));
-  return Math.max(0, ...loads.filter(({ timed }) => timed > 1).map(({ minutes }) => minutes));
+  return [...days.values()].map((there) => studyLoad(there, pace));
 }
+
+/** The minutes of the fullest day of two timed lectures or more; 0 where no day has two. */
+const fullestShared = (loads: readonly StudyLoad[]): number =>
+  Math.max(0, ...loads.filter(({ timed }) => timed > 1).map(({ minutes }) => minutes));
 
 /**
  * The study day `units`, what is left in the order of the outline, are done on with `goal`
@@ -164,7 +173,9 @@ function fullestShared(
  * their sum makes. A redistribution deals by the share of the whole a lecture is, which may
  * still put two on one day, a short one before a long one above all: a day or two more is
  * given for that where it helps, and else the fullest day is told (`peakMinutes`). Waiting for
- * a day count that parts every pair would make months of a course for one short lecture.
+ * a day count that parts every pair would make months of a course for one short lecture. So
+ * it is with a goal of lectures: its day is the one the count makes, and the most lectures
+ * that dealing by length puts on one day are told (`peakLectures`).
  */
 export function targetOfGoal(
   units: readonly StudyUnit[],
@@ -177,14 +188,20 @@ export function targetOfGoal(
   if (!Number.isInteger(goal.perDay) || goal.perDay < min || goal.perDay > max) return undefined;
   if (goal.kind === 'lectures') {
     const date = studyDayFrom(start, Math.ceil(units.length / goal.perDay), studyDays);
-    return date && { date, peakMinutes: undefined };
+    if (!date) return undefined;
+    const loads = dealtLoads(units, { from: start, target: date, studyDays }, pace);
+    const peakLectures = Math.max(...loads.map(({ lectures }) => lectures));
+    if (peakLectures <= goal.perDay) return { date, peakMinutes: undefined };
+    const fullest = loads.filter(({ lectures }) => lectures === peakLectures);
+    return { date, peakLectures, peakMinutes: Math.max(...fullest.map(({ minutes }) => minutes)) };
   }
   const fewest = packedDays(units, pace, goal.perDay);
   let first: GoalTarget | undefined;
   for (let extra = 0; extra <= EXTRA_DAYS; extra += 1) {
     const date = studyDayFrom(start, fewest + extra, studyDays);
     if (!date) break;
-    const peakMinutes = fullestShared(units, { from: start, target: date, studyDays }, pace);
+    const window = { from: start, target: date, studyDays };
+    const peakMinutes = fullestShared(dealtLoads(units, window, pace));
     if (peakMinutes <= goal.perDay) return { date, peakMinutes: undefined };
     first ??= { date, peakMinutes };
   }

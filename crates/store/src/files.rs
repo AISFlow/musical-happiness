@@ -4,6 +4,8 @@
 //! and the record ties that name to the board, to the place in the file storage and to
 //! the name the file was uploaded with.
 
+mod records;
+
 use std::collections::HashSet;
 
 use fvoci_model::{Block, BlockType, ContainerKinds, FileRecord};
@@ -43,7 +45,8 @@ pub(crate) const FILE_COLUMNS: &str = "id, container_id, name, original_name, ex
 /// How many columns [`FILE_COLUMNS`] names: the index of a column read after them.
 pub(crate) const FILE_COLUMN_COUNT: usize = 15;
 
-/// How many stored names one lookup of [`recorded_names`] binds.
+/// How many stored names one statement of a lookup by names binds: of
+/// [`recorded_names`], and of [`Store::files_named`].
 const NAME_LOOKUP_CHUNK: usize = 500;
 
 impl Store {

@@ -42,7 +42,8 @@ pub(super) fn describe_kind(kind: ErrorKind) -> &'static str {
         }
         ErrorKind::PreconditionFailed => {
             "A condition the request sets in its headers does not hold. The download of a \
-             file answers so to an `If-Unmodified-Since` before the time of the answer."
+             file answers so to an `If-Match` that does not name the file's `ETag`, and, \
+             without one, to an `If-Unmodified-Since` before the time of the answer."
         }
         ErrorKind::PayloadTooLarge => {
             "The body of the request, or what the request names, is larger than the server \

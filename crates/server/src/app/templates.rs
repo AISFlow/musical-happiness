@@ -23,7 +23,7 @@ use crate::error::AppError;
 use builtin::{BuiltinTemplates, TemplateAsset, builtin_templates, mistake};
 
 /// The current version of the built-in templates. Raising it stores them again.
-const DEFAULT_TEMPLATE_VERSION: i64 = 0;
+const DEFAULT_TEMPLATE_VERSION: i64 = 1;
 
 /// The longest the storing of one file of the templates may take. The files are a few
 /// kilobytes each, and a server does not serve, nor a request for a first board that
@@ -86,7 +86,7 @@ pub(crate) const PERSONAL_ONBOARDING_KEY: &str = "welcome-personal";
 
 /// The template files of `assets/templates/`, by name, in the order of their names:
 /// the order the templates are stored and offered in.
-const TEMPLATE_FILES: [(&str, &str); 18] = embedded!(
+const TEMPLATE_FILES: [(&str, &str); 20] = embedded!(
     text,
     "",
     [
@@ -108,6 +108,8 @@ const TEMPLATE_FILES: [(&str, &str); 18] = embedded!(
         "07-study-notes.ko.json",
         "08-course-study-plan.en.json",
         "08-course-study-plan.ko.json",
+        "09-csat-lecture-planner.en.json",
+        "09-csat-lecture-planner.ko.json",
     ]
 );
 

@@ -4,8 +4,10 @@
 //! and the server read the source and write the copy; they ask here what the copy is:
 //! the container as it starts ([`Container::make_copy`]), the shared schedule of a
 //! course's copy ([`Container::copied_schedule`]) and the days its blocks move
-//! ([`move_copied_days`]). What a copy does with its attachments is
-//! [`drop_attachments`](crate::drop_attachments).
+//! ([`move_copied_days`], [`CopiedSchedule::move_days`] with a schedule). What a copy does
+//! with its attachments is [`drop_attachments`](crate::drop_attachments).
+
+use std::collections::BTreeMap;
 
 use thiserror::Error;
 
@@ -14,10 +16,12 @@ use crate::board_ops::DuplicateAs;
 use crate::card_property::{CardPropertyDefinition, hide_cross_board_pairings};
 use crate::container::{CONTAINER_TITLE_MAX_CHARS, Container, ContainerKind, ContainerVisibility};
 use crate::course_schedule::{
-    CourseSchedule, CourseScheduleUpdate, TEMPLATE_SCHEDULE_PROPERTY, ValidatedCourseSchedule,
-    shift_unit_scheduled_date,
+    CourseSchedule, CourseScheduleUpdate, StudyDays, TEMPLATE_SCHEDULE_PROPERTY,
+    UNIT_SCHEDULED_DATE_FIELD, ValidatedCourseSchedule, shift_unit_scheduled_date,
+    unit_scheduled_date,
 };
 use crate::date_value::{date_property_ids, move_dates};
+use crate::diary::DiaryDate;
 
 /// How a copy of a container is made ([`Container::make_copy`]).
 #[derive(Debug, Clone, Copy)]
@@ -179,6 +183,70 @@ pub struct CopiedSchedule {
     pub unit_days: i64,
     /// What of the source's schedule the copy does not take as it is: for the log.
     pub note: Option<ScheduleNote>,
+}
+
+impl CopiedSchedule {
+    /// Moves the days of `blocks`, the copies of the container's blocks, `days` later
+    /// ([`move_copied_days`]), and the units' with the schedule.
+    ///
+    /// A schedule that moves to another weekday has its days off at other places among its
+    /// dates. A unit that would be on one goes on to the next study day, and those after it
+    /// as far as they are in its way: units of one day stay together, those of two days
+    /// apart and in their order. The target date goes on to the last of them. Dates that
+    /// do not move are as somebody gave them, a day off among them, and stay.
+    pub fn move_days(
+        &mut self,
+        blocks: &mut [Block],
+        card_properties: &[CardPropertyDefinition],
+        days: i64,
+    ) {
+        move_copied_days(blocks, card_properties, days, self.unit_days);
+        if self.unit_days == 0 {
+            return;
+        }
+        if let Some(schedule) = &mut self.schedule
+            && let Some(last) = move_units_off_days_off(blocks, schedule.study_days)
+        {
+            schedule.target_date = schedule.target_date.max(last);
+        }
+    }
+}
+
+/// The shared day of a unit; `None` of any other block, and of a unit without one.
+fn unit_day(block: &Block) -> Option<DiaryDate> {
+    if block.block_type != BlockType::Unit {
+        return None;
+    }
+    unit_scheduled_date(&block.fields)?.parse().ok()
+}
+
+/// Gives each day the units among `blocks` are on the first study day from it on that no
+/// earlier one of those days was given, and returns the last day given. Days that the
+/// calendar has no study day left for stay.
+fn move_units_off_days_off(blocks: &mut [Block], study_days: StudyDays) -> Option<DiaryDate> {
+    let mut given: BTreeMap<_, _> = blocks
+        .iter()
+        .filter_map(unit_day)
+        .map(|day| (day, day))
+        .collect();
+    let mut free: Option<DiaryDate> = None;
+    for (&day, to) in &mut given {
+        let from = free.map_or(day, |free| free.max(day));
+        let Some(next) = study_days.first_from(from) else {
+            break;
+        };
+        *to = next;
+        free = next.plus_days(1);
+    }
+    for block in blocks {
+        if let Some(day) = unit_day(block)
+            && let Some(to) = given.get(&day)
+        {
+            let field = UNIT_SCHEDULED_DATE_FIELD.to_owned();
+            block.fields.0.insert(field, to.to_string().into());
+        }
+    }
+    given.into_values().max()
 }
 
 /// Why a course's copy does not take its source's schedule as it is

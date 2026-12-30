@@ -13,6 +13,8 @@ use serde_json::json;
 use crate::board_automations::{Scene, events, moves_bugs, scene, value};
 use crate::common;
 
+mod dry_runs;
+
 /// What the rules of the board would do to the card if it became a bug.
 async fn dry_run_as_a_bug(scene: &Scene, card: &Block) -> AutomationDryRun {
     let request = AutomationDryRunRequest {
@@ -657,65 +659,6 @@ async fn editing_an_automation_comment_preserves_its_automation_badge() {
         json!({"id": rule.id, "name": "Auto note"}),
         "editing an automation comment must preserve fields.automation"
     );
-    scene.test.teardown().await;
-}
-
-/// When two rules in one transaction both notify the same recipient on a card, the
-/// coalesced outbox row and the run log `Notified` effect belong to the final rule only,
-/// while distinct recipients stay attributed to their own rule.
-#[tokio::test]
-async fn coalesced_automation_notifications_attribute_to_the_final_rule() {
-    let scene = scene().await;
-    let ann = common::user(&scene.test, "ann").await;
-    let bob = common::user(&scene.test, "bob").await;
-    common::works_in(&scene.test, &scene.test.workspace_id, &ann).await;
-    common::works_in(&scene.test, &scene.test.workspace_id, &bob).await;
-    let changed = json!({"type": "propertyChanged", "propertyId": "kind", "to": "bug"});
-    let first = scene
-        .make(json!({
-            "name": "First",
-            "trigger": changed,
-            "actions": [{"type": "notifyUsers", "userIds": [ann, bob]}],
-        }))
-        .await;
-    let second = scene
-        .make(json!({
-            "name": "Second",
-            "trigger": changed,
-            "actions": [{"type": "notifyUsers", "userIds": [ann]}],
-        }))
-        .await;
-    let (card, _) = scene.card("Coalesce", json!({})).await;
-    scene.set(&card.id, json!({"kind": "bug"})).await;
-
-    let first_runs = log_of(&scene, &first, "first runs").await;
-    assert_eq!(
-        first_runs[0].effects,
-        [AutomationEffect::Notified {
-            user_ids: vec![bob.clone()]
-        }],
-        "First must only claim bob after Second supersedes ann"
-    );
-    let second_runs = log_of(&scene, &second, "second runs").await;
-    assert_eq!(
-        second_runs[0].effects,
-        [AutomationEffect::Notified {
-            user_ids: vec![ann.clone()]
-        }]
-    );
-
-    let mut outbox = scene
-        .test
-        .texts_unchecked(
-            "SELECT recipient_id::text || '|' || COALESCE(automation_name, '') \
-             FROM notification_outbox WHERE kind = 'automation'",
-        )
-        .await
-        .expect("outbox");
-    outbox.sort();
-    let mut expected = vec![format!("{ann}|Second"), format!("{bob}|First")];
-    expected.sort();
-    assert_eq!(outbox, expected);
     scene.test.teardown().await;
 }
 

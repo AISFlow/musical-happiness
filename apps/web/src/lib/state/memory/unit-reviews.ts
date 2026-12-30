@@ -12,14 +12,9 @@
  * - Interval suggestions respect `course.properties.defaultReviewIntervals` or `[1, 3, 7, 14, 30]`.
  * - Zero WebSocket broadcasts on review/note writes.
  */
-import {
-  addDays,
-  dateOfInstant,
-  daysBetween,
-  parseCalendarDate,
-  type CalendarDate,
-} from '../../logic/dates.ts';
-import { isTimeZone } from '../../logic/regional.ts';
+import { todayInTimeZone } from '../../logic/course-schedule.ts';
+import { addDays, daysBetween, parseCalendarDate, type CalendarDate } from '../../logic/dates.ts';
+import { effectiveTimeZone } from '../schedule-day.svelte.ts';
 import {
   courseReviewIntervals,
   MAX_REVIEW_INTERVAL_DAYS,
@@ -79,8 +74,7 @@ function requireLiveUnit(world: World, courseId: string, unitId: string): void {
 }
 
 function userToday(world: World, userId: string): CalendarDate {
-  const tz = settingsOf(world, userId).timeZone;
-  return dateOfInstant(world.now(), tz !== 'auto' && isTimeZone(tz) ? tz : 'UTC');
+  return todayInTimeZone(world.now(), effectiveTimeZone(settingsOf(world, userId).timeZone));
 }
 
 function checkIntervalDays(raw: unknown, field: string): number {

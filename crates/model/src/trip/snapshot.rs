@@ -30,7 +30,8 @@ pub struct TripSnapshot {
     /// Expenses ordered by `(expenseDate, createdAt, id)`.
     pub expenses: Vec<TripExpense>,
     /// Totals per currency, category and day, the budget, each traveler's balance and the
-    /// fewest transfers that settle them.
+    /// transfers that settle them, made by the largest debtor paying the largest creditor
+    /// first.
     pub settlement: TripSettlementSummary,
     /// Whether this trip may ask the server's map proxy, and with which key.
     pub geo_status: TripGeoStatus,

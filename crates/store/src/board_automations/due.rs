@@ -14,6 +14,8 @@
 
 mod settling;
 
+pub(super) use settling::still_due;
+
 use std::collections::HashSet;
 
 use fvoci_model::{Block, TimeZone, day_at, scheduling::deadline::deadline_key, utc_date};

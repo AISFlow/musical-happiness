@@ -1,9 +1,9 @@
 //! The validators of answers a client keeps and asks about again (RFC 9110 §8.8.3):
-//! strong entity tags made from what the answer is of, and `If-None-Match` compared
-//! with them (§13.1.2).
+//! strong entity tags made from what the answer is of, and `If-Match` and
+//! `If-None-Match` compared with them (§13.1.1, §13.1.2).
 
-use axum::http::HeaderMap;
-use axum::http::header::IF_NONE_MATCH;
+use axum::http::header::{IF_MATCH, IF_NONE_MATCH};
+use axum::http::{HeaderMap, HeaderValue};
 use sha2::{Digest as _, Sha256};
 
 /// A strong quoted entity tag: the SHA-256 digest of `parts` in lowercase hexadecimal.
@@ -23,47 +23,93 @@ pub(super) fn quoted(digest: &[u8]) -> String {
     format!("\"{}\"", fvoci_model::lower_hex(digest))
 }
 
-/// Whether the request's `If-None-Match` names `current_etag` (or is `*`), compared
-/// weakly as RFC 9110 §13.1.2 asks: a `W/` before a tag is not looked at.
-pub(super) fn if_none_match_matches(headers: &HeaderMap, current_etag: &str) -> bool {
-    headers
-        .get_all(IF_NONE_MATCH)
-        .iter()
-        .any(|value| names(value.as_bytes(), current_etag.as_bytes()))
-}
-
-/// Whether the field value `list` is `*`, or a list of entity tags one of which is
-/// `tag`, with or without a `W/`. It is read as bytes, tag by tag: a tag's quotes hold
-/// any byte but a quote (RFC 9110 §8.8.3: `obs-text`, and commas, included). What is
-/// no tag is passed over to the next comma.
-fn names(list: &[u8], tag: &[u8]) -> bool {
-    if list.trim_ascii() == b"*" {
+/// Whether the request's `If-Match` names `current_etag`, a strong one, or is `*` and
+/// nothing else, compared strongly as RFC 9110 §13.1.1 asks: a tag marked weak is the same
+/// as none. The lines of a field sent in several are one list, as if a comma parted them
+/// (§5.3). Not so for a request without the header: whether that is let through is the
+/// caller's to say.
+///
+/// A list that is not well made names nothing: where its tags begin and end is a guess, and
+/// what the condition guards is refused.
+pub(super) fn if_match_matches(headers: &HeaderMap, current_etag: &str) -> bool {
+    let lines = headers.get_all(IF_MATCH).iter();
+    let field = lines
+        .map(HeaderValue::as_bytes)
+        .collect::<Vec<_>>()
+        .join(b", ".as_slice());
+    if is_any(&field) {
         return true;
     }
-    let mut rest = list;
-    loop {
-        let element = rest.trim_ascii_start();
-        let opaque = element.strip_prefix(b"W/").unwrap_or(element);
-        let closing = opaque
-            .strip_prefix(b"\"")
-            .and_then(|inside| inside.iter().position(|&byte| byte == b'"'));
-        // A quoted tag runs to its closing quote, over any comma it holds.
-        let after = match closing {
-            Some(at) if &opaque[..at + 2] == tag => return true,
-            Some(at) => &opaque[at + 2..],
-            None => opaque,
-        };
-        match after.iter().position(|&byte| byte == b',') {
-            Some(comma) => rest = &after[comma + 1..],
-            None => return false,
+    let mut is_named = false;
+    for tag in tags(&field) {
+        if !tag.is_whole {
+            return false;
         }
+        is_named |= !tag.is_weak && tag.quoted == current_etag.as_bytes();
     }
+    is_named
+}
+
+/// Whether a line of the request's `If-None-Match` names `current_etag`, or is `*`, compared
+/// weakly as RFC 9110 §13.1.2 asks: a `W/` before a tag is not looked at.
+///
+/// A tag is named in a list that is not well made as well. This condition refuses by what it
+/// names, a write over WebDAV among them, and not to see the tag would let that through.
+pub(super) fn if_none_match_matches(headers: &HeaderMap, current_etag: &str) -> bool {
+    let mut lines = headers.get_all(IF_NONE_MATCH).iter();
+    lines.any(|line| {
+        let line = line.as_bytes();
+        is_any(line) || tags(line).any(|tag| tag.quoted == current_etag.as_bytes())
+    })
+}
+
+/// Whether a field value is `*`: any current representation.
+fn is_any(value: &[u8]) -> bool {
+    value.trim_ascii() == b"*"
+}
+
+/// An entity tag in a list of them.
+struct ListedTag<'a> {
+    /// Marked with a `W/`.
+    is_weak: bool,
+    /// The tag with its quotes, and without the `W/`.
+    quoted: &'a [u8],
+    /// Nothing but space comes between the tag and the next comma, or the end.
+    is_whole: bool,
+}
+
+/// The entity tags of the field value `list`. It is read as bytes, tag by tag: a tag's
+/// quotes hold any byte but a quote (RFC 9110 §8.8.3: `obs-text`, and commas, included).
+/// What has no quote where a tag begins is passed over to the next comma.
+fn tags(list: &[u8]) -> impl Iterator<Item = ListedTag<'_>> {
+    let mut rest = Some(list);
+    std::iter::from_fn(move || {
+        while let Some(list) = rest {
+            let element = list.trim_ascii_start();
+            let weak = element.strip_prefix(b"W/");
+            let opaque = weak.unwrap_or(element);
+            let closing = opaque
+                .strip_prefix(b"\"")
+                .and_then(|inside| inside.iter().position(|&byte| byte == b'"'));
+            // A quoted tag runs to its closing quote, over any comma it holds.
+            let (quoted, after) = opaque.split_at(closing.map_or(0, |at| at + 2));
+            let comma = after.iter().position(|&byte| byte == b',');
+            rest = comma.map(|comma| &after[comma + 1..]);
+            if closing.is_some() {
+                let between = &after[..comma.unwrap_or(after.len())];
+                return Some(ListedTag {
+                    is_weak: weak.is_some(),
+                    quoted,
+                    is_whole: between.trim_ascii().is_empty(),
+                });
+            }
+        }
+        None
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use axum::http::HeaderValue;
-
     use super::*;
 
     #[test]
@@ -114,5 +160,72 @@ mod tests {
         assert!(!asked(b"\"\x80\""));
         let quoted_inside = [b"\"x, ".as_slice(), &tag.as_bytes()[1..]].concat();
         assert!(!asked(&quoted_inside));
+    }
+
+    /// A field is one list however many lines it is sent in (`|` parts them here), a `*` is
+    /// all of it or nothing, and a tag ends with its closing quote.
+    #[test]
+    fn if_match_is_one_list_of_whole_tags_or_a_star_alone() {
+        let tag = strong(&[b"x"]);
+        for (value, matches) in [
+            ("TAG", true),
+            ("*", true),
+            (" \t*\t ", true),
+            ("\"stale\", TAG", true),
+            ("\"stale\"|TAG", true),
+            ("TAG \t, \"stale\"", true),
+            ("TAG,\"stale\"", true),
+            (", ,TAG,,", true),
+            ("|TAG|", true),
+            ("\"a,b\", TAG", true),
+            ("\"stale\", *", false),
+            ("*, \"stale\"", false),
+            ("\"stale\"|*", false),
+            ("*|\"stale\"", false),
+            ("*|*", false),
+            ("**", false),
+            ("TAGjunk", false),
+            ("TAG junk", false),
+            ("TAGTAG", false),
+            ("TAG, \"stale\"junk", false),
+            ("\"stale\"junk, TAG", false),
+            ("junkTAG", false),
+            ("\"a, TAG", false),
+            ("W/TAG", false),
+            ("", false),
+            (",", false),
+        ] {
+            let mut headers = HeaderMap::new();
+            for line in value.replace("TAG", &tag).split('|') {
+                headers.append(IF_MATCH, HeaderValue::from_str(line).unwrap());
+            }
+            assert_eq!(if_match_matches(&headers, &tag), matches, "{value:?}");
+        }
+        assert!(!if_match_matches(&HeaderMap::new(), &tag), "no field");
+    }
+
+    /// `If-None-Match` refuses a write by what it names, so a tag, or a `*` on a line of its
+    /// own, is seen in a field that is no list as well.
+    #[test]
+    fn if_none_match_sees_the_tag_in_a_list_that_is_not_well_made() {
+        let tag = strong(&[b"x"]);
+        for (value, matches) in [
+            ("TAGjunk", true),
+            ("\"stale\"junk, TAG", true),
+            ("W/TAG junk", true),
+            ("\"stale\"|TAG", true),
+            ("\"stale\"|*", true),
+            ("*|\"stale\"", true),
+            ("\"stale\"|\"other\"", false),
+            ("\"a, TAG", false),
+            ("", false),
+        ] {
+            let mut headers = HeaderMap::new();
+            for line in value.replace("TAG", &tag).split('|') {
+                headers.append(IF_NONE_MATCH, HeaderValue::from_str(line).unwrap());
+            }
+            assert_eq!(if_none_match_matches(&headers, &tag), matches, "{value:?}");
+        }
+        assert!(!if_none_match_matches(&HeaderMap::new(), &tag), "no field");
     }
 }

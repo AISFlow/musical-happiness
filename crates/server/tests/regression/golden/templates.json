@@ -12,7 +12,8 @@
       "Content calendar",
       "Customer contacts",
       "Study notes",
-      "Two-Week Study Plan"
+      "Two-Week Study Plan",
+      "CSAT & Exam Online Lecture Study Plan"
     ]
   },
   {
@@ -20,7 +21,7 @@
     "request": "(observation)",
     "status": 0,
     "body": [
-      0
+      1
     ]
   },
   {
@@ -253,7 +254,7 @@
       },
       "properties": {},
       "showDescription": true,
-      "templateVersion": 0,
+      "templateVersion": 1,
       "title": "Getting started with FVOCI",
       "updatedAt": "<ts>",
       "visibility": "private",

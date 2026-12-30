@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use axum::body::Body;
 use axum::http::header::{
-    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG,
+    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_MATCH,
     IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_RANGE, IF_UNMODIFIED_SINCE, LAST_MODIFIED, RANGE,
 };
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
@@ -15,7 +15,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::super::ApiResult;
 use super::super::disposition::{Disposition, content_disposition};
-use super::super::etag::{self, if_none_match_matches};
+use super::super::etag::{self, if_match_matches, if_none_match_matches};
 use super::FileRequest;
 use super::read_stored;
 use crate::app::App;
@@ -36,16 +36,7 @@ pub(super) async fn serve_content(
     let etag = strong_etag(path);
     let mut headers = base_headers(name, modtime, &etag)?;
 
-    // Preconditions, in the order RFC 9110 §13.2.2 evaluates them.
-    if let Some(since) = http_date(request_headers, &IF_UNMODIFIED_SINCE)
-        && modtime_after(modtime, since)
-    {
-        return Err(AppError::precondition_failed(
-            "the file is newer than the If-Unmodified-Since of the request",
-        )
-        .with_header("If-Unmodified-Since"));
-    }
-    if if_none_match_matches(request_headers, &etag) || not_modified(request_headers, modtime) {
+    if evaluate_preconditions(request_headers, &etag, modtime)? == Preconditions::NotModified {
         headers.remove(CONTENT_TYPE);
         return Ok((StatusCode::NOT_MODIFIED, headers, Body::empty()).into_response());
     }
@@ -98,6 +89,49 @@ pub(super) async fn serve_content(
         }
         Some(RangeResult::Invalid) => Err(range_error("the Range header is no range of bytes")),
     }
+}
+
+/// What the preconditions of a request leave to be answered with, where none failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Preconditions {
+    /// The file, or the range of it that was asked for.
+    Met,
+    /// `304 Not Modified`: whoever asks has the file as it is.
+    NotModified,
+}
+
+/// Evaluates the preconditions of a `GET` or `HEAD` in the order of RFC 9110 §13.2.2:
+/// `If-Match`, or only without one `If-Unmodified-Since`; and then `If-None-Match`, or
+/// only without one `If-Modified-Since`.
+///
+/// # Errors
+///
+/// 412, naming the header, if the file is not one the request's `If-Match` names, or was
+/// written after its `If-Unmodified-Since`.
+fn evaluate_preconditions(
+    headers: &HeaderMap,
+    etag: &str,
+    modtime: SystemTime,
+) -> Result<Preconditions, AppError> {
+    if headers.contains_key(IF_MATCH) {
+        if !if_match_matches(headers, etag) {
+            return Err(AppError::precondition_failed(
+                "the file is not the one the If-Match of the request names",
+            )
+            .with_header("If-Match"));
+        }
+    } else if let Some(since) = http_date(headers, &IF_UNMODIFIED_SINCE)
+        && modtime_after(modtime, since)
+    {
+        return Err(AppError::precondition_failed(
+            "the file is newer than the If-Unmodified-Since of the request",
+        )
+        .with_header("If-Unmodified-Since"));
+    }
+    if if_none_match_matches(headers, etag) || not_modified(headers, modtime) {
+        return Ok(Preconditions::NotModified);
+    }
+    Ok(Preconditions::Met)
 }
 
 /// The 416 for a `Range` the file cannot be served by.
@@ -292,4 +326,128 @@ fn truncate_to_seconds(time: SystemTime) -> u64 {
 fn header_value(text: &str) -> Result<HeaderValue, AppError> {
     HeaderValue::from_str(text)
         .map_err(|error| AppError::internal(format_args!("{text:?} is no header value: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::HeaderName;
+
+    use super::*;
+    use crate::error_response::ReportedError;
+
+    /// The tag of the file, and another one.
+    const NOW: &str = "\"now\"";
+    const OLD: &str = "\"old\"";
+    /// The second the file was written in, and the days around it.
+    const WRITTEN: &str = "Wed, 30 Dec 2026 05:00:00 GMT";
+    const BEFORE: &str = "Tue, 29 Dec 2026 05:00:00 GMT";
+    const AFTER: &str = "Thu, 31 Dec 2026 05:00:00 GMT";
+
+    /// What a request with the headers `asked` is told of the file: the preconditions as
+    /// they were met, or the status of the refusal and the header it names.
+    fn told(asked: &[(HeaderName, &[u8])]) -> Result<Preconditions, (u16, String)> {
+        let mut headers = HeaderMap::new();
+        for (name, value) in asked {
+            let value = HeaderValue::from_bytes(value).expect("a header value");
+            headers.append(name, value);
+        }
+        // Not the start of a second: a date of HTTP has no parts of one.
+        let modtime =
+            httpdate::parse_http_date(WRITTEN).expect("a date") + Duration::from_millis(7);
+        evaluate_preconditions(&headers, NOW, modtime).map_err(|error| {
+            let status = error.status();
+            let response = error.into_response();
+            let ReportedError(problem) = response.extensions().get().expect("the problem");
+            let errors = serde_json::to_value(&problem.errors).expect("the errors as JSON");
+            let header = errors[0]["header"].as_str().expect("the header refused");
+            (status, header.to_owned())
+        })
+    }
+
+    fn failed(header: &str) -> Result<Preconditions, (u16, String)> {
+        Err((412, header.to_owned()))
+    }
+
+    #[test]
+    fn if_match_lets_through_who_names_the_file_as_it_is() {
+        assert_eq!(told(&[]), Ok(Preconditions::Met), "no condition");
+        let long_list = format!("{OLD}, \"a,b\", W/{OLD} ,, {NOW}");
+        for value in [NOW, "*", " * ", &long_list] {
+            let met = told(&[(IF_MATCH, value.as_bytes())]);
+            assert_eq!(met, Ok(Preconditions::Met), "{value}");
+        }
+        let two_fields = [(IF_MATCH, OLD.as_bytes()), (IF_MATCH, NOW.as_bytes())];
+        assert_eq!(told(&two_fields), Ok(Preconditions::Met), "two fields");
+        let beside_obs_text = [(IF_MATCH, b"\"\xff\", \"now\"".as_slice())];
+        assert_eq!(told(&beside_obs_text), Ok(Preconditions::Met), "obs-text");
+    }
+
+    /// The comparison is a strong one: the file's own tag marked weak names nothing. A
+    /// header with no tag in it names nothing either, and is no missing header.
+    #[test]
+    fn if_match_refuses_any_other_tag_a_weak_one_and_none() {
+        let weak = format!("W/{NOW}");
+        let weak_in_a_list = format!("{OLD}, {weak}");
+        let inside_a_tag = "\"x, \"now\"";
+        for value in [
+            OLD,
+            &weak,
+            &weak_in_a_list,
+            "",
+            "now",
+            "\"now",
+            inside_a_tag,
+            "\"NOW\"",
+            "\"*\"",
+        ] {
+            let refused = told(&[(IF_MATCH, value.as_bytes())]);
+            assert_eq!(refused, failed("If-Match"), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn if_unmodified_since_is_asked_only_without_an_if_match() {
+        let since = |date: &'static str| (IF_UNMODIFIED_SINCE, date.as_bytes());
+        assert_eq!(told(&[since(BEFORE)]), failed("If-Unmodified-Since"));
+        for date in [WRITTEN, AFTER, "yesterday"] {
+            assert_eq!(told(&[since(date)]), Ok(Preconditions::Met), "{date}");
+        }
+        let matched = [(IF_MATCH, NOW.as_bytes()), since(BEFORE)];
+        assert_eq!(told(&matched), Ok(Preconditions::Met), "the tag decides");
+        for other in [OLD, "no tag"] {
+            let unmatched = [since(AFTER), (IF_MATCH, other.as_bytes())];
+            assert_eq!(told(&unmatched), failed("If-Match"), "{other}");
+        }
+    }
+
+    /// 412 comes before 304: a reader who has the file as it is, and asked for another,
+    /// is refused; and is told of no change once the first condition is met.
+    #[test]
+    fn what_the_reader_has_is_looked_at_once_the_first_condition_is_met() {
+        let has = (IF_NONE_MATCH, NOW.as_bytes());
+        let read_after = (IF_MODIFIED_SINCE, AFTER.as_bytes());
+        let not_modified = Ok(Preconditions::NotModified);
+        for (first, then) in [
+            ((IF_MATCH, OLD.as_bytes()), failed("If-Match")),
+            ((IF_MATCH, NOW.as_bytes()), not_modified.clone()),
+            (
+                (IF_UNMODIFIED_SINCE, BEFORE.as_bytes()),
+                failed("If-Unmodified-Since"),
+            ),
+            (
+                (IF_UNMODIFIED_SINCE, AFTER.as_bytes()),
+                not_modified.clone(),
+            ),
+        ] {
+            for condition in [&has, &read_after] {
+                let asked = [condition.clone(), first.clone()];
+                assert_eq!(told(&asked), then, "{asked:?}");
+            }
+        }
+        // Compared weakly there, and the date not looked at beside a tag.
+        let weak = format!("W/{NOW}");
+        assert_eq!(told(&[(IF_NONE_MATCH, weak.as_bytes())]), not_modified);
+        let has_another = [(IF_NONE_MATCH, OLD.as_bytes()), read_after];
+        assert_eq!(told(&has_another), Ok(Preconditions::Met));
+    }
 }
