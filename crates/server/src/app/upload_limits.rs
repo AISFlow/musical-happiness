@@ -333,9 +333,17 @@ mod tests {
     /// holders each: the entry of an organization was left behind only when two of its
     /// slots ended within the same few instructions. That takes holders that run at the
     /// same time, so the test is sure to tell only with more cores than holders: with
-    /// fewer it passes with the fault in as well, and waits without holding the cores.
-    const ROUNDS: usize = 100;
-    const HOLDERS: usize = 4;
+    /// fewer it may pass with the fault in as well, and waits without holding the cores.
+    /// Three holders run so on a machine of four cores, which a test of a pull request
+    /// has; of a thousand rounds some end together on nearly every run.
+    const ROUNDS: usize = 1000;
+    const HOLDERS: usize = 3;
+    /// How long the holders and the test wait for each other: a holder that ended
+    /// without a slot is not waited for for ever.
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+    /// A holder reads the clock once in so many waits: read in each, it would hold
+    /// the ends of the holders apart.
+    const WAITS_A_LOOK: u32 = 4096;
 
     #[test]
     fn the_slots_of_an_organization_that_end_together_leave_no_entry_of_it() {
@@ -360,6 +368,7 @@ mod tests {
         } else {
             std::thread::yield_now
         };
+        let started = std::time::Instant::now();
         let (holding, begun) = (AtomicUsize::new(0), AtomicUsize::new(0));
         std::thread::scope(|scope| {
             for _ in 0..HOLDERS {
@@ -374,7 +383,12 @@ mod tests {
                         } = slot.expect("every holder has a slot");
                         drop(of_server);
                         holding.fetch_add(1, Ordering::SeqCst);
+                        let mut waits = 0_u32;
                         while begun.load(Ordering::Acquire) <= round {
+                            waits = waits.wrapping_add(1);
+                            let in_time =
+                                !waits.is_multiple_of(WAITS_A_LOOK) || started.elapsed() < PATIENCE;
+                            assert!(in_time, "round {round} did not begin in {PATIENCE:?}");
                             wait();
                         }
                         drop(of_org);
@@ -384,6 +398,12 @@ mod tests {
             // This thread only has to see that all hold: it gives its core away meanwhile.
             for round in 0..ROUNDS {
                 while holding.load(Ordering::SeqCst) < HOLDERS * (round + 1) {
+                    if started.elapsed() > PATIENCE {
+                        // The holders that wait for a round are let through every round
+                        // first: the test fails when they have ended, and not before.
+                        begun.store(ROUNDS, Ordering::Release);
+                        panic!("round {round}: a holder took no slot in {PATIENCE:?}");
+                    }
                     std::thread::yield_now();
                 }
                 begun.store(round + 1, Ordering::Release);
