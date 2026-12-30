@@ -29,6 +29,8 @@ export class SelectionArea {
   }
 
   pressed(at: Point): void {
+    // One whose end was never told is over by now.
+    this.end();
     this.#from = at;
   }
 
@@ -43,7 +45,13 @@ export class SelectionArea {
 
   readonly end = (): void => {
     this.#to = undefined;
+    this.#by = undefined;
   };
+
+  /** A pointer is let go of: Svelte Flow does not tell the end where nothing may be selected any more. */
+  release({ pointerId }: PointerEvent): void {
+    if (pointerId === this.#by) this.end();
+  }
 
   /**
    * The system took the pointer over. Svelte Flow 2.1 goes on with its rectangle then: it is
@@ -54,6 +62,7 @@ export class SelectionArea {
     for (const type of ['pointerup', 'click']) {
       target?.dispatchEvent(new PointerEvent(type, { pointerId, button: 0, bubbles: true }));
     }
+    this.end();
   }
 
   /** An effect of the canvas: selects as the pointer moves, and as the plane does at its edge. */

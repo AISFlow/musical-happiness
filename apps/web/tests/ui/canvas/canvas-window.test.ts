@@ -14,11 +14,13 @@ import {
   foundOver,
   foundWithin,
   nearestOf,
+  reaches,
   withOver,
 } from '$lib/features/canvas/canvas-window.ts';
 import { cardFeet } from '$lib/features/canvas/card-foot.ts';
 import type { CanvasFlowEdge, CanvasFlowNode } from '$lib/features/canvas/flow-nodes.ts';
 import { mapView, paintPlane } from '$lib/features/canvas/plane-painting.ts';
+import { SelectionArea } from '$lib/features/canvas/selection-area.svelte.ts';
 import type { ScreenPaint } from '$lib/features/canvas/tints.ts';
 import { Whiteboard } from '$lib/features/canvas/whiteboard.svelte.ts';
 import { newEdgeName } from '$lib/logic/canvas-items.ts';
@@ -109,6 +111,22 @@ describe('a canvas of 5,000 cards', () => {
     stop();
   });
 
+  it('ends the rectangle that selects with its own pointer, whether or not that is told of', () => {
+    const at = { x: 40, y: 40 };
+    const area = new SelectionArea(canvasOf(1, {}).whiteboard, () => ({ x: 0, y: 0, zoom: 1 }));
+    const pointer = (pointerId: number) => ({ pointerId, target: null }) as PointerEvent;
+    for (const how of ['cancel', 'release', 'pressed'] as const) {
+      area.begin(at, 1);
+      area.cancel(pointer(2));
+      area.release(pointer(2));
+      expect(area.drawn, how).toBe(true);
+      if (how === 'pressed') area.pressed(at);
+      else area[how](pointer(1));
+      area.move(at, 1);
+      expect(area.drawn, how).toBe(false);
+    }
+  });
+
   /** A canvas looked at on a screen of 1,000 by 600, its cards in rows of fifty. */
   function windowOf(many: number, width = 1000, height = 600) {
     const canvasPositions = Object.fromEntries(
@@ -173,6 +191,10 @@ describe('a canvas of 5,000 cards', () => {
     expect(settle()).toBe(0);
     expect(elements.isMade).toBe(made);
     expect(elements.nodes).toBe(drawn);
+    // Kept while it is little larger than what is in sight, both across and down.
+    const sight = { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+    expect(reaches({ ...sight, maxX: 125, maxY: 125 }, sight)).toBe(true);
+    expect(reaches({ ...sight, maxY: 126 }, sight)).toBe(false);
 
     look(-6000, -5000);
     expect(settle()).toBeLessThanOrEqual(4);

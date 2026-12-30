@@ -36,7 +36,8 @@ export function reaches(band: Sight, sight: Sight): boolean {
     band.minY <= sight.minY &&
     band.maxX >= sight.maxX &&
     band.maxY >= sight.maxY &&
-    band.maxX - band.minX <= 1.25 * (sight.maxX - sight.minX)
+    band.maxX - band.minX <= 1.25 * (sight.maxX - sight.minX) &&
+    band.maxY - band.minY <= 1.25 * (sight.maxY - sight.minY)
   );
 }
 

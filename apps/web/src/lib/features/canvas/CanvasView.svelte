@@ -244,6 +244,11 @@
     touch.down(event);
   }
 
+  function onpointerup(event: PointerEvent): void {
+    elements.release();
+    area.release(event);
+  }
+
   function onpointercancel(event: PointerEvent): void {
     elements.release();
     area.cancel(event);
@@ -299,7 +304,7 @@
   );
 </script>
 
-<svelte:window onpointerup={elements.release} {onpointercancel} />
+<svelte:window {onpointerup} {onpointercancel} />
 
 <div
   bind:this={root}
