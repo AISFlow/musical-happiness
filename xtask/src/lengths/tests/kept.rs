@@ -354,3 +354,55 @@ fn a_module_is_not_kept_outside_the_directories_that_are_measured() {
         );
     }
 }
+
+#[test]
+fn a_path_among_the_tokens_of_a_macro_is_refused_wherever_it_points() {
+    for source in [
+        "macro_rules! keep { () => { #[path = \"../../outside.rs\"] mod hidden; }; }",
+        "macro_rules! keep { () => { #[path = \"ledger.rs\"] mod ledger; }; }",
+        "macro_rules! keep { ($file:literal) => { #[path = $file] mod hidden; }; }",
+        "macro_rules! keep { () => { #[cfg_attr(unix, path = \"unix.rs\")] mod platform; }; }",
+        "macro_rules! keep { () => { #[cfg_attr(unix, allow(unused), cfg_attr(test, path = \"scenes.rs\"))] mod scenes; }; }",
+        "macro_rules! keep { () => { mod outer { #![path = \"named\"] mod inner; } }; }",
+        "macro_rules! keep { () => { mod outer { mod inner { #[r#path = \"ledger.rs\"] mod ledger; } } }; }",
+        "keep!(#[path = \"ledger.rs\"] mod ledger;);",
+        "fn body() { keep! { #[path = \"ledger.rs\"] mod ledger; } }",
+    ] {
+        let problems = refused(CODE, source);
+        assert_eq!(problems.len(), 1, "{source}: {problems:?}");
+        assert!(
+            problems[0].starts_with("crates/a/src/lib.rs:1: a #[path] inside a macro"),
+            "{source}: {problems:?}"
+        );
+    }
+    let problems = refused(
+        CODE,
+        "macro_rules! keep {\n    () => {\n        #[path = \"../../outside.rs\"]\n        \
+         mod hidden;\n    };\n}\nkeep!();",
+    );
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].starts_with("crates/a/src/lib.rs:3: a #[path] inside a macro"),
+        "the line is the attribute's, not the macro's: {problems:?}"
+    );
+    for (source, what) in [
+        (
+            "macro_rules! route { () => { #[utoipa::path(get, path = \"/api/v1/things\")] fn things() {} }; }",
+            "an attribute of another name that has a `path` of its own",
+        ),
+        (
+            "macro_rules! made { () => { #[doc = \"path = x\"] #[serde(rename = \"path\")] struct Made; }; }",
+            "the word in a text",
+        ),
+        (
+            "macro_rules! pass { ($(#[$meta:meta])* $name:ident) => { $(#[$meta])* mod $name {} }; }",
+            "attributes passed on as they were given",
+        ),
+        (
+            "fn body(path: &str) -> bool { matches!([path == \"x\"], [true]) && vec![path = \"y\"].is_empty() }",
+            "a value of the name in brackets",
+        ),
+    ] {
+        assert_kept(CODE, source, what);
+    }
+}

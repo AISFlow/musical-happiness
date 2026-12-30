@@ -2,6 +2,8 @@ use super::measure::measure_source;
 use super::*;
 use crate::files::testing::{scratch, write};
 
+mod directories;
+mod include;
 mod kept;
 
 const CODE: &str = "crates/a/src/lib.rs";
@@ -194,47 +196,6 @@ fn code_in_a_file_that_is_not_measured_is_refused() {
         ),
         "a file takes the limits of tests by its name only as the test module: {problems:?}"
     );
-}
-
-#[test]
-fn include_is_refused_by_whatever_path_and_name_it_is_called() {
-    for source in [
-        "std::include!(\"generated.rs\");",
-        "core::include!(\"generated.rs\");",
-        "::std::include!(\"generated.rs\");",
-        "r#include!(\"generated.rs\");",
-        "fn rows() -> Vec<u8> { vec![std::include!(\"rows.rs\")] }",
-        "macro_rules! rows { () => { include!(\"rows.rs\") }; }",
-        "use std::include as bring;",
-    ] {
-        let problems = refused(CODE, source);
-        assert_eq!(problems.len(), 1, "{source}: {problems:?}");
-        assert!(
-            problems[0].starts_with("crates/a/src/lib.rs:1: include!"),
-            "{source}: {problems:?}"
-        );
-    }
-    for (source, what) in [
-        (
-            "const TEXT: &str = std::include_str!(\"text.txt\");",
-            "a text is no code",
-        ),
-        (
-            "const BYTES: &[u8] = ::core::include_bytes!(\"data.bin\");",
-            "nor are bytes",
-        ),
-        (
-            "fn include() {}\nfn call() { include(); assert!(true, \"include!\"); }",
-            "a function of the name, and the name in a text",
-        ),
-        ("use std::include;", "the macro imported by its own name"),
-        (
-            "fn f(include: u8) { assert!(include != 0, \"{}\", !include); }",
-            "a value of the name compared or negated inside a macro",
-        ),
-    ] {
-        assert_eq!(refused(CODE, source), Vec::<String>::new(), "{what}");
-    }
 }
 
 #[test]

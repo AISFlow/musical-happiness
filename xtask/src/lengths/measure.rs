@@ -1,17 +1,19 @@
 //! Measures one Rust source: the lines of the file and of every function in it.
 
+mod include;
+mod kept;
+
 use anyhow::{Context as _, Result};
-use proc_macro2::{Spacing, TokenStream, TokenTree};
+use proc_macro2::{TokenStream, TokenTree};
 use quote::ToTokens as _;
 use syn::ext::IdentExt as _;
 use syn::spanned::Spanned as _;
 use syn::visit::{self, Visit};
 
+use self::kept::{Declared, Directory};
 use super::{
-    DIRECTORIES, Length, Measured, Subject, TEST_MODULE, has_test_limits, is_example_file,
-    is_test_file,
+    Kept, Length, Measured, Subject, TEST_MODULE, has_test_limits, is_example_file, is_test_file,
 };
-use crate::files;
 
 /// The length of the file `file` and of the functions written in it.
 ///
@@ -24,16 +26,19 @@ use crate::files;
 /// Their lines count in the file.
 ///
 /// Refused, whatever the lengths: `rustfmt::skip`, under which a line holds as much as
-/// one likes; code that is in a file the measure does not open (`include!`, by whatever
-/// path or name it is called and inside the tokens of another macro as well; a module
-/// kept by `#[path]` in a file that is no `.rs`, or outside the directories that are
-/// measured, be it one of tests); and, outside the test directory of a
-/// crate, what would take the limit of tests without being tests: a module named
-/// `tests` that is not `#[cfg(test)]`, another module kept in a file `tests.rs`, code kept
-/// by `#[path]` among the tests or the examples (see [`Meter::refuse_kept`]), and a
-/// function, a type or a trait named `tests`. A `#[path]` is read inside `#[cfg_attr(…)]`
-/// as well, and a module is `#[cfg(test)]` only if its condition cannot hold without
-/// `test` ([`holds_only_in_tests`]).
+/// one likes; code that is in a file the measure does not open (`include!`, as far as
+/// [`include`] sees it called, imported under another name or written among the tokens
+/// of another macro; a module kept by `#[path]` in a file that is no `.rs`, or outside
+/// the directories that are measured, be it one of tests; a `#[path]` among the tokens
+/// of a macro, where it is not read; the step refuses as well a file that is not where
+/// its `#[path]` is read, [`Kept`]); and, outside the test directory of a crate, what
+/// would take the limit of tests without being tests: a module named `tests` that is
+/// not `#[cfg(test)]`, another module kept in a file `tests.rs`, code kept by `#[path]`
+/// among the tests or the examples (see [`kept::problem_of`]), and a function, a type
+/// or a trait named `tests`. A `#[path]` is read inside `#[cfg_attr(…)]` as well, from
+/// the directory the compiler reads it from ([`Directory`]), and a module is
+/// `#[cfg(test)]` only if its condition cannot hold without `test`
+/// ([`holds_only_in_tests`]).
 ///
 /// # Errors
 ///
@@ -54,6 +59,7 @@ pub(crate) fn measure_source(file: &str, source: &str) -> Result<Measured> {
         test_names_are_free: is_test_file(file) && !file.ends_with("/tests.rs"),
         in_tests: has_test_limits(file),
         is_example: is_example_file(file),
+        directories: Directory::of_file(file),
         around: Vec::new(),
         measured: Measured {
             lengths: vec![Length {
@@ -62,6 +68,7 @@ pub(crate) fn measure_source(file: &str, source: &str) -> Result<Measured> {
                 at: 1,
             }],
             refused: Vec::new(),
+            kept: Vec::new(),
         },
     };
     meter.visit_file(&parsed);
@@ -80,6 +87,9 @@ struct Meter<'a> {
     /// Whether the file is an example of a crate, whose modules may be kept in the test
     /// directory of the crate as the tests' own are: no release holds either.
     is_example: bool,
+    /// The directories the files of the modules declared here are read from: those of
+    /// the file, and inside an inline module those below them.
+    directories: Vec<Directory>,
     /// The names around the code being read: inline modules, the type of an `impl`,
     /// a trait, functions.
     around: Vec<String>,
@@ -129,59 +139,33 @@ impl Meter<'_> {
         ));
     }
 
-    /// Refuses a file that a `#[path]` keeps the module `module` in, if the measure
-    /// does not open it or would measure code in it as tests.
-    ///
-    /// A file under a directory `tests` has the limits of tests, and an example of a
-    /// crate may keep its modules there, so code is kept neither under such a directory
-    /// nor among the examples: only what is compiled for tests alone is (a
-    /// `#[cfg(test)]` module, what is inside one, a file chosen by
-    /// `#[cfg_attr(test, …)]`), and what the tests and the examples of a crate keep
-    /// themselves. Where the file is, is asked of [`target_of`], not of the path as it
-    /// is written: `tests/../ledger.rs` is beside the file that names it.
-    ///
-    /// A file outside the directories that are measured is opened by nothing, so no
-    /// module is kept there, of code or of tests ([`is_measured`]).
-    fn refuse_kept(&mut self, module: &syn::ItemMod, kept: &KeptIn) {
+    /// Refuses each file that the module `module`, declared without a body, is kept in
+    /// where a module may not be ([`kept::problems_of`]), and notes the others, which
+    /// have to be where they are read ([`Kept`]).
+    fn refuse_kept(&mut self, module: &syn::ItemMod) {
         let name = &module.ident;
-        let kept_in = &kept.path;
-        let file_name = kept_in.rsplit(['/', '\\']).next().unwrap_or(kept_in);
-        let target = target_of(self.file, kept_in);
-        let is_code = !(kept.for_tests || self.in_tests || self.is_example);
-        let problem = if !files::is_rust(file_name) {
-            format!("is kept in {kept_in}, which is no .rs file and is not measured")
-        } else if file_name == "tests.rs"
-            && !(kept.for_tests && name.unraw() == TEST_MODULE)
-            && !self.test_names_are_free
-        {
-            format!(
-                "is kept in a file named tests.rs, which has the limits of tests: the name \
-                 is kept for the #[cfg(test)] module `{TEST_MODULE}`"
-            )
-        } else if is_code && has_test_limits(&target) {
-            format!(
-                "is kept in {kept_in}, under a directory `{TEST_MODULE}`, whose files have \
-                 the limits of tests: only a #[cfg(test)] module is kept there"
-            )
-        } else if is_code && is_example_file(&target) {
-            format!(
-                "is kept in {kept_in}, among the examples of a crate, which may keep their \
-                 modules among its tests: only an example or a #[cfg(test)] module is kept \
-                 there"
-            )
-        } else if !is_measured(&target, kept_in) {
-            format!(
-                "is kept in {kept_in}, outside the directories that are measured ({}): its \
-                 file has no limit at all",
-                DIRECTORIES.join(", ")
-            )
-        } else {
-            return;
+        let declared = Declared {
+            directories: &self.directories,
+            of_tests: is_for_tests(&module.attrs),
+            is_code: !(self.in_tests || self.is_example),
+            test_names_are_free: self.test_names_are_free,
         };
-        let line = name.span().start().line;
-        self.measured
-            .refused
-            .push(format!("{}:{line}: the module {name} {problem}", self.file));
+        let kept = kept::kept_paths(&module.attrs);
+        let at = format!("{}:{}", self.file, name.span().start().line);
+        let problems = kept::problems_of(&name.unraw().to_string(), &kept, &declared);
+        if problems.is_empty() {
+            let read = kept::readings_of(&name.unraw().to_string(), &kept, &declared);
+            self.measured.kept.extend(read.into_iter().map(|reading| {
+                let missing = format!("{at}: the module {name} {}", reading.if_missing());
+                Kept {
+                    read_as: reading.files,
+                    missing,
+                }
+            }));
+        }
+        for problem in problems {
+            (self.measured.refused).push(format!("{at}: the module {name} {problem}"));
+        }
     }
 }
 
@@ -204,24 +188,29 @@ impl<'ast> Visit<'ast> for Meter<'_> {
     }
 
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
-        // `std::include!`, `core::include!` and `::std::include!` are the one macro, and
-        // so is one inside the call or the definition of another macro, whose tokens
-        // are not parsed.
-        let called = node.path.segments.last();
-        if called.is_some_and(|segment| segment.ident.unraw() == INCLUDE)
-            || calls_include(node.tokens.clone())
-        {
-            self.refuse_include(node.bang_token.span.start().line);
+        if include::is_called_by(&node.path) {
+            self.refuse_include(node.path.span().start().line);
+        }
+        // What a macro is called or defined with is not parsed: an `include!` and a
+        // `#[path]` written there are found among the tokens.
+        for line in include::calls_among(node.tokens.clone()) {
+            self.refuse_include(line);
+        }
+        for line in kept::paths_among(node.tokens.clone()) {
+            self.measured.refused.push(format!(
+                "{}:{line}: a #[path] inside a macro keeps a module in a file that is not \
+                 looked for: there it is not read. Declare the module outside the macro",
+                self.file
+            ));
         }
         visit::visit_macro(self, node);
     }
 
-    fn visit_use_rename(&mut self, node: &'ast syn::UseRename) {
-        // Under another name the calls would not be seen.
-        if node.ident.unraw() == INCLUDE {
-            self.refuse_include(node.ident.span().start().line);
+    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+        for line in include::aliases_in(node) {
+            self.refuse_include(line);
         }
-        visit::visit_use_rename(self, node);
+        visit::visit_item_use(self, node);
     }
 
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
@@ -229,16 +218,32 @@ impl<'ast> Visit<'ast> for Meter<'_> {
         if !of_tests {
             self.keep_for_tests("module that is not #[cfg(test)]", &node.ident);
         }
-        for mut kept in kept_paths(&node.attrs) {
-            kept.for_tests |= of_tests;
-            self.refuse_kept(node, &kept);
+        let name = node.ident.unraw().to_string();
+        let around = if node.content.is_some() {
+            // A `#[path]` on an inline module names the directory of the modules inside.
+            let named = kept::kept_paths(&node.attrs);
+            let inside = Directory::inside(&self.directories, &name, &named);
+            Some(std::mem::replace(&mut self.directories, inside))
+        } else {
+            self.refuse_kept(node);
+            None
+        };
+        let in_tests = self.in_tests;
+        self.in_tests = in_tests || of_tests;
+        self.inside(name, |meter| visit::visit_item_mod(meter, node));
+        self.in_tests = in_tests;
+        if let Some(around) = around {
+            self.directories = around;
         }
-        let around = self.in_tests;
-        self.in_tests = around || of_tests;
-        self.inside(node.ident.unraw().to_string(), |meter| {
-            visit::visit_item_mod(meter, node);
-        });
-        self.in_tests = around;
+    }
+
+    fn visit_block(&mut self, node: &'ast syn::Block) {
+        let around = Directory::in_a_block(&self.directories)
+            .map(|inside| std::mem::replace(&mut self.directories, inside));
+        visit::visit_block(self, node);
+        if let Some(around) = around {
+            self.directories = around;
+        }
     }
 
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
@@ -337,114 +342,6 @@ fn members_of(list: &syn::MetaList) -> Vec<Option<syn::Meta>> {
         .split(|tree| matches!(tree, TokenTree::Punct(mark) if mark.as_char() == ','))
         .map(|member| syn::parse2(member.iter().cloned().collect()).ok())
         .collect()
-}
-
-/// A file that a module is kept in by `#[path]`.
-struct KeptIn {
-    path: String,
-    /// Whether the file is read only where tests are compiled: the module is
-    /// `#[cfg(test)]`, or a `#[cfg_attr(test, …)]` chooses the file.
-    for_tests: bool,
-}
-
-/// The files that the attributes of a module keep it in: the `#[path]` written on it,
-/// and each one inside a `#[cfg_attr(…)]`, which chooses a file for some builds.
-fn kept_paths(attributes: &[syn::Attribute]) -> Vec<KeptIn> {
-    fn kept_by(meta: &syn::Meta) -> Vec<KeptIn> {
-        match meta {
-            syn::Meta::NameValue(syn::MetaNameValue {
-                path,
-                value:
-                    syn::Expr::Lit(syn::ExprLit {
-                        lit: syn::Lit::Str(text),
-                        ..
-                    }),
-                ..
-            }) if path.is_ident("path") => vec![KeptIn {
-                path: text.value(),
-                for_tests: false,
-            }],
-            syn::Meta::List(list) if list.path.is_ident("cfg_attr") => {
-                let mut members = members_of(list).into_iter();
-                let for_tests = members
-                    .next()
-                    .flatten()
-                    .is_some_and(|condition| holds_only_in_tests(&condition));
-                members
-                    .flatten()
-                    .flat_map(|member| kept_by(&member))
-                    .map(|kept| KeptIn {
-                        for_tests: kept.for_tests || for_tests,
-                        ..kept
-                    })
-                    .collect()
-            }
-            _ => Vec::new(),
-        }
-    }
-    attributes
-        .iter()
-        .flat_map(|attribute| kept_by(&attribute.meta))
-        .collect()
-}
-
-/// The file that the `#[path]` `kept_in`, written in the file `file`, names: the path
-/// read from the directory of `file`, with every `.` and every `name/..` taken out, as
-/// no directory of the sources is a link. The compiler reads a `#[path]` inside an
-/// inline module from a directory below that one, named after the module; the measure
-/// does not, as a module named `tests` is one of tests or is refused by its name.
-fn target_of(file: &str, kept_in: &str) -> String {
-    let (directory, _) = file.rsplit_once('/').unwrap_or_default();
-    let mut parts: Vec<&str> = if kept_in.starts_with(['/', '\\']) {
-        Vec::new()
-    } else {
-        directory
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .collect()
-    };
-    for part in kept_in.split(['/', '\\']) {
-        match part {
-            "" | "." => {}
-            ".." if parts.last().is_some_and(|last| *last != "..") => {
-                parts.pop();
-            }
-            _ => parts.push(part),
-        }
-    }
-    parts.join("/")
-}
-
-/// Whether the file `target` ([`target_of`]) that the `#[path]` `kept_in` names is one
-/// the step measures: under one of [`DIRECTORIES`]. A path from the root of the file
-/// system is under none, whatever it goes on with.
-fn is_measured(target: &str, kept_in: &str) -> bool {
-    let top = target.split('/').next();
-    !kept_in.starts_with(['/', '\\']) && DIRECTORIES.iter().any(|directory| top == Some(directory))
-}
-
-/// The macro that brings in the code of a file the measure does not open.
-const INCLUDE: &str = "include";
-
-/// Whether `tokens`, which a macro was called or defined with, call `include!`
-/// themselves, at any depth: the name, the `!` after it and what the macro is given. A
-/// value of that name that is compared (`include != 0`) is no call: its `!` is the
-/// first half of another mark.
-fn calls_include(tokens: TokenStream) -> bool {
-    let trees: Vec<TokenTree> = tokens.into_iter().collect();
-    trees.iter().enumerate().any(|(at, tree)| match tree {
-        TokenTree::Ident(name) => {
-            name.unraw() == INCLUDE
-                && matches!(
-                    trees.get(at + 1),
-                    Some(TokenTree::Punct(mark))
-                        if mark.as_char() == '!' && mark.spacing() == Spacing::Alone
-                )
-                && matches!(trees.get(at + 2), Some(TokenTree::Group(_)))
-        }
-        TokenTree::Group(group) => calls_include(group.stream()),
-        TokenTree::Punct(_) | TokenTree::Literal(_) => false,
-    })
 }
 
 /// Every name among `tokens`, at any depth, in the order they are written.
