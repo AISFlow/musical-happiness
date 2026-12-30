@@ -84,6 +84,7 @@ impl App {
             clone.title,
             device,
             snapshot,
+            crate::auth::now_millis(),
         )
         .await
     }

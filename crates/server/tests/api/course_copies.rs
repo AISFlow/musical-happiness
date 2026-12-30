@@ -2,7 +2,10 @@
 //! templates and courses from templates (including the built-in course template with day
 //! shifting), authorization/guest/SSO/cross-org isolation, and course Prometheus metrics.
 
-use fvoci_model::{DuplicateAs, STUDY_DAYS_WEEKDAYS, StudyDays};
+use fvoci_model::{
+    CopyContainerToWorkspaceRequest, CourseScheduleView, DiaryDate, DuplicateAs,
+    STUDY_DAYS_WEEKDAYS, Session, StudyDays,
+};
 use fvoci_server::app::Device;
 use serde_json::{Value, json};
 
@@ -418,5 +421,51 @@ POST {ws}/containers/{builtin}/copy-to-workspace {"targetWorkspaceId": "{own}"} 
     let asked =
         r#"GET /w/{own}/courses/{copy}/schedule => 200 | /units/0/scheduledDate is "{first}""#;
     steps.run(asked).await;
+
+    // Copied on each day of a week, every unit is on a weekday and in the order of the
+    // outline. Moved by the days between alone, the plan of Monday to Friday has units
+    // on a weekend on five of the seven.
+    let session = Session {
+        user_id: ts.client.me().await.id,
+        ..Session::default()
+    };
+    let request = CopyContainerToWorkspaceRequest {
+        target_workspace_id: steps.named("own").to_owned(),
+        title: None,
+    };
+    let device = Device::default();
+    for day in 0..7 {
+        let now = NEW_YEARS_EVE + day * 86_400_000;
+        let builtin = steps.named("builtin");
+        let copied = ts
+            .app
+            .copy_container_to_workspace_at(
+                &session,
+                TEST_WORKSPACE_ID,
+                builtin,
+                &request,
+                &device,
+                now,
+            )
+            .await
+            .expect("copied");
+        steps.name("copy", copied.container.id);
+        let asked = "GET /w/{own}/courses/{copy}/schedule => 200";
+        let view: CourseScheduleView = steps.run(asked).await.ok_json();
+        let copied_on = DiaryDate::of_utc_millis(now).expect("a day");
+        let started = view.schedule.expect("a schedule").start_date;
+        assert_eq!(started, copied_on.to_string(), "day {day}");
+        let days: Vec<DiaryDate> = view
+            .units
+            .iter()
+            .map(|unit| unit.scheduled_date.as_deref().expect("a date"))
+            .map(|date| date.parse().expect("a day"))
+            .collect();
+        assert_eq!(days.len(), 5, "copied on {copied_on}: every unit has a day");
+        let off = days.iter().find(|date| !weekdays.includes_date(**date));
+        assert_eq!(off, None, "copied on {copied_on}: {days:?}");
+        assert!(days.is_sorted(), "copied on {copied_on}: {days:?}");
+        assert!(days[0] >= copied_on, "copied on {copied_on}: {days:?}");
+    }
     ts.teardown().await;
 }
