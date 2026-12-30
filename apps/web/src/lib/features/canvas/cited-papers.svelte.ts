@@ -116,6 +116,22 @@ export function bylineOf(paper: Pick<LibraryItemView, 'authors' | 'year'>): stri
   return [authors, paper.year].filter(Boolean).join(' · ');
 }
 
+/** Until it is known how each reference among `items` is titled; fails where that was not answered. */
+export async function titlesKnown(
+  items: readonly CanvasItem[],
+  papers: CitedPapers,
+  workspace: Workspace,
+): Promise<void> {
+  const titles = referenceTitles(workspace);
+  const ids = items.flatMap((item) =>
+    item.kind === 'reference' && item.targetKind !== 'paper' ? [item.targetId] : [],
+  );
+  await Promise.all([papers.refresh(), ...ids.map((id) => titles.seen(id))]);
+  if (ids.some((id) => titles.isUnanswered(id) || titles.of(id) === undefined)) {
+    throw new Error('how the references of the canvas are titled was not answered');
+  }
+}
+
 /**
  * What a reference is titled for its reader, who may be told that they cannot see what it
  * names; nothing while that is asked for.

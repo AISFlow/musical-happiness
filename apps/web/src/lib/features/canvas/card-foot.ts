@@ -11,6 +11,7 @@ import type { Card } from '$lib/logic/wire.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 
 import { cardParts } from './card-parts.ts';
+import type { Font } from './plane-surface.svelte.ts';
 import type { ScreenPaint } from './tints.ts';
 
 /** Between two parts of the row, and beside the words of a chip. */
@@ -54,6 +55,8 @@ export function cardFeet(
 
 /** The chips of a row as wide as there is room for, each with as much of its name. */
 interface LaidFoot {
+  /** What its words were measured in. */
+  readonly font: Font;
   readonly chips: readonly { x: number; width: number; words: string; color: OptionColor }[];
   readonly dueAt: number;
   /** At the end of the row, or after what takes all of it. */
@@ -62,9 +65,14 @@ interface LaidFoot {
 
 const laid = new WeakMap<CardFoot, LaidFoot>();
 
-function laidOut(on: CanvasRenderingContext2D, foot: CardFoot, width: number): LaidFoot {
+function laidOut(
+  on: CanvasRenderingContext2D,
+  foot: CardFoot,
+  width: number,
+  font: Font,
+): LaidFoot {
   const kept = laid.get(foot);
-  if (kept) return kept;
+  if (kept?.font === font) return kept;
   const wide = (words: string): number => on.measureText(words).width;
   const wanted = foot.chips.map(({ name }) => wide(name) + 2 * CHIP_PADDING);
   const all = wanted.reduce((sum, one) => sum + one, 0);
@@ -86,7 +94,7 @@ function laidOut(on: CanvasRenderingContext2D, foot: CardFoot, width: number): L
     x += chip + GAP;
     return found;
   });
-  const made = { chips, dueAt: x, peopleAt: Math.max(width - people, x + due) };
+  const made = { font, chips, dueAt: x, peopleAt: Math.max(width - people, x + due) };
   laid.set(foot, made);
   return made;
 }
@@ -98,11 +106,11 @@ export function paintFoot(
   { x, y }: Point,
   width: number,
   paint: ScreenPaint,
-  font: string,
+  font: Font,
 ): void {
   if (foot.chips.length + foot.people.length === 0 && !foot.due) return;
-  on.font = `12px ${font}`;
-  const { chips, dueAt, peopleAt } = laidOut(on, foot, width);
+  on.font = `12px ${font.family}`;
+  const { chips, dueAt, peopleAt } = laidOut(on, foot, width, font);
   const isCut = peopleAt + foot.people.length * PERSON > width;
   if (isCut) {
     on.save();

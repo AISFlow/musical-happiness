@@ -2,7 +2,7 @@
  * A canvas saved as a picture: what its reader sees of it, drawn anew
  * (logic/canvas-svg.ts) in the colors the theme has now, as an SVG or, at
  * twice its size where that is not too large, a PNG. All of it is made in the
- * browser, of the papers its reader may see at that moment.
+ * browser, of the pages and papers its reader may see at that moment.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { Picture } from '$lib/logic/canvas-svg.ts';
@@ -10,7 +10,7 @@ import type { Picture } from '$lib/logic/canvas-svg.ts';
 import type { CanvasContext } from './canvas-context.ts';
 import { cardParts } from './card-parts.ts';
 import { cardBox } from './canvas.ts';
-import { titleOfReference } from './cited-papers.svelte.ts';
+import { titleOfReference, titlesKnown } from './cited-papers.svelte.ts';
 import { colorOfItem, paintOf } from './tints.ts';
 
 /** The canvas as its reader sees it: a reference by the title they may read. */
@@ -50,7 +50,8 @@ const svgBlob = (svg: string) => new Blob([svg], { type: 'image/svg+xml' });
 
 async function drawing(context: CanvasContext, isRaster: boolean) {
   const { canvasSvg, rasterOf } = await import('$lib/logic/canvas-svg.ts');
-  await context.papers.refresh();
+  const { papers, board, whiteboard } = context;
+  await titlesKnown(Object.values(whiteboard.canvas.items), papers, board.workspace);
   const paint = paintOf(document.documentElement);
   return canvasSvg(pictureOf(context), paint, isRaster ? rasterOf : undefined);
 }

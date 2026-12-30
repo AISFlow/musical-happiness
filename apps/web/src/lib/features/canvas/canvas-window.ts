@@ -2,9 +2,10 @@
  * What of a canvas is near sight, held on to, under a point of it and within a rectangle, and
  * what is made next of what is to be: asked of where the elements lie, made or not.
  */
-import { heldBy, type Boxes } from '$lib/logic/canvas-arrange.ts';
+import type { Boxes } from '$lib/logic/canvas-arrange.ts';
 import type { Box, DrawnEdge } from '$lib/logic/canvas-items.ts';
-import { isNearCurve } from '$lib/logic/canvas-paths.ts';
+import { isNearCurve, type Curve } from '$lib/logic/canvas-paths.ts';
+import { widthOfWords, wrapped } from '$lib/logic/canvas-svg.ts';
 import { toPlane, type Box as Sight, type Point, type Viewport } from '$lib/logic/viewport.ts';
 
 import type { CanvasFlowEdge, CanvasFlowNode } from './flow-nodes.ts';
@@ -16,6 +17,10 @@ const GONE_AT_ONCE = 12;
 const FRAME_HEAD = 38;
 /** How far from a drawn arrow the pointer is on it, in pixels of the screen. */
 const LINE_REACH = 12;
+/** The most elements made because they lie over one that is. */
+const MOST_OVER = 8;
+/** The words of an arrow, as wide as they may be and as high as a line of them (EdgeLine.svelte). */
+export const LABEL = { width: 220, size: 13, leading: 18, aside: 8, above: 2 } as const;
 
 /** The part of the plane a screen shows, and `room` of its size more on each side. */
 export function sightOf(view: Viewport, width: number, height: number, room = 0): Sight {
@@ -24,14 +29,14 @@ export function sightOf(view: Viewport, width: number, height: number, room = 0)
   return { minX: from.x, minY: from.y, maxX: to.x, maxY: to.y };
 }
 
-/** Whether `band` still reaches around `sight`, and not so far that most of it is out of sight. */
+/** Whether `band` still reaches around `sight`, and not much farther, as it does once the plane is zoomed in. */
 export function reaches(band: Sight, sight: Sight): boolean {
   return (
     band.minX <= sight.minX &&
     band.minY <= sight.minY &&
     band.maxX >= sight.maxX &&
     band.maxY >= sight.maxY &&
-    band.maxX - band.minX <= 2 * (sight.maxX - sight.minX)
+    band.maxX - band.minX <= 1.25 * (sight.maxX - sight.minX)
   );
 }
 
@@ -66,6 +71,43 @@ export function heldOn(
   return held;
 }
 
+const boxOf = ({ position, width = 0, height = 0 }: CanvasFlowNode): Box => ({
+  ...position,
+  width,
+  height,
+});
+const holds = ({ x, y, width, height }: Box, point: Point): boolean =>
+  point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height;
+const overlap = (one: Box, other: Box): boolean =>
+  one.x < other.x + other.width &&
+  other.x < one.x + one.width &&
+  one.y < other.y + other.height &&
+  other.y < one.y + one.height;
+
+/** `nodes` as they lie over one another, the lowest first. */
+export const stacked = <Node extends CanvasFlowNode>(nodes: readonly Node[]): Node[] =>
+  nodes.toSorted((one, other) => (one.zIndex ?? 0) - (other.zIndex ?? 0));
+
+/**
+ * `held` with the elements that lie over one of them, and over those in turn: they are made as
+ * well, as what is painted is painted under all that is made. A frame lies under both.
+ */
+export function withOver(
+  held: ReadonlySet<string | undefined>,
+  nodes: readonly CanvasFlowNode[],
+): ReadonlySet<string | undefined> {
+  const under: Box[] = [];
+  const over: string[] = [];
+  for (const node of stacked(nodes.filter(({ type }) => type !== 'frame'))) {
+    const box = boxOf(node);
+    const isHeld = held.has(node.id);
+    if (!isHeld && !under.some((one) => overlap(one, box))) continue;
+    under.push(box);
+    if (!isHeld && over.push(node.id) === MOST_OVER) break;
+  }
+  return new Set([...held, ...over]);
+}
+
 /** What is made after `made` on the way to `wanted`, `most` at most; the same where it is there. */
 export function madeNext(
   made: ReadonlySet<string>,
@@ -82,41 +124,90 @@ export function madeNext(
   return next;
 }
 
+/** The words of each arrow in lines, and how wide the longest is: read once. */
+const written = new WeakMap<DrawnEdge, { lines: string[]; width: number }>();
+
+function writtenOn(edge: DrawnEdge, label: string): { lines: string[]; width: number } {
+  let words = written.get(edge);
+  if (!words) {
+    const { size, aside } = LABEL;
+    const lines = wrapped(label, LABEL.width - 2 * aside, size, Infinity);
+    const wide = Math.max(...lines.map((line) => widthOfWords(line, size)));
+    words = { lines, width: Math.min(LABEL.width, wide + 2 * aside) };
+    written.set(edge, words);
+  }
+  return words;
+}
+
+/** The words of an arrow in lines, and where they lie: in the middle of it. */
+export function labelOf(
+  edge: DrawnEdge | undefined,
+  { middle }: Curve,
+): { lines: string[]; box: Box } | undefined {
+  if (!edge?.label) return undefined;
+  const { lines, width } = writtenOn(edge, edge.label);
+  const height = lines.length * LABEL.leading + 2 * LABEL.above;
+  return { lines, box: { x: middle.x - width / 2, y: middle.y - height / 2, width, height } };
+}
+
 /**
  * What a press at `point` of the plane would find, the topmost first: the element there, a
- * frame only by its title, and where there is none an arrow drawn by hand.
+ * frame only by its title, and where there is none an arrow drawn by hand, by its words
+ * before any other.
  */
 export function foundAt(
-  { x, y }: Point,
+  point: Point,
   nodes: readonly CanvasFlowNode[],
   edges: readonly CanvasFlowEdge[],
   zoom: number,
-): string[] {
+): readonly string[] {
   let top: CanvasFlowNode | undefined;
   const heads: string[] = [];
   for (const node of nodes) {
-    const { position, width = 0, height = 0, zIndex = 0 } = node;
-    const deep = node.type === 'frame' ? Math.min(height, FRAME_HEAD) : height;
-    if (x < position.x || x > position.x + width) continue;
-    if (y < position.y || y > position.y + deep) continue;
+    const box = boxOf(node);
+    const height = node.type === 'frame' ? Math.min(box.height, FRAME_HEAD) : box.height;
+    if (!holds({ ...box, height }, point)) continue;
     if (node.type === 'frame') heads.unshift(node.id);
-    else if (zIndex >= (top?.zIndex ?? 0)) top = node;
+    else if ((node.zIndex ?? 0) >= (top?.zIndex ?? 0)) top = node;
   }
   if (top) return [top.id];
-  if (heads.length > 0) return heads;
-  const line = edges.findLast(
-    ({ data }) => data?.edge && isNearCurve(data.curve, { x, y }, LINE_REACH / zoom),
-  );
-  return line ? [line.id] : [];
+  const line =
+    edges.findLast(({ data }) => {
+      const label = data && labelOf(data.edge, data.curve);
+      return label && holds(label.box, point);
+    }) ??
+    (heads.length > 0
+      ? undefined
+      : edges.findLast(
+          ({ data }) => data?.edge && isNearCurve(data.curve, point, LINE_REACH / zoom),
+        ));
+  return line ? [line.id] : heads;
 }
 
-/** What lies wholly within `area`, and the arrows drawn from any of it and to it. */
+/**
+ * The same where the element or the arrow `made` is made there and hit: that one, unless an
+ * element that lies over it is painted, and so seen under it. Beside its box a made one is hit
+ * by its handles, which nothing lies over.
+ */
+export function foundOver(
+  made: string,
+  point: Point,
+  found: readonly string[],
+  nodes: readonly CanvasFlowNode[],
+): readonly string[] {
+  const nodeOf = (id: string | undefined) => nodes.find((node) => node.id === id);
+  const [top, under] = [nodeOf(found[0]), nodeOf(made)];
+  if (!top || top.type === 'frame') return [made];
+  return !under || holds(boxOf(under), point) ? found : [made];
+}
+
+/** What lies within `area` with any part of it, and the arrows drawn from any of it and to it. */
 export function foundWithin(
   area: Box,
   boxes: Boxes,
   edges: readonly (readonly [string, DrawnEdge])[],
 ): ReadonlySet<string> {
-  const inside = new Set(heldBy(area, boxes));
+  const inside = new Set([...boxes].filter(([, box]) => overlap(box, area)).map(([id]) => id));
   const lines = edges.filter(([, { from, to }]) => inside.has(from) || inside.has(to));
   return new Set([...inside, ...lines.map(([id]) => id)]);
 }

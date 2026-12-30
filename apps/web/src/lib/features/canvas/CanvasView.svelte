@@ -133,6 +133,7 @@
   const elements = new CanvasWindow({ ...sight, focused: () => focus.last });
   const area = new SelectionArea(whiteboard, () => shown);
   $effect(() => elements.follow());
+  $effect(elements.rest);
   $effect(area.select);
 
   /** Svelte Flow holds no elements: what it does to them it tells (`onnodeschange`). */
@@ -221,21 +222,28 @@
     const { clientX, clientY } =
       'changedTouches' in event ? (event.changedTouches[0] ?? {}) : event;
     if (clientX === undefined || clientY === undefined) return;
-    const at = toPlane(shown, onScreen({ clientX, clientY }));
-    const to = idOf(document.elementFromPoint(clientX, clientY)) ?? elements.at(at)[0];
+    // Under a button or beside the canvas nobody sees what lies there.
+    const hit = document.elementFromPoint(clientX, clientY);
+    if (!root?.querySelector('.svelte-flow__pane')?.contains(hit)) return;
+    const [to] = elements.at(onScreen({ clientX, clientY }), idOf(hit));
     if (to && whiteboard.boxes.has(to)) void whiteboard.connect(fromNode.id, to);
   };
 
   /** What is under the pointer is made before it is pressed, and held on to while it is. */
   function onpointermove(event: PointerEvent): void {
-    area.move(onScreen(event));
-    elements.hover(toPlane(shown, onScreen(event)), idOf(event.target));
+    area.move(onScreen(event), event.pointerId);
+    elements.hover(onScreen(event), idOf(event.target));
   }
 
   function onpointerdowncapture(event: PointerEvent): void {
-    const at = toPlane(shown, onScreen(event));
-    area.pressed(at);
-    elements.press(at, idOf(event.target));
+    if (!event.isPrimary) return;
+    area.pressed(toPlane(shown, onScreen(event)));
+    elements.press(onScreen(event), idOf(event.target));
+  }
+
+  function onpointercancel(event: PointerEvent): void {
+    elements.release();
+    area.cancel(event);
   }
 
   /** Opens the element `id` of `target`, or lets its words be written. */
@@ -288,7 +296,7 @@
   );
 </script>
 
-<svelte:window onpointerup={elements.release} onpointercancel={elements.release} />
+<svelte:window onpointerup={elements.release} {onpointercancel} />
 
 <div
   bind:this={root}
@@ -307,7 +315,7 @@
     bind:edges={() => elements.edges, toldBelow}
     bind:viewport={() => shown, looked}
     onnodeschange={(changes) => {
-      if (!area.drawn) whiteboard.nodesChanged(changes);
+      whiteboard.nodesChanged(changes, !area.drawn);
     }}
     onnodedragstart={whiteboard.dragBegan}
     onselectiondragstart={whiteboard.dragBegan}
@@ -350,7 +358,7 @@
       focus.unscroll(event.currentTarget);
     }}
     onselectionstart={(event) => {
-      area.begin(onScreen(event));
+      area.begin(onScreen(event), event.pointerId);
     }}
     onselectionend={() => {
       area.end();

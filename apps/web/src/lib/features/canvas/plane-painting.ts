@@ -13,6 +13,7 @@ import { wrapped } from '$lib/logic/canvas-svg.ts';
 import type { Box, Point, Viewport } from '$lib/logic/viewport.ts';
 import type { Card } from '$lib/logic/wire.ts';
 
+import { LABEL, labelOf, stacked } from './canvas-window.ts';
 import { paintFoot, type CardFoot } from './card-foot.ts';
 import {
   nameOfTarget,
@@ -20,12 +21,13 @@ import {
   type CanvasFlowNode,
   type CardFlowNode,
 } from './flow-nodes.ts';
+import type { Font } from './plane-surface.svelte.ts';
 import { colorOfItem, type ScreenPaint } from './tints.ts';
 
 /** From how near words and dashes are painted. */
 const DETAIL_FROM = 0.3;
-/** How far past its two ends a line may bend. */
-const BEND = 40;
+/** How far past its two ends a line may bend, or its words reach. */
+const BEND = LABEL.width / 2;
 /** The longest line painted in dashes: along the whole plane they take longer than all the rest. */
 const DASHED_TO = 1500;
 
@@ -34,7 +36,7 @@ export interface Look {
   readonly sight: Box;
   readonly zoom: number;
   readonly paint: ScreenPaint;
-  readonly font: string;
+  readonly font: Font;
   /** What the row under the title of a card says. */
   readonly footOf: (card: Card) => CardFoot;
   /** The title of the reference of a name, once it is known. */
@@ -97,12 +99,12 @@ function paintItem(
       on.fillStyle = paint.ring;
       on.fillRect(0, 0, 4, height);
       on.fillStyle = paint.muted;
-      on.font = `12px ${font}`;
+      on.font = `12px ${font.family}`;
       // Beside the icon a made one has there.
       on.fillText(nameOfTarget(item.targetKind), 35, 25);
     }
     on.fillStyle = paint.foreground;
-    on.font = `${item.kind === 'frame' ? '600 16px' : '14px'} ${font}`;
+    on.font = `${item.kind === 'frame' ? '600 16px' : '14px'} ${font.family}`;
     const most = Math.max(1, Math.floor((height - 24) / 20));
     if (item.kind === 'frame') {
       const { slide } = node.data as { slide: number };
@@ -113,7 +115,7 @@ function paintItem(
       const top = height / 2 - (lines.length * 20) / 2 + 15;
       paintWords(on, lines, { x: width / 2, y: top }, 20);
     } else if (item.kind === 'reference') {
-      on.font = `600 14px ${font}`;
+      on.font = `600 14px ${font.family}`;
       const title = titleOf(node.id) ?? m.canvas_reference_loading();
       paintWords(on, brokenLines(item, title, width - 30, 2), { x: 16, y: 48 }, 19);
     } else {
@@ -123,40 +125,66 @@ function paintItem(
   on.restore();
 }
 
-/** The cards all at once, as one outline: thousands of them are painted in a frame. */
+/** Cards that are all selected or none of them, as one outline: thousands of them are painted in a frame. */
 function paintCards(
   on: CanvasRenderingContext2D,
   cards: readonly CardFlowNode[],
-  { paint, font, zoom, footOf }: Look,
+  { paint, zoom }: Look,
 ): void {
-  const isNear = zoom >= DETAIL_FROM;
-  for (const chosen of [false, true]) {
-    const some = cards.filter(({ selected = false }) => selected === chosen);
-    if (some.length === 0) continue;
-    on.beginPath();
-    for (const { position, width = 0, height = 0 } of some) {
-      if (isNear) on.roundRect(position.x + 0.5, position.y + 0.5, width - 1, height - 1, 8);
-      else on.rect(position.x, position.y, width, height);
-    }
-    on.fillStyle = paint.card;
-    on.fill();
-    on.strokeStyle = chosen ? paint.chosen : paint.border;
-    on.lineWidth = chosen ? 2 : 1;
-    on.stroke();
+  const isChosen = cards[0]?.selected ?? false;
+  on.beginPath();
+  for (const { position, width = 0, height = 0 } of cards) {
+    if (zoom < DETAIL_FROM) on.rect(position.x, position.y, width, height);
+    else on.roundRect(position.x + 0.5, position.y + 0.5, width - 1, height - 1, 8);
   }
-  if (!isNear) return;
-  on.font = `500 14px ${font}`;
+  on.fillStyle = paint.card;
+  on.fill();
+  on.strokeStyle = isChosen ? paint.chosen : paint.border;
+  on.lineWidth = isChosen ? 2 : 1;
+  on.stroke();
+}
+
+/** What a card says, painted with it: the next may lie over it. */
+function paintCardWords(
+  on: CanvasRenderingContext2D,
+  { position, data, width = 0, height = 0 }: CardFlowNode,
+  { paint, font, footOf }: Look,
+): void {
+  const { title, fields } = data.card;
+  const words = `${fields.icon ? `${fields.icon} ` : ''}${title || m['KanbanCard.untitled']()}`;
+  const lines = brokenLines(data.card, words, width - 22, 2);
+  on.font = `500 14px ${font.family}`;
   on.fillStyle = paint.foreground;
-  for (const { position, data, width = 0 } of cards) {
-    const { title, fields } = data.card;
-    const words = `${fields.icon ? `${fields.icon} ` : ''}${title || m['KanbanCard.untitled']()}`;
-    const lines = brokenLines(data.card, words, width - 22, 2);
-    paintWords(on, lines, { x: position.x + 11, y: position.y + 21 }, 17);
+  paintWords(on, lines, { x: position.x + 11, y: position.y + 21 }, 17);
+  const at = { x: position.x + 11, y: position.y + height - 28 };
+  paintFoot(on, footOf(data.card), at, width - 22, paint, font);
+}
+
+/** The elements but the frames, each over those that lie under it. */
+function paintStacked(
+  on: CanvasRenderingContext2D,
+  nodes: readonly CanvasFlowNode[],
+  look: Look,
+): void {
+  let alike: CardFlowNode[] = [];
+  const flush = (): void => {
+    if (alike.length > 0) paintCards(on, alike, look);
+    alike = [];
+  };
+  for (const node of stacked(nodes)) {
+    if (node.type !== 'card') {
+      flush();
+      paintItem(on, node, look);
+    } else if (look.zoom < DETAIL_FROM) {
+      // From far off there are no words that another card would have to cover.
+      if (alike[0]?.selected !== node.selected) flush();
+      alike.push(node);
+    } else {
+      paintCards(on, [node], look);
+      paintCardWords(on, node, look);
+    }
   }
-  for (const { position, data, width = 0, height = 0 } of cards) {
-    const at = { x: position.x + 11, y: position.y + height - 28 };
-    paintFoot(on, footOf(data.card), at, width - 22, paint, font);
-  }
+  flush();
 }
 
 /** The head of an arrow that ends at `tip`, come from `from`. */
@@ -222,6 +250,28 @@ function paintLines(
   }
 }
 
+/** The words of the drawn arrows, each in the middle of its line and over all lines. */
+function paintLabels(
+  on: CanvasRenderingContext2D,
+  lines: readonly CanvasFlowEdge[],
+  { paint, font }: Look,
+): void {
+  on.font = `${String(LABEL.size)}px ${font.family}`;
+  on.textAlign = 'center';
+  for (const { data } of lines) {
+    const label = data && labelOf(data.edge, data.curve);
+    if (!label) continue;
+    const { x, y, width, height } = label.box;
+    on.fillStyle = paint.background;
+    on.beginPath();
+    on.roundRect(x, y, width, height, 6);
+    on.fill();
+    on.fillStyle = paint.foreground;
+    paintWords(on, label.lines, { x: x + width / 2, y: y + LABEL.above + 13 }, LABEL.leading);
+  }
+  on.textAlign = 'start';
+}
+
 /** Paints what is in sight of `nodes` and `edges` and not made, frames under lines under the rest. */
 export function paintPlane(
   on: CanvasRenderingContext2D,
@@ -231,15 +281,15 @@ export function paintPlane(
   look: Look,
 ): void {
   const { sight } = look;
-  const cards: CardFlowNode[] = [];
-  const items: ItemNode[] = [];
+  const frames: ItemNode[] = [];
+  const others: CanvasFlowNode[] = [];
   for (const node of nodes) {
     const { x, y } = node.position;
     if (x > sight.maxX || y > sight.maxY) continue;
     if (x + (node.width ?? 0) < sight.minX || y + (node.height ?? 0) < sight.minY) continue;
     if (isMade(node.id)) continue;
-    if (node.type === 'card') cards.push(node);
-    else items.push(node);
+    if (node.type === 'frame') frames.push(node);
+    else others.push(node);
   }
   const lines = edges.filter(({ source, target, data }) => {
     if (!data) return false;
@@ -252,12 +302,10 @@ export function paintPlane(
       !(isMade(source) && isMade(target))
     );
   });
-  for (const node of items) if (node.type === 'frame') paintItem(on, node, look);
+  for (const node of frames) paintItem(on, node, look);
   paintLines(on, lines, look);
-  paintCards(on, cards, look);
-  for (const type of ['shape', 'reference', 'sticky']) {
-    for (const node of items) if (node.type === type) paintItem(on, node, look);
-  }
+  if (look.zoom >= DETAIL_FROM) paintLabels(on, lines, look);
+  paintStacked(on, others, look);
 }
 
 /** Where the map of a canvas shows the plane: all of `boxes` and what is in `sight`, in the middle. */

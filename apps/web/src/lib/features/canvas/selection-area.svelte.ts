@@ -1,5 +1,5 @@
 /**
- * The rectangle drawn over a canvas to select what lies whole in it. Svelte Flow draws it and
+ * The rectangle drawn over a canvas to select what it touches. Svelte Flow draws it and
  * tells when it begins and ends; what is in it is asked of the whiteboard, which knows every
  * element, and Svelte Flow only those made (canvas-window.svelte.ts).
  */
@@ -16,6 +16,8 @@ export class SelectionArea {
   #from: Point = { x: 0, y: 0 };
   /** Where the pointer is, on the screen, while the rectangle is drawn. */
   #to = $state.raw<Point | undefined>();
+  /** The pointer that draws it. */
+  #by: number | undefined;
 
   constructor(whiteboard: Whiteboard, viewport: () => Viewport) {
     this.#whiteboard = whiteboard;
@@ -30,17 +32,29 @@ export class SelectionArea {
     this.#from = at;
   }
 
-  begin(to: Point): void {
+  begin(to: Point, by: number): void {
     this.#to = to;
+    this.#by = by;
   }
 
-  move(to: Point): void {
-    if (this.#to) this.#to = to;
+  move(to: Point, by: number): void {
+    if (this.#to && by === this.#by) this.#to = to;
   }
 
   readonly end = (): void => {
     this.#to = undefined;
   };
+
+  /**
+   * The system took the pointer over. Svelte Flow 2.1 goes on with its rectangle then: it is
+   * told of the release it waits for, and of the click after it, or it would swallow the next.
+   */
+  cancel({ pointerId, target }: PointerEvent): void {
+    if (!this.drawn || pointerId !== this.#by) return;
+    for (const type of ['pointerup', 'click']) {
+      target?.dispatchEvent(new PointerEvent(type, { pointerId, button: 0, bubbles: true }));
+    }
+  }
 
   /** An effect of the canvas: selects as the pointer moves, and as the plane does at its edge. */
   readonly select = (): void => {

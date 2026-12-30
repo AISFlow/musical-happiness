@@ -72,6 +72,10 @@ function tag(name: string, attributes: Attributes, inner = ''): string {
 /** About how wide a character is, in ems: one of East Asia or an emoji a whole one. */
 const widthOf = (char: string): number => ((char.codePointAt(0) ?? 0) >= 0x1100 ? 1 : 0.56);
 
+/** About how wide `text` is in letters of `size`. */
+export const widthOfWords = (text: string, size: number): number =>
+  Array.from(text, widthOf).reduce((sum, one) => sum + one, 0) * size;
+
 /** `text` in lines of about `width`, `most` at most: the last ends in an ellipsis where more was. */
 export function wrapped(text: string, width: number, size: number, most: number): string[] {
   const room = Math.max(1, width / size);
@@ -196,7 +200,7 @@ function drawnLine({ curve, edge }: PictureLine, paint: Paint): string {
   if (!label) return line;
   const { x, y } = curve.middle;
   const [text = ''] = wrapped(label, 220, 13, 1);
-  const width = Array.from(text, widthOf).reduce((sum, one) => sum + one, 1) * 13;
+  const width = widthOfWords(text, 13) + 13;
   const box = { x: x - width / 2, y: y - 11, width, height: 22 };
   const style = { size: 13, fill: paint.foreground, centered: true };
   return line + rect(box, { rx: 6, fill: paint.background }) + words(text, box, style);

@@ -9,13 +9,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CanvasState, type CanvasSource } from '$lib/features/canvas/canvas-state.svelte.ts';
 import { CanvasWindow, WINDOW_FROM } from '$lib/features/canvas/canvas-window.svelte.ts';
-import { foundAt, foundWithin } from '$lib/features/canvas/canvas-window.ts';
+import { foundAt, foundOver, foundWithin, withOver } from '$lib/features/canvas/canvas-window.ts';
 import { cardFeet } from '$lib/features/canvas/card-foot.ts';
-import type { CanvasFlowNode } from '$lib/features/canvas/flow-nodes.ts';
+import type { CanvasFlowEdge, CanvasFlowNode } from '$lib/features/canvas/flow-nodes.ts';
 import { mapView, paintPlane } from '$lib/features/canvas/plane-painting.ts';
 import type { ScreenPaint } from '$lib/features/canvas/tints.ts';
 import { Whiteboard } from '$lib/features/canvas/whiteboard.svelte.ts';
 import { newEdgeName } from '$lib/logic/canvas-items.ts';
+import { isNearCurve } from '$lib/logic/canvas-paths.ts';
 import { relationLink } from '$lib/logic/relations.ts';
 import { createCard, type Card } from '$lib/logic/wire.ts';
 
@@ -103,7 +104,7 @@ describe('a canvas of 5,000 cards', () => {
   });
 
   /** A canvas looked at on a screen of 1,000 by 600, its cards in rows of fifty. */
-  function windowOf(many: number) {
+  function windowOf(many: number, width = 1000, height = 600) {
     const canvasPositions = Object.fromEntries(
       ids
         .slice(0, many)
@@ -123,8 +124,8 @@ describe('a canvas of 5,000 cards', () => {
     const elements = new CanvasWindow({
       whiteboard,
       viewport: () => view.get('shown') ?? { x: 0, y: 0, zoom: 1 },
-      width: () => 1000,
-      height: () => 600,
+      width: () => width,
+      height: () => height,
       focused: () => [...focused][0],
     });
     // As an effect does, the frame asked for before is let go of.
@@ -138,7 +139,7 @@ describe('a canvas of 5,000 cards', () => {
     const settle = (): number => {
       let most = 0;
       flushSync();
-      // A screenful takes some ten frames; one that never comes to its end is a fault.
+      // The largest screen takes 43 frames; one that never comes to its end is a fault.
       for (let frame = 0; frames.waiting() > 0; frame += 1) {
         if (frame === 60) throw new Error('more is made in each of sixty frames');
         const was = new Set(names());
@@ -178,6 +179,30 @@ describe('a canvas of 5,000 cards', () => {
     stop();
   });
 
+  it.each([
+    [2560, 1440],
+    [3840, 2160],
+  ])('makes at most 200 on a screen of %i by %i, those around its middle', (width, height) => {
+    const { look, focused, elements, names, settle, stop } = windowOf(MANY, width, height);
+    // Come to from the whole plane, as a canvas that is opened is.
+    look(0, 0, 0.1);
+    settle();
+    expect(names()).toEqual(['c0', 'c4999']);
+    for (let zoom = 0.1; zoom < 1; zoom *= 1.05) {
+      look(width / 2 - 6300 * zoom, height / 2 - 5040 * zoom, zoom);
+      settle();
+    }
+    look(width / 2 - 6300, height / 2 - 5040);
+    settle();
+    focused.add('c3535');
+    elements.hover({ x: 5, y: 5 });
+    // More are in sight there at their full size, and the others of them are painted.
+    expect(names().length).toBeGreaterThan(150);
+    expect(names().length).toBeLessThanOrEqual(200);
+    expect(names()).toContain(ids[50 * 50 + 25]);
+    stop();
+  });
+
   it('holds on to those beside the focus, the one pressed and the ends of a line in use', () => {
     const { look, focused, elements, names, settle, stop } = windowOf(MANY);
     look(0, 0, 0.1);
@@ -189,15 +214,23 @@ describe('a canvas of 5,000 cards', () => {
     expect(names()).toEqual(['c0', 'c4000', 'c4900', 'c4999']);
     expect(elements.edges.map(({ id }) => id)).toContain(drawnByHand);
     focused.clear();
-    elements.hover({ x: 10 * 250 + 5, y: 20 * 100 + 5 });
+    elements.hover({ x: 251, y: 201 });
     expect(names()).toEqual(['c0', 'c1010', 'c4999']);
     // Pressed, it is held on to wherever the pointer goes, until it is let go.
-    elements.press({ x: 10 * 250 + 5, y: 20 * 100 + 5 });
-    elements.hover({ x: 5, y: 105 });
+    elements.press({ x: 251, y: 201 });
+    elements.hover({ x: 1, y: 11 });
     expect(names()).toContain('c1010');
     elements.release();
-    elements.hover({ x: 5, y: 105 });
+    elements.hover({ x: 1, y: 11 });
     expect(names()).toEqual(['c0', 'c50', 'c4999']);
+    // The plane moves by two rows under the pointer, which rests.
+    look(0, -20, 0.1);
+    elements.rest();
+    expect(names()).toEqual(['c0', 'c150', 'c4999']);
+    // A press whose release was never told is over with the next one.
+    elements.press({ x: 1, y: 11 });
+    elements.press({ x: 251, y: 181 });
+    expect(names()).toEqual(['c0', 'c1010', 'c4999']);
     stop();
   });
 
@@ -214,7 +247,7 @@ describe('a canvas of 5,000 cards', () => {
       ['c1061', true],
     ]);
     const was = chosen();
-    elements.hover({ x: 11 * 250 + 5, y: 20 * 100 + 5 });
+    elements.hover({ x: 276, y: 201 });
     expect(chosen().map((node, at) => node === was[at])).toEqual([true, false, true, true]);
     expect(chosen()[1]?.hidden).toBeUndefined();
     stop();
@@ -237,9 +270,55 @@ describe('a canvas of 5,000 cards', () => {
     expect(at(118, 8089)).toEqual([drawnByHand]);
     expect(at(130, 8089)).toEqual([]);
     expect(at(130, 8089, 0.5)).toEqual([drawnByHand]);
-    const area = { x: -1, y: 7999, width: 480, height: 78 };
+    // On a line across the whole plane, where it bends.
+    const [, a, b, t] =
+      edges.find(({ source, target }) => source === 'c0' && target === 'c4999')?.data?.curve
+        .points ?? [];
+    if (!a || !b || !t) throw new Error('no line');
+    const along = (axis: 'x' | 'y', part: number, s: number) =>
+      (1 - part) ** 3 * s +
+      3 * (1 - part) ** 2 * part * a[axis] +
+      3 * (1 - part) * part ** 2 * b[axis] +
+      part ** 3 * t[axis];
+    for (const part of [1 / 48, 3 / 48]) {
+      expect(
+        isNearCurve(
+          { points: [{ x: 220, y: 38 }, a, b, t] } as never,
+          { x: along('x', part, 220), y: along('y', part, 38) },
+          2,
+        ),
+      ).toBe(true);
+    }
+    // The least part of a card is enough.
+    const area = { x: 219, y: 8075, width: 32, height: 10 };
     expect([...foundWithin(area, boxes, canvas.edges)]).toEqual(['c4000', 'c4001', drawnByHand]);
     stop();
+  });
+
+  it('makes what lies over a made one too, and finds it there', () => {
+    const at = (id: string, x: number, zIndex: number, type = 'card') =>
+      ({ id, type, position: { x, y: 0 }, width: 220, height: 76, zIndex }) as CanvasFlowNode;
+    const nodes = [
+      at('note', 200, 2, 'sticky'),
+      at('one', 0, 1),
+      at('two', 400, 1),
+      at('far', 700, 1),
+      at('frame', 0, -1, 'frame'),
+    ];
+    // The note lies over both cards; what lies over a frame is painted over it.
+    const made = (...held: string[]) => [...withOver(new Set(held), nodes)];
+    expect(made('one')).toEqual(['one', 'note']);
+    expect(made('two', 'far')).toEqual(['two', 'far', 'note']);
+    expect(made('note', 'frame')).toEqual(['note', 'frame']);
+    const over = (made: string, x: number) =>
+      foundOver(made, { x, y: 9 }, foundAt({ x, y: 9 }, nodes, [], 1), nodes);
+    expect(over('one', 210)).toEqual(['note']);
+    expect(over('one', 10)).toEqual(['one']);
+    // A handle of the card reaches past its side, over what lies there.
+    expect(over('one', 225)).toEqual(['one']);
+    expect(over('an arrow', 210)).toEqual(['note']);
+    expect(over('an arrow', 300)).toEqual(['note']);
+    expect(over('an arrow', 650)).toEqual(['an arrow']);
   });
 
   it('shows the whole plane and what is in sight in the middle of its map', () => {
@@ -253,8 +332,86 @@ describe('a canvas of 5,000 cards', () => {
   });
 });
 
-describe('a card that is painted', () => {
-  it('says what a made one says: its title, its chips, when it is due and who it is for', () => {
+describe('what is painted', () => {
+  const words: string[] = [];
+  /** What was filled and written, in turn. */
+  const steps: string[] = [];
+  let letter = 6;
+  // A surface that keeps what is written on it, each letter as wide as the next.
+  const on = new Proxy(
+    {},
+    {
+      get: (_, name) => {
+        if (name === 'measureText') return (text: string) => ({ width: text.length * letter });
+        return (text: unknown) => {
+          if (name === 'fillText') words.push(String(text));
+          if (name === 'fill') steps.push('fill');
+          else if (name === 'fillText') steps.push(String(text));
+        };
+      },
+      set: () => true,
+    },
+  ) as unknown as CanvasRenderingContext2D;
+  const paint = { tints: {}, inks: {}, options: {} } as unknown as ScreenPaint;
+  const sight = { minX: 0, minY: 0, maxX: 9000, maxY: 9000 };
+  beforeEach(() => {
+    words.length = 0;
+    letter = 6;
+  });
+
+  it('covers the words of a card with the one that lies over it, a selected one over a note', () => {
+    const cardOf = (title: string, zIndex: number) =>
+      ({
+        ...{ id: title, type: 'card', position: { x: 0, y: 0 }, width: 220, height: 76, zIndex },
+        data: { card: createCard({ id: title, title, type: 'card' } as never) },
+      }) as unknown as CanvasFlowNode;
+    const note = {
+      ...{ id: 'note', type: 'sticky', position: { x: 0, y: 0 }, width: 220, height: 76 },
+      ...{ zIndex: 2, data: { item: { kind: 'sticky', text: 'Note', width: 220, height: 76 } } },
+    } as unknown as CanvasFlowNode;
+    const footOf = () => ({ chips: [], due: '', people: [] });
+    const look = { sight, zoom: 1, paint, font: { family: 'x' }, footOf, titleOf: vi.fn() };
+    vi.stubGlobal(
+      'Path2D',
+      class {
+        roundRect = vi.fn();
+      },
+    );
+    steps.length = 0;
+    paintPlane(
+      on,
+      [cardOf('Chosen', 3), cardOf('Under', 1), cardOf('Over', 1), note],
+      [],
+      () => false,
+      look,
+    );
+    expect(steps).toEqual(['Under', 'Over', 'Note', 'Chosen'].flatMap((name) => ['fill', name]));
+  });
+
+  it('has the words of an arrow in its middle, where they are found first', () => {
+    const line = (id: string, x: number, label?: string) =>
+      ({
+        ...{ id, source: 'a', target: 'b' },
+        data: {
+          edge: { from: 'a', to: 'b', ...(label && { label }) },
+          curve: {
+            points: [0, 0, 400, 400].map((y) => ({ x, y })),
+            middle: { x, y: 200 },
+          },
+        },
+      }) as unknown as CanvasFlowEdge;
+    // The line lies beside the sight, its words reach into it.
+    const edges = [line('named', 9020, 'blocks'), line('plain', 9000)];
+    const look = { sight, paint, font: { family: 'x' }, footOf: vi.fn(), titleOf: vi.fn() };
+    paintPlane(on, [], edges, () => false, { ...look, zoom: 0.2 });
+    expect(words).toEqual([]);
+    paintPlane(on, [], edges, () => false, { ...look, zoom: 0.5 });
+    expect(words).toEqual(['blocks']);
+    expect(foundAt({ x: 9000, y: 200 }, [], edges, 1)).toEqual(['named']);
+    expect(foundAt({ x: 9000, y: 100 }, [], edges, 1)).toEqual(['plain']);
+  });
+
+  it('says of a card what a made one says: its title, its chips, when it is due and who it is for', () => {
     const template = (id: string, type: string, options: unknown[] = []) => ({
       id,
       name: id,
@@ -283,31 +440,21 @@ describe('a card that is painted', () => {
         card: createCard({ id: title, title, type: 'card', fields: { properties } } as never),
       },
     })) as unknown as CanvasFlowNode[];
-    const words: string[] = [];
-    // A surface that keeps what is written on it, each letter 6 wide.
-    const on = new Proxy(
-      {},
-      {
-        get: (_, name) => {
-          if (name === 'measureText') return (text: string) => ({ width: text.length * 6 });
-          return (text: unknown) => name === 'fillText' && words.push(String(text));
-        },
-        set: () => true,
-      },
-    ) as unknown as CanvasRenderingContext2D;
-    const paint = { tints: {}, inks: {}, options: {} } as unknown as ScreenPaint;
     const now = Date.UTC(2026, 10, 1);
     const footOf = cardFeet(board as never, [], { locale: 'en', timeZone: 'UTC', now });
-    const sight = { minX: 0, minY: 0, maxX: 9000, maxY: 9000 };
-    const show = (zoom: number) => {
+    const show = (zoom: number, font = { family: 'x' }) => {
       words.length = 0;
-      const look = { sight, zoom, paint, font: 'x', footOf, titleOf: () => undefined };
+      const look = { sight, zoom, paint, font, footOf, titleOf: () => undefined };
       paintPlane(on, nodes, [], (id) => id === 'Made', look);
       return words;
     };
     // The date takes the room it needs, and the chip gives way.
     expect(show(0.5)).toEqual(['Plan', '', 'November 09 → November 12', 'H']);
+    // Measured again once a font has arrived.
+    letter = 3;
+    const arrived = { family: 'x' };
+    expect(show(0.5, arrived)).toEqual(['Plan', 'In review', 'November 09 → November 12', 'H']);
     // From far off there is nothing to read.
-    expect(show(0.2)).toEqual([]);
+    expect(show(0.2, arrived)).toEqual([]);
   });
 });

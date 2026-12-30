@@ -118,22 +118,53 @@ test('a painted card is opened, moved, selected with others and joined as any', 
   await expect(page.getByTestId('canvas-selection')).toBeHidden();
   await page.getByTestId('canvas-marquee').click();
 
-  // An arrow drawn from a side of one, let go over another that is painted.
+  // A finger comes from nowhere: its first touch opens a painted card.
   await page.mouse.move(other.x, other.y);
   for (let step = 0; step < 5; step += 1) await page.getByTestId('canvas-zoom-in').click();
-  const from = await spotOf(page, 189, { x: 110, y: 0 });
-  await page.mouse.move(from.x - 8, from.y);
-  await drag(page, from, await spotOf(page, 231));
-  const edges = async () => {
-    const { canvasEdges = {} } = await storedFields(page);
-    return Object.values(canvasEdges as Record<string, unknown>);
-  };
-  await expect.poll(edges).toEqual([{ from: ids[189], to: ids[231], toEnd: 'arrow' }]);
   const title = await spotOf(page, 208, { x: -60, y: -20 });
   if (info.project.use.hasTouch) await page.touchscreen.tap(title.x, title.y);
   else await page.mouse.click(title.x, title.y);
   await expect(page).toHaveURL(ON_A_CARD);
   await expect(dialog(page)).toContainText('Card 208');
+});
+
+test('an arrow let go over a painted card leads to it, and over a control to nothing', async ({
+  page,
+}, info) => {
+  const ids = await openMany(page, info);
+  const middle = await spotOf(page, 210);
+  await page.mouse.move(middle.x, middle.y);
+  for (let step = 0; step < 5; step += 1) await page.getByTestId('canvas-zoom-in').click();
+  const from = await spotOf(page, 189, { x: 110, y: 0 });
+  const draw = async (to: { x: number; y: number }) => {
+    await page.mouse.move(from.x - 8, from.y);
+    await drag(page, from, to);
+  };
+  // Cards lie under the buttons too, where nobody sees them.
+  const control = await page.getByTestId('canvas-zoom-in').boundingBox();
+  await draw({ x: (control?.x ?? 0) + 8, y: (control?.y ?? 0) + 8 });
+  await draw(await spotOf(page, 231));
+  const edges = async () => {
+    const { canvasEdges = {} } = await storedFields(page);
+    return Object.values(canvasEdges as Record<string, unknown>);
+  };
+  await expect.poll(edges).toEqual([{ from: ids[189], to: ids[231], toEnd: 'arrow' }]);
+});
+
+test('a painted card is dragged where the plane came to lie under a pointer at rest', async ({
+  page,
+}, info) => {
+  test.skip(info.project.use.hasTouch === true, 'a mouse rests on the canvas, a finger does not');
+  const ids = await openMany(page, info);
+  // Over a card five rows above it, until the wheel has moved the plane by that.
+  const rest = await spotOf(page, 112);
+  await page.mouse.move(rest.x, rest.y);
+  await page.mouse.wheel(0, Math.round((await spotOf(page, 212)).y - rest.y));
+  await expect.poll(async () => Math.abs((await spotOf(page, 212)).y - rest.y)).toBeLessThan(1);
+  await page.mouse.down();
+  await page.mouse.move(rest.x + 30, rest.y, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => moved(page, ids)).toEqual([212]);
 });
 
 test('Tab goes from card to card in their order, each made as it comes, in sight', async ({
@@ -154,7 +185,11 @@ test('Tab goes from card to card in their order, each made as it comes, in sight
         ?.getBoundingClientRect();
       const box = card.getBoundingClientRect();
       const isSeen =
-        outer && box.left >= outer.left && box.right <= outer.right && box.top >= outer.top;
+        outer &&
+        box.left >= outer.left &&
+        box.right <= outer.right &&
+        box.top >= outer.top &&
+        box.bottom <= outer.bottom;
       return `${card.dataset.canvasCard ?? 'lost'} ${String(isSeen)}`;
     });
   // The last of them were not made as the first got the focus: at most six across are.

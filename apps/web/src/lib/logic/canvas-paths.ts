@@ -24,8 +24,13 @@ function bezier(s: Point, a: Point, b: Point, t: Point): Curve {
   };
 }
 
-/** In how many straight pieces a curve is gone along to tell how near something is to it. */
-const PIECES = 24;
+/** In how many straight pieces a curve is gone along that leave it nowhere by more than `most`. */
+function piecesOf([s, a, b, t]: Curve['points'], most: number): number {
+  const bend = (one: Point, two: Point, three: Point): number =>
+    Math.hypot(one.x - 2 * two.x + three.x, one.y - 2 * two.y + three.y);
+  // A straight piece leaves a curve by an eighth of how fast it turns there, at most.
+  return Math.max(1, Math.ceil(Math.sqrt((6 * Math.max(bend(s, a, b), bend(a, b, t))) / 8 / most)));
+}
 
 /** Whether `at` is no farther than `reach` from the curve. */
 export function isNearCurve({ points }: Curve, at: Point, reach: number): boolean {
@@ -44,8 +49,9 @@ export function isNearCurve({ points }: Curve, at: Point, reach: number): boolea
     return left ** 3 * s + 3 * left ** 2 * part * a + 3 * left * part ** 2 * b + part ** 3 * t;
   };
   let [x, y] = [points[0].x, points[0].y];
-  for (let piece = 1; piece <= PIECES; piece += 1) {
-    const [toX, toY] = [along(xs, piece / PIECES), along(ys, piece / PIECES)];
+  const pieces = piecesOf(points, reach / 12);
+  for (let piece = 1; piece <= pieces; piece += 1) {
+    const [toX, toY] = [along(xs, piece / pieces), along(ys, piece / pieces)];
     const [dx, dy] = [toX - x, toY - y];
     const part = ((at.x - x) * dx + (at.y - y) * dy) / (dx * dx + dy * dy || 1);
     const on = Math.min(1, Math.max(0, part));
