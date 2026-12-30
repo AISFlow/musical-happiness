@@ -31,6 +31,7 @@ describe('the length of a document', () => {
     ['one word more', 'word '.repeat(351).trimEnd(), 2, 2],
     ['1,800 letters of Hangul, a page of them', '가'.repeat(1800), 1, 4],
     ['one letter more', '가'.repeat(1801), 2, 4],
+    ['500 letters of two code units each', '𠮷'.repeat(500), 1, 1],
     ['letters and words of two scripts', `${'가'.repeat(500)} ${'word '.repeat(220)}`, 1, 2],
     ['marks alone', '— ※', 1, 1],
   ])('is guessed of %s', (_, text, pages, minutes) => {
@@ -85,13 +86,8 @@ describe('the goal', () => {
     const chars = (target: number) => progressOf({ unit: 'chars', target }, stats);
     expect(chars(2000)).toMatchObject({ current: 1999, percent: 99, remaining: 1, overBy: 0 });
     expect(chars(1999)).toMatchObject({ percent: 100, remaining: 0, overBy: 0 });
-    expect(progressOf({ unit: 'words', target: 200 }, stats)).toEqual({
-      current: 300,
-      target: 200,
-      percent: 150,
-      remaining: 0,
-      overBy: 100,
-    });
+    const words = progressOf({ unit: 'words', target: 200 }, stats);
+    expect(words).toEqual({ current: 300, target: 200, percent: 150, remaining: 0, overBy: 100 });
   });
 
   it.each([
@@ -127,15 +123,8 @@ describe('the file its text is saved as', () => {
   });
 
   it('has the headings and tables of a document in Markdown, its own marks escaped', () => {
-    const blocks = [
-      block(1),
-      block(0),
-      block(0),
-      block(0),
-      block(0, 0),
-      block(0, 1),
-      block(0, 1, 1),
-    ];
+    const plain = [block(0), block(0), block(0)];
+    const blocks = [block(1), ...plain, block(0, 0), block(0, 1), block(0, 1, 1)];
     const texts = ['A *title*', '# no heading', '1. no list', '', 'one | cell', 'a', 'b\nc'];
     expect(documentMarkdown(blocks, texts)).toBe(
       [
@@ -147,12 +136,8 @@ describe('the file its text is saved as', () => {
     );
     expect(documentMarkdown([], [])).toBe('');
     const ends = ['Ticket #', 'C#', '##'];
-    expect(
-      documentMarkdown(
-        ends.map(() => block(2)),
-        ends,
-      ),
-    ).toBe('## Ticket \\#\n\n## C#\n\n## \\##\n');
+    const titles = ends.map(() => block(2));
+    expect(documentMarkdown(titles, ends)).toBe('## Ticket \\#\n\n## C#\n\n## \\##\n');
   });
 
   it('is named after the document, and after the version where an older one is shown', async () => {

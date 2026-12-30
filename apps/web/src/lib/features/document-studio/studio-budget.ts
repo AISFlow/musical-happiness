@@ -44,7 +44,7 @@ export function lengthOf(stats: Stats, texts: readonly string[]): Length {
   let [letters, spelled] = [0, 0];
   for (const stored of texts) {
     const text = stored.normalize('NFC');
-    for (const run of text.match(LETTERS) ?? []) letters += run.length;
+    for (const run of text.match(LETTERS) ?? []) letters += characterCount(run);
     spelled += text.match(SPELLED)?.length ?? 0;
   }
   return {

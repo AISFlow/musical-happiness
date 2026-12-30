@@ -18,9 +18,16 @@ export class StudioGoal {
     if (place) this.budget = readBudget(place);
   }
 
-  set(budget: Budget | undefined): void {
+  /**
+   * Sets the goal, or clears it, and tells whether it did: one the browser keeps and will not
+   * forget stays, as it would be back with the next opening of the document.
+   */
+  set(budget: Budget | undefined): boolean {
+    const kept = this.#place !== undefined && keepBudget(this.#place, budget);
+    if (this.#place && this.kept && !kept && !budget) return false;
     this.budget = budget;
-    this.kept = this.#place !== undefined && keepBudget(this.#place, budget);
+    this.kept = kept;
+    return true;
   }
 
   /**

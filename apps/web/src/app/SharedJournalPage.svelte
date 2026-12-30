@@ -206,7 +206,8 @@
     await loadMore();
     await tick();
     const next = entries[loaded];
-    if (!focused || button.isConnected || !next) return;
+    // On the page itself only where it went with the button: not where the reader took it since.
+    if (!focused || document.activeElement !== document.body || !next) return;
     document.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(next.id)}"]`)?.focus();
   }
 

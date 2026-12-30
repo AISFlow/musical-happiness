@@ -102,6 +102,22 @@ it('keeps the rows loaded where more of them fail to come, and asks for the same
   expect(asked()).toEqual([undefined, 'a', 'a', 'a']);
 });
 
+it('leaves the focus where the reader took it while the rows were asked for again', async () => {
+  const { listEntries, more } = await opened();
+  listEntries.mockRejectedValueOnce(new Error('offline'));
+  await fireEvent.click(more);
+  (await screen.findByRole('button', { name: 'Try again' })).focus();
+  const reading = holdNext(listEntries);
+  await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  screen.getByTestId('journal-month-filter').focus();
+  reading.answer(pageOf('B'));
+  await waitFor(() => {
+    expect(shown()).toEqual(['A', 'B']);
+  });
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(screen.getByTestId('journal-month-filter')).toHaveFocus();
+});
+
 it('says nothing of rows that failed to come once the list is read anew', async () => {
   const { listEntries, more } = await opened();
   listEntries.mockRejectedValueOnce(new Error('offline'));

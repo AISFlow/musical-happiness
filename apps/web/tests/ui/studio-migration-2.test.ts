@@ -17,7 +17,7 @@ import { setup } from '../state/support.ts';
 
 const saved: { blob: Blob; name: string }[] = [];
 const goalsKept = (): string[] =>
-  Object.keys(localStorage).filter((key) => key.startsWith('fvoci:studio-'));
+  Object.keys(localStorage).filter((key) => key.startsWith('fvoci:studio-budget:'));
 const names = (): (string | null)[] =>
   screen.queryAllByTestId('studio-outline-item').map((item) => item.textContent.trim());
 
@@ -169,6 +169,20 @@ describe('the goal of a document', () => {
     localStorage.clear();
     await fireEvent(window, new StorageEvent('storage', { key: null }));
     expect(screen.queryByTestId('studio-goal-progress')).toBeNull();
+  });
+
+  it('stays, and says so, where the browser will not forget it', async () => {
+    const [doc] = await opened({ 'a.md': '# One' });
+    drawer(doc);
+    await setGoal('20');
+    const refusing = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('denied');
+    });
+    await fireEvent.click(screen.getByTestId('studio-goal-clear'));
+    expect(screen.getByRole('alert')).toHaveTextContent('not saved');
+    refusing.mockRestore();
+    await fireEvent.click(screen.getByTestId('studio-goal-clear'));
+    expect([doc?.goal.budget, goalsKept()]).toEqual([undefined, []]);
   });
 
   it.each(['no JSON', 'null', '{"unit":"pages","target":3}', '{"unit":"words","target":"3"}'])(

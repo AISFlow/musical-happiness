@@ -38,14 +38,10 @@ describe('the scorecard', () => {
 
   it('counts an author as matched only to a member who is still there', () => {
     const authorMap = { a: 'm1', b: 'gone', c: '', other: 'm2' };
-    expect(scorecardOf(inspection, { ...shared, authorMap })).toMatchObject({
-      matchesAuthors: true,
-      mappedAuthors: 1,
-      unmappedAuthors: 2,
-      totalAuthors: 3,
-      coveragePercent: 33,
-      status: 'unmapped_authors',
-    });
+    const card = scorecardOf(inspection, { ...shared, authorMap });
+    expect(card).toMatchObject({ mappedAuthors: 1, unmappedAuthors: 2, totalAuthors: 3 });
+    expect(card).toMatchObject({ matchesAuthors: true, coveragePercent: 33 });
+    expect(card.status).toBe('unmapped_authors');
   });
 
   it('asks for the notices once every author is matched, then for nothing', () => {
@@ -169,7 +165,7 @@ describe('the report of an import', () => {
         summary: {
           ...result.summary,
           format,
-          imported: { ...imported, entries },
+          imported: { boards: 0, wikis: 0, cards: 0, pages: 0, comments: 0, files: 0, entries },
           skipped: [notice('unsupported_entry_skipped', 'secret diary title', 'secret words')],
           warnings: [notice('missing_local_asset', 'secret photo', 'secret words')],
         },
@@ -181,6 +177,7 @@ describe('the report of an import', () => {
         expect(file).toContain('Broken links and missing files');
         expect(file).toContain('Notices can name what is in a diary');
         if (entries > 0) expect(file).toContain('Diary entries');
+        if (kind) expect(file).toMatch(/^(- Diary: 1|"Imported","Diary",,1)\r?$/m);
       }
     },
   );

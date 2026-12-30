@@ -59,13 +59,14 @@
   let typed = $state('');
   let unit = $state<BudgetUnit>('chars');
   let refused = $state(false);
+  let stays = $state(false);
   let field = $state<HTMLInputElement | null>(null);
   let opener = $state<HTMLElement | null>(null);
 
   async function edit(): Promise<void> {
     typed = goal.budget ? String(goal.budget.target) : '';
     unit = goal.budget?.unit ?? 'chars';
-    [editing, refused] = [true, false];
+    [editing, refused, stays] = [true, false, false];
     await tick();
     field?.focus();
   }
@@ -96,7 +97,7 @@
   }
 
   function clear(): void {
-    goal.set(undefined);
+    stays = !goal.set(undefined);
     void done();
   }
 
@@ -224,6 +225,9 @@
         <p class="text-xs text-muted-foreground" data-testid="studio-goal-unkept">
           {m.viewer_studio_goal_unkept()}
         </p>
+      {/if}
+      {#if stays}
+        <p class="text-xs text-destructive" role="alert">{m.app_problem_save()}</p>
       {/if}
     {/if}
     <div class="flex flex-wrap gap-2">

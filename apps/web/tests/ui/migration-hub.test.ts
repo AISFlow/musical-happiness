@@ -184,8 +184,7 @@ describe('Soft-Landing Migration Wizard Hub (/w/{workspaceId}/migrate)', () => {
       props: {
         workspace,
         workspaceId: personalId,
-        containerHref: (place: ContainerPlace) =>
-          `/w/${place.workspaceId}/${place.kind}s/${place.id}`,
+        containerHref: () => '/',
         onOpenContainer: vi.fn(),
       },
     });
@@ -196,14 +195,15 @@ describe('Soft-Landing Migration Wizard Hub (/w/{workspaceId}/migrate)', () => {
       cards: [{ id: 'c1', name: 'Read notes', closed: false }],
     });
     const file = new File([trelloPayload], 'personal.json', { type: 'application/json' });
-    await fireEvent.change(screen.getByTestId('migration-file-input'), {
-      target: { files: [file] },
-    });
-
-    await waitFor(() => {
-      expect(screen.getByTestId('migration-preview-step')).toBeInTheDocument();
-    });
+    const input = screen.getByTestId('migration-file-input');
+    await fireEvent.change(input, { target: { files: [file] } });
+    await screen.findByTestId('migration-preview-step');
     expect(screen.queryByTestId('migration-author-mapper')).toBeNull();
+
+    // Nor after the import: the report is told whose space it is, which keeps a diary out of it.
+    await fireEvent.click(screen.getByTestId('migration-commit-button'));
+    await screen.findByTestId('launchpad-check-spaces');
+    expect(screen.queryByTestId('launchpad-check-authors')).toBeNull();
   });
 
   it('lists all non-guest members beyond 10, excludes guests, and never submits hidden suggestions', async () => {

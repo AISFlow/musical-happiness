@@ -50,9 +50,7 @@ async function setGoal(page: Page, target: string, unit: 'chars' | 'words'): Pro
   await page.getByTestId('studio-goal-target').press('Enter');
 }
 
-test('a heading is found and gone to, and the document is saved as text and as Markdown', async ({
-  page,
-}) => {
+test('a heading is gone to, and the document saved as text and Markdown', async ({ page }) => {
   const { workspaceId, boardId } = await boot(page);
   const fileId = await upload(page, boardId, 'Report.docx', wordDocument());
   await openStudio(page, studioPath(workspaceId, boardId, fileId));
@@ -167,9 +165,7 @@ test('nothing of a goal for a file of the diary is kept on this browser', async 
   expect(await studioKeys(page, 'localStorage')).toEqual([]);
 });
 
-test('authors not matched are shown alone, and the import is reported in a file', async ({
-  page,
-}) => {
+test('authors not matched are shown alone, and the import told in a file', async ({ page }) => {
   await boot(page);
   await goInside(page, `/w/${WORKSPACE}/migrate`);
   const member = (id: string, fullName: string) => ({ id, fullName, username: id });

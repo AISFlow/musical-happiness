@@ -74,6 +74,8 @@ function linesOf(facts: ReportFacts) {
   const secret = mayHoldDiary(facts);
   const when = new Intl.DateTimeFormat(getLocale(), { dateStyle: 'long', timeStyle: 'long' });
   const omitted = summary.warningsOmitted ?? 0;
+  const diary = kindLabelOf('diary');
+  const diaries = createdContainers.filter(({ kind }) => kind === 'diary').length;
   const left = { count: summary.membersLeftOut, workspace: workspaceName };
   return {
     about: [
@@ -83,10 +85,22 @@ function linesOf(facts: ReportFacts) {
     ] as const,
     spaces: createdContainers.map((container) =>
       container.kind === 'diary'
-        ? ([m.migrate_report_private(), kindLabelOf('diary'), ''] as const)
+        ? ([m.migrate_report_private(), diary, ''] as const)
         : ([container.title, kindLabelOf(container.kind), addressOf(container)] as const),
     ),
-    imported: summaryCountBadges(summary.imported),
+    /** A new diary is in none of the answer's counts: with nothing else, "None" would be said. */
+    imported: [
+      ...(diaries > 0
+        ? [
+            {
+              name: diary,
+              count: diaries,
+              label: m.migrate_notice_line({ name: diary, count: diaries }),
+            },
+          ]
+        : []),
+      ...summaryCountBadges(summary.imported),
+    ],
     noticeKinds: noticeLines(countNotices(notices)),
     /** What each notice says; none where that would tell of a diary. */
     notices: secret
