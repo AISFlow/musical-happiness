@@ -31,7 +31,7 @@
   - Traefik `buffering` 미들웨어(`vulcand/oxy` `multibuf`)는 요청 본문이 정확히 `262144`바이트에 도달하거나 스트리밍 본문이 상한을 넘을 때 중단하기 전에 `os.TempDir()`에 임시 파일을 생성(`os.CreateTemp`)합니다. Compose `--profile proxy`의 `proxy` 컨테이너는 `/tmp`를 메모리 `tmpfs`(`size=8m`)로 마운트하고 `memswap_limit: 256m`을 걸어 이를 RAM 안에 가둡니다.
   - 기존 네이티브·공용 호스트 Traefik(`traefik/host-dynamic/fvoci-embed.yaml`)을 쓸 때는 **반드시 스왑을 끈 호스트(`swapoff -a`)에서 호스트 Traefik이 RAM 기반 임시 저장소(`TMPDIR=/dev/shm` 또는 `tmpfs` 마운트 `/tmp`)를 쓰도록 설정**해야 합니다. 호스트 Traefik의 `/tmp`가 디스크 기반이면 `--profile proxy` 사용을 권장합니다.
 - `llama-server` 컨테이너는 `cap_drop: [ALL]`, `no-new-privileges:true`, 메모리 `/tmp`(`tmpfs`), 읽기 전용 모델 마운트로 실행합니다(Docker Compose가 환경 변수 기반 secret을 `/run/secrets`에 복사하므로 `llama-server` 컨테이너에는 `read_only: true`를 걸지 않습니다).
-- Traefik(`proxy`) 컨테이너는 루트 파일시스템을 읽기 전용(`read_only: true`)으로 잠그고 `/tmp`는 메모리(`tmpfs`)를 씁니다. Traefik 볼륨(`traefik-acme`)에는 ACME 인증서(`/acme/acme.json`)만 보관합니다.
+- Traefik(`proxy`) 컨테이너는 루트 파일시스템을 읽기 전용(`read_only: true`)으로 잠그고 `/tmp`는 메모리(`tmpfs`)를 씁니다. Traefik 볼륨(`traefik-acme`)의 `/acme/acme.json`에는 ACME(`letsencrypt`)의 비공개 상태를 보관합니다. 이 파일에는 TLS 인증서, ACME 계정 개인 키, TLS 인증서 개인 키가 들어 있습니다. 볼륨 백업은 비밀 자료로 보호하십시오.
 - 세 컨테이너(`embed-query`, `embed-index`, `proxy`) 모두 `memswap_limit`을 `mem_limit`과 같게 고정해 컨테이너 스왑을 막습니다. 다만 호스트 스왑이 켜져 있으면 커널이 `tmpfs`나 프로세스 메모리(특히 컨테이너 cgroup 바깥에서 도는 공용 호스트 Traefik)를 디스크 스왑으로 내보낼 수 있습니다. 디스크 비보존 불변식을 지키려면 **반드시 스왑을 끈 호스트(`swapoff -a`, `/etc/fstab`의 swap 항목 제거)** 에서 실행하십시오.
 
 ## 설치 절차

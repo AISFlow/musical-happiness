@@ -1,4 +1,4 @@
-# fvoci-server를 CDN과 Traefik 뒤에 두기: CloudFront와 Cloudflare
+# `fvoci-server`를 CDN과 Traefik 뒤에 두기: CloudFront와 Cloudflare
 
 `fvoci-server`에는 CDN 전용 코드가 없습니다.
 서버는 표준 HTTP 헤더(`Cache-Control`, `ETag`, `Last-Modified`, `Vary`, `Content-Encoding`)만 보냅니다.
@@ -75,7 +75,14 @@ CloudFront는 동작 목록의 위에서부터 경로 패턴을 비교해 처음
 | 4 | `*` (기본 동작) | 3번과 같은 정책 또는 `CachingDisabled` | 없음 | GET, HEAD |
 
 CloudFront의 Allowed HTTP methods 선택지는 `GET, HEAD`, `GET, HEAD, OPTIONS`, 전체 메서드(`GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE`) 세 가지뿐입니다.
-WebDAV 확장 메서드(`PROPFIND`, `MKCOL`, `LOCK`, `UNLOCK`, `COPY`, `MOVE`)는 CloudFront `AllowedMethods`에 없으며, `CLOUDFRONT_ORIGIN_FACING` 전용 NSG로 잠긴 같은 `:443` 포트에는 외부 WebDAV 클라이언트가 직접 연결할 수 없습니다. `/dav/**` WebDAV 동기화가 필요하면 Cloudflare Proxy(`/dav/` 캐시 우회)를 쓰거나 별도 오리진 호스트명으로 분리하십시오. 별도 호스트명은 CloudFront를 거치지 않고 Traefik `:443`에서 클라이언트 접속을 직접 허용합니다.
+WebDAV 확장 메서드(`PROPFIND`, `MKCOL`, `LOCK`, `UNLOCK`, `COPY`, `MOVE`)는 CloudFront `AllowedMethods`에 없습니다.
+`CLOUDFRONT_ORIGIN_FACING` 전용 NSG로 잠근 `:443` 포트에는 외부 WebDAV 클라이언트가 직접 연결할 수도 없습니다.
+같은 포트를 가리키는 호스트명을 추가해도 이 제한은 그대로입니다.
+`/dav/**` WebDAV 동기화가 필요하면 다음 중 하나를 구성하십시오.
+
+- **Cloudflare Proxy**: `/dav/`의 캐시를 우회하고, Cloudflare의 연결을 허용하는 수신 경로를 여십시오.
+- **별도 오리진 호스트명**: `CLOUDFRONT_ORIGIN_FACING` 전용 NSG로 잠그지 않은 별도 리스너나 VNIC에서 Traefik `:443`을 여십시오. 이 리스너의 라우터는 `/dav/` 경로로 한정하십시오. CloudFront 오리진 리스너는 계속 CloudFront 대역으로 제한하십시오.
+
 CloudFront는 `GET`, `HEAD`(선택 시 `OPTIONS`) 응답만 캐시합니다.
 `/api/*`와 `/ws`의 Viewer protocol policy는 `HTTPS only`로 설정하십시오.
 
