@@ -72,15 +72,16 @@ fn is_any(value: &[u8]) -> bool {
 struct ListedTag<'a> {
     /// Marked with a `W/`.
     is_weak: bool,
-    /// The tag with its quotes, and without the `W/`.
+    /// The tag with its quotes, and without the `W/`; empty where the element is no tag.
     quoted: &'a [u8],
-    /// Nothing but space comes between the tag and the next comma, or the end.
+    /// A tag, and nothing but space comes between it and the next comma, or the end.
     is_whole: bool,
 }
 
 /// The entity tags of the field value `list`. It is read as bytes, tag by tag: a tag's
 /// quotes hold any byte but a quote (RFC 9110 §8.8.3: `obs-text`, and commas, included).
-/// What has no quote where a tag begins is passed over to the next comma.
+/// An element with no quote where a tag begins runs to the next comma: an empty one is
+/// passed over, and any other is told as one that is not whole and names nothing.
 fn tags(list: &[u8]) -> impl Iterator<Item = ListedTag<'_>> {
     let mut rest = Some(list);
     std::iter::from_fn(move || {
@@ -95,12 +96,14 @@ fn tags(list: &[u8]) -> impl Iterator<Item = ListedTag<'_>> {
             let (quoted, after) = opaque.split_at(closing.map_or(0, |at| at + 2));
             let comma = after.iter().position(|&byte| byte == b',');
             rest = comma.map(|comma| &after[comma + 1..]);
-            if closing.is_some() {
-                let between = &after[..comma.unwrap_or(after.len())];
+            let after_is_blank = after[..comma.unwrap_or(after.len())]
+                .trim_ascii()
+                .is_empty();
+            if closing.is_some() || weak.is_some() || !after_is_blank {
                 return Some(ListedTag {
                     is_weak: weak.is_some(),
                     quoted,
-                    is_whole: between.trim_ascii().is_empty(),
+                    is_whole: closing.is_some() && after_is_blank,
                 });
             }
         }
@@ -190,6 +193,10 @@ mod tests {
             ("TAG, \"stale\"junk", false),
             ("\"stale\"junk, TAG", false),
             ("junkTAG", false),
+            ("junk, TAG", false),
+            ("TAG, junk", false),
+            ("W/, TAG", false),
+            ("TAG, \"open", false),
             ("\"a, TAG", false),
             ("W/TAG", false),
             ("", false),
@@ -213,6 +220,9 @@ mod tests {
             ("TAGjunk", true),
             ("\"stale\"junk, TAG", true),
             ("W/TAG junk", true),
+            ("junk, TAG", true),
+            ("TAG, junk", true),
+            ("W/, TAG", true),
             ("\"stale\"|TAG", true),
             ("\"stale\"|*", true),
             ("*|\"stale\"", true),
