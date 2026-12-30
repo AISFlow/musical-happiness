@@ -78,6 +78,18 @@ describe('the scorecard', () => {
     expect(counts).toEqual({ brokenLinks: 2, skippedItems: 3, permissions: 1, other: 2 });
     const lines = noticeLines({ ...counts, permissions: 0 });
     expect(lines.map(({ kind }) => kind)).toEqual(['brokenLinks', 'skippedItems', 'other']);
+    // One the server has added since is counted too.
+    expect(countNotices([notice('new_code' as ImportWarningCode)]).other).toBe(1);
+  });
+
+  it('is never ready, nor whole, where the dry run told of as many as it can', () => {
+    const many = Array.from({ length: 200 }, (_, at) => author(`a${at}`));
+    const authorMap = Object.fromEntries(many.map(({ externalKey }) => [externalKey, 'm1']));
+    const warnings = many.map(() => notice('closed_item_skipped'));
+    const card = scorecardOf({ detectedAuthors: many, warnings }, { ...shared, authorMap });
+    expect(card).toMatchObject({ unmappedAuthors: 0, coveragePercent: 99, authorsCapped: true });
+    expect(card.status).toBe('unmapped_authors');
+    expect(noticeLines(card.notices, card.noticesCapped)[0]?.text).toBe('Skipped items: 200+');
   });
 });
 
@@ -100,6 +112,8 @@ describe('the report of an import', () => {
   };
   const facts: ReportFacts = {
     result,
+    ownSpace: false,
+    inspectedModules: ['board'],
     workspaceName: 'Team <b>',
     addressOf: ({ path }) => `https://fvoci.test${path}`,
     checks: [
@@ -133,35 +147,41 @@ describe('the report of an import', () => {
     expect(csv.startsWith('\uFEFF"Section","Name","Kind","Details"\r\n')).toBe(true);
     const rows = csv.split('\r\n');
     expect(rows).toContain(`"New spaces","'=Plan | A","Board","https://fvoci.test/w/w1/boards/b1"`);
-    expect(rows).toContain('"Imported","Cards: 12",,12');
+    expect(rows).toContain('"Imported","Cards",,12');
+    expect(rows).toContain('"Notices","Skipped items",,1');
     expect(rows).toContain('"Notices","Old card",,"closed at the source"');
     expect(rows).toContain('"Checklist","Open each",,"Checked"');
   });
 
   it.each([
-    ['a diary made', 'fvoci' as const, 'diary' as const, 0],
-    ['entries put into the one there', 'dayone' as const, undefined, 2],
-  ])('says of a diary only that it is one and how much it got: %s', (_, format, kind, entries) => {
-    const diary = {
-      ...result,
-      createdContainers: kind
-        ? [{ id: 'secret-id', kind, title: 'secret title', path: '/w/w1/diaries/secret-id' }]
-        : [],
-      summary: {
-        ...result.summary,
-        format,
-        imported: { ...imported, entries },
-        skipped: [notice('duplicate_skipped', 'secret day', 'secret words')],
-        warnings: [notice('missing_local_asset', 'secret photo', 'secret words')],
-      },
-    };
-    for (const file of [reportMarkdown, reportCsv].map((write) =>
-      write({ ...facts, result: diary }),
-    )) {
-      expect(file).not.toContain('secret');
-      expect(file).toContain('Broken links and missing files: 1');
-      expect(file).toContain('This import has a diary');
-      if (entries > 0) expect(file).toContain(`Diary entries: ${entries}`);
-    }
-  });
+    ['one made', 'fvoci' as const, 'diary' as const, 0, {}],
+    ['entries put into the one there', 'dayone' as const, undefined, 2, {}],
+    ['one of the own space left out', 'fvoci' as const, undefined, 0, { ownSpace: true }],
+    ['one left out', 'fvoci' as const, undefined, 0, { inspectedModules: ['diary' as const] }],
+  ])(
+    'says of a diary only that it is one and how much it got: %s',
+    (_, format, kind, entries, of) => {
+      const diary = {
+        ...result,
+        createdContainers: kind
+          ? [{ id: 'secret-id', kind, title: 'secret title', path: '/w/w1/diaries/secret-id' }]
+          : [],
+        summary: {
+          ...result.summary,
+          format,
+          imported: { ...imported, entries },
+          skipped: [notice('unsupported_entry_skipped', 'secret diary title', 'secret words')],
+          warnings: [notice('missing_local_asset', 'secret photo', 'secret words')],
+        },
+      };
+      for (const file of [reportMarkdown, reportCsv].map((write) =>
+        write({ ...facts, ...of, result: diary }),
+      )) {
+        expect(file).not.toContain('secret');
+        expect(file).toContain('Broken links and missing files');
+        expect(file).toContain('Notices can name what is in a diary');
+        if (entries > 0) expect(file).toContain('Diary entries');
+      }
+    },
+  );
 });

@@ -18,7 +18,8 @@ import { filterAuthorMap } from './author-map.ts';
 
 export type NoticeKind = 'brokenLinks' | 'skippedItems' | 'permissions' | 'other';
 
-const KIND_OF: Readonly<Record<ImportWarningCode, NoticeKind>> = {
+/** What each code is about; one the server has and this app does not know yet is of the others. */
+const KIND_OF: Readonly<Partial<Record<string, NoticeKind>>> = {
   missing_local_asset: 'brokenLinks',
   unresolved_reference: 'brokenLinks',
   closed_item_skipped: 'skippedItems',
@@ -29,35 +30,50 @@ const KIND_OF: Readonly<Record<ImportWarningCode, NoticeKind>> = {
   content_truncated: 'other',
   markdown_degraded: 'other',
   csv_row_warning: 'other',
-};
+} satisfies Record<ImportWarningCode, NoticeKind>;
 
-const LINE_OF: Readonly<Record<NoticeKind, (values: { count: number }) => string>> = {
+const NAME_OF: Readonly<Record<NoticeKind, () => string>> = {
   brokenLinks: m.migrate_notice_links,
   skippedItems: m.migrate_notice_skipped,
   permissions: m.migrate_notice_source,
   other: m.migrate_notice_other,
 };
 
+/**
+ * The most authors, and the most notices, a dry run tells of (the server's `MAX_DETECTED_AUTHORS`
+ * and `MAX_REPORTED_WARNINGS`). It does not say whether it left any out: where it tells of this
+ * many, there may be more.
+ */
+export const TOLD_AT_MOST = 200;
+
+/** A count as it is said: `200+` where there may be more than was told of. */
+export const countOf = (count: number, capped: boolean): string => `${count}${capped ? '+' : ''}`;
+
 export type NoticeCounts = Readonly<Record<NoticeKind, number>>;
 
 /** How many of the notices are about what. */
 export function countNotices(notices: readonly Pick<ImportWarning, 'code'>[]): NoticeCounts {
   const counts = { brokenLinks: 0, skippedItems: 0, permissions: 0, other: 0 };
-  for (const { code } of notices) counts[KIND_OF[code]] += 1;
+  for (const { code } of notices) counts[KIND_OF[code] ?? 'other'] += 1;
   return counts;
 }
 
 export interface NoticeLine {
   readonly kind: NoticeKind;
+  readonly name: string;
   readonly count: number;
   readonly text: string;
 }
 
-/** The counts in words, those there are none of left out. */
-export function noticeLines(counts: NoticeCounts): NoticeLine[] {
+/** The counts in words, those there are none of left out; `capped` where there may be more. */
+export function noticeLines(counts: NoticeCounts, capped = false): NoticeLine[] {
   const kinds: readonly NoticeKind[] = ['brokenLinks', 'skippedItems', 'permissions', 'other'];
   return kinds
-    .map((kind) => ({ kind, count: counts[kind], text: LINE_OF[kind]({ count: counts[kind] }) }))
+    .map((kind) => {
+      const [name, count] = [NAME_OF[kind](), counts[kind]];
+      const text = m.migrate_notice_line({ name, count: countOf(count, capped) });
+      return { kind, name, count, text };
+    })
     .filter(({ count }) => count > 0);
 }
 
@@ -69,9 +85,12 @@ export interface Scorecard {
   readonly mappedAuthors: number;
   readonly unmappedAuthors: number;
   readonly totalAuthors: number;
+  /** Whether the export may have more authors than the dry run tells of: they cannot be matched. */
+  readonly authorsCapped: boolean;
   /** Whole percent, never rounded up: 100 is said only where every author is matched. */
   readonly coveragePercent: number;
   readonly notices: NoticeCounts;
+  readonly noticesCapped: boolean;
   readonly status: ReadinessStatus;
 }
 
@@ -95,17 +114,21 @@ export function scorecardOf(
   const totalAuthors = detectedAuthors.length;
   const mappedAuthors = detectedAuthors.filter((author) => mapped.has(author.externalKey)).length;
   const unmappedAuthors = totalAuthors - mappedAuthors;
+  const authorsCapped = totalAuthors >= TOLD_AT_MOST;
+  const covered = totalAuthors === 0 ? 100 : Math.floor((mappedAuthors * 100) / totalAuthors);
   const matchesAuthors = !mapping.ownSpace && mapping.members.length > 1 && totalAuthors > 0;
   let status: ReadinessStatus = 'ready';
-  if (matchesAuthors && unmappedAuthors > 0) status = 'unmapped_authors';
+  if (matchesAuthors && (unmappedAuthors > 0 || authorsCapped)) status = 'unmapped_authors';
   else if (warnings.length > 0) status = 'review_warnings';
   return {
     matchesAuthors,
     mappedAuthors,
     unmappedAuthors,
     totalAuthors,
-    coveragePercent: totalAuthors === 0 ? 100 : Math.floor((mappedAuthors * 100) / totalAuthors),
+    authorsCapped,
+    coveragePercent: authorsCapped ? Math.min(99, covered) : covered,
     notices: countNotices(warnings),
+    noticesCapped: warnings.length >= TOLD_AT_MOST,
     status,
   };
 }

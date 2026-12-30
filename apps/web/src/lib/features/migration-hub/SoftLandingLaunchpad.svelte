@@ -18,6 +18,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import { kindLabelOf, summaryCountBadges, tipsForBridgeKey } from './concept-bridge.ts';
+  import type { Inspected } from './migration-report.ts';
   import MigrationVerification from './MigrationVerification.svelte';
 
   interface Props {
@@ -25,6 +26,9 @@
     /** The workspace's name, for whom an archive's members not in it were left out. */
     workspaceName: string;
     result: CommitMigrationResponse;
+    /** The dry run it was made from, and whether it went into the reader's own space. */
+    inspection: Inspected;
+    ownSpace: boolean;
     containerHref: (place: ContainerPlace) => string;
     onOpenContainer: (place: ContainerPlace) => void;
     onImportAnother: () => void;
@@ -34,6 +38,8 @@
     workspaceId,
     workspaceName,
     result,
+    inspection,
+    ownSpace,
     containerHref,
     onOpenContainer,
     onImportAnother,
@@ -170,7 +176,14 @@
     </p>
   {/if}
 
-  <MigrationVerification {result} {workspaceId} {workspaceName} {containerHref} />
+  <MigrationVerification
+    {result}
+    {inspection}
+    {ownSpace}
+    {workspaceId}
+    {workspaceName}
+    {containerHref}
+  />
 
   <div class="flex flex-wrap justify-between gap-2 border-t pt-4">
     <Button

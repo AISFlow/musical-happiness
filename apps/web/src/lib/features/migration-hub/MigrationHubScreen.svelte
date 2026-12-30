@@ -19,7 +19,6 @@
   import type {
     BridgeSourcePillKey,
     CommitMigrationResponse,
-    MigrationWorkspaceMember,
     PreparedMigrationUpload,
   } from '$lib/state/migration-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -64,7 +63,8 @@
   let skipDuplicates = $state(false);
   let keepScheduling = $state(true);
   let committing = $state(false);
-  let committed = $state.raw<CommitMigrationResponse | undefined>(undefined);
+  /** The import done, and the dry run it was made from. */
+  let committed = $state.raw<{ result: CommitMigrationResponse; from: PreparedMigrationUpload }>();
   let errorMessage = $state<string | undefined>(undefined);
 
   let fileField: HTMLInputElement | null = null;
@@ -80,9 +80,7 @@
   const step = $derived<1 | 2 | 3>(committed ? 3 : prepared ? 2 : 1);
   const ownSpace = $derived(isOwnSpace(workspace.info));
   const workspaceName = $derived(nameOfWorkspace(workspace.info, m.shell_workspace_unnamed));
-  const members = $derived<readonly MigrationWorkspaceMember[]>(
-    prepared?.inspection.availableMembers ?? [],
-  );
+  const members = $derived(prepared?.inspection.availableMembers ?? []);
   const activeGuide = $derived(bridgeGuideOf(selectedPill));
   const focus = $derived(academicFormatOf(prepared?.inspection.detectedFormat) ?? linkedFocus);
   const layoutMode = $derived<'stacked' | 'two-pane' | 'wide'>(
@@ -249,7 +247,7 @@
       );
       if (!isCurrentRun(token, targetWorkspace)) return;
       prepared = undefined;
-      committed = res;
+      committed = { result: res, from: current };
       void workspace.refreshContainers().catch((refreshError: unknown) => {
         workspace.report('load', refreshError);
       });
@@ -475,7 +473,9 @@
           <SoftLandingLaunchpad
             {workspaceId}
             {workspaceName}
-            result={committed}
+            result={committed.result}
+            inspection={committed.from.inspection}
+            {ownSpace}
             {containerHref}
             {onOpenContainer}
             onImportAnother={resetToUpload}

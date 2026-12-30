@@ -3,9 +3,9 @@
  * and lines as a CSV a spreadsheet opens. Both are made here, of what the import answered, and
  * saved on the reader's own device.
  *
- * Nothing of a diary is written in either but that there is one and how many entries it got:
- * not its name or address, nor, where an import has one, what the notices say (a notice names
- * the entry it is about).
+ * Nothing of a diary is written in either but that one was made and how many entries it got: not
+ * its name or address, nor, where the export has or may have one, what the notices say. A notice
+ * names what it is about: an entry, or a diary left out because there is one of its name already.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { getLocale } from '$lib/i18n/paraglide/runtime.js';
@@ -16,6 +16,7 @@ import type { ImportWarning } from '$lib/state/import-types.ts';
 import type {
   CommitMigrationResponse,
   CreatedMigrationContainer,
+  InspectMigrationResponse,
 } from '$lib/state/migration-types.ts';
 import { warningLine } from '$lib/state/spreadsheet-warning-words.ts';
 
@@ -28,8 +29,14 @@ export interface Check {
   readonly done: boolean;
 }
 
+/** What the dry run of an import said that its answer does not. */
+export type Inspected = Pick<InspectMigrationResponse, 'targetModules' | 'detectedAuthors'>;
+
 export interface ReportFacts {
   readonly result: CommitMigrationResponse;
+  /** Whether it went into the reader's own space, the only one with diaries. */
+  readonly ownSpace: boolean;
+  readonly inspectedModules: Inspected['targetModules'];
   readonly workspaceName: string;
   /** The address a new space opens at. */
   readonly addressOf: (container: CreatedMigrationContainer) => string;
@@ -43,22 +50,29 @@ export const noticesOf = ({ summary }: CommitMigrationResponse): readonly Import
   ...summary.warnings,
 ];
 
-/** Whether the import wrote into a diary: a new one, or entries of one there already. */
-function holdsDiary({ summary, createdContainers }: CommitMigrationResponse): boolean {
+/**
+ * Whether the export has a diary, or may: one made, entries of one there already, or one the dry
+ * run found, which the import may have left out whole. An archive of the reader's own space is
+ * taken to have one whatever else is said of it.
+ */
+function mayHoldDiary({ result, ownSpace, inspectedModules }: ReportFacts): boolean {
+  const { summary, createdContainers } = result;
   return (
     summary.format === 'dayone' ||
+    (ownSpace && summary.format === 'fvoci') ||
+    inspectedModules.includes('diary') ||
     (summary.imported.entries ?? 0) > 0 ||
     createdContainers.some((container) => container.kind === 'diary')
   );
 }
 
 /** The facts as both files write them, in the order they do. */
-function linesOf({ result, workspaceName, addressOf, writtenAt }: ReportFacts) {
+function linesOf(facts: ReportFacts) {
+  const { result, workspaceName, addressOf, writtenAt } = facts;
   const { summary, createdContainers } = result;
   const notices = noticesOf(result);
-  const secret = holdsDiary(result);
+  const secret = mayHoldDiary(facts);
   const when = new Intl.DateTimeFormat(getLocale(), { dateStyle: 'long', timeStyle: 'long' });
-  const counts = new Map<string, number | undefined>(Object.entries(summary.imported));
   const omitted = summary.warningsOmitted ?? 0;
   const left = { count: summary.membersLeftOut, workspace: workspaceName };
   return {
@@ -72,9 +86,7 @@ function linesOf({ result, workspaceName, addressOf, writtenAt }: ReportFacts) {
         ? ([m.migrate_report_private(), kindLabelOf('diary'), ''] as const)
         : ([container.title, kindLabelOf(container.kind), addressOf(container)] as const),
     ),
-    imported: summaryCountBadges(summary.imported).map(
-      ({ key, label }) => [label, counts.get(key) ?? 0] as const,
-    ),
+    imported: summaryCountBadges(summary.imported),
     noticeKinds: noticeLines(countNotices(notices)),
     /** What each notice says; none where that would tell of a diary. */
     notices: secret
@@ -112,7 +124,7 @@ export function reportMarkdown(facts: ReportFacts): string {
       m.migrate_report_spaces(),
       table([m.migrate_report_name(), m.migrate_report_kind(), m.migrate_report_address()], spaces),
     ),
-    section(m.migrate_report_imported(), list(imported.map(([label]) => label))),
+    section(m.migrate_report_imported(), list(imported.map(({ label }) => label))),
     section(
       m.migrate_report_notices(),
       list(noticeKinds.map(({ text }) => text)),
@@ -137,8 +149,8 @@ export function reportCsv(facts: ReportFacts): string {
     ],
     ...about.map(([name, value]) => [m.migrate_report_title(), name, '', value]),
     ...spaces.map(([name, kind, address]) => [m.migrate_report_spaces(), name, kind, address]),
-    ...imported.map(([label, count]) => [m.migrate_report_imported(), label, '', count]),
-    ...noticeKinds.map(({ text, count }) => [m.migrate_report_notices(), text, '', count]),
+    ...imported.map(({ name, count }) => [m.migrate_report_imported(), name, '', count]),
+    ...noticeKinds.map(({ name, count }) => [m.migrate_report_notices(), name, '', count]),
     ...notices.map(([item, detail]) => [m.migrate_report_notices(), item, '', detail]),
     ...remarks.map((remark) => [m.migrate_report_notices(), '', '', remark]),
     ...facts.checks.map(({ text, done }) => [

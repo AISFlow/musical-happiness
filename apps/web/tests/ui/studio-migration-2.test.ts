@@ -11,6 +11,7 @@ import { StudioDocument } from '$lib/features/document-studio/studio-document.sv
 import { StudioGoal } from '$lib/features/document-studio/studio-goal.svelte.ts';
 import StudioInspectorDrawer from '$lib/features/document-studio/StudioInspectorDrawer.svelte';
 import MigrationPreviewStep from '$lib/features/migration-hub/MigrationPreviewStep.svelte';
+import MigrationVerification from '$lib/features/migration-hub/MigrationVerification.svelte';
 
 import { setup } from '../state/support.ts';
 
@@ -157,6 +158,19 @@ describe('the goal of a document', () => {
     expect(localStorage).toHaveLength(0);
   });
 
+  it('is read again as the panel opens, and gone once another tab emptied it all', async () => {
+    const [doc] = await opened({ 'a.md': '# One' });
+    doc?.goal.set({ unit: 'chars', target: 100 });
+    localStorage.setItem(goalsKept()[0] ?? '', '{"unit":"chars","target":900}');
+    drawer(doc);
+    await waitFor(() => {
+      expect(screen.getByTestId('studio-goal-progress')).toHaveTextContent('of 900');
+    });
+    localStorage.clear();
+    await fireEvent(window, new StorageEvent('storage', { key: null }));
+    expect(screen.queryByTestId('studio-goal-progress')).toBeNull();
+  });
+
   it.each(['no JSON', 'null', '{"unit":"pages","target":3}', '{"unit":"words","target":"3"}'])(
     'is none where what is kept is not one: %s',
     (text) => {
@@ -176,6 +190,7 @@ describe('the goal of a document', () => {
     }
     const goal = new StudioGoal(where);
     goal.set({ unit: 'chars', target: 10 });
+    goal.follow(null);
     expect([goal.budget?.target, goal.kept, localStorage.length]).toEqual([10, false, 0]);
   });
 });
@@ -224,7 +239,12 @@ describe('the migration wizard', () => {
       authors.slice(0, 22).map((one) => [one.externalKey, 'm1']),
     );
     const { rerender } = render(MigrationPreviewStep, { ...props, authorMap });
-    return { match: (key: string) => rerender({ authorMap: { ...authorMap, [key]: 'm2' } }) };
+    return {
+      match: (...keys: string[]) =>
+        rerender({
+          authorMap: { ...authorMap, ...Object.fromEntries(keys.map((key) => [key, 'm2'])) },
+        }),
+    };
   }
 
   it('shows the authors not matched alone, and keeps a row there once it is matched', async () => {
@@ -250,5 +270,41 @@ describe('the migration wizard', () => {
     expect(rows()).toHaveLength(3);
     await fireEvent.click(toggle);
     expect(rows()).toHaveLength(20);
+
+    // With the last of them matched the button goes: the focus it had is not lost with it.
+    await fireEvent.click(toggle);
+    await match('a22', 'a23', 'a24');
+    await fireEvent.click(toggle);
+    expect(toggle).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Match external authors/ })).toHaveFocus();
+    });
+  });
+
+  it('asks after an import to check only what there is to check', () => {
+    const imported = { boards: 0, wikis: 0, cards: 0, pages: 0, comments: 0, files: 0 };
+    const none = { membersLeftOut: 0, containerIds: [], skipped: [], warnings: [] };
+    const made = { id: 'b1', kind: 'board' as const, title: 'Plan', path: '/w/w1/boards/b1' };
+    const checks = (containers: (typeof made)[], ownSpace: boolean, warningsOmitted = 0) => {
+      cleanup();
+      render(MigrationVerification, {
+        result: {
+          detectedFormat: 'fvoci',
+          sourceProduct: 'FVOCI',
+          conceptBridgeKey: 'fvoci',
+          createdContainers: containers,
+          summary: { ...none, format: 'fvoci', imported, warningsOmitted },
+        },
+        inspection: { targetModules: ['board'], detectedAuthors: authors },
+        ownSpace,
+        workspaceId: 'w1',
+        workspaceName: 'Team',
+        containerHref: () => '/',
+      });
+      return screen.queryAllByRole('checkbox').map((box) => box.dataset.testid?.slice(16));
+    };
+    expect(checks([made], false, 2)).toEqual(['spaces', 'notices', 'authors']);
+    expect(checks([made], true)).toEqual(['spaces']);
+    expect(checks([], false)).toEqual([]);
   });
 });

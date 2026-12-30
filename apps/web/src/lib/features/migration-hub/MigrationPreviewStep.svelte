@@ -5,6 +5,8 @@
   1-member workspaces), of every author or only of those not matched yet.
 -->
 <script lang="ts">
+  import { tick } from 'svelte';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type {
     MigrationWorkspaceMember,
@@ -13,7 +15,7 @@
   import { warningLine } from '$lib/state/spreadsheet-warning-words.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import { mappedKeys, scorecardOf } from './migration-scorecard.ts';
+  import { countOf, mappedKeys, scorecardOf } from './migration-scorecard.ts';
   import MigrationScorecard from './MigrationScorecard.svelte';
 
   interface Props {
@@ -64,11 +66,20 @@
   );
   const shownAuthors = $derived(listedAuthors.slice(0, authorRows));
 
-  function toggleNarrowed(): void {
+  let authorsHeading = $state<HTMLElement>();
+
+  /**
+   * Narrows the list to the authors not matched, or shows every one again. With none left to
+   * match the button goes then, and the focus it had is on the list's heading.
+   */
+  async function toggleNarrowed(): Promise<void> {
     const mapped = mappedKeys(mapping);
     const keys = inspection.detectedAuthors.map((author) => author.externalKey);
     narrowed = narrowed ? undefined : new Set(keys.filter((key) => !mapped.has(key)));
     authorRows = AUTHOR_ROWS;
+    if (narrowed || card.unmappedAuthors > 0) return;
+    await tick();
+    authorsHeading?.focus();
   }
 
   function memberOptionLabel(member: MigrationWorkspaceMember): string {
@@ -140,7 +151,9 @@
       <summary
         class="flex min-h-9 cursor-pointer items-center font-medium text-foreground roomy:min-h-touch"
       >
-        {m.migrate_warnings_heading({ count: inspection.warnings.length })}
+        {m.migrate_warnings_heading({
+          count: countOf(inspection.warnings.length, card.noticesCapped),
+        })}
       </summary>
       <ul class="mt-1.5 grid max-h-40 gap-1 overflow-y-auto text-muted-foreground">
         {#each inspection.warnings as entry, idx (`${idx}:${entry.code}:${entry.item}`)}
@@ -159,7 +172,13 @@
   {#if card.matchesAuthors}
     <div class="grid gap-3 border-t pt-4 text-xs" data-testid="migration-author-mapper">
       <div class="grid gap-0.5">
-        <h3 class="font-semibold text-foreground">{m.migrate_authors_heading()}</h3>
+        <h3
+          bind:this={authorsHeading}
+          class="font-semibold text-foreground outline-none"
+          tabindex="-1"
+        >
+          {m.migrate_authors_heading()}
+        </h3>
         <p class="text-muted-foreground">{m.migrate_authors_hint()}</p>
       </div>
 
@@ -173,7 +192,9 @@
             data-testid="migration-unmapped-only"
             onclick={toggleNarrowed}
           >
-            {m.migrate_authors_unmapped_only({ count: card.unmappedAuthors })}
+            {m.migrate_authors_unmapped_only({
+              count: countOf(card.unmappedAuthors, card.authorsCapped),
+            })}
           </Button>
         </div>
       {/if}

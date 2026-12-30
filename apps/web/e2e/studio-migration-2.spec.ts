@@ -1,8 +1,8 @@
 /**
  * The studio's panel and the migration wizard, end to end on the in-memory backend: a heading
- * found and gone to, a goal for the length kept on this browser (and nothing of a diary), the
- * text saved as a file; an export's authors matched, and the report of its import. The phone is
- * one of 390 × 844.
+ * found and gone to, in a text file as it is edited and as it reads; a goal for the length kept on
+ * this browser (and nothing of a diary); the text saved as a file; an export's authors matched,
+ * and the report of its import. The phone is one of 390 × 844.
  */
 import { readFile } from 'node:fs/promises';
 
@@ -81,6 +81,60 @@ test('a heading is found and gone to, and the document is saved as text and as M
   await expect(fields(page).and(page.locator(':focus'))).toHaveValue('Second part');
 });
 
+/** The line of a text file the focus or the caret is at, and whether it shows. */
+const placeOf = (page: Page) =>
+  page.evaluate(() => {
+    const at = document.activeElement ?? document.body;
+    const lineAt = (text: string, offset: number) => text.slice(offset).split('\n', 1)[0]?.trim();
+    let [line, top] = [at.textContent as string | undefined, at.getBoundingClientRect().top];
+    const caret = document.getSelection();
+    if (at instanceof HTMLTextAreaElement) {
+      const { lineHeight, paddingTop } = getComputedStyle(at);
+      const above = at.value.slice(0, at.selectionStart).split('\n').length - 1;
+      line = lineAt(at.value, at.selectionStart);
+      top += parseFloat(paddingTop) + above * parseFloat(lineHeight) - at.scrollTop;
+    } else if (at.tagName === 'PRE' && caret?.anchorNode) {
+      const mark = document.createRange();
+      mark.setStart(caret.anchorNode, caret.anchorOffset);
+      mark.setEnd(caret.anchorNode, caret.anchorOffset + 1);
+      [line, top] = [lineAt(at.textContent, caret.anchorOffset), mark.getBoundingClientRect().top];
+    }
+    const pane = at.closest('textarea, [data-testid="studio-text-preview"]');
+    const box = pane?.getBoundingClientRect() ?? new DOMRect();
+    return { line, seen: top >= Math.max(0, box.top) && top < Math.min(innerHeight, box.bottom) };
+  });
+
+for (const [mode, name] of [
+  ['read', 'long.md'],
+  ['read', 'long.txt'],
+  ['edit', 'long.md'],
+] as const) {
+  test(`a heading of ${name} is gone to in the "${mode}" view`, async ({ page }) => {
+    const { workspaceId, boardId } = await boot(page);
+    // One heading is inside a toggle, and the lines end as Windows ends them.
+    const filler = 'A line of it.\n\n'.repeat(80);
+    const toggle = '<details><summary>More</summary>\n\n# Folded\n\n</details>\n\n';
+    const text = `# First\n\n${filler}${toggle}# Third\n\n${filler}## The *last*\n\n${filler}`;
+    const fileId = await upload(page, boardId, name, text.replaceAll('\n', '\r\n'));
+    await openStudio(page, studioPath(workspaceId, boardId, fileId));
+    await page.getByTestId(`studio-mode-${mode}`).click();
+    const drawn = mode === 'read' && name.endsWith('.md');
+    const arrived = (mark: string, line: string) =>
+      expect.poll(() => placeOf(page)).toEqual({ line: drawn ? line : mark + line, seen: true });
+
+    await panel(page, 'outline');
+    await page.getByTestId('studio-outline-filter').fill('LAST');
+    await page.getByTestId('studio-outline-filter').press('Enter');
+    await arrived('## ', drawn ? 'The last' : 'The *last*');
+    for (const [nth, line] of ['First', 'Folded', 'Third'].entries()) {
+      await panel(page, 'outline');
+      await page.getByTestId('studio-outline-filter').fill('');
+      await page.getByTestId('studio-outline-item').nth(nth).click();
+      await arrived('# ', line);
+    }
+  });
+}
+
 test('a goal is kept for the file on this browser, and says how far it is', async ({ page }) => {
   const { workspaceId, boardId } = await boot(page);
   const fileId = await upload(page, boardId, 'notes.md', '# Notes\n\none two three\n');
@@ -146,7 +200,9 @@ test('authors not matched are shown alone, and the import is reported in a file'
   const report = await savedBy(page, 'launchpad-report-md');
   expect(report.name).toMatch(/^FVOCI.post-migration.verification.report.*\.md$/);
   expect(report.text).toContain('- [x] Open each new space');
-  expect(report.text).toContain('- [ ] Read the notices');
+  expect(report.text).toContain('- [ ] Check that the items in the new spaces are under');
+  // This import has no notices: none are asked to be read.
+  expect(report.text).not.toContain('Read the notices');
   expect(report.text).toMatch(/\| Launch plan \| Board \| http:\S+\/boards\/\S+ \|/);
   const summary = await savedBy(page, 'launchpad-report-csv');
   expect(summary.text.startsWith('\uFEFF"Section"')).toBe(true);

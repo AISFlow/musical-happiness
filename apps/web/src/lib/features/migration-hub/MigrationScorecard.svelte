@@ -3,14 +3,16 @@
   anything is to be looked at first, where it goes, how much there is of it,
   what its notices are about, and how many of its authors are matched to a
   member (not said where authors are not matched: the reader's own space, or
-  a workspace of one). None of it stands in the way of the import.
+  a workspace of one). A dry run tells of 200 authors and of 200 notices at
+  most: a count that may be short of what there is has a "+". None of it
+  stands in the way of the import.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { InspectMigrationResponse } from '$lib/state/migration-types.ts';
 
   import { moduleLabelOf } from './concept-bridge.ts';
-  import { noticeLines, type Scorecard } from './migration-scorecard.ts';
+  import { countOf, noticeLines, type Scorecard } from './migration-scorecard.ts';
 
   let { inspection, card }: { inspection: InspectMigrationResponse; card: Scorecard } = $props();
 
@@ -18,17 +20,19 @@
     {
       ready: m.migrate_score_ready(),
       review_warnings: m.migrate_score_review(),
-      unmapped_authors: m.migrate_score_unmapped({ count: card.unmappedAuthors }),
+      unmapped_authors:
+        card.unmappedAuthors > 0
+          ? m.migrate_score_unmapped({ count: countOf(card.unmappedAuthors, card.authorsCapped) })
+          : m.migrate_score_capped({ count: card.totalAuthors }),
     }[card.status],
   );
-  const coverage = $derived(
-    m.migrate_score_coverage_value({
-      mapped: card.mappedAuthors,
-      total: card.totalAuthors,
-      percent: card.coveragePercent,
-    }),
-  );
-  const lines = $derived(noticeLines(card.notices));
+  const coverage = $derived.by(() => {
+    const { mappedAuthors: mapped, totalAuthors: total, coveragePercent: percent } = card;
+    return card.authorsCapped
+      ? m.migrate_score_coverage_capped({ mapped, total: countOf(total, true) })
+      : m.migrate_score_coverage_value({ mapped, total, percent });
+  });
+  const lines = $derived(noticeLines(card.notices, card.noticesCapped));
 </script>
 
 {#snippet figure(name: string, value: string, testid: string)}
@@ -85,8 +89,8 @@
       role="progressbar"
       aria-label={m.migrate_score_coverage()}
       aria-valuemin={0}
-      aria-valuemax={card.totalAuthors}
-      aria-valuenow={card.mappedAuthors}
+      aria-valuemax={100}
+      aria-valuenow={card.coveragePercent}
       aria-valuetext={coverage}
       class="h-1.5 w-full overflow-hidden rounded-full bg-muted"
     >

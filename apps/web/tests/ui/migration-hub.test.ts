@@ -485,6 +485,8 @@ describe('Soft-Landing Migration Wizard Hub (/w/{workspaceId}/migrate)', () => {
       props: {
         workspaceId: 'ws-1',
         workspaceName: 'Studio',
+        inspection: { targetModules: ['board'], detectedAuthors: [] },
+        ownSpace: false,
         result: {
           summary: {
             format: 'fvoci',
