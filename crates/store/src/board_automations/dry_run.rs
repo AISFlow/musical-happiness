@@ -1,15 +1,15 @@
 //! A dry run of a board's rules on one of its cards: which would run, and what they
 //! would do, read in one snapshot that writes nothing.
 
-use std::collections::HashMap;
-
 use fvoci_model::{
     AUTOMATION_ACTIONS_PER_CARD, AutomationDryRun, AutomationDryRunRequest, AutomationEvent,
-    AutomationTrigger, Block, BlockType, Container, ContainerKind, DryRunRule, DryRunVerdict,
+    AutomationSettings, AutomationTrigger, Block, BlockType, Container, ContainerKind, DryRunRule,
+    DryRunVerdict, TimeZone,
 };
 
 use super::apply;
 use super::decide::{Ask, Decision, Skip, Standings, Tellings, decide, told};
+use super::due::{Due, still_due};
 use super::rows::{RULE_COLUMNS, automation_of};
 use crate::Store;
 use crate::blocks;
@@ -25,10 +25,14 @@ impl Store {
     /// Every rule is answered, those that are off or paused too. Nothing is written.
     ///
     /// The rules one event sets off are asked together, as a write runs them: each is
-    /// planned on the card as those before it leave it, they
-    /// share the actions a card has, and a person several of them tell is told by the
-    /// last. Without `properties` the rules of another event start from the card as it
-    /// is stored, with all its actions.
+    /// planned on the card as those before it leave it, they share the actions a card
+    /// has, and a person several of them tell is told by the last. With `properties`
+    /// that is every rule the write fires. Without, it is the rules of the same trigger,
+    /// which what fires one fires too. Of a deadline they are those of the same time
+    /// zone as well, where the card's deadline is a day or it has none: a day begins
+    /// in each zone at its own time, and a deadline with a time comes at once in all.
+    /// Any other rule starts from the card as it is stored, with all its actions, and
+    /// tells its people for itself.
     ///
     /// # Errors
     ///
@@ -76,10 +80,15 @@ impl Store {
                     before: Some(&card),
                     from_form: false,
                 });
+            let due = match fired_by {
+                Some(_) => None,
+                None => still_due(scope, &board.id, &card.id).await?,
+            };
             let asking = Asking {
                 board: &board,
                 after: &after,
                 fired_by,
+                due,
                 now: scope.now_millis(),
             };
             let rules = asking.rules(scope, &rows, Standings::new(gate)).await?;
@@ -98,38 +107,24 @@ struct Asking<'a> {
     /// The card as the write would leave it.
     after: &'a Block,
     fired_by: Option<AutomationEvent<'a>>,
+    /// The deadline of the card as it is stored, if it has one and is not done: asked
+    /// for where each rule is asked as if what fires it happened.
+    due: Option<Due>,
     now: i64,
 }
 
-/// The event a rule is asked of: the rules of one are those a write runs together.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// What sets a rule off. The rules of one are asked together, as what runs them
+/// together does: a write of the card, or a sweep of the deadlines.
+#[derive(PartialEq, Eq)]
 enum Occasion {
     /// The write the request describes, which every rule is asked of.
     Written,
-    /// A card was made.
-    Made,
-    /// The card was changed: a value of it, or whom it is given to. A card may be given
-    /// as it is made too; a rule of that is asked with the changes, where a card is
-    /// given more often.
-    Changed,
-    /// Somebody commented on the card.
-    Commented,
-    /// The card's deadline was reached.
-    DueReached,
-}
-
-impl Occasion {
-    /// The event that fires `trigger`, where every rule is asked as if its own happened.
-    const fn of(trigger: &AutomationTrigger) -> Self {
-        match trigger {
-            AutomationTrigger::CardCreated { .. } => Self::Made,
-            AutomationTrigger::PropertyChanged { .. }
-            | AutomationTrigger::Assigned { .. }
-            | AutomationTrigger::Unassigned { .. } => Self::Changed,
-            AutomationTrigger::CommentAdded => Self::Commented,
-            AutomationTrigger::DueReached => Self::DueReached,
-        }
-    }
+    /// What fires the rule, where each rule is asked as if its own had happened: its
+    /// trigger, and of a deadline that is a day the rule's time zone, where the day
+    /// begins. What fires one rule of these fires the others. Another's may not: a
+    /// value changes to one option or to another in a write, not to both, and a day
+    /// begins in two zones at two times.
+    Of(AutomationTrigger, Option<TimeZone>),
 }
 
 /// Where the rules of one event stand, as a write keeps it of the event's card.
@@ -142,16 +137,42 @@ struct Occasioned {
     tellings: Tellings<usize>,
 }
 
+impl Occasioned {
+    /// Where the rules stand before the first of them: at `card`, with all its actions.
+    fn at(card: &Block) -> Self {
+        Self {
+            current: card.clone(),
+            budget: AUTOMATION_ACTIONS_PER_CARD,
+            tellings: Tellings::new(),
+        }
+    }
+}
+
 impl Asking<'_> {
+    /// What sets off the rule of `settings`.
+    fn occasion(&self, settings: &AutomationSettings) -> Occasion {
+        if self.fired_by.is_some() {
+            return Occasion::Written;
+        }
+        // The sweep takes a deadline with a time for the rules of every zone at once,
+        // and a day for the rules of a zone as it begins there.
+        let at_a_time = self.due.as_ref().is_some_and(|due| due.at.is_some());
+        let of_a_day = settings.trigger == AutomationTrigger::DueReached && !at_a_time;
+        Occasion::Of(
+            settings.trigger.clone(),
+            of_a_day.then(|| settings.time_zone.clone()),
+        )
+    }
+
     /// What each rule of `rows` would do, in their order, each on the card as those
-    /// before it that the same event sets off would leave it.
+    /// before it that are set off with it would leave it.
     async fn rules(
         &self,
         scope: &mut Scope<'_>,
         rows: &[Row],
         mut standings: Standings,
     ) -> Result<Vec<DryRunRule>, StoreError> {
-        let mut occasions: HashMap<Occasion, Occasioned> = HashMap::new();
+        let mut occasions: Vec<(Occasion, Occasioned)> = Vec::new();
         let mut rules = Vec::with_capacity(rows.len());
         for row in rows {
             // A rule that cannot be read pauses where it would run.
@@ -174,15 +195,13 @@ impl Asking<'_> {
             } else if automation.paused.is_some() {
                 DryRunVerdict::Paused
             } else {
-                let occasion = match self.fired_by {
-                    Some(_) => Occasion::Written,
-                    None => Occasion::of(&automation.settings.trigger),
-                };
-                let on = occasions.entry(occasion).or_insert_with(|| Occasioned {
-                    current: self.after.clone(),
-                    budget: AUTOMATION_ACTIONS_PER_CARD,
-                    tellings: Tellings::new(),
+                let occasion = self.occasion(&automation.settings);
+                let known = occasions.iter().position(|(of, _)| *of == occasion);
+                let place = known.unwrap_or_else(|| {
+                    occasions.push((occasion, Occasioned::at(self.after)));
+                    occasions.len() - 1
                 });
+                let on = &mut occasions[place].1;
                 let ask = Ask {
                     board: self.board,
                     after: self.after,
@@ -214,9 +233,9 @@ impl Asking<'_> {
                 effects,
             });
         }
-        // A person the rules of one event tell is told once, by the last of them: the
-        // others say so, as their lines in the log of a run do.
-        for on in occasions.into_values() {
+        // A person several rules that are set off together tell is told once, by the
+        // last of them, as the log of a run says it.
+        for (_, on) in occasions {
             for (place, people) in on.tellings.into_each() {
                 let effects = std::mem::take(&mut rules[place].effects);
                 rules[place].effects = told(effects, &people);

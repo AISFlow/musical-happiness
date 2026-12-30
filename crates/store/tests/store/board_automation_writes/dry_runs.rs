@@ -82,6 +82,15 @@ fn moves_to(name: &str, trigger: &Value, to: &str) -> Value {
     })
 }
 
+/// A rule that tells `people` on `trigger`.
+fn tells(name: &str, trigger: &Value, people: &[&String]) -> Value {
+    json!({
+        "name": name,
+        "trigger": trigger,
+        "actions": [{"type": "notifyUsers", "userIds": people}],
+    })
+}
+
 /// A rule that writes `count` comments on `trigger`.
 fn comments(name: &str, trigger: &Value, count: usize) -> Value {
     let actions: Vec<Value> = (0..count)
@@ -103,13 +112,6 @@ async fn coalesced_automation_notifications_attribute_to_the_final_rule() {
     common::works_in(&scene.test, &scene.test.workspace_id, &ann).await;
     common::works_in(&scene.test, &scene.test.workspace_id, &bob).await;
     let changed = json!({"type": "propertyChanged", "propertyId": "kind", "to": "bug"});
-    let tells = |name: &str, trigger: &Value, people: &[&String]| {
-        json!({
-            "name": name,
-            "trigger": trigger,
-            "actions": [{"type": "notifyUsers", "userIds": people}],
-        })
-    };
     let zeroth = scene.make(tells("Zeroth", &changed, &[&ann])).await;
     let first = scene.make(tells("First", &changed, &[&ann, &bob])).await;
     let second = scene.make(tells("Second", &changed, &[&ann])).await;
@@ -258,5 +260,99 @@ async fn a_dry_run_counts_the_actions_of_each_event_as_a_write_does() {
         46,
         "with the person's"
     );
+    scene.test.teardown().await;
+}
+
+/// Rules that no one write sets off together are asked apart, of the card as it is: a
+/// change of the status to one column and to another, and somebody given the card and
+/// taken off it. Each tells its person for itself and has the card's actions to itself.
+/// Rules of the very same change share both: the person is the last rule's, and the
+/// actions run out. A write that moves the card to a column fires the rules of that
+/// change alone.
+#[tokio::test]
+async fn a_dry_run_asks_apart_the_rules_no_one_write_sets_off_together() {
+    let scene = scene().await;
+    let ann = common::user(&scene.test, "ann").await;
+    common::works_in(&scene.test, &scene.test.workspace_id, &ann).await;
+    let to =
+        |column: &str| json!({"type": "propertyChanged", "propertyId": "status", "to": column});
+    let given = json!({"type": "assigned", "propertyId": "owner"});
+    let taken = json!({"type": "unassigned", "propertyId": "owner"});
+    for rule in [
+        tells("To doing", &to("doing"), &[&ann]),
+        tells("To done", &to("done"), &[&ann]),
+        tells("To done too", &to("done"), &[&ann]),
+        tells("Given", &given, &[&ann]),
+        tells("Taken", &taken, &[&ann]),
+        comments("Busy doing", &to("doing"), 10),
+        comments("Busy done", &to("done"), 10),
+        comments("Busy done too", &to("done"), 10),
+        comments("Busy done still", &to("done"), 10),
+    ] {
+        scene.make(rule).await;
+    }
+    let (card, _) = scene.card("Apart", json!({"status": "todo"})).await;
+    let (told, nobody) = (vec![ann.clone()], Vec::new());
+    let (fires, not) = (DryRunVerdict::Fires, DryRunVerdict::NotTriggered);
+
+    let dry = dry_run_as_it_is(&scene, &card).await;
+    // Of the change to done: one, one, ten and ten actions, and ten more than are left.
+    let mut expected = vec![fires; 8];
+    expected.push(DryRunVerdict::ActionCap);
+    assert_eq!(verdicts(&dry), expected);
+    let by: Vec<&Vec<String>> = vec![&told, &nobody, &told, &told, &told];
+    assert_eq!(told_by(&dry)[..5].iter().collect::<Vec<_>>(), by);
+
+    let request = AutomationDryRunRequest {
+        card_id: card.id.clone(),
+        properties: Some(serde_json::from_value(json!({"status": "doing"})).expect("values")),
+    };
+    let dry = scene
+        .test
+        .dry_run_board_automations(&scene.board_id, &request);
+    let dry = dry.await.expect("a dry run");
+    let expected = [fires, not, not, not, not, fires, not, not, not];
+    assert_eq!(verdicts(&dry), expected, "moved to doing");
+    let by: Vec<&Vec<String>> = vec![&told, &nobody, &nobody, &nobody, &nobody];
+    assert_eq!(told_by(&dry)[..5].iter().collect::<Vec<_>>(), by);
+    scene.test.teardown().await;
+}
+
+/// A day begins in Seoul and in New York at two times, and the sweep takes a deadline
+/// of a day for a rule as the day begins in the rule's zone. Asked of a card whose
+/// deadline is a day, or that has none, the rules of the two zones tell the person
+/// each for itself, and the two of Seoul as one. A deadline with a time comes at once
+/// in every zone: the three rules are asked together.
+#[tokio::test]
+async fn a_dry_run_asks_the_rules_of_a_deadline_as_the_sweeps_that_take_it() {
+    let scene = scene().await;
+    let ann = common::user(&scene.test, "ann").await;
+    common::works_in(&scene.test, &scene.test.workspace_id, &ann).await;
+    let due = json!({"type": "dueReached"});
+    for zone in ["Asia/Seoul", "America/New_York", "Asia/Seoul"] {
+        let mut rule = tells(zone, &due, &[&ann]);
+        rule["timeZone"] = json!(zone);
+        scene.make(rule).await;
+    }
+    let (told, nobody) = (vec![ann.clone()], Vec::new());
+    for (what, values, by) in [
+        ("no deadline", json!({}), [&nobody, &told, &told]),
+        (
+            "a day",
+            json!({"due": {"from": "2027-03-11"}}),
+            [&nobody, &told, &told],
+        ),
+        (
+            "a time",
+            json!({"due": {"from": 1_804_730_400_000_i64}}),
+            [&nobody, &nobody, &told],
+        ),
+    ] {
+        let (card, _) = scene.card(what, values).await;
+        let dry = dry_run_as_it_is(&scene, &card).await;
+        assert_eq!(verdicts(&dry), [DryRunVerdict::Fires; 3], "{what}");
+        let by: Vec<&Vec<String>> = by.into_iter().collect();
+        assert_eq!(told_by(&dry).iter().collect::<Vec<_>>(), by, "{what}");
+    }
     scene.test.teardown().await;
 }
