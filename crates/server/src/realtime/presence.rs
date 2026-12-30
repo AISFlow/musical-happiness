@@ -2,17 +2,20 @@
 //! for each reader (`batch`).
 
 mod batch;
+mod roster;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use serde::Serialize;
 use tokio::sync::broadcast::{self, error::RecvError, error::TryRecvError};
 use tokio::time::Instant;
 
+#[cfg(test)]
+use self::roster::Person;
+use self::roster::{Snapshot, snapshot};
 use super::readers::ReaderLimits;
-use super::{Command, Hub, HubInner, ListenerId, Listeners, Outgoing};
+use super::{Command, Hub, HubInner, ListenerId, Listeners};
 use crate::app::{App, Asker, SessionMade};
 use crate::auth::secret::SECRET_LENGTH;
 use crate::collab::{AccessChange, Wall};
@@ -229,31 +232,6 @@ impl Rate {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Person {
-    user_id: String,
-    card_ids: BTreeSet<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Snapshot {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    workspace_id: String,
-    container_id: String,
-    people: Vec<Person>,
-    anonymous_count: usize,
-    hidden_count: usize,
-}
-
-impl Outgoing for Snapshot {
-    fn kind(&self) -> &'static str {
-        self.kind
-    }
-}
-
 impl Hub {
     pub(super) async fn set_presence(&self, app: &App, id: ListenerId, command: Command) {
         // Leaving is always allowed, as `leaveDoc` is, even after a burst.
@@ -465,49 +443,6 @@ fn changed_meanwhile(changes: &mut broadcast::Receiver<AccessChange>, visit: &Vi
             Err(TryRecvError::Lagged(_)) => return true,
             Err(TryRecvError::Empty | TryRecvError::Closed) => return false,
         }
-    }
-}
-
-/// Everybody on `visit`'s board, before the reader's sight is applied.
-fn snapshot(visit: &Visit, listeners: &Listeners) -> Snapshot {
-    let mut people: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut anonymous_count = 0;
-    let visitors = listeners
-        .visits
-        .by_container
-        .get(&visit.container())
-        .map(|on| &on.visitors);
-    for id in visitors.into_iter().flatten() {
-        let Some(listener) = listeners.by_id.get(id) else {
-            continue;
-        };
-        let state = &listener.presence;
-        let Some(other) = &state.visit else { continue };
-        if state
-            .renewed
-            .is_none_or(|renewed| renewed.elapsed() >= LEASE)
-        {
-            continue;
-        }
-        if other.read_token.is_empty() {
-            let cards = people.entry(listener.user_id.clone()).or_default();
-            if !other.card_id.is_empty() {
-                cards.insert(other.card_id.clone());
-            }
-        } else {
-            anonymous_count += 1;
-        }
-    }
-    Snapshot {
-        kind: PRESENCE_CHANGED,
-        workspace_id: visit.workspace_id.clone(),
-        container_id: visit.container_id.clone(),
-        anonymous_count,
-        hidden_count: 0,
-        people: people
-            .into_iter()
-            .map(|(user_id, card_ids)| Person { user_id, card_ids })
-            .collect(),
     }
 }
 

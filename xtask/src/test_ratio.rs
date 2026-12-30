@@ -38,7 +38,7 @@ pub(crate) const GUARD: Guard = Guard {
 const RUST_TEST_RATIO_MAX: f64 = 0.914;
 
 /// The most lines of tests for a line of the web app's production code. The aim is 0.75.
-const WEB_TEST_RATIO_MAX: f64 = 0.846;
+const WEB_TEST_RATIO_MAX: f64 = 0.841;
 
 /// The Rust that is counted, from the workspace root.
 const RUST: &str = "crates/";
