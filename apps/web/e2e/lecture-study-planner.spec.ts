@@ -199,13 +199,13 @@ test('works out the pace and the target date against an exam, and previews what 
   await dialog.getByTestId('lecture-buffer').selectOption('30');
   await expect(dialog.getByTestId('pace-runtime')).toContainText('4시간');
 
-  // Four hours, an hour a day: the fourth day from the first.
+  // No two of the lectures fit an hour, and none is parted: three days for the three.
   await dialog.getByTestId('pace-goal-kind').selectOption('minutes');
   await dialog.getByTestId('pace-goal-per-day').fill('60');
-  await expect(dialog.getByTestId('pace-goal-date')).toContainText(utcDay(3));
+  await expect(dialog.getByTestId('pace-goal-date')).toContainText(utcDay(2));
   await dialog.getByTestId('pace-goal-apply').click();
-  await expect(dialog.getByTestId('schedule-target-date')).toHaveValue(utcDay(3));
-  await expect(dialog.getByTestId('pace-exam').first()).toHaveText('6월 모의평가 7일 전 완강');
+  await expect(dialog.getByTestId('schedule-target-date')).toHaveValue(utcDay(2));
+  await expect(dialog.getByTestId('pace-exam').first()).toHaveText('6월 모의평가 8일 전 완강');
   await fits(page, 'course-schedule-dialog');
 
   // What a press would do is told before it; until then the overdue lecture stays where it is.
@@ -261,7 +261,7 @@ test('shows the days of the course in a tab, moves a lecture for its reader and 
   await page.getByTestId('plan-export-incomplete').click();
 
   await page.getByTestId('plan-copy-markdown').click();
-  await expect(page.getByTestId('plan-told')).toHaveText(/\S/);
+  await expect(page.getByTestId('plan-copy-markdown')).toHaveText('복사됨');
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toContain('- [ ] 1단원 / 01강 극한');
   expect(copied).toContain('- [x] 1단원 / 02강 연속');
@@ -275,6 +275,60 @@ test('shows the days of the course in a tab, moves a lecture for its reader and 
   await expect(page.getByTestId('unit-title')).toHaveValue('03강 미분');
   await page.goBack();
   await expect(page.getByTestId('course-schedule-tab')).toBeVisible();
+});
+
+test('gives a lecture the day typed once it is entered, and stays on the tab without its unit', async ({
+  page,
+}) => {
+  const courseId = await openCourse(page, LECTURES);
+  await expect(page.getByTestId('unit-title')).toHaveValue('01강 극한');
+  await showTree(page);
+  await page.getByTestId('open-course-schedule-tab').click();
+  await expect(page.getByTestId('course-tab-schedule-count')).toHaveText('3');
+  const date = lectureRow(page, '03강 미분').getByTestId('plan-my-date');
+  await date.fill(utcDay(3));
+  await expect(dayOf(page, utcDay(6)).getByTestId('plan-lecture')).toHaveCount(1);
+  await date.press('Enter');
+  await expect(dayOf(page, utcDay(3)).getByTestId('plan-lecture-title')).toHaveText('03강 미분');
+  await expect(lectureRow(page, '03강 미분').getByTestId('plan-lecture-title')).toBeFocused();
+
+  // The unit that was open behind the tab is deleted.
+  await page.evaluate(async (id) => {
+    const { course } = window.fvociDev.backend;
+    const first = (await course.units(id)).find((unit) => unit.title === '01강 극한');
+    if (first) await course.deleteUnit(id, first.id);
+  }, courseId);
+  await expect(lectureRow(page, '01강 극한')).toHaveCount(0);
+  await expect(page).toHaveURL(/\?tab=schedule$/);
+  await expect(page.getByTestId('course-tab-schedule-count')).toHaveText('2');
+  await expect(page.getByTestId('course-schedule-tab')).toBeVisible();
+});
+
+test('goes on to the next day at midnight, and counts no lecture where none has a day', async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(`${utcDay(0)}T23:59:00Z`) });
+  const courseId = await openCourse(page, LECTURES, '?tab=schedule');
+  await expect(page.getByTestId('plan-exam').first()).toHaveText('D-10 6월 모의평가');
+  await page.clock.fastForward('02:00');
+  await expect(page.getByTestId('plan-exam').first()).toHaveText('D-9 6월 모의평가');
+  await lectureRow(page, '01강 극한').getByTestId('plan-to-today').click();
+  await expect(dayOf(page, utcDay(1)).getByTestId('plan-lecture-title')).toHaveText('01강 극한');
+
+  await page.evaluate(
+    async ({ id, startDate, targetDate }) => {
+      const { course } = window.fvociDev.backend;
+      await course.putSchedule(id, { startDate, targetDate, studyDays: 127, autoAssign: false });
+      // A chapter takes its lectures with it, and the course is told of that.
+      const top = (await course.units(id)).filter((unit) => unit.parentId === '');
+      for (const unit of top) await course.deleteUnit(id, unit.id);
+    },
+    { id: courseId, startDate: utcDay(0), targetDate: utcDay(9) },
+  );
+  await page.getByTestId('course-tab-units').click();
+  await page.getByTestId('course-tab-schedule').click();
+  await expect(page.getByTestId('plan-no-units')).toBeVisible();
+  await expect(page.getByTestId('course-tab-schedule-count')).toHaveCount(0);
 });
 
 test('pulls an overdue lecture to today, and tells the day at the speed it is played', async ({

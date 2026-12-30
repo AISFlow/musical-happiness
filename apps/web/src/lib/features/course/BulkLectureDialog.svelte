@@ -2,11 +2,12 @@
   Many chapters and lectures at once, for editors: from a syllabus pasted as a
   lecture site shows it, counted out as a numbered series, or from a preset to
   change. What was read is listed first (`BulkLecturePreview`), and made one after
-  the other in that order. Where one cannot be made it stops, says how many there
-  are now, and keeps the rest listed to go on with.
+  the other in that order (`LectureBatch`). Where one cannot be made it stops, says
+  how many there are now, and keeps the rest listed to go on with: where the list
+  came from cannot be changed then, but by starting over.
 -->
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
 
   import ListPlusIcon from '@lucide/svelte/icons/list-plus';
   import XIcon from '@lucide/svelte/icons/x';
@@ -24,6 +25,8 @@
     type AmountUnit,
   } from '$lib/logic/course-schedule.ts';
   import {
+    CHAPTER_BATCH_MAX,
+    isTooMany,
     LECTURE_BATCH_MAX,
     lectureSeries,
     parseLectureSyllabus,
@@ -41,6 +44,7 @@
 
   import BulkLecturePreview from './BulkLecturePreview.svelte';
   import { amountUnitLabel, minutesText } from './course-schedule-labels.ts';
+  import { LectureBatch, type Listed } from './lecture-batch.svelte.ts';
 
   interface Props {
     open: boolean;
@@ -129,80 +133,75 @@
       ...lectures,
     ];
   });
-  /**
-   * What is listed, and the chapter its first lectures go in. The reader's corrections and
-   * what a batch that stopped has left are written over it, until what it is read from changes.
-   */
-  let listed = $derived<{ items: SyllabusItem[]; parentId: string }>({
+  /** What was read, with the reader's corrections over it until what it is read from changes. */
+  let drafted = $derived<Listed>({
     items: read.map((entry, key) => ({ ...entry, key })),
     parentId: mode === 'series' && series.chapter !== NEW_CHAPTER ? series.chapter : NO_CHAPTER,
   });
+  const batch = new LectureBatch();
+  const listed = $derived(batch.rest ?? drafted);
+  /** Where the list comes from is not to be changed: something of it is made, or being made. */
+  const locked = $derived(batch.adding !== undefined || batch.rest !== undefined);
   const totals = $derived(syllabusTotals(listed.items));
-  const tooMany = $derived(issue === 'too_many' || listed.items.length > LECTURE_BATCH_MAX);
+  const tooMany = $derived(issue === 'too_many' || isTooMany(totals));
   const valid = $derived(
     listed.items.every(
       ({ title, amount }) => title.trim() !== '' && (amount === null || isValidUnitAmount(amount)),
     ),
   );
 
-  let adding = $state.raw<{ done: number; total: number } | undefined>(undefined);
-  let partial = $state.raw<{ done: number; left: number } | undefined>(undefined);
-  let stopping = false;
+  /** The list itself was put right, and not only what it is read from. */
+  let corrected = $state(false);
+  /** Something would be lost by closing: looking at the ways to make a list is nothing yet. */
+  const touched = $derived(
+    corrected ||
+      locked ||
+      syllabus.paste !== '' ||
+      syllabus.preset !== '' ||
+      defaultMinutes !== null ||
+      JSON.stringify(series) !== JSON.stringify(newSeries()),
+  );
+  let form = $state<HTMLElement>();
 
   const close = (): void => {
-    stopping = true;
+    batch.stop();
     open = false;
   };
   const guard = provideCloseGuard(() => open, close);
-  guard.hold(() => (open && listed.items.length > 0 ? 'unsaved' : undefined));
+  guard.hold(() => (open && touched ? 'unsaved' : undefined));
   onDestroy(() => {
-    stopping = true;
+    batch.stop();
   });
 
-  // Every opening starts empty: what was typed was dropped on closing, or is in the course.
+  function startOver(): void {
+    batch.reset();
+    [mode, syllabus, preset] = ['paste', { paste: '', preset: '' }, ''];
+    [defaultMinutes, series, corrected] = [null, newSeries(), false];
+  }
+
+  // Every opening, and every course, starts empty: what was typed was dropped on closing, or
+  // is in the course.
   $effect(() => {
-    if (!open) return;
-    untrack(() => {
-      [mode, syllabus, preset] = ['paste', { paste: '', preset: '' }, ''];
-      [defaultMinutes, series, partial] = [null, newSeries(), undefined];
-    });
+    if (open && course.courseId) untrack(startOver);
   });
+
+  /** Takes `items` for what is listed: of the rest of a batch, or of what was read. */
+  function correct(items: readonly SyllabusItem[]): void {
+    corrected = true;
+    if (batch.rest) batch.rest = { ...batch.rest, items };
+    else drafted = { ...drafted, items };
+  }
 
   async function add(): Promise<void> {
-    if (adding || !course.canEdit || !valid || tooMany) return;
-    const store = course;
-    const { items } = listed;
-    let { parentId } = listed;
-    let done = 0;
-    const isLeft = (): boolean => stopping || course !== store;
-    [stopping, partial] = [false, undefined];
-    adding = { done, total: items.length };
-    for (const { kind, title, amount, amountUnit } of items) {
-      const made = await store.createUnit(
-        kind === 'chapter'
-          ? { kind, title: title.trim() }
-          : {
-              kind,
-              title: title.trim(),
-              ...(parentId === NO_CHAPTER ? {} : { parentId }),
-              ...(amount === null ? {} : { amount, amountUnit: amountUnit ?? 'minutes' }),
-            },
-      );
-      if (!made) break;
-      if (kind === 'chapter') parentId = made.id;
-      done += 1;
-      adding = { done, total: items.length };
-      if (isLeft()) break;
-    }
-    adding = undefined;
-    if (done > 0) void store.schedule.refresh();
-    if (course !== store || !open) return;
-    if (done === items.length) {
-      open = false;
-      return;
-    }
-    listed = { items: items.slice(done), parentId };
-    partial = { done, left: items.length - done };
+    if (!course.canEdit || !valid || tooMany) return;
+    if (await batch.add(course, listed)) open = false;
+  }
+
+  /** The button goes with what is left of the batch: the focus is on where a list begins. */
+  async function dropRest(): Promise<void> {
+    startOver();
+    await tick();
+    form?.querySelector<HTMLElement>('textarea')?.focus();
   }
 </script>
 
@@ -210,7 +209,7 @@
   <button
     type="button"
     aria-pressed={pressed}
-    disabled={adding !== undefined}
+    disabled={locked}
     data-testid={testId}
     class={[
       'min-h-8 rounded-full border px-3 text-xs font-medium transition-colors roomy:min-h-touch',
@@ -233,7 +232,7 @@
       class="max-h-60"
       placeholder={m.course_bulk_syllabus_placeholder()}
       aria-describedby="{uid}-syllabus-hint"
-      disabled={adding !== undefined}
+      disabled={locked}
       data-testid="bulk-syllabus"
       bind:value={syllabus[from]}
     />
@@ -249,7 +248,7 @@
       inputmode="numeric"
       min={UNIT_AMOUNT_MIN}
       max={UNIT_AMOUNT_MAX}
-      disabled={adding !== undefined}
+      disabled={locked}
       bind:value={defaultMinutes}
       data-testid="bulk-default-minutes"
       class="tabular-nums sm:max-w-52 roomy:min-h-touch"
@@ -265,7 +264,7 @@
       type="number"
       inputmode="numeric"
       min={field === 'amount' ? UNIT_AMOUNT_MIN : 0}
-      disabled={adding !== undefined}
+      disabled={locked}
       bind:value={series[field]}
       aria-invalid={field !== 'amount' && issue ? 'true' : undefined}
       data-testid="bulk-series-{field}"
@@ -286,7 +285,7 @@
     <Label for="{uid}-name">{m.course_bulk_name()}</Label>
     <Input
       id="{uid}-name"
-      disabled={adding !== undefined}
+      disabled={locked}
       bind:value={series.name}
       aria-describedby="{uid}-name-hint"
       data-testid="bulk-series-name"
@@ -301,7 +300,7 @@
       <select
         id="{uid}-unit"
         class={FIELD}
-        disabled={adding !== undefined}
+        disabled={locked}
         bind:value={series.amountUnit}
         data-testid="bulk-series-unit"
       >
@@ -315,7 +314,7 @@
       <select
         id="{uid}-chapter"
         class={FIELD}
-        disabled={adding !== undefined}
+        disabled={locked}
         bind:value={series.chapter}
         data-testid="bulk-series-chapter"
       >
@@ -331,7 +330,7 @@
         <Label for="{uid}-chapter-name">{m.course_chapter_name()}</Label>
         <Input
           id="{uid}-chapter-name"
-          disabled={adding !== undefined}
+          disabled={locked}
           bind:value={series.chapterName}
           data-testid="bulk-series-chapter-name"
           class="roomy:min-h-touch"
@@ -379,7 +378,10 @@
       </IconButton>
     </Dialog.Header>
 
-    <div class="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto overscroll-contain p-4">
+    <div
+      bind:this={form}
+      class="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto overscroll-contain p-4"
+    >
       <div class="flex flex-wrap gap-1.5" role="group" aria-label={m.course_bulk_mode()}>
         {#each MODES as { id, label } (id)}
           {@render chip(label(), mode === id, `bulk-mode-${id}`, () => (mode = id))}
@@ -404,7 +406,7 @@
         <h3 id="{uid}-preview" class="text-sm font-semibold">{m.course_bulk_preview()}</h3>
         {#if tooMany}
           <p class="text-xs text-destructive" role="alert" data-testid="bulk-too-many">
-            {m.course_bulk_too_many({ max: LECTURE_BATCH_MAX })}
+            {m.course_bulk_too_many({ max: LECTURE_BATCH_MAX, chapters: CHAPTER_BATCH_MAX })}
           </p>
         {:else if listed.items.length === 0}
           <p class="text-xs text-muted-foreground">{m.course_bulk_preview_empty()}</p>
@@ -414,13 +416,12 @@
           </p>
           <BulkLecturePreview
             items={listed.items}
-            disabled={adding !== undefined}
+            disabled={batch.adding !== undefined}
             onChange={(next: SyllabusItem) => {
-              const items = listed.items.map((item) => (item.key === next.key ? next : item));
-              listed = { ...listed, items };
+              correct(listed.items.map((item) => (item.key === next.key ? next : item)));
             }}
             onRemove={(key: number) => {
-              listed = { ...listed, items: listed.items.filter((item) => item.key !== key) };
+              correct(listed.items.filter((item) => item.key !== key));
             }}
           />
         {/if}
@@ -429,29 +430,40 @@
 
     <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-4 py-3">
       <p class="min-w-0 flex-1 text-xs" role="status" data-testid="bulk-status">
-        {#if adding}
-          {m.course_bulk_progress(adding)}
-        {:else if partial}
-          <span class="text-destructive">{m.course_bulk_partial(partial)}</span>
+        {#if batch.adding}
+          {m.course_bulk_progress(batch.adding)}
+        {:else if batch.partial}
+          <span class="text-destructive">{m.course_bulk_partial(batch.partial)}</span>
         {:else if !valid}
           <span class="text-destructive">
             {m.course_bulk_invalid({ min: UNIT_AMOUNT_MIN, max: UNIT_AMOUNT_MAX })}
           </span>
         {/if}
       </p>
-      {#if adding}
+      {#if batch.adding}
         <Button
           type="button"
           variant="outline"
           class="roomy:min-h-touch"
           data-testid="bulk-stop"
           onclick={() => {
-            stopping = true;
+            batch.stop();
           }}
         >
           {m.course_bulk_stop()}
         </Button>
       {:else}
+        {#if batch.rest}
+          <Button
+            type="button"
+            variant="outline"
+            class="roomy:min-h-touch"
+            data-testid="bulk-start-over"
+            onclick={() => void dropRest()}
+          >
+            {m.course_bulk_start_over()}
+          </Button>
+        {/if}
         <Button
           type="button"
           class="roomy:min-h-touch"

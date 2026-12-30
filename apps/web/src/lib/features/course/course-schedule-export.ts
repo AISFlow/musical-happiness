@@ -5,7 +5,7 @@
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { parseCalendarDate } from '$lib/logic/dates.ts';
-import { foldLine, icsCalendar, icsText } from '$lib/logic/ics.ts';
+import { icsCalendar } from '$lib/logic/ics.ts';
 import {
   dDayLabel,
   roadmapDays,
@@ -37,14 +37,21 @@ export const plannerTitle = ({ title }: Pick<Planner, 'title'>): string =>
 
 /** `58 min (1.4x: 42 min)`, `32 pages`; empty for a unit without an amount. */
 export function lengthText(unit: ScheduledUnit, pace: LecturePace): string {
-  return unit.amountUnit === 'minutes'
-    ? runtimeText(studyLoad([unit], pace), pace)
-    : formatAmount(unit.amount, unit.amountUnit);
+  if (unit.amountUnit !== 'minutes') return formatAmount(unit.amount, unit.amountUnit);
+  const load = studyLoad([unit], pace);
+  return load.timed > 0 ? runtimeText(load, pace) : '';
 }
 
-const EVENT_END = '\r\nEND:VEVENT\r\n';
-/** The unit an event is of, in its `UID` as below: short enough to be on one line. */
-const EVENT_UNIT = /\r\nUID:unit-([^@\r]+)@fvoci\r\n/;
+/** The units the calendar file has: the ones with a day. */
+const datedUnits = ({ units }: Pick<Planner, 'units'>) =>
+  units.flatMap((unit) => {
+    const date = parseCalendarDate(unit.effectiveDate ?? '');
+    return date ? [{ unit, date }] : [];
+  });
+
+/** Whether there is anything for a calendar file: one without an event is none (RFC 5545, 3.6). */
+export const hasPlannerCalendar = (planner: Pick<Planner, 'units'>): boolean =>
+  datedUnits(planner).length > 0;
 
 /**
  * The units that have a day as an iCalendar file made at `now`: whole days, which leave the
@@ -56,32 +63,25 @@ export function plannerCalendar(
   hrefOf: (unitId: string) => string,
   now: number,
 ): string {
-  const dated = planner.units.flatMap((unit) => {
-    const date = parseCalendarDate(unit.effectiveDate ?? '');
-    return date ? [{ unit, date }] : [];
-  });
-  const byId = new Map(dated.map(({ unit }) => [unit.unitId, unit]));
-  const events = dated.map(({ unit, date }) => ({
+  const about = (unit: ScheduledUnit): string => {
+    const [chapter, length] = [planner.chapterOf(unit), lengthText(unit, planner.pace)];
+    return [
+      planner.title || m.course_untitled(),
+      chapter && m.course_plan_export_chapter({ title: chapter }),
+      length && m.course_plan_export_length({ length }),
+    ]
+      .filter(Boolean)
+      .join('\n');
+  };
+  const events = datedUnits(planner).map(({ unit, date }) => ({
     uid: `unit-${unit.unitId}@fvoci`,
     title: unit.title || m.course_unit_untitled(),
     when: { from: { date } },
     url: hrefOf(unit.unitId),
+    about: about(unit),
+    isFree: true,
   }));
-  // Every event ends in a line of its own, which no text can hold: ics.ts escapes its breaks.
-  return icsCalendar(plannerTitle(planner), events, now)
-    .split(EVENT_END)
-    .map((part) => {
-      const unit = byId.get(EVENT_UNIT.exec(part)?.[1] ?? '');
-      if (!unit) return part;
-      const [chapter, length] = [planner.chapterOf(unit), lengthText(unit, planner.pace)];
-      const about = [
-        planner.title || m.course_untitled(),
-        chapter && m.course_plan_export_chapter({ title: chapter }),
-        length && m.course_plan_export_length({ length }),
-      ].filter(Boolean);
-      return `${part}\r\n${foldLine(`DESCRIPTION:${icsText(about.join('\n'))}`)}\r\nTRANSP:TRANSPARENT`;
-    })
-    .join(EVENT_END);
+  return icsCalendar(plannerTitle(planner), events, now);
 }
 
 /** The planner as Markdown: a checklist a day, the exams on theirs, the units without a day last. */

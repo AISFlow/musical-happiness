@@ -10,6 +10,7 @@
   import LearningTodayView from '$lib/features/course/LearningTodayView.svelte';
   import type { LearningTodayItem } from '$lib/state/course-types.ts';
   import { LearningTodayStore } from '$lib/state/learning-today.svelte.ts';
+  import { onScheduleDay, scheduleTimeZone } from '$lib/state/schedule-day.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   import type { Router } from './router.svelte.ts';
@@ -25,9 +26,6 @@
   let { workspace, workspaceId, router, onChanged }: Props = $props();
 
   const store = $derived(new LearningTodayStore(workspace));
-  const serverTimeZone = $derived(
-    workspace.settings.timeZone === 'auto' ? 'UTC' : workspace.settings.timeZone,
-  );
 
   $effect(() => {
     const current = store;
@@ -39,11 +37,16 @@
   $effect(() => {
     const id = workspaceId;
     const current = store;
-    const _zone = workspace.settings.timeZone;
     untrack(() => {
       void current.load(id);
     });
   });
+
+  // Past midnight, or in another time zone, today is another day than the list was read on.
+  onScheduleDay(
+    () => workspace,
+    () => void store.refresh(workspaceId),
+  );
 
   function unitHref(item: LearningTodayItem): string {
     return router.href({ workspaceId, courseId: item.courseId, unitId: item.unitId });
@@ -60,7 +63,7 @@
 <LearningTodayView
   {store}
   {workspaceId}
-  timeZone={serverTimeZone}
+  timeZone={scheduleTimeZone(workspace)}
   {unitHref}
   onOpenUnit={openUnit}
   courseScheduleHref={(courseId: string) => router.href(scheduleOf(courseId))}

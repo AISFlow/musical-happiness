@@ -73,13 +73,6 @@ export class CourseStore
   /** How the reader plays this course's lectures, as this browser keeps it. */
   #pace = $derived(lecturePaceOf(readStoredJson(this.#paceKey)));
 
-  /** What the schedule has to show: every unit once a period is set, before it the units with a day. */
-  readonly scheduledCount = $derived.by(() => {
-    const units = this.schedule.view?.units ?? [];
-    if (this.schedule.schedule !== null) return Math.max(1, units.length);
-    return units.filter((unit) => unit.effectiveDate !== null).length;
-  });
-
   #activeTab: CourseStoreTab = 'units';
   #watchingIds: Set<string> | undefined;
   #watchingLoad: Promise<Set<string> | undefined> | undefined;
@@ -398,8 +391,18 @@ export class CourseStore
     else shown.unitChanged(unit);
   }
 
-  createUnit(draft: UnitDraft): Promise<CourseUnitDetail | undefined> {
-    return this.writes.create(draft, 'createUnit');
+  /** `groupId`: made as a part of one step of undo with others. */
+  createUnit(draft: UnitDraft, groupId?: string): Promise<CourseUnitDetail | undefined> {
+    return this.writes.create(draft, 'createUnit', groupId);
+  }
+
+  /** The outline as the server has it now, shown from here on. Throws where it cannot be read. */
+  async rereadUnits(): Promise<readonly CourseUnit[]> {
+    const before = this.units.map((unit) => unit.id);
+    const mark = this.writes.forgettings;
+    const units = await this.#courses.units(this.courseId);
+    if (!this.isClosed()) this.applyRefreshedItems(units, before, mark);
+    return units;
   }
 
   moveUnit(unitId: string, to: PagePlace): Promise<boolean> {

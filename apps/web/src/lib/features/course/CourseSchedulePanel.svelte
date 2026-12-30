@@ -7,8 +7,6 @@
   Never mounted on public share links.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
-
   import CalendarIcon from '@lucide/svelte/icons/calendar';
   import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
 
@@ -29,16 +27,6 @@
   let { course, onOpenTab }: Props = $props();
 
   let dialogOpen = $state(false);
-  let lastZone: string | undefined;
-
-  // In another time zone, today may be another day: the schedule is read anew.
-  $effect(() => {
-    const zone = course.workspace.settings.timeZone;
-    untrack(() => {
-      if (lastZone !== undefined && lastZone !== zone) void course.schedule.refresh();
-      lastZone = zone;
-    });
-  });
 
   const schedule = $derived(course.schedule.schedule);
   const todayCount = $derived(course.schedule.todayCount);

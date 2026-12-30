@@ -1,76 +1,33 @@
 /**
  * The schedule of a course as a tab (`CourseScheduleTab`), the plan taken along from it, the
- * lectures of today given another day, many lectures made at once, and the pace that a
+ * lectures of today given another day, writes and readings that cross, and the pace that a
  * browser keeps for one account.
  */
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { describe, expect, it, vi } from 'vitest';
 
-import BulkLectureDialog from '$lib/features/course/BulkLectureDialog.svelte';
 import {
+  lengthText,
   plannerCalendar,
   plannerMarkdown,
   type Planner,
 } from '$lib/features/course/course-schedule-export.ts';
 import CourseScheduleTab from '$lib/features/course/CourseScheduleTab.svelte';
-import { setLocale } from '$lib/i18n/paraglide/runtime.js';
-import { addDays, calendarDate } from '$lib/logic/dates.ts';
 import { AS_RECORDED, examDays, lecturePaceKey } from '$lib/logic/lecture-pacing.ts';
-import { BackendError, isOwnSpace } from '$lib/state/backend.ts';
+import { BackendError } from '$lib/state/backend.ts';
 import type { ScheduledUnit } from '$lib/state/course-types.ts';
 import { CourseStore } from '$lib/state/course.svelte.ts';
 import { LearningTodayStore } from '$lib/state/learning-today.svelte.ts';
 
+import CourseSectionPanels from '../../../src/app/CourseSectionPanels.svelte';
 import { coursePath, courseRoute } from '../../../src/app/course-route.ts';
 import { forgetUser } from '../../../src/app/last-workspace.ts';
 import { parseRoute } from '../../../src/app/route-path.ts';
-import { setup, settle } from '../../state/support.ts';
+import { settle } from '../../state/support.ts';
 
-const TODAY = calendarDate(2026, 12, 30);
-const day = (offset: number): string => addDays(TODAY, offset);
+import { day, openCourse, passTo, TODAY, usePlannerCourse } from './planner-course.ts';
 
-const stores: CourseStore[] = [];
-
-beforeEach(async () => {
-  localStorage.clear();
-  await setLocale('ko', { reload: false });
-});
-
-afterEach(async () => {
-  cleanup();
-  for (const store of stores.splice(0)) store.close();
-  vi.restoreAllMocks();
-  await setLocale('en', { reload: false });
-});
-
-const LECTURES = [
-  { title: '01강 극한', amount: 58, scheduledDate: day(-2) },
-  { title: '02강 연속', amount: 75, scheduledDate: day(0) },
-  { title: '03강 미분', amount: 42, scheduledDate: day(5) },
-  { title: '04강 적분', amount: 55 },
-];
-
-/** A course of four lectures in a chapter, the reader's own, and its store as `by` opens it. */
-async function openCourse(own = false, by: 'reader' | 'visitor' = 'reader') {
-  const made = setup(undefined, () => 'ko');
-  made.world.useClock(() => Date.UTC(2026, 11, 30, 12));
-  await made.workspace.load();
-  const space = made.workspace.workspaces.find((one) => isOwnSpace(one) === own);
-  if (!space) throw new Error('the seed has no such space');
-  await made.workspace.load(space.id);
-  const { course: courses } = by === 'reader' ? made.backend : made.other;
-  const course = await courses.createCourse(space.id, { title: '수학 I', visibility: 'open' });
-  const chapter = await courses.createUnit(course.id, { kind: 'chapter', title: '1단원' });
-  for (const lecture of LECTURES) {
-    const minutes = { amountUnit: 'minutes', parentId: chapter.id } as const;
-    await courses.createUnit(course.id, { kind: 'unit', ...lecture, ...minutes });
-  }
-  const store = new CourseStore(made.workspace, course.id);
-  stores.push(store);
-  await store.load({ activeTab: 'schedule' });
-  await settle();
-  return { ...made, store, spaceId: space.id, chapterId: chapter.id };
-}
+usePlannerCourse();
 
 async function openTab(...how: Parameters<typeof openCourse>) {
   const made = await openCourse(...how);
@@ -163,14 +120,70 @@ describe('the schedule tab', () => {
     expect(drawn()).not.toContain('2026-12-30 02강 연속');
   });
 
+  it('gives the day typed once it is entered or left, not one of each key', async () => {
+    const { store } = await openTab();
+    const write = vi.spyOn(store.schedule, 'setUnitPlannedDate');
+    const field = () => within(row('04강 적분')).getByTestId<HTMLInputElement>('plan-my-date');
+    const type = async (...values: string[]): Promise<void> => {
+      for (const value of values) await fireEvent.input(field(), { target: { value } });
+      await fireEvent.change(field());
+    };
+    // What a browser has of the keys 2027, 01, 12: a date at almost each of them.
+    await type('0002-01-01', '0020-01-01', '2027-01-01', '2027-01-12');
+    expect(write).not.toHaveBeenCalled();
+    // The schedule read again meanwhile leaves what is typed.
+    await store.schedule.refresh();
+    expect(field()).toHaveValue('2027-01-12');
+    await fireEvent.keyDown(field(), { key: 'Enter' });
+    await waitFor(() => {
+      expect(drawn()).toContain('2027-01-12 04강 적분');
+    });
+    expect(write.mock.calls.map(([, date]) => date)).toEqual(['2027-01-12']);
+
+    await type('2027-01-01', '2027-01-15');
+    await fireEvent.blur(field());
+    await waitFor(() => {
+      expect(drawn()).toContain('2027-01-15 04강 적분');
+    });
+    // Emptied, it is put back: a day is taken away by its button. Left as it was, nothing is said.
+    await type('');
+    await fireEvent.blur(field());
+    expect(field()).toHaveValue('2027-01-15');
+    await fireEvent.blur(field());
+    expect(write).toHaveBeenCalledTimes(2);
+
+    await fireEvent.click(within(row('04강 적분')).getByTestId('plan-clear-date'));
+    await waitFor(() => {
+      expect(screen.getByTestId('plan-told')).toHaveTextContent('04강 적분: 날짜 없음');
+    });
+  });
+
   it('puts a day back that the server does not take', async () => {
     const { backend } = await openTab();
     backend.course.failNext('putUnitSchedule', new BackendError(400, { detail: 'plannedDate' }));
     const input = within(row('04강 적분')).getByTestId<HTMLInputElement>('plan-my-date');
-    await fireEvent.change(input, { target: { value: day(3) } });
+    input.focus();
+    await fireEvent.input(input, { target: { value: day(3) } });
+    await fireEvent.keyDown(input, { key: 'Enter' });
     expect(await within(row('04강 적분')).findByRole('alert')).not.toHaveTextContent('plannedDate');
     expect(input).toHaveValue('');
     expect(drawn().at(-1)).toBe(' 04강 적분');
+  });
+
+  it('counts from the day it is by now, not the one it was drawn on', async () => {
+    const { store } = await openTab();
+    expect(store.schedule.today).toBe(TODAY);
+    passTo(1);
+    await fireEvent.click(within(row('01강 극한')).getByTestId('plan-to-today'));
+    await waitFor(() => {
+      expect(drawn()).toContain(`${day(1)} 01강 극한`);
+    });
+    expect(store.schedule.today).toBe(day(1));
+    passTo(2);
+    await fireEvent.click(within(row('04강 적분')).getByTestId('plan-next-day'));
+    await waitFor(() => {
+      expect(drawn()).toContain(`${day(3)} 04강 적분`);
+    });
   });
 
   it('offers nothing to change to a reader who has not joined', async () => {
@@ -181,11 +194,91 @@ describe('the schedule tab', () => {
     }
   });
 
+  it('shows today’s exams, and leaves out no day of an exam alone past the lectures drawn', async () => {
+    const { store } = await openTab();
+    const units = store.schedule.view?.units ?? [];
+    const [first] = units;
+    if (!first || !store.schedule.view) throw new Error('no lecture');
+    const many = Array.from({ length: 100 }, (_, at) => ({
+      ...{ ...first, unitId: `m${at}`, title: `${at}`, overdue: false },
+      ...{ scheduledDate: day(1), effectiveDate: day(1) },
+    }));
+    store.schedule.take({ ...store.schedule.view, units: many });
+    const exam = { courseId: store.courseId, examDate: day(9), location: '', scope: '' };
+    store.events.exams = [
+      { ...exam, id: 'far', title: '수능' },
+      { ...exam, id: 'now', title: '쪽지 시험', examDate: day(0) },
+    ] as unknown as typeof store.events.exams;
+    await settle();
+    expect(screen.getAllByTestId('plan-lecture')).toHaveLength(99);
+    expect(screen.queryAllByTestId('plan-day-exam')).toHaveLength(1);
+    await fireEvent.click(screen.getByTestId('plan-more'));
+    expect(screen.getAllByTestId('plan-lecture')).toHaveLength(100);
+    expect(screen.getAllByTestId('plan-day-exam').at(-1)).toHaveTextContent('수능');
+    expect(screen.queryByTestId('plan-more')).toBeNull();
+    await fireEvent.click(screen.getByTestId('plan-filter-today'));
+    expect(screen.getAllByTestId('plan-day-exam').map((one) => one.textContent.trim())).toEqual([
+      expect.stringContaining('쪽지 시험'),
+    ]);
+  });
+
+  it('makes no calendar file of no date, and shows that the plan was copied', async () => {
+    const { store, backend } = await openTab();
+    const written: string[] = [];
+    vi.stubGlobal('navigator', {
+      clipboard: {
+        writeText: (text: string) => {
+          written.push(text);
+          return Promise.resolve();
+        },
+      },
+    });
+    await fireEvent.click(screen.getByTestId('plan-copy-markdown'));
+    await waitFor(() => {
+      expect(screen.getByTestId('plan-copy-markdown')).toHaveTextContent('복사됨');
+    });
+    expect(written).toEqual([expect.stringContaining('01강 극한')]);
+    vi.unstubAllGlobals();
+
+    expect(screen.getByTestId('plan-export-ics')).toBeEnabled();
+    const view = await backend.course.schedule(store.courseId);
+    const units = view.units.map((unit) => ({
+      ...unit,
+      ...{ scheduledDate: null, effectiveDate: null, overdue: false },
+    }));
+    store.schedule.take({ ...view, units });
+    await settle();
+    expect(screen.getByTestId('plan-export-ics')).toBeDisabled();
+    expect(screen.getByTestId('plan-export-ics')).toHaveAccessibleDescription(/날짜가 정해진 강의/);
+  });
+
+  it('begins with nothing picked where another course is shown', async () => {
+    const { store: first, workspace, backend, spaceId } = await openCourse();
+    const { id } = await backend.course.createCourse(spaceId, { title: 'B', visibility: 'open' });
+    for (const title of ['1강', '2강']) await backend.course.createUnit(id, { title });
+    const second = new CourseStore(workspace, id);
+    await second.load({ activeTab: 'schedule' });
+    const props = { workspace, tab: 'schedule', focusMeetingId: undefined } as const;
+    const links = { unitHref: () => '#', onOpenUnit: vi.fn(), onBulkAdd: vi.fn() };
+    const shown = render(CourseSectionPanels, { props: { ...props, ...links, store: first } });
+    await fireEvent.click(await screen.findByTestId('plan-filter-overdue'));
+    expect(drawn()).toHaveLength(1);
+    await shown.rerender({ store: second });
+    expect(drawn()).toEqual([' 1강 2강']);
+    second.close();
+  });
+
+  it('names a button first by what is written on it', async () => {
+    await openTab();
+    const button = within(row('04강 적분')).getByTestId('plan-next-day');
+    expect(button.getAttribute('aria-label')?.indexOf(button.textContent.trim())).toBe(0);
+  });
+
   it('calls no date shared in a space of one’s own', async () => {
     const { store } = await openTab(true);
     expect(drawn()).toHaveLength(4);
     expect(screen.queryByTestId('plan-lecture-date-kind')).toBeNull();
-    expect(store.scheduledCount).toBe(3);
+    expect(store.schedule.scheduledUnitCount).toBe(3);
   });
 });
 
@@ -224,6 +317,9 @@ describe('the plan taken along', () => {
     expect(of('BEGIN:VEVENT')).toHaveLength(2);
     expect(of('UID')).toEqual(['UID:unit-u1@fvoci', 'UID:unit-u2@fvoci']);
     expect(of('DTSTART')).toEqual(['DTSTART;VALUE=DATE:20261230', 'DTSTART;VALUE=DATE:20261231']);
+    // One whole day each, without an end: the day after 9999-12-31 is none.
+    expect(of('DTEND')).toEqual([]);
+    expect(of('TRANSP')).toHaveLength(2);
     expect(of('SUMMARY')[1]).toBe(`SUMMARY:${long}`);
     expect(of('SUMMARY')[0]).toMatch(/^SUMMARY:극한\\; /);
     expect(of('DESCRIPTION')[0]).toMatch(
@@ -246,6 +342,13 @@ describe('the plan taken along', () => {
       expect.stringMatching(/UID:unit-late@[^]*SUMMARY:나중[^]*DESCRIPTION:.*장-late.*1시간 30분/),
       expect.stringMatching(/UID:unit-soon@[^]*SUMMARY:먼저[^]*DESCRIPTION:.*장-soon.*14분/),
     ]);
+  });
+
+  it('says no length of a lecture that has none', () => {
+    const lengths = [null, 0, 42].map((amount) =>
+      lengthText(lecture('u', '', { amount }), AS_RECORDED),
+    );
+    expect(lengths).toEqual(['', '', '42분']);
   });
 
   it('is a checklist by day as Markdown, its exams on theirs', () => {
@@ -280,10 +383,10 @@ describe('a lecture of today given another day', () => {
 
   it('is among today’s once pulled to today, and gone for a later one', async () => {
     const { today, titles, late, spaceId } = await openToday();
-    expect(await today.rescheduleUnit(late, 0, spaceId)).toBe(true);
+    expect(await today.rescheduleUnit(late, 0, spaceId)).toBe(TODAY);
     expect(titles()).toEqual([[], ['02강 연속', '01강 극한']]);
     expect(today.todayUnits.at(-1)).toMatchObject({ myPlannedDate: TODAY, effectiveDate: TODAY });
-    expect(await today.rescheduleUnit(late, 3, spaceId)).toBe(true);
+    expect(await today.rescheduleUnit(late, 3, spaceId)).toBe(day(3));
     expect(titles()).toEqual([[], ['02강 연속']]);
     await today.load(spaceId);
     expect(titles()).toEqual([[], ['02강 연속']]);
@@ -293,41 +396,93 @@ describe('a lecture of today given another day', () => {
     const { today, titles, late, spaceId, backend, workspace } = await openToday();
     const report = vi.spyOn(workspace, 'report').mockReturnValue(undefined);
     backend.course.failNext('putUnitSchedule', new BackendError(503));
-    expect(await today.rescheduleUnit(late, 1, spaceId)).toBe(false);
+    expect(await today.rescheduleUnit(late, 1, spaceId)).toBeUndefined();
     expect(titles()[0]).toEqual(['01강 극한']);
     expect(report).toHaveBeenCalledOnce();
     const twice = [today.rescheduleUnit(late, 1, spaceId), today.rescheduleUnit(late, 7, spaceId)];
-    expect(await Promise.all(twice)).toEqual([true, false]);
+    expect(await Promise.all(twice)).toEqual([day(1), undefined]);
+  });
+
+  it('is given a day counted from the day it is by now', async () => {
+    const { today, late, spaceId, store } = await openToday();
+    passTo(1);
+    expect(await today.rescheduleUnit(late, 0, spaceId)).toBe(day(1));
+    expect(today.today).toBe(day(1));
+    await store.schedule.refresh();
+    expect(store.schedule.unit(late.unitId)?.myPlannedDate).toBe(day(1));
+  });
+
+  it('is read again behind the list, which stays where that fails', async () => {
+    const { today, titles, spaceId, backend, workspace } = await openToday();
+    const report = vi.spyOn(workspace, 'report').mockReturnValue(undefined);
+    backend.course.failNext('learningToday', new BackendError(503));
+    await today.refresh(spaceId);
+    expect([today.status, titles()]).toEqual(['ready', [['01강 극한'], ['02강 연속']]]);
+    expect(report).not.toHaveBeenCalled();
+    passTo(1);
+    await today.refresh(spaceId);
+    expect(titles()).toEqual([['01강 극한', '02강 연속'], []]);
   });
 });
 
-it('keeps what a batch of lectures that stopped has left, and goes on from there', async () => {
-  const { store } = await openCourse();
-  const create = store.createUnit.bind(store);
-  let made = 0;
-  vi.spyOn(store, 'createUnit').mockImplementation((draft) =>
-    (made += 1) === 3 ? Promise.resolve(undefined) : create(draft),
-  );
-  render(BulkLectureDialog, { props: { open: true, course: store } });
-  const list = '2장. 수열\n1강 등차 50분\n2강 등비 40분\n3강 합 30분';
-  await fireEvent.input(await screen.findByTestId('bulk-syllabus'), { target: { value: list } });
-  expect(screen.getByTestId('bulk-totals')).toHaveTextContent('장 1개 · 강의 3개 · 총 시간 2시간');
-  await fireEvent.click(screen.getByTestId('bulk-submit'));
-  await waitFor(() => {
-    expect(screen.getAllByTestId('bulk-item')).toHaveLength(2);
-  });
-  expect(screen.getByTestId('bulk-status')).toHaveTextContent('2개를 추가하고 멈췄습니다');
+describe('writes and readings of a schedule that cross', () => {
+  /** Holds the answer of the next `name` until the function returned is called. */
+  function holdAnswer(courses: object, name: 'putUnitSchedule' | 'schedule'): () => void {
+    const real = (Reflect.get(courses, name) as (...args: unknown[]) => Promise<unknown>).bind(
+      courses,
+    );
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.spyOn(courses as Record<typeof name, typeof real>, name).mockImplementationOnce(
+      async (...args) => {
+        const answer = await real(...args);
+        await held;
+        return answer;
+      },
+    );
+    return release;
+  }
+  const dayOf = (store: CourseStore, unitId: string) =>
+    store.schedule.unit(unitId)?.effectiveDate ?? null;
 
-  await fireEvent.click(screen.getByTestId('bulk-submit'));
-  await waitFor(() => {
-    expect(store.units.map((unit) => unit.title)).toContain('3강 합');
+  it('keeps a redistribution over the later answer for one unit, and reads what is so', async () => {
+    const { store, backend } = await openCourse();
+    const last = store.schedule.view?.units.at(-1);
+    if (!last) throw new Error('no lecture');
+    const release = holdAnswer(backend.course, 'putUnitSchedule');
+    const moving = store.schedule.setUnitPlannedDate(last.unitId, day(30));
+    await settle();
+    const dealt = { fromDate: day(0), targetDate: day(3), studyDays: 127 };
+    expect((await store.schedule.redistributeMine(dealt)).ok).toBe(true);
+    const after = dayOf(store, last.unitId);
+    expect(after).toBe(day(3));
+
+    const read = vi.spyOn(backend.course, 'schedule');
+    release();
+    expect((await moving).ok).toBe(true);
+    expect(dayOf(store, last.unitId)).toBe(after);
+    await settle();
+    expect(read).toHaveBeenCalledOnce();
+    expect(dayOf(store, last.unitId)).toBe(after);
   });
-  const chapter = store.units.find((unit) => unit.title === '2장. 수열');
-  expect(
-    store.units
-      .filter((unit) => unit.parentId === chapter?.id)
-      .map(({ title, amount, amountUnit }) => `${title} ${amount} ${amountUnit}`),
-  ).toEqual(['1강 등차 50 minutes', '2강 등비 40 minutes', '3강 합 30 minutes']);
+
+  it('reads once more what a write of the reader’s own came across', async () => {
+    const { store, backend } = await openCourse();
+    const [first, second] = store.schedule.view?.units ?? [];
+    if (!first || !second) throw new Error('no lecture');
+    const release = holdAnswer(backend.course, 'schedule');
+    // Somebody else moves the second, and the reading that this brings is answered only after
+    // a write to the first.
+    await backend.course.patchUnit(store.courseId, second.unitId, { scheduledDate: day(8) });
+    await settle();
+    await store.schedule.setUnitPlannedDate(first.unitId, day(2));
+    expect(dayOf(store, second.unitId)).toBe(day(0));
+    release();
+    await settle();
+    expect([dayOf(store, first.unitId), dayOf(store, second.unitId)]).toEqual([day(2), day(8)]);
+  });
 });
 
 it('has an address, and forgets the pace of a deleted account alone', () => {

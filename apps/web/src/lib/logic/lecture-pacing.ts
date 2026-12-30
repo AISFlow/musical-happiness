@@ -13,7 +13,7 @@ import {
   studyDaysIncludes,
   type AmountUnit,
 } from './course-schedule.ts';
-import { addDays, daysBetween, parseCalendarDate, type CalendarDate } from './dates.ts';
+import { addDays, daysBetween, LAST_DATE, parseCalendarDate, type CalendarDate } from './dates.ts';
 
 export const PLAY_SPEEDS: readonly number[] = [0.75, 1, 1.25, 1.4, 1.5, 1.75, 2];
 /** Minutes kept after each lecture for going over it. */
@@ -66,20 +66,27 @@ export interface StudyLoad {
   readonly minutes: number;
 }
 
-export function studyLoad(
-  units: readonly Pick<StudyUnit, 'amount' | 'amountUnit'>[],
-  pace: LecturePace,
-): StudyLoad {
-  const lengths = units
+type TimedUnit = Pick<StudyUnit, 'amount' | 'amountUnit'>;
+
+/** The minutes of each of `units` that has some. */
+const lengthsOf = (units: readonly TimedUnit[]): number[] =>
+  units
     .filter((unit) => unit.amountUnit === 'minutes')
     .map((unit) => unit.amount ?? 0)
     .filter((amount) => Number.isFinite(amount) && amount > 0);
+
+/** What `timed` lectures of `minutes` together take: played at the speed, and gone over. */
+const effectiveMinutes = (minutes: number, timed: number, pace: LecturePace): number =>
+  minutesAtSpeed(minutes, pace.speed) + timed * pace.bufferMin;
+
+export function studyLoad(units: readonly TimedUnit[], pace: LecturePace): StudyLoad {
+  const lengths = lengthsOf(units);
   const rawMinutes = lengths.reduce((sum, amount) => sum + amount, 0);
   return {
     lectures: units.length,
     timed: lengths.length,
     rawMinutes,
-    minutes: minutesAtSpeed(rawMinutes, pace.speed) + lengths.length * pace.bufferMin,
+    minutes: effectiveMinutes(rawMinutes, lengths.length, pace),
   };
 }
 
@@ -106,32 +113,95 @@ export const GOAL_BOUNDS: Readonly<Record<DailyGoal['kind'], { min: number; max:
   minutes: { min: 30, max: 480 },
 };
 
+/** The day a daily goal ends on. */
+export interface GoalTarget {
+  readonly date: CalendarDate;
+  /**
+   * The minutes of the fullest day of two lectures or more, where dealing the units out until
+   * `date` gives one more than the goal; undefined where every such day keeps to it.
+   */
+  readonly peakMinutes: number | undefined;
+}
+
+/** Days tried after the fewest, for one the units are dealt out over within the goal. */
+const EXTRA_DAYS = 2;
+
+/** The fewest days that hold `units` in their order, whole, none past `perDay` minutes for a second. */
+function packedDays(units: readonly TimedUnit[], pace: LecturePace, perDay: number): number {
+  let days = 0;
+  let there = { minutes: 0, timed: 0 };
+  for (const minutes of lengthsOf(units)) {
+    const next = { minutes: there.minutes + minutes, timed: there.timed + 1 };
+    const isFull = there.timed > 0 && effectiveMinutes(next.minutes, next.timed, pace) > perDay;
+    if (isFull || days === 0) days += 1;
+    there = isFull ? { minutes, timed: 1 } : next;
+  }
+  return days;
+}
+
+/** The minutes of the fullest day of two timed lectures or more; 0 where no day has two. */
+function fullestShared(
+  units: readonly StudyUnit[],
+  window: RedistributionWindow,
+  pace: LecturePace,
+): number {
+  const dealt = new Map(distributeUnits(units, window.from, window.target, window.studyDays));
+  const days = new Map<string, StudyUnit[]>();
+  for (const unit of units) {
+    const date = dealt.get(unit.unitId) ?? '';
+    days.set(date, [...(days.get(date) ?? []), unit]);
+  }
+  const loads = [...days.values()].map((there) => studyLoad(there, pace));
+  return Math.max(0, ...loads.filter(({ timed }) => timed > 1).map(({ minutes }) => minutes));
+}
+
 /**
- * The study day `load` is done on, with `goal` kept from `start` on; undefined where nothing
- * is left to count, the goal is out of its bounds, or the day is past the longest schedule.
+ * The study day `units`, what is left in the order of the outline, are done on with `goal`
+ * kept from `start` on; undefined where nothing is left to count, the goal is out of its
+ * bounds, or the day is past the longest schedule.
+ *
+ * Minutes are counted as whole lectures a day: four of 45 take four days of 60, not the three
+ * their sum makes. A redistribution deals by the share of the whole a lecture is, which may
+ * still put two on one day, a short one before a long one above all: a day or two more is
+ * given for that where it helps, and else the fullest day is told (`peakMinutes`). Waiting for
+ * a day count that parts every pair would make months of a course for one short lecture.
  */
 export function targetOfGoal(
-  load: StudyLoad,
+  units: readonly StudyUnit[],
+  pace: LecturePace,
   goal: DailyGoal,
   start: CalendarDate,
   studyDays: number,
-): CalendarDate | undefined {
+): GoalTarget | undefined {
   const { min, max } = GOAL_BOUNDS[goal.kind];
   if (!Number.isInteger(goal.perDay) || goal.perDay < min || goal.perDay > max) return undefined;
-  const left = goal.kind === 'lectures' ? load.lectures : load.minutes;
-  const days = Math.ceil(left / goal.perDay);
-  return days > 0 ? studyDayFrom(start, days, studyDays) : undefined;
+  if (goal.kind === 'lectures') {
+    const date = studyDayFrom(start, Math.ceil(units.length / goal.perDay), studyDays);
+    return date && { date, peakMinutes: undefined };
+  }
+  const fewest = packedDays(units, pace, goal.perDay);
+  let first: GoalTarget | undefined;
+  for (let extra = 0; extra <= EXTRA_DAYS; extra += 1) {
+    const date = studyDayFrom(start, fewest + extra, studyDays);
+    if (!date) break;
+    const peakMinutes = fullestShared(units, { from: start, target: date, studyDays }, pace);
+    if (peakMinutes <= goal.perDay) return { date, peakMinutes: undefined };
+    first ??= { date, peakMinutes };
+  }
+  return first;
 }
 
-/** The `nth` study day from `start` on, `start` among them. */
+/** The `nth` study day from `start` on, `start` among them; none is after the last date there is. */
 function studyDayFrom(
   start: CalendarDate,
   nth: number,
   studyDays: number,
 ): CalendarDate | undefined {
   if (!isValidStudyDays(studyDays)) return undefined;
+  const most = Math.min(MAX_SCHEDULE_SPAN_DAYS, daysBetween(start, LAST_DATE));
+  if (nth < 1) return undefined;
   let left = nth;
-  for (let offset = 0; offset <= MAX_SCHEDULE_SPAN_DAYS; offset += 1) {
+  for (let offset = 0; offset <= most; offset += 1) {
     const day = addDays(start, offset);
     if (studyDaysIncludes(studyDays, day)) left -= 1;
     if (left === 0) return day;
@@ -141,7 +211,7 @@ function studyDayFrom(
 
 /** The first study day after `date`. */
 export const nextStudyDay = (date: CalendarDate, studyDays: number): CalendarDate | undefined =>
-  studyDayFrom(addDays(date, 1), 1, studyDays);
+  date === LAST_DATE ? undefined : studyDayFrom(addDays(date, 1), 1, studyDays);
 
 export interface ExamLike {
   readonly id: string;
@@ -290,7 +360,7 @@ export interface RoadmapDay<Unit> {
 
 /**
  * The days of a course in their order, each with the units the filter leaves in the order
- * given. An exam is a day of its own where nothing is to be studied on it.
+ * given. An exam is a day of its own where nothing is to be studied on it, today's as well.
  */
 export function roadmapDays<Unit extends RoadmapUnit>(
   units: readonly Unit[],
@@ -304,7 +374,10 @@ export function roadmapDays<Unit extends RoadmapUnit>(
     days.set(unit.effectiveDate, [...(days.get(unit.effectiveDate) ?? []), unit]);
   }
   for (const { date } of exams) {
-    const isShown = filter === 'all' || (filter === 'upcoming' && date > today);
+    const isShown =
+      filter === 'all' ||
+      (filter === 'upcoming' && date > today) ||
+      (filter === 'today' && date === today);
     if (isShown && !days.has(date)) days.set(date, []);
   }
   return [...days]

@@ -25,6 +25,7 @@
   import PaneResizer from '$lib/layout/PaneResizer.svelte';
   import { pane } from '$lib/layout/room.svelte.ts';
   import type { CourseStore } from '$lib/state/course.svelte.ts';
+  import { onScheduleDay } from '$lib/state/schedule-day.svelte.ts';
   import type { UnitStore } from '$lib/state/unit.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
@@ -135,7 +136,7 @@
   /** Tabs to choose between: a schedule, a meeting or an exam, or a tab of them shown (`CourseTabBar`). */
   const tabbed = $derived(
     onSelectTab !== undefined &&
-      (course.scheduledCount > 0 ||
+      (course.schedule.isPlanned ||
         course.events.meetings.length > 0 ||
         course.events.exams.length > 0 ||
         activeTab !== 'units'),
@@ -207,10 +208,18 @@
   function readEventsAgain(): void {
     if (document.visibilityState === 'visible') void course.events.refreshAll();
   }
+
+  // Past midnight, or in another time zone, today is another day than the schedule was read on.
+  onScheduleDay(
+    () => course.workspace,
+    () => {
+      readEventsAgain();
+      if (course.status === 'ready') void course.schedule.refresh();
+    },
+  );
 </script>
 
 <svelte:window onfocus={readEventsAgain} />
-<svelte:document onvisibilitychange={readEventsAgain} />
 
 <div
   class="relative flex h-full min-h-0 outline-none"
@@ -321,7 +330,8 @@
         {#if tabbed && onSelectTab}
           <CourseTabBar
             active={activeTab}
-            scheduledCount={course.scheduledCount}
+            hasSchedule={course.schedule.isPlanned}
+            scheduledUnitCount={course.schedule.scheduledUnitCount}
             meetingsCount={course.events.meetings.length}
             examsCount={course.events.exams.length}
             panelIdPrefix={uid}

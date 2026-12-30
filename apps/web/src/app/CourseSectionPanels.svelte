@@ -46,13 +46,16 @@
 {#if tab === 'schedule'}
   <LazyView chunk={courseScheduleTabChunk}>
     {#snippet children(CourseScheduleTab)}
-      <CourseScheduleTab
-        course={store}
-        {unitHref}
-        {onOpenUnit}
-        {onBulkAdd}
-        timer={timed ? timer : undefined}
-      />
+      <!-- What was picked and said there is of one course: another begins with none of it. -->
+      {#key store.courseId}
+        <CourseScheduleTab
+          course={store}
+          {unitHref}
+          {onOpenUnit}
+          {onBulkAdd}
+          timer={timed ? timer : undefined}
+        />
+      {/key}
     {/snippet}
   </LazyView>
 {:else if tab === 'meetings'}

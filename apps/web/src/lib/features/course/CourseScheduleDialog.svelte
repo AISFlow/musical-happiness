@@ -57,12 +57,15 @@
   let dates = $state({ startDate: '', targetDate: '' });
   let studyDays = $state(STUDY_DAYS_WEEKDAYS);
   let autoAssign = $state(true);
-  let fromDate = $state('');
   let errors = $state.raw<ScheduleFieldErrors>({});
   let confirmSharedOpen = $state(false);
   let snapshotKey = '';
 
-  const dealFrom = $derived(fromDate || today);
+  /** The units are dealt out from today on, or from a start still to come. */
+  const firstDay = $derived(dates.startDate > today ? dates.startDate : today);
+  /** The day the reader has them dealt out from, where that is another. */
+  let fromDate = $derived(firstDay);
+  const dealFrom = $derived(fromDate || firstDay);
   const dealTarget = $derived(dates.targetDate || saved?.targetDate || '');
 
   // Snapshot store values on open, course switch, or initial view arrival so background refreshes never wipe edits.
@@ -84,7 +87,7 @@
       };
       studyDays = current?.studyDays ?? STUDY_DAYS_WEEKDAYS;
       autoAssign = current === null;
-      fromDate = baseToday;
+      fromDate = firstDay;
       errors = {};
       if (!course.events.examsLoaded) void course.events.refreshExams();
     });
@@ -334,10 +337,9 @@
         {/if}
       </form>
 
-      <!-- What is left is counted from the day it is dealt out from, or a start still to come. -->
       <SchedulePacingCard
         {course}
-        from={dates.startDate > dealFrom ? dates.startDate : dealFrom}
+        from={dealFrom}
         target={dates.targetDate}
         {studyDays}
         disabled={busy}

@@ -37,7 +37,8 @@ describe('an iCalendar file', () => {
     expect(lines.filter((line) => line === 'BEGIN:VEVENT')).toHaveLength(3);
     expect(lines).toContain('DTSTART;VALUE=DATE:20261203');
     expect(lines).toContain('DTEND;VALUE=DATE:20261206');
-    expect(lines).toContain('DTEND;VALUE=DATE:20270101');
+    // One day alone needs no end, and the last day there is could have none.
+    expect(lines).not.toContain('DTEND;VALUE=DATE:20270101');
     expect(lines).toContain('DTSTART:20261201T010000Z');
     expect(lines).toContain('DTEND:20261201T023000Z');
     expect(lines.filter((line) => line === 'DTSTAMP:20261128T093000Z')).toHaveLength(3);

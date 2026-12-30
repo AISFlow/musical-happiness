@@ -90,7 +90,8 @@
           bind:value={
             () => item.amount,
             (amount: number | null) => {
-              onChange({ ...item, amount });
+              const amountUnit = item.amountUnit ?? (amount === null ? null : 'minutes');
+              onChange({ ...item, amount, amountUnit });
             }
           }
         />

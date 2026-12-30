@@ -28,12 +28,13 @@ export interface SyllabusItem extends SyllabusEntry {
   readonly key: number;
 }
 
-/** The most lectures made at once. */
+/** The most lectures made at once, and the most chapters they are in. */
 export const LECTURE_BATCH_MAX = 150;
+export const CHAPTER_BATCH_MAX = 50;
 /** The most characters of a line that are read: a lecture's name is far shorter. */
 const LINE_MAX = 500;
-/** An amount is at most this many words: `1 시간 15 분`. */
-const AMOUNT_WORDS = 4;
+/** An amount is at most this many words: `1 시간 15 분 30 초`. */
+const AMOUNT_WORDS = 6;
 
 const OPENERS: Readonly<Record<string, string>> = { ')': '(', ']': '[', '>': '<', '】': '【' };
 /** Cells of a table that name its columns. */
@@ -42,12 +43,13 @@ const COLUMN_NAMES = new Set(
     ' ',
   ),
 );
-/** Cells of a table that are buttons beside a lecture, and say nothing of it. */
-const BUTTONS = new Set(
-  '수강하기 수강 학습하기 맛보기 미리보기 재생 자료 강의자료 다운로드 교안 play preview download'.split(
-    ' ',
-  ),
-);
+/** What only a button beside a lecture says, wherever it stands. */
+const PRESSED = '수강하기 학습하기 재생하기 바로보기 이어보기 다시보기 강의보기'.split(' ');
+/** Cells and lines that are buttons beside a lecture, and say nothing of it. */
+const BUTTONS = new Set([
+  ...PRESSED,
+  ...'수강 맛보기 미리보기 재생 자료 강의자료 다운로드 교안 play watch preview download'.split(' '),
+]);
 
 const NUMBER = String.raw`(\d{1,3}(?:,\d{3})+|\d{1,6})`;
 const CLOCK = /^(?:(\d{1,3}):)?(\d{1,3}):([0-5]\d)$/;
@@ -58,7 +60,8 @@ const PROBLEMS = new RegExp(`^${NUMBER} ?(?:문항|문제|제|problems?|question
 const AMOUNT_NAME = /^(?:총|약|강의 ?시간|재생 ?시간|시간|분량|duration|time)[ :]+/i;
 
 const HEADINGS: readonly RegExp[] = [
-  /^#{1,6} ?(?=\S)/,
+  // As Markdown has it, a space after the marks: `#1 Introduction` is the first of a playlist.
+  /^#{1,6} (?=\S)/,
   // [1단원], [제2장], [PART 1]
   /^\[(?:제 ?)?\d{1,3} ?(?:단원|장|부|편|파트)\]/,
   /^\[(?:part|chapter|unit|section) ?[\dIVX]{1,4}\]/i,
@@ -70,13 +73,19 @@ const HEADINGS: readonly RegExp[] = [
   // Part 1, Chapter 2, 파트 3
   /^(?:part|chapter|unit|section|module|week|ch\.?|파트|챕터|섹션) ?(?:\d{1,3}|[IVX]{1,4}|[Ⅰ-Ⅻ])(?:[ .:)\-–]|$)/i,
 ];
-/** The number of a lecture: `01강`, `제3강`, `2회차`, `Lecture 4`. */
+/** The number of a lecture: `01강`, `제3강`, `2회차`, `Lecture 4`; what it is counted in, or by. */
 const LECTURE_NUMBER =
-  /^(?:제 ?)?(?:\d{1,4} ?(?:강|회차|회|차시|교시)|(?:lecture|lec\.?|ep\.?) ?\d{1,4})(?=[ .:)\-–]|$)/i;
+  /^(?:제 ?)?(?:\d{1,4} ?(강|회차|회|차시|교시)|(lecture|lec\.?|ep\.?) ?\d{1,4})(?=[ .:)\-–]|$)/i;
+/** The number of a lecture after the name of its chapter, where a `3회` may be a part of the name. */
 const LECTURE_NUMBER_WITHIN =
-  /(?:^|[ \]])(?:\d{1,4} ?(?:강|회차|차시)|lecture \d{1,4})(?:[ .:]|$)/i;
-const BARE_NUMBER = /^\d{1,4}\.?$/;
-const DATE_OR_RATE = /^(?:\d{2,4}[.\-/]\d{1,2}[.\-/]\d{1,2}\.?|\d{1,3} ?%)$/;
+  /[ \]](?:제 ?)?(?:\d{1,4} ?(?:강|회차|차시)|lecture \d{1,4})(?:[ .:]|$)/i;
+/** A number and nothing else: `1`, `01.`, `#3`. */
+const BARE_NUMBER = /^#?\d{1,4}\.?$/;
+/** A title after such a number: `2. 연속`, `#2 Setup`; not `2026 수능 대비`. */
+const NUMBERED = /^(?:#\d{1,4}|\d{1,4}\.) /;
+/** When a lecture came out, how much of it was played, and a length of nothing. */
+const DATE_RATE_OR_NONE =
+  /^(?:\d{2,4}[.\-/]\d{1,2}[.\-/]\d{1,2}\.?|\d{1,3} ?%|(?:0{1,2}:){1,2}00|0 ?분)$/;
 const BULLET = /^(?:[-*•·▶▷■□◦✓✔] |\[[ xX]?\] )/;
 
 const wholeNumber = (text: string | undefined): number => Number((text ?? '0').replaceAll(',', ''));
@@ -117,8 +126,13 @@ function bracketAmount(inside: string): StudyAmount | undefined {
   return parts.find((part) => part?.amountUnit === 'minutes') ?? parts[0];
 }
 
+interface Read {
+  readonly title: string;
+  readonly found?: StudyAmount | undefined;
+}
+
 /** `line` without the amount at its end, and the amount; the line as it is where there is none. */
-function splitAmount(line: string): { title: string; found?: StudyAmount | undefined } {
+function splitAmount(line: string): Read {
   const plain = plainOf(line);
   const opener = OPENERS[plain.at(-1) ?? ''];
   if (opener !== undefined) {
@@ -133,6 +147,30 @@ function splitAmount(line: string): { title: string; found?: StudyAmount | undef
     if (found) return { title: withoutTail(line.slice(0, line.length - tail.length)), found };
   }
   return { title: line };
+}
+
+/** The amount `text` is, and nothing else: `58분`, `(58분)`. */
+function wholeAmount(text: string): StudyAmount | undefined {
+  const { title, found } = splitAmount(text);
+  return title === '' ? found : undefined;
+}
+
+/** Whether `text` is a button, in brackets or not: `수강하기`, `[맛보기]`. */
+const isButton = (text: string): boolean =>
+  BUTTONS.has(text.toLowerCase().replace(/^[[(<]|[\])>]$/g, ''));
+
+/**
+ * A line as a lecture. The buttons at its end go with the amount before them; without one, a
+ * word that may be of the title (`기출 자료`) stays, and only what nothing but a button says goes.
+ */
+function readLine(line: string): Read {
+  const words = line.split(' ');
+  while (words.length > 1 && isButton(words.at(-1) ?? '')) words.pop();
+  const read = splitAmount(words.join(' '));
+  if (read.found) return read;
+  const kept = line.split(' ');
+  while (kept.length > 1 && PRESSED.includes(kept.at(-1) ?? '')) kept.pop();
+  return splitAmount(kept.join(' '));
 }
 
 /** `text` without the spaces and the marks at its end that parted it from what followed. */
@@ -153,63 +191,119 @@ const chapter = (title: string): SyllabusEntry => ({
 function chapterTitle(line: string): string | undefined {
   const plain = plainOf(line);
   const heading = HEADINGS.map((pattern) => pattern.exec(plain)?.[0]).find((one) => one);
-  // A line that names the chapter before its lecture (`[1단원] 01강 …`) is the lecture's.
-  if (!heading || LECTURE_NUMBER_WITHIN.test(plain.slice(heading.length))) return undefined;
+  if (!heading) return undefined;
+  // A line that names the chapter before its lecture (`[1단원] 제3강 …`) is the lecture's.
+  const rest = plain.slice(heading.length);
+  if (LECTURE_NUMBER.test(rest.trimStart()) || LECTURE_NUMBER_WITHIN.test(rest)) return undefined;
   return heading.startsWith('#') ? line.slice(heading.length).trim() : line;
 }
 
-/** The cells of a table's row that say something of its lecture, as one line. */
-function rowLine(cells: readonly string[]): string {
+/**
+ * A row of a table as a lecture: the amount is of the cell that is one, minutes before pages or
+ * problems, wherever it stands; what the cells left say is the title. A chapter's is not taken
+ * out of its name.
+ */
+function readRow(cells: readonly string[]): Read {
   const [first = '', ...rest] = cells;
-  const said = rest.filter(
-    (cell) => !BUTTONS.has(cell.toLowerCase()) && !DATE_OR_RATE.test(plainOf(cell)),
-  );
-  const number = BARE_NUMBER.test(first) && !first.endsWith('.') ? `${first}.` : first;
-  return [number, ...said].join(' ');
+  const amounts = rest.map(wholeAmount);
+  const whole = amounts.find((one) => one?.amountUnit === 'minutes') ?? amounts.find((one) => one);
+  const read = readLine([beforeTitle(first), ...rest.filter((_, at) => !amounts[at])].join(' '));
+  return whole && (whole.amountUnit === 'minutes' || read.found?.amountUnit !== 'minutes')
+    ? { title: read.title, found: whole }
+    : read;
 }
 
-const isColumnNames = (cells: readonly string[]): boolean =>
-  cells.length > 1 && cells.every((cell) => COLUMN_NAMES.has(cell.toLowerCase()));
+/** What the lectures of a list are counted in: `강`, `회`, or `#` for a bare number. */
+function counterOf(line: string): string | undefined {
+  const plain = plainOf(line);
+  const number = LECTURE_NUMBER.exec(plain);
+  if (number) return (number[1] ?? number[2])?.toLowerCase();
+  return BARE_NUMBER.test(plain) || NUMBERED.test(plain) ? '#' : undefined;
+}
 
-const isOnlyNumber = (line: string): boolean =>
-  LECTURE_NUMBER.exec(plainOf(line))?.[0].length === line.length;
+const isOnlyNumber = (line: string): boolean => {
+  const plain = plainOf(line);
+  return BARE_NUMBER.test(plain) || LECTURE_NUMBER.exec(plain)?.[0].length === plain.length;
+};
+
+/**
+ * Whether `line`, or the row it is of, begins the next entry rather than being the title the
+ * number `waiting` waits for: another number, one counted as it is, or a chapter.
+ */
+const beginsNext = (waiting: string, line: string, first: string): boolean =>
+  isOnlyNumber(first) || counterOf(line) === counterOf(waiting) || chapterTitle(line) !== undefined;
+
+/** `number` before a title: `1` as `1.`, any other as it is. */
+const beforeTitle = (number: string): string => (/^\d+$/.test(number) ? `${number}.` : number);
+
+/** The cells of a line that say something of its lecture; none for a line of column names. */
+function cellsOf(raw: string): string[] {
+  const cells = raw
+    .slice(0, LINE_MAX)
+    .split('\t')
+    .map((cell) => cell.replace(/\s+/g, ' ').trim())
+    .filter((cell) => cell !== '' && !isButton(cell) && !DATE_RATE_OR_NONE.test(plainOf(cell)));
+  const named = cells.length > 1 && cells.every((cell) => COLUMN_NAMES.has(cell.toLowerCase()));
+  return named ? [] : cells;
+}
+
+interface Entry {
+  readonly kind: SyllabusEntry['kind'];
+  readonly title: string;
+  found?: StudyAmount | undefined;
+}
+
+/** The entries of `text`, no further than one more than can be made at once. */
+function entriesOf(text: string): Entry[] {
+  const entries: Entry[] = [];
+  const count = { chapter: 0, unit: 0 };
+  const add = (entry: Entry): void => {
+    entries.push(entry);
+    count[entry.kind] += 1;
+  };
+  let waiting = '';
+  for (const [raw] of text.matchAll(/[^\r\n]+/g)) {
+    if (count.unit > LECTURE_BATCH_MAX || count.chapter > CHAPTER_BATCH_MAX) return entries;
+    const cells = cellsOf(raw);
+    if (cells.length === 0) continue;
+    const line = cells.join(' ').replace(BULLET, '');
+    const alone = cells.length === 1 ? wholeAmount(line) : undefined;
+    if (alone) {
+      const above = entries.at(-1);
+      if (waiting !== '') add({ kind: 'unit', title: waiting, found: alone });
+      else if (above?.kind === 'unit' && isNearer(alone, above.found)) above.found = alone;
+      waiting = '';
+      continue;
+    }
+    if (waiting !== '' && beginsNext(waiting, line, cells.length > 1 ? (cells[0] ?? '') : line)) {
+      add({ kind: 'unit', title: waiting });
+      waiting = '';
+    }
+    const heading = waiting === '' ? chapterTitle(line) : undefined;
+    if (heading !== undefined) add({ kind: 'chapter', title: heading });
+    else if (waiting === '' && cells.length === 1 && isOnlyNumber(line)) waiting = line;
+    else {
+      const { title, found } = cells.length > 1 ? readRow(cells) : readLine(line);
+      add({ kind: 'unit', title: `${beforeTitle(waiting)} ${title}`.trim(), found });
+      waiting = '';
+    }
+  }
+  if (waiting !== '') add({ kind: 'unit', title: waiting });
+  return entries;
+}
+
+/** Whether an amount on a line of its own is the lecture's above: its first, or minutes over pages. */
+const isNearer = (alone: StudyAmount, found: StudyAmount | undefined): boolean =>
+  !found || (alone.amountUnit === 'minutes' && found.amountUnit !== 'minutes');
 
 /**
  * The chapters and lectures `text` lists. A lecture without an amount of its own is given
  * `defaultMinutes`, or none (`null`). A page whose cells were copied to lines of their own
  * reads as one: a number alone waits for its title, an amount alone is of the line above.
+ * Of a list too long to be made at once, only so much is read that this shows.
  */
 export function parseLectureSyllabus(text: string, defaultMinutes: number | null): SyllabusEntry[] {
-  const entries: { kind: SyllabusEntry['kind']; title: string; found?: StudyAmount | undefined }[] =
-    [];
-  let waiting = '';
-  for (const raw of text.split(/\r\n|\r|\n/)) {
-    const cells = raw
-      .slice(0, LINE_MAX)
-      .split('\t')
-      .map((cell) => cell.replace(/\s+/g, ' ').trim())
-      .filter((cell) => cell !== '');
-    if (cells.length === 0 || isColumnNames(cells)) continue;
-    const line = (cells.length > 1 ? rowLine(cells) : (cells[0] ?? '')).replace(BULLET, '');
-    const alone = readStudyAmount(line);
-    const above = entries.at(-1);
-    if (alone && waiting === '') {
-      if (above?.kind === 'unit' && !above.found) above.found = alone;
-      continue;
-    }
-    const heading = waiting === '' ? chapterTitle(line) : undefined;
-    if (heading !== undefined) {
-      entries.push({ kind: 'chapter', title: heading });
-    } else if (waiting === '' && isOnlyNumber(line)) {
-      waiting = line;
-    } else {
-      const { title, found } = splitAmount(waiting === '' ? line : `${waiting} ${line}`);
-      entries.push({ kind: 'unit', title, found });
-      waiting = '';
-    }
-  }
-  if (waiting !== '') entries.push({ kind: 'unit', title: waiting });
-  return entries.map(({ kind, title, found }) => {
+  return entriesOf(text).map(({ kind, title, found }) => {
     if (kind === 'chapter') return chapter(title);
     const given = found ?? (defaultMinutes === null ? null : amountOf(defaultMinutes, 'minutes'));
     return {
@@ -220,6 +314,10 @@ export function parseLectureSyllabus(text: string, defaultMinutes: number | null
     };
   });
 }
+
+/** Whether `totals` is more than can be made at once. */
+export const isTooMany = ({ chapters, lectures }: SyllabusTotals): boolean =>
+  lectures > LECTURE_BATCH_MAX || chapters > CHAPTER_BATCH_MAX;
 
 export interface LectureSeries {
   readonly from: number;

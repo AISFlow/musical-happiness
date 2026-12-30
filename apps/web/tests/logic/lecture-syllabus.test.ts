@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { UNIT_AMOUNT_MAX } from '$lib/logic/course-schedule.ts';
 import {
+  isTooMany,
   LECTURE_BATCH_MAX,
   lectureSeries,
   parseLectureSyllabus,
@@ -100,6 +101,83 @@ Part 3 실전
     ]);
   });
 
+  it.each<[string, string, string[]]>([
+    [
+      'a chapter named before its lecture',
+      '[1단원] 제3강 극한 (58분)\n[1단원] 3강) 연속 58분\n[2단원] 03차시 미분 40분',
+      [
+        '[1단원] 제3강 극한 | 58 minutes',
+        '[1단원] 3강) 연속 | 58 minutes',
+        '[2단원] 03차시 미분 | 40 minutes',
+      ],
+    ],
+    [
+      'a chapter that counts its lectures, or names a round',
+      '[1단원] 지수와 로그 (총 5강)\n[3단원] 기출 3회 분석',
+      ['# [1단원] 지수와 로그 (총 5강)', '# [3단원] 기출 3회 분석'],
+    ],
+    [
+      'the marks of Markdown apart from the number of a playlist',
+      '## 부록\n#1 Introduction 10:23\n#2 Setup 1:02:03',
+      ['# 부록', '#1 Introduction | 11 minutes', '#2 Setup | 63 minutes'],
+    ],
+    [
+      'numbers alone, one after the other',
+      '1강\n2강\n3강\n4강',
+      ['1강 | ', '2강 | ', '3강 | ', '4강 | '],
+    ],
+    [
+      'a number alone before a chapter',
+      '8강\n[2단원] 미분\n9강 뜻 30분',
+      ['8강 | ', '# [2단원] 미분', '9강 뜻 | 30 minutes'],
+    ],
+    [
+      'bare numbers on lines of their own',
+      '1\n극한\n45분\n2\n연속\n55분',
+      ['1. 극한 | 45 minutes', '2. 연속 | 55 minutes'],
+    ],
+    [
+      'a title that starts with a number of another count, or a year',
+      '5강\n1회 실전 모의고사\n100분\n6\n2026 수능 대비\n50분',
+      ['5강 1회 실전 모의고사 | 100 minutes', '6. 2026 수능 대비 | 50 minutes'],
+    ],
+    [
+      'the names of columns beside a button',
+      '번호\t강의명\t강의시간\t수강\n01강\t극한\t58분\t수강하기',
+      ['01강 극한 | 58 minutes'],
+    ],
+    [
+      'a length in any cell, minutes before pages',
+      '03\t미분\t48분\t김선생\n1강\t지수\t58분\t32쪽\n2강\t로그\t32쪽\t58분\n3강\t합\t32쪽',
+      [
+        '03. 미분 김선생 | 48 minutes',
+        '1강 지수 | 58 minutes',
+        '2강 로그 | 58 minutes',
+        '3강 합 | 32 pages',
+      ],
+    ],
+    [
+      'buttons on lines of their own, and at the end of one',
+      '01강 극한\n58분\n수강하기\n02강 연속\n[맛보기]\n44분\n03강 미분 58분 수강하기\n04강 적분 58분 바로보기\n05강 합 Play',
+      [
+        '01강 극한 | 58 minutes',
+        '02강 연속 | 44 minutes',
+        '03강 미분 | 58 minutes',
+        '04강 적분 | 58 minutes',
+        '05강 합 Play | ',
+      ],
+    ],
+    ['a title that ends in a word of a button', '01강 기출 자료', ['01강 기출 자료 | ']],
+    [
+      'minutes on a line after pages, and pages after minutes',
+      '1강 지수\n32쪽\n58분\n2강 로그\n58분\n32쪽',
+      ['1강 지수 | 58 minutes', '2강 로그 | 58 minutes'],
+    ],
+    ['a length of six words', '1강 해설 1 시간 15 분 30 초', ['1강 해설 | 76 minutes']],
+  ])('reads %s', (_name, text, expected) => {
+    expect(read(text)).toEqual(expected);
+  });
+
   it('takes no title for a chapter, or an amount, that only looks like one', () => {
     expect(read('[1단원] 01강 지수\nI am a lecture\n수학 (기초)\n1984 읽기')).toEqual([
       '[1단원] 01강 지수 | ',
@@ -128,6 +206,20 @@ Part 3 실전
     const from = performance.now();
     parseLectureSyllabus(line, null);
     expect(performance.now() - from).toBeLessThan(500);
+  });
+
+  it('reads no more of a list too long to be made than shows that it is', () => {
+    const rows = (count: number): string =>
+      Array.from({ length: count }, (_, at) => `${at + 1}강 제목 58분`).join('\n');
+    const many = rows(300_000);
+    const from = performance.now();
+    const totals = syllabusTotals(parseLectureSyllabus(many, null));
+    expect(performance.now() - from).toBeLessThan(200);
+    expect(totals.lectures).toBe(LECTURE_BATCH_MAX + 1);
+    expect(isTooMany(totals)).toBe(true);
+    expect(isTooMany(syllabusTotals(parseLectureSyllabus(rows(150), null)))).toBe(false);
+    const chapters = Array.from({ length: 300 }, (_, at) => `${at + 1}장. 제목`).join('\n');
+    expect(isTooMany(syllabusTotals(parseLectureSyllabus(chapters, null)))).toBe(true);
   });
 
   it('reads every preset whole: chapters with lectures, and an amount for each', () => {

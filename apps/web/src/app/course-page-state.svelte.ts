@@ -29,6 +29,18 @@ export interface CoursePageStateSource {
   open: () => TreeOpen | undefined;
 }
 
+/**
+ * Leaves a unit that was deleted for the first there is, or for none. A tab past the units
+ * stays the one shown: the unit was only open behind it.
+ */
+export function leaveUnit(course: CourseStore, router: Router): void {
+  const { route } = router;
+  if (route.kind !== 'course') return;
+  const { workspaceId, courseId, courseTab, meetingId } = route;
+  const unitId = firstUnit(course.units)?.id;
+  router.go({ workspaceId, courseId, unitId, courseTab, meetingId }, { replace: true });
+}
+
 export function redirectUnitIfNeeded(
   store: CourseStore,
   unitId: string | undefined,

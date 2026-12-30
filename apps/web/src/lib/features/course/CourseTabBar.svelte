@@ -23,47 +23,66 @@
 
   interface Props {
     active: CourseSectionTab;
-    scheduledCount: number;
+    /** There is a schedule to show, though no unit may have a day yet. */
+    hasSchedule: boolean;
+    /** How many units have a day. */
+    scheduledUnitCount: number;
     meetingsCount: number;
     examsCount: number;
     panelIdPrefix: string;
     onSelect: (tab: CourseSectionTab) => void;
   }
 
-  let { active, scheduledCount, meetingsCount, examsCount, panelIdPrefix, onSelect }: Props =
-    $props();
+  let {
+    active,
+    hasSchedule,
+    scheduledUnitCount,
+    meetingsCount,
+    examsCount,
+    panelIdPrefix,
+    onSelect,
+  }: Props = $props();
 
   let listElement = $state<HTMLElement>();
 
   const all = $derived([
-    { id: 'units' as const, label: m.course_tab_units(), count: 0, icon: BookOpenIcon },
+    {
+      id: 'units' as const,
+      label: m.course_tab_units(),
+      isHeld: true,
+      count: 0,
+      icon: BookOpenIcon,
+    },
     {
       id: 'schedule' as const,
       label: m.course_tab_schedule(),
-      count: scheduledCount,
+      isHeld: hasSchedule,
+      count: scheduledUnitCount,
       icon: CalendarClockIcon,
     },
     {
       id: 'meetings' as const,
       label: m.course_tab_meetings(),
+      isHeld: meetingsCount > 0,
       count: meetingsCount,
       icon: UsersIcon,
     },
     {
       id: 'exams' as const,
       label: m.course_tab_exams(),
+      isHeld: examsCount > 0,
       count: examsCount,
       icon: ClipboardCheckIcon,
     },
   ]);
-  const tabs = $derived(
-    all.filter((tab) => tab.id === 'units' || tab.count > 0 || tab.id === active),
-  );
+  const tabs = $derived(all.filter((tab) => tab.isHeld || tab.id === active));
   const order = $derived(tabs.map((tab) => tab.id));
 
-  // A phone has no room for every tab: the one shown is brought to where it is seen.
+  // A phone has no room for every tab: the one shown is brought to where it is seen, again
+  // as the tabs before it come and go.
   $effect(() => {
-    const tab = listElement?.querySelector<HTMLElement>(`[data-tab="${active}"]`);
+    const at = tabs.findIndex((one) => one.id === active);
+    const tab = listElement?.querySelectorAll<HTMLElement>('[role="tab"]')[at];
     if (!listElement || !tab) return;
     const [start, room] = [tab.offsetLeft - listElement.offsetLeft, listElement.clientWidth];
     const beyond = start + tab.offsetWidth - room;

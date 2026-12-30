@@ -5,7 +5,6 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  distributeUnits,
   STUDY_DAYS_ALL,
   STUDY_DAYS_WEEKDAYS as WEEKDAYS,
   type AmountUnit,
@@ -84,10 +83,12 @@ describe('a pace', () => {
 });
 
 describe('the days of study', () => {
-  const load = studyLoad(
-    Array.from({ length: 10 }, (_, at) => unit(String(at), null)),
-    { speed: 1.4, bufferMin: 0 },
-  );
+  const pace = { speed: 1.4, bufferMin: 0 };
+  /** Ten lectures of 42 minutes: 30 each at the pace. */
+  const ten = Array.from({ length: 10 }, (_, at) => unit(String(at), null));
+  const load = studyLoad(ten, pace);
+  const lectures = (...minutes: (number | null)[]): PlannedUnit[] =>
+    minutes.map((amount, at) => unit(String(at), null, { amount }));
 
   it('needs so much each day, and nothing can be told without one', () => {
     expect(dailyNeed(load, 7)).toEqual({ lectures: 1.5, minutes: 43 });
@@ -106,17 +107,69 @@ describe('the days of study', () => {
     ['minutes', 29, WEEKDAYS, undefined],
     ['minutes', 60, 0, undefined],
   ] as const)('is done at %s %i a day of %i on %s', (kind, perDay, studyDays, expected) => {
-    expect(targetOfGoal(load, { kind, perDay }, TODAY, studyDays)).toBe(expected);
+    expect(targetOfGoal(ten, pace, { kind, perDay }, TODAY, studyDays)?.date).toBe(expected);
   });
 
   it('has no end where nothing is left, or nothing has a length to count', () => {
     const goal = { kind: 'minutes', perDay: 60 } as const;
-    expect(targetOfGoal(studyLoad([], AS_RECORDED), goal, TODAY, WEEKDAYS)).toBeUndefined();
+    for (const units of [[], lectures(null, null)]) {
+      expect(targetOfGoal(units, AS_RECORDED, goal, TODAY, WEEKDAYS)).toBeUndefined();
+    }
+    expect(
+      targetOfGoal([], AS_RECORDED, { ...goal, kind: 'lectures' }, TODAY, 127),
+    ).toBeUndefined();
+  });
+
+  it('counts whole lectures a day, as they are then dealt out', () => {
+    const goal = { kind: 'minutes', perDay: 60 } as const;
+    const four = lectures(45, 45, 45, 45);
+    const target = targetOfGoal(four, AS_RECORDED, goal, TODAY, STUDY_DAYS_ALL);
+    // The fourth study day, not the third that 180 / 60 makes.
+    expect(target).toEqual({ date: '2027-01-02', peakMinutes: undefined });
+    const window = { from: TODAY, target: calendarDate(2027, 1, 2), studyDays: STUDY_DAYS_ALL };
+    expect(previewRedistribution(four, 'mine', window, AS_RECORDED)?.after).toEqual({
+      ...{ first: TODAY, last: '2027-01-02', peakLectures: 1, peakMinutes: 45 },
+    });
+  });
+
+  it('tells of the day a short lecture is dealt to with a long one, and adds no months for it', () => {
+    const course = lectures(5, ...Array.from({ length: 20 }, () => 58));
+    const done = (perDay: number) =>
+      targetOfGoal(course, AS_RECORDED, { kind: 'minutes', perDay }, TODAY, STUDY_DAYS_ALL);
+    // The 21st study day; the 5 and the first 58 minutes stay on one day.
+    expect(done(60)).toEqual({ date: '2027-01-19', peakMinutes: 63 });
+    // Room for the short one beside a long one: 20 days, and none over.
+    expect(done(90)).toEqual({ date: '2027-01-18', peakMinutes: undefined });
+  });
+
+  it('gives a day more where that keeps the units dealt out within the goal', () => {
+    const units = lectures(20, 20, 50, 50, 50);
+    const goal = { kind: 'minutes', perDay: 90 } as const;
+    // Three days hold them in their order, and would be dealt 100 minutes on one of them.
+    const three = { from: TODAY, target: calendarDate(2027, 1, 1), studyDays: STUDY_DAYS_ALL };
+    expect(previewRedistribution(units, 'mine', three, AS_RECORDED)?.after.peakMinutes).toBe(100);
+    expect(targetOfGoal(units, AS_RECORDED, goal, TODAY, STUDY_DAYS_ALL)).toEqual({
+      ...{ date: '2027-01-02', peakMinutes: undefined },
+    });
+  });
+
+  it('leaves a lecture longer than the goal a day of its own, and is not held up by it', () => {
+    const goal = { kind: 'minutes', perDay: 60 } as const;
+    expect(targetOfGoal(lectures(90, 90), AS_RECORDED, goal, TODAY, STUDY_DAYS_ALL)).toEqual({
+      ...{ date: '2026-12-31', peakMinutes: undefined },
+    });
   });
 
   it('goes on to the next study day over the weekend and the year', () => {
     expect(nextStudyDay(TODAY, WEEKDAYS)).toBe('2026-12-31');
     expect(nextStudyDay(calendarDate(2027, 1, 1), WEEKDAYS)).toBe('2027-01-04');
+    // There is no day after the last one a date can be.
+    const last = calendarDate(9999, 12, 31);
+    expect(nextStudyDay(last, STUDY_DAYS_ALL)).toBeUndefined();
+    expect(nextStudyDay(calendarDate(9999, 12, 30), STUDY_DAYS_ALL)).toBe(last);
+    expect(
+      targetOfGoal(ten, pace, { kind: 'lectures', perDay: 1 }, last, STUDY_DAYS_ALL),
+    ).toBeUndefined();
   });
 });
 
@@ -150,13 +203,11 @@ describe('a redistribution', () => {
       before: { first: '2026-12-28', last: '2026-12-31', peakLectures: 1, peakMinutes: 45 },
       after: { first: '2026-12-30', last: '2027-01-01', peakLectures: 1, peakMinutes: 45 },
     });
-    const shared = previewRedistribution(units, 'shared', days, AS_RECORDED);
-    const dealt = distributeUnits(units, days.from, days.target, days.studyDays);
-    expect(shared).toMatchObject({
-      moved: units.filter(
-        ({ unitId, scheduledDate }) => new Map(dealt).get(unitId) !== scheduledDate,
-      ).length,
+    // Four units over three days: the 30th, the 31st, the 31st and the 1st, each another day.
+    expect(previewRedistribution(units, 'shared', days, AS_RECORDED)).toEqual({
+      moved: 4,
       before: { first: '2026-12-28', last: '2026-12-29', peakLectures: 2, peakMinutes: 84 },
+      after: { first: '2026-12-30', last: '2027-01-01', peakLectures: 2, peakMinutes: 84 },
     });
   });
 
@@ -207,6 +258,11 @@ describe('the days of a course', () => {
     expect(shown('today')).toEqual(['2026-12-30: now e2']);
     expect(shown('upcoming')).toEqual(['2027-01-02: e1', '2027-01-04: next']);
     expect(shown('unscheduled')).toEqual(['-: none']);
+    // Nothing to study today, and an exam all the same.
+    const studied = { filter: 'today', completed: true, today: TODAY } as const;
+    expect(roadmapDays([], exams, studied)).toEqual([
+      { date: TODAY, units: [], exams: [exams.find((exam) => exam.id === 'e2')] },
+    ]);
   });
 });
 

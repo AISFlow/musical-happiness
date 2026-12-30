@@ -16,7 +16,6 @@
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { addDays, parseCalendarDate } from '$lib/logic/dates.ts';
   import {
     minutesAtSpeed,
     PLAY_SPEEDS,
@@ -123,10 +122,8 @@
 
   async function moveItem(item: LearningTodayItem, daysFromToday: number): Promise<void> {
     const title = item.title || m.course_unit_untitled();
-    const today = parseCalendarDate(store.today);
-    if (!today || !(await store.rescheduleUnit(item, daysFromToday, workspaceId))) return;
-    const date = addDays(today, daysFromToday);
-    await follow(m.learning_today_moved({ title, date }), item.unitId);
+    const date = await store.rescheduleUnit(item, daysFromToday, workspaceId);
+    if (date) await follow(m.learning_today_moved({ title, date }), item.unitId);
   }
 
   /** Tells what became of a unit, the focus on where it is now, or else on the next one. */

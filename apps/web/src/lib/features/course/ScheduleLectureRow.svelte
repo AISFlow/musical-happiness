@@ -5,7 +5,7 @@
   the shared date alone.
 -->
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
 
   import BookmarkIcon from '@lucide/svelte/icons/bookmark';
   import CircleIcon from '@lucide/svelte/icons/circle';
@@ -13,7 +13,7 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { STUDY_DAYS_ALL } from '$lib/logic/course-schedule.ts';
-  import { parseCalendarDate } from '$lib/logic/dates.ts';
+  import { parseCalendarDate, type CalendarDate } from '$lib/logic/dates.ts';
   import { nextStudyDay } from '$lib/logic/lecture-pacing.ts';
   import { isOwnSpace } from '$lib/state/backend.ts';
   import type { ScheduledUnit } from '$lib/state/course-types.ts';
@@ -49,12 +49,18 @@
   const busy = $derived(
     course.schedule.isUnitBusy(unit.unitId) || course.progress.isBusy(unit.unitId),
   );
-  /** The study day after the lecture's own, or after today for one that is overdue or has none. */
-  const next = $derived.by(() => {
+  /** The study day after the lecture's own, or after `now` for one that is overdue or has none. */
+  function dayAfter(now: string): CalendarDate | undefined {
     const own = unit.effectiveDate ?? '';
-    const after = parseCalendarDate(own > today ? own : today);
+    const after = parseCalendarDate(own > now ? own : now);
     return after && nextStudyDay(after, course.schedule.schedule?.studyDays ?? STUDY_DAYS_ALL);
-  });
+  }
+  const saved = $derived(unit.myPlannedDate ?? '');
+  /**
+   * The day in the field, which is not given to the lecture as it is typed: a browser has a
+   * date of every key that makes one, as the year 2 of the first of 2027.
+   */
+  let dateDraft = $derived(saved);
   let refused = $state(false);
 
   function openLink(event: MouseEvent): void {
@@ -77,30 +83,64 @@
     const { ok, error } = await course.schedule.setUnitPlannedDate(unitId, date);
     refused = error !== undefined;
     if (ok) {
-      const now = date ?? scheduledDate ?? m.course_plan_filter_unscheduled();
-      onMoved(unitId, m.learning_today_moved({ title, date: now }));
+      const now = date ?? scheduledDate;
+      onMoved(
+        unitId,
+        now === null
+          ? m.course_plan_date_cleared({ title })
+          : m.learning_today_moved({ title, date: now }),
+      );
     }
     return ok;
   }
 
-  /** The day picked in the row: put back as it was where it is not taken. */
-  async function typed(input: HTMLInputElement): Promise<void> {
-    if (!(await plan(input.value || null))) input.value = unit.myPlannedDate ?? '';
+  /** Gives the lecture a day counted from today: the day it is now, however long ago this was drawn. */
+  async function planFrom(dayOf: (now: CalendarDate) => CalendarDate | undefined): Promise<void> {
+    const now = await course.schedule.currentToday();
+    const date = now && dayOf(now);
+    if (date) await plan(date);
+  }
+
+  /** Puts the field back to the day the lecture has, half a date typed in it as well. */
+  function putBack(input: HTMLInputElement): void {
+    dateDraft = saved;
+    input.value = saved;
+  }
+
+  /** Gives the lecture the day in the field, once it is done with: put back where it is not taken. */
+  async function giveTyped(input: HTMLInputElement): Promise<boolean> {
+    if (busy || dateDraft === saved) return true;
+    if (await plan(dateDraft)) return true;
+    putBack(input);
+    return false;
+  }
+
+  /** Nothing in the field is no wish to have no day: there is a button for that. */
+  function leaveDate(input: HTMLInputElement): void {
+    if (parseCalendarDate(dateDraft)) void giveTyped(input);
+    else putBack(input);
+  }
+
+  async function enterDate(event: KeyboardEvent, input: HTMLInputElement): Promise<void> {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    if (!parseCalendarDate(dateDraft) || (await giveTyped(input))) return;
+    // The field was off while it was asked, which took the focus from it.
+    await tick();
+    if (document.activeElement === document.body) input.focus();
   }
 </script>
 
-{#snippet move(text: string, label: string, testId: string, date: string | null | undefined)}
+{#snippet move(text: string, label: string, testId: string, isOff: boolean, onclick: () => void)}
   <Button
     type="button"
     variant="outline"
     size="sm"
     class="h-7 px-2 text-xs roomy:min-h-touch roomy:min-w-touch"
     aria-label={label}
-    disabled={busy || date === undefined}
+    disabled={busy || isOff}
     data-testid={testId}
-    onclick={() => {
-      if (date !== undefined) void plan(date);
-    }}
+    {onclick}
   >
     {text}
   </Button>
@@ -183,14 +223,16 @@
             m.course_plan_to_today(),
             m.course_plan_to_today_label({ title }),
             'plan-to-today',
-            today,
+            today === '',
+            () => void planFrom((now) => now),
           )}
         {/if}
         {@render move(
           m.course_plan_next_day(),
           m.course_plan_next_day_label({ title }),
           'plan-next-day',
-          next,
+          dayAfter(today) === undefined,
+          () => void planFrom(dayAfter),
         )}
         <Input
           type="date"
@@ -198,13 +240,22 @@
           aria-label={m.course_plan_my_date({ title })}
           aria-invalid={refused ? 'true' : undefined}
           disabled={busy}
-          value={unit.myPlannedDate ?? ''}
+          bind:value={dateDraft}
           data-testid="plan-my-date"
-          onchange={(event: Event & { currentTarget: HTMLInputElement }) =>
-            void typed(event.currentTarget)}
+          onkeydown={(event: KeyboardEvent & { currentTarget: HTMLInputElement }) =>
+            void enterDate(event, event.currentTarget)}
+          onblur={(event: FocusEvent & { currentTarget: HTMLInputElement }) => {
+            leaveDate(event.currentTarget);
+          }}
         />
         {#if unit.myPlannedDate !== null}
-          {@render move(clearLabel, `${title}: ${clearLabel}`, 'plan-clear-date', null)}
+          {@render move(
+            clearLabel,
+            `${title}: ${clearLabel}`,
+            'plan-clear-date',
+            false,
+            () => void plan(null),
+          )}
         {/if}
       {/if}
       {@render timer?.(unit.unitId)}

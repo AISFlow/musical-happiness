@@ -39,6 +39,9 @@ export class CourseProgress {
   #writeVersion = 0;
   #mineReads = 0;
   #summaryReads = 0;
+  #holds = 0;
+  /** A reading of the reader's rows was asked for while they were held. */
+  #owed = false;
 
   readonly liveUnitIds = $derived.by(
     () =>
@@ -124,9 +127,27 @@ export class CourseProgress {
     return this.#put(unitId, { lastPosition: trimmed === '' ? null : trimmed });
   }
 
+  /** `refreshMine` waits for the function returned, and then reads once however often it was asked. */
+  hold(): () => void {
+    this.#holds += 1;
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      this.#holds -= 1;
+      if (this.#holds > 0 || !this.#owed) return;
+      this.#owed = false;
+      void this.refreshMine();
+    };
+  }
+
   /** Re-reads `myProgress` (e.g., when another editor restores a trashed unit). */
   async refreshMine(): Promise<void> {
     if (this.#host.isClosed() || !this.#host.canTrack()) return;
+    if (this.#holds > 0) {
+      this.#owed = true;
+      return;
+    }
     const version = this.#writeVersion;
     this.#mineReads += 1;
     const reading = this.#mineReads;

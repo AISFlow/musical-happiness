@@ -39,7 +39,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import { AssistedBody } from './assisted-body.ts';
-  import { CoursePageState, redirectUnitIfNeeded } from './course-page-state.svelte.ts';
+  import { CoursePageState, leaveUnit, redirectUnitIfNeeded } from './course-page-state.svelte.ts';
   import CourseDialogs from './CourseDialogs.svelte';
   import CourseSectionPanels from './CourseSectionPanels.svelte';
   import CourseUnitContent from './CourseUnitContent.svelte';
@@ -168,7 +168,7 @@
     if (removed.by === 'others') {
       page.notice = m.course_unit_gone({ title: removed.title || m.course_unit_untitled() });
     }
-    router.openUnit(firstUnit(course.units)?.id, { replace: true });
+    leaveUnit(course, router);
   });
 
   $effect.pre(() => {

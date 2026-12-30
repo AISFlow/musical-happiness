@@ -9,7 +9,8 @@
 import { SvelteSet } from 'svelte/reactivity';
 
 import { readStoredJson, writeStored } from '../device-storage.ts';
-import { addDays, parseCalendarDate } from '../logic/dates.ts';
+import { todayInTimeZone } from '../logic/course-schedule.ts';
+import { addDays, parseCalendarDate, type CalendarDate } from '../logic/dates.ts';
 import { AS_RECORDED, lecturePaceKey, lecturePaceOf } from '../logic/lecture-pacing.ts';
 
 import type { Courses, LearningTodayItem } from './course-types.ts';
@@ -27,6 +28,8 @@ export class LearningTodayStore {
   readonly #paceKey = $derived.by(() => lecturePaceKey(this.workspace.me?.id ?? '', 'today'));
   #speed = $derived(lecturePaceOf(readStoredJson(this.#paceKey)).speed);
   #reads = 0;
+  /** Readings under way. */
+  #reading = 0;
   #closed = false;
 
   constructor(workspace: Workspace) {
@@ -57,22 +60,47 @@ export class LearningTodayStore {
   }
 
   async load(workspaceId: string): Promise<void> {
-    const courses = this.workspace.backend.course;
-    if (!courses || this.#isClosed()) return;
-    this.#reads += 1;
-    const reading = this.#reads;
+    if (!this.workspace.backend.course || this.#isClosed()) return;
     this.status = 'loading';
-    try {
-      const data = await courses.learningToday(workspaceId);
-      if (this.#isClosed() || reading !== this.#reads) return;
-      this.today = data.today;
-      this.todayUnits = data.todayUnits;
-      this.overdueUnits = data.overdueUnits;
-      this.status = 'ready';
-    } catch (error) {
-      if (this.#isClosed() || reading !== this.#reads) return;
+    await this.#read(workspaceId, (error) => {
       this.status = 'failed';
       this.workspace.report('load', error);
+    });
+  }
+
+  /** Reads the list again behind the one shown, which stays where that cannot be. */
+  async refresh(workspaceId: string): Promise<void> {
+    if (this.status !== 'ready') return this.load(workspaceId);
+    await this.#read(workspaceId, (error) => {
+      this.workspace.ends(error, true);
+    });
+  }
+
+  /** The day the list read is of, whether or not a later reading took its place. */
+  async #read(
+    workspaceId: string,
+    onFailed: (error: unknown) => void,
+  ): Promise<CalendarDate | undefined> {
+    const courses = this.workspace.backend.course;
+    if (!courses || this.#isClosed()) return undefined;
+    this.#reads += 1;
+    const reading = this.#reads;
+    this.#reading += 1;
+    try {
+      const data = await courses.learningToday(workspaceId);
+      if (this.#isClosed()) return undefined;
+      if (reading === this.#reads) {
+        this.today = data.today;
+        this.todayUnits = data.todayUnits;
+        this.overdueUnits = data.overdueUnits;
+        this.status = 'ready';
+      }
+      return parseCalendarDate(data.today);
+    } catch (error) {
+      if (!this.#isClosed() && reading === this.#reads) onFailed(error);
+      return undefined;
+    } finally {
+      this.#reading -= 1;
     }
   }
 
@@ -85,21 +113,35 @@ export class LearningTodayStore {
 
   /**
    * Gives a unit a day of the reader's own, counted from today: today's units keep the one
-   * moved to today, and any later day takes it off this list.
+   * moved to today, and any later day takes it off this list. The day given; undefined (told)
+   * where it was not.
    */
   async rescheduleUnit(
     item: LearningTodayItem,
     daysFromToday: number,
     workspaceId: string,
-  ): Promise<boolean> {
-    const today = parseCalendarDate(this.today);
-    if (!today) return false;
+  ): Promise<CalendarDate | undefined> {
+    const today = await this.#currentToday(workspaceId);
+    if (!today) return undefined;
     const plannedDate = addDays(today, daysFromToday);
-    return this.#change(item, workspaceId, async (courses) => {
+    const isGiven = await this.#change(item, workspaceId, async (courses) => {
       await courses.putUnitSchedule(item.courseId, item.unitId, { plannedDate }, workspaceId);
       return daysFromToday === 0
         ? { ...item, myPlannedDate: plannedDate, effectiveDate: plannedDate }
         : undefined;
+    });
+    return isGiven ? plannedDate : undefined;
+  }
+
+  /**
+   * The day the server calls today: the list is read again first where the reader's day is
+   * another than the one it is of, as after a midnight.
+   */
+  async #currentToday(workspaceId: string): Promise<CalendarDate | undefined> {
+    const now = todayInTimeZone(Date.now(), this.workspace.settings.timeZone);
+    if (now === this.today) return now;
+    return this.#read(workspaceId, (error) => {
+      this.workspace.report('save', error);
     });
   }
 
@@ -119,7 +161,7 @@ export class LearningTodayStore {
       this.todayUnits = [...this.todayUnits.filter(others), ...(left ? [left] : [])];
       this.overdueUnits = this.overdueUnits.filter(others);
       // A list asked for before the write may still have the unit where it was.
-      if (this.status === 'loading') void this.load(workspaceId);
+      if (this.#reading > 0) void this.refresh(workspaceId);
       return true;
     } catch (error) {
       if (!this.#isClosed()) this.workspace.report('save', error);

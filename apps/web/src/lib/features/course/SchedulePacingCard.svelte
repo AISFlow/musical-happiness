@@ -29,7 +29,7 @@
 
   interface Props {
     course: CourseStore;
-    /** The dates of the form as they are typed: the day to count from, and the target. */
+    /** The day a redistribution deals from, which is counted from here as well, and the target. */
     from: string;
     target: string;
     studyDays: number;
@@ -45,12 +45,8 @@
   const uid = $props.id();
   const pace = $derived(course.lecturePace);
   const units = $derived(course.schedule.view?.units ?? []);
-  const load = $derived(
-    studyLoad(
-      units.filter((unit) => !unit.completed),
-      pace,
-    ),
-  );
+  const remaining = $derived(units.filter((unit) => !unit.completed));
+  const load = $derived(studyLoad(remaining, pace));
   const start = $derived(parseCalendarDate(from));
   const end = $derived(parseCalendarDate(target));
   const days = $derived(start && end ? studyDatesInRange(start, end, studyDays).length : 0);
@@ -63,9 +59,9 @@
     const value = perDay[kind];
     return Number.isInteger(value) && (value ?? 0) >= bounds.min && (value ?? 0) <= bounds.max;
   });
-  const goalDate = $derived(
+  const goal = $derived(
     start && goalFits
-      ? targetOfGoal(load, { kind, perDay: perDay[kind] ?? 0 }, start, studyDays)
+      ? targetOfGoal(remaining, pace, { kind, perDay: perDay[kind] ?? 0 }, start, studyDays)
       : undefined,
   );
 
@@ -118,6 +114,13 @@
         'pace-left',
       )}
       {@render fact(m.course_pace_runtime(), runtimeText(load, pace), 'pace-runtime')}
+      {#if start}
+        {@render fact(
+          m.course_pace_from(),
+          dayWithWeekday(start, course.workspace.locale),
+          'pace-from',
+        )}
+      {/if}
       {@render fact(m.course_pace_days(), m.course_pace_days_value({ count: days }), 'pace-days')}
       {#if need}
         {@render fact(
@@ -178,8 +181,15 @@
         >
           {#if !goalFits}
             {m.course_pace_goal_error(bounds)}
-          {:else if goalDate}
-            {m.course_pace_goal_result({ date: dayWithWeekday(goalDate, course.workspace.locale) })}
+          {:else if goal}
+            {m.course_pace_goal_result({
+              date: dayWithWeekday(goal.date, course.workspace.locale),
+            })}
+            {#if goal.peakMinutes !== undefined}
+              <span class="block" data-testid="pace-goal-peak">
+                {m.course_pace_goal_peak({ time: minutesText(goal.peakMinutes) })}
+              </span>
+            {/if}
           {:else}
             {m.course_pace_goal_none()}
           {/if}
@@ -189,10 +199,10 @@
           variant="secondary"
           size="sm"
           class="roomy:min-h-touch"
-          disabled={disabled || !goalDate}
+          disabled={disabled || !goal}
           data-testid="pace-goal-apply"
           onclick={() => {
-            if (goalDate) onTarget(goalDate);
+            if (goal) onTarget(goal.date);
           }}
         >
           {m.course_pace_goal_apply()}

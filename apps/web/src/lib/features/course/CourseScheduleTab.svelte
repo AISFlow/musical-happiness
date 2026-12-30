@@ -10,12 +10,11 @@
 
   import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
   import CalendarPlusIcon from '@lucide/svelte/icons/calendar-plus';
-  import CopyIcon from '@lucide/svelte/icons/copy';
   import DownloadIcon from '@lucide/svelte/icons/download';
   import ListPlusIcon from '@lucide/svelte/icons/list-plus';
 
+  import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
-  import { copyWhenRead } from '$lib/editor/copy-text.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { parseCalendarDate } from '$lib/logic/dates.ts';
   import {
@@ -35,6 +34,7 @@
 
   import { courseScheduleDialogChunk } from './course-chunks.ts';
   import {
+    hasPlannerCalendar,
     plannerCalendar,
     plannerMarkdown,
     plannerTitle,
@@ -58,7 +58,7 @@
 
   /** An exam is told of for as many days after it. */
   const EXAM_KEPT_DAYS = 7;
-  /** How many lectures are drawn at first, and with each press for more. */
+  /** How many lectures are drawn at first, and with each press for more; an exam alone on its day is as one. */
   const PAGE = 100;
   const FILTER_NAMES: Readonly<Record<RoadmapFilter, () => string>> = {
     all: m.course_plan_filter_all,
@@ -85,14 +85,14 @@
   let completed = $state(true);
   let limit = $state(PAGE);
   const days = $derived(roadmapDays(units, exams, { filter, completed, today }));
-  const matching = $derived(days.reduce((sum, day) => sum + day.units.length, 0));
+  const matching = $derived(days.reduce((sum, day) => sum + Math.max(1, day.units.length), 0));
   /** The days drawn, each with as many of its lectures as there is room for. */
   const drawn = $derived.by(() => {
     let room = limit;
     return days.flatMap((day) => {
       if (room <= 0) return [];
       const rows = day.units.slice(0, room);
-      room -= rows.length;
+      room -= Math.max(1, rows.length);
       return [{ ...day, rows, load: studyLoad(day.units, pace) }];
     });
   });
@@ -114,6 +114,7 @@
     exams,
     chapterOf,
   });
+  const hasCalendar = $derived(hasPlannerCalendar(planner));
 
   /** A press redraws the lecture under another day, or takes it off the view: the focus follows. */
   async function follow(unitId: string, words: string): Promise<void> {
@@ -133,31 +134,10 @@
     save(plannerCalendar(planner, hrefOf, Date.now()), 'text/calendar;charset=utf-8', '.ics');
   }
 
-  async function copy(): Promise<void> {
-    failed = '';
-    try {
-      await copyWhenRead(Promise.resolve(plannerMarkdown(planner)));
-      told = m.course_plan_export_copied();
-    } catch (error) {
-      console.error(error);
-      failed = m.course_plan_export_copy_failed();
-    }
+  function saveMarkdown(): void {
+    save(plannerMarkdown(planner), 'text/markdown;charset=utf-8', '.md');
   }
 </script>
-
-{#snippet exportButton(label: string, testId: string, Icon: typeof CopyIcon, onclick: () => void)}
-  <Button
-    type="button"
-    variant="outline"
-    size="sm"
-    class="gap-1.5 roomy:min-h-touch"
-    data-testid={testId}
-    {onclick}
-  >
-    <Icon class="size-3.5" aria-hidden="true" />
-    {label}
-  </Button>
-{/snippet}
 
 {#snippet summary()}
   <header class="flex flex-wrap items-start justify-between gap-3 border-b pb-3">
@@ -274,25 +254,57 @@
     aria-label={m.course_plan_export()}
     data-print-hide
   >
-    {@render exportButton(
-      m.course_plan_export_ics(),
-      'plan-export-ics',
-      CalendarPlusIcon,
-      saveCalendar,
-    )}
-    {@render exportButton(m.markdown_copy(), 'plan-copy-markdown', CopyIcon, () => void copy())}
-    {@render exportButton(
-      m.course_plan_export_download(),
-      'plan-download-markdown',
-      DownloadIcon,
-      () => {
-        save(plannerMarkdown(planner), 'text/markdown;charset=utf-8', '.md');
-      },
-    )}
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      class="gap-1.5 roomy:min-h-touch"
+      disabled={!hasCalendar}
+      title={hasCalendar ? undefined : m.course_plan_export_ics_none()}
+      aria-describedby={hasCalendar ? undefined : `${uid}-no-calendar`}
+      data-testid="plan-export-ics"
+      onclick={saveCalendar}
+    >
+      <CalendarPlusIcon class="size-3.5" aria-hidden="true" />
+      {m.course_plan_export_ics()}
+    </Button>
+    <CopyButton
+      text={plannerMarkdown(planner)}
+      label={m.markdown_copy()}
+      size="sm"
+      class="gap-1.5"
+      testId="plan-copy-markdown"
+      onCopied={() => {
+        failed = '';
+      }}
+      onFailed={() => {
+        failed = m.course_plan_export_copy_failed();
+      }}
+    />
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      class="gap-1.5 roomy:min-h-touch"
+      data-testid="plan-download-markdown"
+      onclick={saveMarkdown}
+    >
+      <DownloadIcon class="size-3.5" aria-hidden="true" />
+      {m.course_plan_export_download()}
+    </Button>
     <label class="flex cursor-pointer items-center gap-2 text-sm roomy:min-h-touch">
       <Checkbox bind:checked={incompleteOnly} data-testid="plan-export-incomplete" />
       <span>{m.course_plan_export_incomplete()}</span>
     </label>
+    {#if !hasCalendar}
+      <p
+        id="{uid}-no-calendar"
+        class="text-xs text-muted-foreground"
+        data-testid="plan-export-ics-none"
+      >
+        {m.course_plan_export_ics_none()}
+      </p>
+    {/if}
   </div>
 {/snippet}
 
