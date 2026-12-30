@@ -4,7 +4,7 @@
  * kept, where a card without one goes, what is written of a move, the arrows
  * of card relations, and how the plane pans, zooms and fits.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   CANVAS_COORDINATE_MAX,
@@ -22,7 +22,7 @@ import {
   storedViewport,
   viewportOf,
 } from '$lib/features/canvas/canvas.ts';
-import { curveBetween } from '$lib/logic/canvas-paths.ts';
+import { curveBetween, isNearCurve } from '$lib/logic/canvas-paths.ts';
 import {
   boxOf,
   fitBox,
@@ -198,6 +198,18 @@ describe('the arrows of card relations', () => {
     const below = at(0, 400);
     expect(below.startsWith(`M${String(CARD_WIDTH / 2)} ${String(CARD_HEIGHT)}`)).toBe(true);
     expect(below.endsWith(`${String(CARD_WIDTH / 2)} 400`)).toBe(true);
+  });
+
+  it('tells a point from 2,000 long arrows that cross near it by the boxes of their parts', () => {
+    const arrows = Array.from({ length: 2000 }, (_, n) =>
+      curveBetween(cardBox({ x: -10000, y: n - 10000 }), cardBox({ x: 10000, y: n + 10000 })),
+    );
+    const measured = vi.spyOn(Math, 'hypot');
+    expect(arrows.some((arrow) => isNearCurve(arrow, { x: 0, y: 5000 }, 3))).toBe(false);
+    // An arrow is 259 straight pieces: none is measured, only how fast the arrow turns.
+    expect(measured.mock.calls.length).toBeLessThanOrEqual(2 * arrows.length);
+    measured.mockRestore();
+    expect(arrows.every((arrow) => isNearCurve(arrow, arrow.middle, 3))).toBe(true);
   });
 });
 

@@ -32,33 +32,57 @@ function piecesOf([s, a, b, t]: Curve['points'], most: number): number {
   return Math.max(1, Math.ceil(Math.sqrt((6 * Math.max(bend(s, a, b), bend(a, b, t))) / 8 / most)));
 }
 
+/** The curve up to `part` of its way, and the rest of it, each by the points it is bent by. */
+function cut([s, a, b, t]: Curve['points'], part: number): [Curve['points'], Curve['points']] {
+  const between = (one: Point, two: Point): Point => ({
+    x: one.x + (two.x - one.x) * part,
+    y: one.y + (two.y - one.y) * part,
+  });
+  const [sa, ab, bt] = [between(s, a), between(a, b), between(b, t)];
+  const [first, second] = [between(sa, ab), between(ab, bt)];
+  const on = between(first, second);
+  return [
+    [s, sa, first, on],
+    [on, second, bt, t],
+  ];
+}
+
+/** Whether `at` is farther than `reach` from the box of the four points, which a curve lies among. */
+function isOutOfReach([s, a, b, t]: Curve['points'], at: Point, reach: number): boolean {
+  return (
+    at.x < Math.min(s.x, a.x, b.x, t.x) - reach ||
+    at.x > Math.max(s.x, a.x, b.x, t.x) + reach ||
+    at.y < Math.min(s.y, a.y, b.y, t.y) - reach ||
+    at.y > Math.max(s.y, a.y, b.y, t.y) + reach
+  );
+}
+
 /** Whether `at` is no farther than `reach` from the curve. */
 export function isNearCurve({ points }: Curve, at: Point, reach: number): boolean {
-  const [xs, ys] = [points.map(({ x }) => x), points.map(({ y }) => y)];
   // The whole curve lies among its four points.
-  if (
-    at.x < Math.min(...xs) - reach ||
-    at.x > Math.max(...xs) + reach ||
-    at.y < Math.min(...ys) - reach ||
-    at.y > Math.max(...ys) + reach
-  ) {
-    return false;
-  }
+  if (isOutOfReach(points, at, reach)) return false;
+  const [xs, ys] = [points.map(({ x }) => x), points.map(({ y }) => y)];
   const along = ([s = 0, a = 0, b = 0, t = 0]: number[], part: number): number => {
     const left = 1 - part;
     return left ** 3 * s + 3 * left ** 2 * part * a + 3 * left * part ** 2 * b + part ** 3 * t;
   };
-  let [x, y] = [points[0].x, points[0].y];
   const pieces = piecesOf(points, reach / 12);
-  for (let piece = 1; piece <= pieces; piece += 1) {
-    const [toX, toY] = [along(xs, piece / pieces), along(ys, piece / pieces)];
-    const [dx, dy] = [toX - x, toY - y];
+  /** Whether `at` is near one of the straight pieces `from` to `to`, which are the part `of`. */
+  const isNear = (of: Curve['points'], from: number, to: number): boolean => {
+    // No piece of a part leaves the box of its points: a pixel more is for what is lost in reckoning them.
+    if (isOutOfReach(of, at, reach + 1)) return false;
+    if (to - from > 1) {
+      const half = from + Math.floor((to - from) / 2);
+      const [first, second] = cut(of, (half - from) / (to - from));
+      return isNear(first, from, half) || isNear(second, half, to);
+    }
+    const [x, y] = [along(xs, from / pieces), along(ys, from / pieces)];
+    const [dx, dy] = [along(xs, to / pieces) - x, along(ys, to / pieces) - y];
     const part = ((at.x - x) * dx + (at.y - y) * dy) / (dx * dx + dy * dy || 1);
     const on = Math.min(1, Math.max(0, part));
-    if (Math.hypot(at.x - x - on * dx, at.y - y - on * dy) <= reach) return true;
-    [x, y] = [toX, toY];
-  }
-  return false;
+    return Math.hypot(at.x - x - on * dx, at.y - y - on * dy) <= reach;
+  };
+  return isNear(points, 0, pieces);
 }
 
 /** The curve from `from` to `to`, sideways where one is beside the other, else down or up. */
