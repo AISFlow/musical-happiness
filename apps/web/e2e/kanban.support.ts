@@ -282,6 +282,11 @@ export class Finger {
     await this.#client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   }
 
+  /** The system takes the finger over, as for a swipe from the edge of the screen. */
+  async cancel(): Promise<void> {
+    await this.#client.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  }
+
   /** Rests on an element until the drag begins. */
   async rest(target: Locator, down = 0.5): Promise<void> {
     await this.down(await pointOn(target, down));

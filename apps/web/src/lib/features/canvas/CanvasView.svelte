@@ -52,6 +52,7 @@
   import CardNode from './CardNode.svelte';
   import { CitedPapers } from './cited-papers.svelte.ts';
   import EdgeLine from './EdgeLine.svelte';
+  import { FirstTouch } from './first-touch.ts';
   import { FocusSight, idOf } from './focus-sight.svelte.ts';
   import FrameNode from './FrameNode.svelte';
   import { Presenting } from './presenting.svelte.ts';
@@ -132,6 +133,7 @@
   const focus = new FocusSight(sight);
   const elements = new CanvasWindow({ ...sight, focused: () => focus.last });
   const area = new SelectionArea(whiteboard, () => shown);
+  const touch = new FirstTouch();
   $effect(() => elements.follow());
   $effect(elements.rest);
   $effect(area.select);
@@ -239,6 +241,7 @@
     if (!event.isPrimary) return;
     area.pressed(toPlane(shown, onScreen(event)));
     elements.press(onScreen(event), idOf(event.target));
+    touch.down(event);
   }
 
   function onpointercancel(event: PointerEvent): void {
@@ -309,6 +312,7 @@
   data-testid="canvas"
   onfullscreenchange={presenting.fullscreenChanged}
   {@attach presenting.on && presenting.cover}
+  {@attach touch.follow}
 >
   <SvelteFlow
     bind:nodes={() => elements.nodes, toldBelow}

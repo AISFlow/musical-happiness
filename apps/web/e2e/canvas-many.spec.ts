@@ -9,7 +9,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { boardPath, ON_A_CARD, viewIdOf } from './address.ts';
 import { storedFields, type Backend, type Dev } from './gantt.support.ts';
-import { dialog, fitPane, nextFrame, paneOf, undo } from './kanban.support.ts';
+import { dialog, Finger, fitPane, nextFrame, paneOf, undo } from './kanban.support.ts';
 
 const MANY = 400;
 const ACROSS = 20;
@@ -165,6 +165,35 @@ test('a painted card is dragged where the plane came to lie under a pointer at r
   await page.mouse.move(rest.x + 30, rest.y, { steps: 8 });
   await page.mouse.up();
   await expect.poll(() => moved(page, ids)).toEqual([212]);
+});
+
+test('a finger drags a painted card with its first touch, and a rectangle cut short is over', async ({
+  page,
+}, info) => {
+  test.skip(!info.project.use.hasTouch, 'this screen has no touch');
+  const finger = await Finger.on(page);
+  const ids = await openMany(page, info);
+  const one = await spotOf(page, 212);
+  await finger.down(one);
+  await finger.move({ x: one.x + 40, y: one.y });
+  await finger.up();
+  await expect.poll(() => moved(page, ids)).toEqual([212]);
+
+  await page.getByTestId('canvas-marquee').click();
+  const away = { x: WIDTH / 2, y: HEIGHT / 2 };
+  await finger.down(await spotOf(page, 205, { x: -away.x, y: -away.y }));
+  await finger.move(await spotOf(page, 247, away));
+  await expect(page.locator('.svelte-flow__selection')).toBeVisible();
+  await finger.cancel();
+  await expect(page.locator('.svelte-flow__selection')).toBeHidden();
+  // What it had selected so far stays, and moves with one of them.
+  const other = await spotOf(page, 226);
+  await finger.down(other);
+  await finger.move({ x: other.x + 40, y: other.y });
+  await finger.up();
+  await expect
+    .poll(() => moved(page, ids))
+    .toEqual([205, 206, 207, 212, 225, 226, 227, 245, 246, 247]);
 });
 
 test('Tab goes from card to card in their order, each made as it comes, in sight', async ({
