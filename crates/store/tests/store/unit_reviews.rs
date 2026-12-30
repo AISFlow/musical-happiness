@@ -3,15 +3,16 @@
 //! lifecycle, atomic due-review notification deduplication, and PostgreSQL RLS isolation.
 
 use fvoci_model::{
-    Block, Container, ContainerKind, ContainerMember, ContainerRole, ContainerVisibility,
-    CourseLimits, DEFAULT_REVIEW_INTERVALS, NewUnit, NewUnitNote, NewUnitReview, NotificationKind,
-    ReviewStatusFilter, UnitKind, UnitNoteChange, UnitNoteKind, new_id,
+    Block, CompletedUnitReview, Container, ContainerKind, ContainerMember, ContainerRole,
+    ContainerVisibility, CourseLimits, DEFAULT_REVIEW_INTERVALS, NewUnit, NewUnitNote,
+    NewUnitReview, NotificationKind, ReviewStatusFilter, UnitKind, UnitNote, UnitNoteChange,
+    UnitNoteKind, UnitReview, new_id,
 };
 use fvoci_store::{
     Joining, Making, MembershipChange, NotificationReader, Paging, Store, StoreError, Tenant,
 };
 
-use crate::common;
+use crate::common::{self, TestStore};
 
 async fn create_course(
     store: &Store,
@@ -78,15 +79,81 @@ async fn save_role(store: &Store, course_id: &str, user_id: &str, role: Option<C
     }
 }
 
+/// A new user who works in the workspace of the test.
+async fn learner(test: &TestStore, name: &str) -> String {
+    let user_id = common::user(test, name).await;
+    common::works_in(test, &test.workspace_id, &user_id).await;
+    user_id
+}
+
+/// The learner schedules a review of the unit on a day, so many days after the one before.
+async fn schedule(
+    store: &Store,
+    course_id: &str,
+    unit_id: &str,
+    user_id: &str,
+    scheduled_date: &str,
+    interval_days: u32,
+) -> Result<UnitReview, StoreError> {
+    let new = NewUnitReview {
+        scheduled_date: scheduled_date.to_owned(),
+        interval_days,
+    };
+    store
+        .schedule_unit_review(course_id, unit_id, user_id, &new, None)
+        .await
+}
+
+/// The learner says a review is done, and may schedule the one after it.
+async fn complete(
+    store: &Store,
+    course_id: &str,
+    review_id: &str,
+    user_id: &str,
+    next: Option<&NewUnitReview>,
+) -> Result<CompletedUnitReview, StoreError> {
+    store
+        .complete_unit_review(
+            course_id,
+            review_id,
+            user_id,
+            &DEFAULT_REVIEW_INTERVALS,
+            next,
+            None,
+        )
+        .await
+}
+
+/// The learner writes a note on the unit.
+async fn note(
+    store: &Store,
+    course_id: &str,
+    unit_id: &str,
+    user_id: &str,
+    kind: UnitNoteKind,
+    content: &str,
+) -> Result<UnitNote, StoreError> {
+    let new = NewUnitNote {
+        kind,
+        content: content.to_owned(),
+    };
+    store
+        .create_unit_note(course_id, unit_id, user_id, &new)
+        .await
+}
+
+/// Whether the store answered that there is no such thing.
+fn not_found<T>(answer: &Result<T, StoreError>) -> bool {
+    matches!(answer, Err(StoreError::NotFound(_)))
+}
+
 /// Reviews CRUD, status/unit filters, idempotent completion, interval progression,
 /// atomic next-review scheduling, and workspace today list.
 #[tokio::test]
 async fn reviews_crud_completion_suggestion_and_today_list() {
     let test = common::setup().await;
-    let alice = common::user(&test, "alice").await;
-    let bob = common::user(&test, "bob").await;
-    common::works_in(&test, &test.workspace_id, &alice).await;
-    common::works_in(&test, &test.workspace_id, &bob).await;
+    let alice = learner(&test, "alice").await;
+    let bob = learner(&test, "bob").await;
 
     let c1 = create_course(&test, &test.workspace_id, &alice, "Course A").await;
     let c2 = create_course(&test, &test.workspace_id, &alice, "Course B").await;
@@ -97,58 +164,18 @@ async fn reviews_crud_completion_suggestion_and_today_list() {
     let u2 = create_item(&test, &c2.id, UnitKind::Unit, "Unit 2", &alice).await;
 
     // Chapters are rejected.
-    let err = test
-        .schedule_unit_review(
-            &c1.id,
-            &chapter.id,
-            &alice,
-            &NewUnitReview {
-                scheduled_date: "2026-11-24".to_owned(),
-                interval_days: 1,
-            },
-            None,
-        )
+    let err = schedule(&test, &c1.id, &chapter.id, &alice, "2026-11-24", 1)
         .await
         .expect_err("chapter rejected");
     assert!(matches!(err, StoreError::NotFound(_)));
 
-    let overdue = test
-        .schedule_unit_review(
-            &c1.id,
-            &u1.id,
-            &alice,
-            &NewUnitReview {
-                scheduled_date: "2026-11-22".to_owned(),
-                interval_days: 1,
-            },
-            None,
-        )
+    let overdue = schedule(&test, &c1.id, &u1.id, &alice, "2026-11-22", 1)
         .await
         .expect("overdue review");
-    let future = test
-        .schedule_unit_review(
-            &c1.id,
-            &u1.id,
-            &alice,
-            &NewUnitReview {
-                scheduled_date: "2026-12-01".to_owned(),
-                interval_days: 7,
-            },
-            None,
-        )
+    let future = schedule(&test, &c1.id, &u1.id, &alice, "2026-12-01", 7)
         .await
         .expect("future review");
-    let due_today = test
-        .schedule_unit_review(
-            &c2.id,
-            &u2.id,
-            &alice,
-            &NewUnitReview {
-                scheduled_date: "2026-11-24".to_owned(),
-                interval_days: 3,
-            },
-            None,
-        )
+    let due_today = schedule(&test, &c2.id, &u2.id, &alice, "2026-11-24", 3)
         .await
         .expect("today review");
 
@@ -200,25 +227,11 @@ async fn assert_other_user_cannot_touch_reviews(
         "other member sees no today reviews"
     );
     assert!(
-        matches!(
-            test.complete_unit_review(
-                course_id,
-                review_id,
-                bob,
-                &DEFAULT_REVIEW_INTERVALS,
-                None,
-                None,
-            )
-            .await,
-            Err(StoreError::NotFound(_))
-        ),
+        not_found(&complete(test, course_id, review_id, bob, None).await),
         "other member cannot complete review"
     );
     assert!(
-        matches!(
-            test.delete_unit_review(course_id, review_id, bob).await,
-            Err(StoreError::NotFound(_))
-        ),
+        not_found(&test.delete_unit_review(course_id, review_id, bob).await),
         "other member cannot delete review"
     );
 }
@@ -231,20 +244,18 @@ async fn assert_complete_filter_and_delete_reviews(
     overdue_id: &str,
     future_id: &str,
 ) {
-    let done = test
-        .complete_unit_review(
-            course_id,
-            overdue_id,
-            alice,
-            &DEFAULT_REVIEW_INTERVALS,
-            Some(&NewUnitReview {
-                scheduled_date: "2026-11-27".to_owned(),
-                interval_days: 3,
-            }),
-            None,
-        )
-        .await
-        .expect("completed");
+    let done = complete(
+        test,
+        course_id,
+        overdue_id,
+        alice,
+        Some(&NewUnitReview {
+            scheduled_date: "2026-11-27".to_owned(),
+            interval_days: 3,
+        }),
+    )
+    .await
+    .expect("completed");
     assert!(
         done.review.completed_at.is_some(),
         "completed_at must be set"
@@ -255,20 +266,18 @@ async fn assert_complete_filter_and_delete_reviews(
     assert_eq!(next.interval_days, 3, "next interval_days");
     assert!(next.completed_at.is_none(), "next review starts pending");
 
-    let again = test
-        .complete_unit_review(
-            course_id,
-            overdue_id,
-            alice,
-            &DEFAULT_REVIEW_INTERVALS,
-            Some(&NewUnitReview {
-                scheduled_date: "2026-12-01".to_owned(),
-                interval_days: 7,
-            }),
-            None,
-        )
-        .await
-        .expect("re-completed");
+    let again = complete(
+        test,
+        course_id,
+        overdue_id,
+        alice,
+        Some(&NewUnitReview {
+            scheduled_date: "2026-12-01".to_owned(),
+            interval_days: 7,
+        }),
+    )
+    .await
+    .expect("re-completed");
     assert_eq!(
         again.review.completed_at, done.review.completed_at,
         "completion must be idempotent"
@@ -302,17 +311,14 @@ async fn assert_complete_filter_and_delete_reviews(
         .await
         .expect("deleted");
     assert!(
-        matches!(
-            test.delete_unit_review(course_id, future_id, alice).await,
-            Err(StoreError::NotFound(_))
-        ),
+        not_found(&test.delete_unit_review(course_id, future_id, alice).await),
         "second delete returns NotFound"
     );
     assert!(
-        matches!(
-            test.delete_unit_review(course_id, "not-a-uuid", alice)
-                .await,
-            Err(StoreError::NotFound(_))
+        not_found(
+            &test
+                .delete_unit_review(course_id, "not-a-uuid", alice)
+                .await
         ),
         "non-UUID review id returns NotFound"
     );
@@ -322,46 +328,40 @@ async fn assert_complete_filter_and_delete_reviews(
 #[tokio::test]
 async fn notes_crud_and_personal_isolation() {
     let test = common::setup().await;
-    let alice = common::user(&test, "alice").await;
-    let bob = common::user(&test, "bob").await;
-    common::works_in(&test, &test.workspace_id, &alice).await;
-    common::works_in(&test, &test.workspace_id, &bob).await;
+    let alice = learner(&test, "alice").await;
+    let bob = learner(&test, "bob").await;
 
     let course = create_course(&test, &test.workspace_id, &alice, "Course").await;
     save_role(&test, &course.id, &bob, Some(ContainerRole::Admin)).await;
     let chapter = create_item(&test, &course.id, UnitKind::Chapter, "Ch", &alice).await;
     let unit = create_item(&test, &course.id, UnitKind::Unit, "U1", &alice).await;
 
-    assert!(matches!(
-        test.list_my_unit_notes(&course.id, &chapter.id, &alice, None)
-            .await,
-        Err(StoreError::NotFound(_))
+    assert!(not_found(
+        &test
+            .list_my_unit_notes(&course.id, &chapter.id, &alice, None)
+            .await
     ));
 
-    let q = test
-        .create_unit_note(
-            &course.id,
-            &unit.id,
-            &alice,
-            &NewUnitNote {
-                kind: UnitNoteKind::Question,
-                content: "First question".to_owned(),
-            },
-        )
-        .await
-        .expect("question");
-    let m = test
-        .create_unit_note(
-            &course.id,
-            &unit.id,
-            &alice,
-            &NewUnitNote {
-                kind: UnitNoteKind::Mistake,
-                content: "Off-by-one error".to_owned(),
-            },
-        )
-        .await
-        .expect("mistake");
+    let q = note(
+        &test,
+        &course.id,
+        &unit.id,
+        &alice,
+        UnitNoteKind::Question,
+        "First question",
+    )
+    .await
+    .expect("question");
+    let m = note(
+        &test,
+        &course.id,
+        &unit.id,
+        &alice,
+        UnitNoteKind::Mistake,
+        "Off-by-one error",
+    )
+    .await
+    .expect("mistake");
 
     let all = test
         .list_my_unit_notes(&course.id, &unit.id, &alice, None)
@@ -381,22 +381,21 @@ async fn notes_crud_and_personal_isolation() {
             .expect("bob notes"),
         Vec::new()
     );
-    assert!(matches!(
-        test.patch_unit_note(
-            &course.id,
-            &q.id,
-            &bob,
-            &UnitNoteChange {
-                kind: Some(UnitNoteKind::Review),
-                content: Some("hijack".to_owned()),
-            },
-        )
-        .await,
-        Err(StoreError::NotFound(_))
+    assert!(not_found(
+        &test
+            .patch_unit_note(
+                &course.id,
+                &q.id,
+                &bob,
+                &UnitNoteChange {
+                    kind: Some(UnitNoteKind::Review),
+                    content: Some("hijack".to_owned()),
+                },
+            )
+            .await
     ));
-    assert!(matches!(
-        test.delete_unit_note(&course.id, &q.id, &bob).await,
-        Err(StoreError::NotFound(_))
+    assert!(not_found(
+        &test.delete_unit_note(&course.id, &q.id, &bob).await
     ));
 
     let patched = test
@@ -432,37 +431,24 @@ async fn notes_crud_and_personal_isolation() {
 #[tokio::test]
 async fn trash_preserves_and_permanent_purge_cleans_reviews_and_notes() {
     let test = common::setup().await;
-    let alice = common::user(&test, "alice").await;
-    common::works_in(&test, &test.workspace_id, &alice).await;
+    let alice = learner(&test, "alice").await;
 
     let course = create_course(&test, &test.workspace_id, &alice, "Course").await;
     let unit = create_item(&test, &course.id, UnitKind::Unit, "U1", &alice).await;
 
-    let review = test
-        .schedule_unit_review(
-            &course.id,
-            &unit.id,
-            &alice,
-            &NewUnitReview {
-                scheduled_date: "2026-11-24".to_owned(),
-                interval_days: 1,
-            },
-            None,
-        )
+    let review = schedule(&test, &course.id, &unit.id, &alice, "2026-11-24", 1)
         .await
         .expect("review");
-    let note = test
-        .create_unit_note(
-            &course.id,
-            &unit.id,
-            &alice,
-            &NewUnitNote {
-                kind: UnitNoteKind::Review,
-                content: "Remember invariant".to_owned(),
-            },
-        )
-        .await
-        .expect("note");
+    let note = note(
+        &test,
+        &course.id,
+        &unit.id,
+        &alice,
+        UnitNoteKind::Review,
+        "Remember invariant",
+    )
+    .await
+    .expect("note");
 
     // Soft-delete unit: hidden from reads, still in DB.
     test.delete_block(&unit.id, &alice).await.expect("trashed");
@@ -525,42 +511,22 @@ async fn trash_preserves_and_permanent_purge_cleans_reviews_and_notes() {
 #[tokio::test]
 async fn notify_due_review_is_atomic_and_deduplicated() {
     let test = common::setup().await;
-    let alice = common::user(&test, "alice").await;
-    let bob = common::user(&test, "bob").await;
-    common::works_in(&test, &test.workspace_id, &alice).await;
-    common::works_in(&test, &test.workspace_id, &bob).await;
+    let alice = learner(&test, "alice").await;
+    let bob = learner(&test, "bob").await;
 
     let course = create_course(&test, &test.workspace_id, &alice, "Course").await;
     save_role(&test, &course.id, &bob, Some(ContainerRole::Editor)).await;
     let unit = create_item(&test, &course.id, UnitKind::Unit, "U1", &alice).await;
 
-    test.schedule_unit_review(
-        &course.id,
-        &unit.id,
-        &alice,
-        &NewUnitReview {
-            scheduled_date: "2026-11-24".to_owned(),
-            interval_days: 1,
-        },
-        None,
-    )
-    .await
-    .expect("review");
+    schedule(&test, &course.id, &unit.id, &alice, "2026-11-24", 1)
+        .await
+        .expect("review");
 
     // Un-enrolled learners' overdue reviews must be filtered out in SQL so they cannot
     // starve other learners' due-review notifications.
-    test.schedule_unit_review(
-        &course.id,
-        &unit.id,
-        &bob,
-        &NewUnitReview {
-            scheduled_date: "2026-11-20".to_owned(),
-            interval_days: 1,
-        },
-        None,
-    )
-    .await
-    .expect("bob review");
+    schedule(&test, &course.id, &unit.id, &bob, "2026-11-20", 1)
+        .await
+        .expect("bob review");
     save_role(&test, &course.id, &bob, None).await;
 
     let due = test
@@ -654,26 +620,16 @@ async fn cross_org_rls_and_workspace_removal_cleanup() {
     let unit = create_item(&test, &course.id, UnitKind::Unit, "U1", &alice).await;
 
     for learner in [&alice, &admin] {
-        test.schedule_unit_review(
+        schedule(&test, &course.id, &unit.id, learner, "2026-11-24", 1)
+            .await
+            .expect("review");
+        note(
+            &test,
             &course.id,
             &unit.id,
             learner,
-            &NewUnitReview {
-                scheduled_date: "2026-11-24".to_owned(),
-                interval_days: 1,
-            },
-            None,
-        )
-        .await
-        .expect("review");
-        test.create_unit_note(
-            &course.id,
-            &unit.id,
-            learner,
-            &NewUnitNote {
-                kind: UnitNoteKind::Question,
-                content: "personal".to_owned(),
-            },
+            UnitNoteKind::Question,
+            "personal",
         )
         .await
         .expect("note");

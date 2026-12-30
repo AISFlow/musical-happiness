@@ -2,16 +2,50 @@
 //! as the rules before it leave it, and each change the doing of the rule that made it.
 
 use fvoci_model::{
-    AutomationDryRunRequest, AutomationEffect, AutomationPause, AutomationRunOutcome,
-    AutomationRunReason, Block, BlockPatch, BlockPatchBatch, BlockType, Body, BodyChange,
-    CardRevertBatch, CardRevertItem, ContainerPatch, DoneWhen, DryRunVerdict, PropertyChanges,
-    UserSettingsPatch, new_id,
+    Automation, AutomationDryRun, AutomationDryRunRequest, AutomationEffect, AutomationPause,
+    AutomationRun, AutomationRunOutcome, AutomationRunReason, Block, BlockPatch, BlockPatchBatch,
+    BlockType, Body, BodyChange, CardRevertBatch, CardRevertItem, ContainerPatch, DoneWhen,
+    DryRunVerdict, PropertyChanges, UserSettingsPatch, new_id,
 };
 use fvoci_store::ByAgent;
 use serde_json::json;
 
-use crate::board_automations::{events, moves_bugs, scene, value};
+use crate::board_automations::{Scene, events, moves_bugs, scene, value};
 use crate::common;
+
+/// What the rules of the board would do to the card if it became a bug.
+async fn dry_run_as_a_bug(scene: &Scene, card: &Block) -> AutomationDryRun {
+    let request = AutomationDryRunRequest {
+        card_id: card.id.clone(),
+        properties: Some(serde_json::from_value(json!({"kind": "bug"})).expect("values")),
+    };
+    scene
+        .test
+        .dry_run_board_automations(&scene.board_id, &request)
+        .await
+        .expect("a dry run")
+}
+
+/// The last runs of a rule, the newest first: `read` says which log it is when the store
+/// refuses to read it.
+async fn log_of(scene: &Scene, rule: &Automation, read: &str) -> Vec<AutomationRun> {
+    scene
+        .test
+        .board_automation_runs(&scene.board_id, &rule.id, 10)
+        .await
+        .expect(read)
+}
+
+/// A patch that makes a card a bug.
+fn makes_a_bug() -> BlockPatch {
+    BlockPatch {
+        property_changes: PropertyChanges {
+            updated: serde_json::from_value(json!({"kind": "bug"})).expect("an object"),
+            ..PropertyChanges::default()
+        },
+        ..BlockPatch::default()
+    }
+}
 
 /// "Give" gives the card to Ann and moves it to doing; "Tell" tells its assignees and
 /// moves it to done. Tell plans on the card as Give leaves it, so Ann is told; the card
@@ -208,15 +242,7 @@ async fn a_rule_tells_those_of_its_people_who_read_the_board_and_says_who() {
     let told = AutomationEffect::Notified {
         user_ids: vec![ann.clone()],
     };
-    let request = AutomationDryRunRequest {
-        card_id: card.id.clone(),
-        properties: Some(serde_json::from_value(json!({"kind": "bug"})).expect("values")),
-    };
-    let dry = scene
-        .test
-        .dry_run_board_automations(&scene.board_id, &request)
-        .await
-        .expect("a dry run");
+    let dry = dry_run_as_a_bug(&scene, &card).await;
     assert_eq!(dry.rules[0].effects, std::slice::from_ref(&told));
     assert_eq!(
         dry.rules[1].effects,
@@ -234,11 +260,7 @@ async fn a_rule_tells_those_of_its_people_who_read_the_board_and_says_who() {
             }],
         ),
     ] {
-        let runs = scene
-            .test
-            .board_automation_runs(&scene.board_id, &rule.id, 10)
-            .await
-            .expect("the log");
+        let runs = log_of(&scene, rule, "the log").await;
         assert_eq!(runs[0].effects, effects, "{}", rule.settings.name);
     }
     let outbox = scene
@@ -287,23 +309,9 @@ async fn a_rule_tells_nobody_who_switched_its_notices_off() {
     let told = |users: &[&String]| AutomationEffect::Notified {
         user_ids: users.iter().map(|user| (*user).clone()).collect(),
     };
-    let request = AutomationDryRunRequest {
-        card_id: card.id.clone(),
-        properties: Some(serde_json::from_value(json!({"kind": "bug"})).expect("values")),
-    };
-    let dry = scene
-        .test
-        .dry_run_board_automations(&scene.board_id, &request)
-        .await
-        .expect("a dry run");
+    let dry = dry_run_as_a_bug(&scene, &card).await;
     assert_eq!(dry.rules[0].effects, [told(&[&ann])]);
-    let to_bug = BlockPatch {
-        property_changes: PropertyChanges {
-            updated: serde_json::from_value(json!({"kind": "bug"})).expect("an object"),
-            ..PropertyChanges::default()
-        },
-        ..BlockPatch::default()
-    };
+    let to_bug = makes_a_bug();
     scene
         .test
         .patch_blocks_renumbering(
@@ -321,11 +329,7 @@ async fn a_rule_tells_nobody_who_switched_its_notices_off() {
         .await
         .expect("Bo switches them on");
     scene.set(&card.id, json!({"kind": "idea"})).await;
-    let runs = scene
-        .test
-        .board_automation_runs(&scene.board_id, &rule.id, 10)
-        .await
-        .expect("the log");
+    let runs = log_of(&scene, &rule, "the log").await;
     let mut both = [&ann, &bo];
     both.sort();
     assert_eq!(runs[2].effects, [told(&[&ann])], "first card while Bo off");
@@ -389,17 +393,7 @@ async fn a_suspended_owner_or_assignee_pauses_the_rule() {
     suspend_user(&scene, &suspended_target).await;
 
     let (card, _) = scene.card("Crash", json!({"status": "todo"})).await;
-    let dry = scene
-        .test
-        .dry_run_board_automations(
-            &scene.board_id,
-            &AutomationDryRunRequest {
-                card_id: card.id.clone(),
-                properties: Some(serde_json::from_value(json!({"kind": "bug"})).expect("map")),
-            },
-        )
-        .await
-        .expect("dry run");
+    let dry = dry_run_as_a_bug(&scene, &card).await;
     assert_eq!(dry.rules[0].verdict, DryRunVerdict::Paused);
     assert_eq!(dry.rules[1].verdict, DryRunVerdict::Paused);
 
@@ -445,17 +439,7 @@ async fn a_suspended_reader_is_told_nothing() {
     suspend_user(&scene, &suspended_reader).await;
 
     let (card, _) = scene.card("Crash", json!({"status": "todo"})).await;
-    let dry = scene
-        .test
-        .dry_run_board_automations(
-            &scene.board_id,
-            &AutomationDryRunRequest {
-                card_id: card.id.clone(),
-                properties: Some(serde_json::from_value(json!({"kind": "bug"})).expect("map")),
-            },
-        )
-        .await
-        .expect("dry run");
+    let dry = dry_run_as_a_bug(&scene, &card).await;
     assert_eq!(
         dry.rules[0].effects,
         [AutomationEffect::Notified {
@@ -464,11 +448,7 @@ async fn a_suspended_reader_is_told_nothing() {
     );
 
     scene.set(&card.id, json!({"kind": "bug"})).await;
-    let notify_runs = scene
-        .test
-        .board_automation_runs(&scene.board_id, &notifies.id, 10)
-        .await
-        .expect("runs");
+    let notify_runs = log_of(&scene, &notifies, "runs").await;
     assert_eq!(
         notify_runs[0].effects,
         [AutomationEffect::Notified {
@@ -510,13 +490,7 @@ async fn a_rule_fired_by_an_agent_carries_no_agent_token_name() {
         token_name: "CI Bot",
         notify_self: true,
     });
-    let patch = BlockPatch {
-        property_changes: PropertyChanges {
-            updated: serde_json::from_value(json!({"kind": "bug"})).expect("an object"),
-            ..PropertyChanges::default()
-        },
-        ..BlockPatch::default()
-    };
+    let patch = makes_a_bug();
     agent
         .patch_block_renumbering(&card.id, &patch, &scene.admin, None)
         .await
@@ -568,17 +542,7 @@ async fn clearing_an_absent_property_leaves_the_card_and_its_editor_alone() {
         }))
         .await;
     let (card, _) = scene.card("Crash", json!({"status": "todo"})).await;
-    let dry = scene
-        .test
-        .dry_run_board_automations(
-            &scene.board_id,
-            &AutomationDryRunRequest {
-                card_id: card.id.clone(),
-                properties: Some(serde_json::from_value(json!({"kind": "bug"})).expect("map")),
-            },
-        )
-        .await
-        .expect("dry run");
+    let dry = dry_run_as_a_bug(&scene, &card).await;
     assert_eq!(dry.rules[0].verdict, DryRunVerdict::Fires);
     assert!(
         dry.rules[0].effects.is_empty(),
@@ -593,11 +557,7 @@ async fn clearing_an_absent_property_leaves_the_card_and_its_editor_alone() {
     );
     let stored = scene.test.get_block(&card.id).await.expect("stored card");
     assert_eq!(stored.modified_by, scene.admin);
-    let runs = scene
-        .test
-        .board_automation_runs(&scene.board_id, &rule.id, 10)
-        .await
-        .expect("runs");
+    let runs = log_of(&scene, &rule, "runs").await;
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].outcome, AutomationRunOutcome::Applied);
     assert!(runs[0].effects.is_empty(), "{:?}", runs[0].effects);
@@ -728,11 +688,7 @@ async fn coalesced_automation_notifications_attribute_to_the_final_rule() {
     let (card, _) = scene.card("Coalesce", json!({})).await;
     scene.set(&card.id, json!({"kind": "bug"})).await;
 
-    let first_runs = scene
-        .test
-        .board_automation_runs(&scene.board_id, &first.id, 10)
-        .await
-        .expect("first runs");
+    let first_runs = log_of(&scene, &first, "first runs").await;
     assert_eq!(
         first_runs[0].effects,
         [AutomationEffect::Notified {
@@ -740,11 +696,7 @@ async fn coalesced_automation_notifications_attribute_to_the_final_rule() {
         }],
         "First must only claim bob after Second supersedes ann"
     );
-    let second_runs = scene
-        .test
-        .board_automation_runs(&scene.board_id, &second.id, 10)
-        .await
-        .expect("second runs");
+    let second_runs = log_of(&scene, &second, "second runs").await;
     assert_eq!(
         second_runs[0].effects,
         [AutomationEffect::Notified {
@@ -774,13 +726,7 @@ async fn batch_patch_turning_card_into_template_fires_no_rule() {
     let moves = scene.make(moves_bugs()).await;
     let (card, _) = scene.card("Soon template", json!({"status": "todo"})).await;
 
-    let make_bug = BlockPatch {
-        property_changes: PropertyChanges {
-            updated: serde_json::from_value(json!({"kind": "bug"})).expect("an object"),
-            ..PropertyChanges::default()
-        },
-        ..BlockPatch::default()
-    };
+    let make_bug = makes_a_bug();
     let mut make_template = BlockPatch::default();
     make_template
         .updated_fields

@@ -96,6 +96,20 @@ fn open(config: &mut fvoci_server::config::Configuration) {
     "open".clone_into(&mut config.org_creation);
 }
 
+/// The rows of a table written as text: its lines but the empty ones and the comments,
+/// which begin with `#`.
+fn rows(table: &'static str) -> impl Iterator<Item = &'static str> {
+    table
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+}
+
+/// The names a list written as text holds: the words of its rows.
+fn names(list: &'static str) -> Vec<&'static str> {
+    rows(list).flat_map(str::split_whitespace).collect()
+}
+
 /// The complete problem response, except the two fields identifying this request.
 fn answer(response: &ApiResponse) -> (StatusCode, Value) {
     let mut body: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
