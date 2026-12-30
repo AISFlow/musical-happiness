@@ -56,7 +56,10 @@ export async function readsTriage(played: Played): Promise<void> {
   await expect(count.textContent).toMatch(new RegExp(String.raw`\b${String(CHOSEN_CARDS)}(?!\d)`));
 }
 
-/** Unfolds the year of the catalog, and narrows the shelf under it to one of its regions. */
+/**
+ * Unfolds the year of the catalog, and narrows the shelf under it to one of its regions. On a phone
+ * the year is longer than the pane, and is shown at its end, where it is exported.
+ */
 export const openRecap: Opener = async (root, signal) => {
   const recap = await waitForSelector(root, byId('catalog-recap'), signal);
   const fold = await waitForSelector(recap, 'button', signal);
@@ -65,6 +68,7 @@ export const openRecap: Opener = async (root, signal) => {
   await clickTrigger(root, `${byId('catalog-recap-region')}:enabled`, signal);
   await waitForSelector(root, `${byId('catalog-recap-region')}[aria-pressed="true"]`, signal);
   reveal(recap);
+  await bringToView(recap, 'catalog-recap-export', signal);
 };
 
 /**
