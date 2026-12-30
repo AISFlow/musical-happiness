@@ -8,6 +8,12 @@
 //! of it, is one line: it counts how many times it happened and who did it, and names
 //! the latest of it.
 
+mod newest;
+
+pub(crate) use newest::keep_newest_of_each;
+#[cfg(feature = "test-util")]
+pub(crate) use newest::oldest_over_sql;
+
 use fvoci_model::{NotificationKind, new_id};
 
 use crate::Store;
@@ -18,6 +24,10 @@ use crate::notifications::kind_from_row;
 /// The most people a line names as having done what it tells of: past them it counts
 /// the times, and names no one more.
 const MOST_DOERS: usize = 100;
+
+/// The order the notifications of a person go in where they have more than they may:
+/// those that were read before those that were not, the oldest first.
+const OLDEST_FIRST: &str = "CASE WHEN read_at IS NULL THEN 1 ELSE 0 END, updated_at, id";
 
 /// A row of the list, as the worker reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -393,10 +403,7 @@ pub(crate) async fn keep_newest(
             " AND id IN (SELECT id FROM notifications WHERE recipient_id = ",
             Id(user_id),
         )
-        .push_bind(
-            " ORDER BY CASE WHEN read_at IS NULL THEN 1 ELSE 0 END, updated_at, id LIMIT ",
-            over,
-        )
+        .push_bind([" ORDER BY ", OLDEST_FIRST, " LIMIT "], over)
         .push(")");
     scope.execute(sql).await?;
     Ok(())
