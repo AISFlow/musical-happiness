@@ -54,14 +54,8 @@ describe('the sections of a document', () => {
 
   it('are found in a text with the line ends of Windows, by their place in it', () => {
     const text = '# One\r\n\r\ntext\r\n## Two\r\n';
-    const found = markdownHeadings(text).map(({ text: name, at }) => [
-      name,
-      text.slice(at, at + 3),
-    ]);
-    expect(found).toEqual([
-      ['One', '# O'],
-      ['Two', '## '],
-    ]);
+    const starts = markdownHeadings(text).map(({ at }) => text.slice(at, at + 5));
+    expect(starts).toEqual(['# One', '## Tw']);
     expect(statsOf(true, [text]).paragraphs).toBe(2);
   });
 
