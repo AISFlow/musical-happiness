@@ -147,6 +147,11 @@ Part 3 실전
       ['01강 극한 | 58 minutes'],
     ],
     [
+      'the names of columns written with a space, and a title that begins like one',
+      '번호\t강의 제목\t강의 시간\t수강\n1강\t강의 시간 관리법\t20분',
+      ['1강 강의 시간 관리법 | 20 minutes'],
+    ],
+    [
       'a length in any cell, minutes before pages',
       '03\t미분\t48분\t김선생\n1강\t지수\t58분\t32쪽\n2강\t로그\t32쪽\t58분\n3강\t합\t32쪽',
       [

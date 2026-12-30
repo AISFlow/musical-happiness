@@ -43,6 +43,8 @@ const COLUMN_NAMES = new Set(
     ' ',
   ),
 );
+const isColumnName = (cell: string): boolean =>
+  COLUMN_NAMES.has(cell.toLowerCase().replaceAll(' ', ''));
 /** What only a button beside a lecture says, wherever it stands. */
 const PRESSED = '수강하기 학습하기 재생하기 바로보기 이어보기 다시보기 강의보기'.split(' ');
 /** Cells and lines that are buttons beside a lecture, and say nothing of it. */
@@ -243,7 +245,7 @@ function cellsOf(raw: string): string[] {
     .split('\t')
     .map((cell) => cell.replace(/\s+/g, ' ').trim())
     .filter((cell) => cell !== '' && !isButton(cell) && !DATE_RATE_OR_NONE.test(plainOf(cell)));
-  const named = cells.length > 1 && cells.every((cell) => COLUMN_NAMES.has(cell.toLowerCase()));
+  const named = cells.length > 1 && cells.every(isColumnName);
   return named ? [] : cells;
 }
 
