@@ -63,6 +63,7 @@
   let contentsButton = $state<HTMLElement | null>(null);
   /** Whether the contents are shown: a column on a wide screen, a drawer on a narrow one. */
   const contentsVisible = $derived(wide.current ? contentsOpen : drawerOpen);
+  const drawerCovers = $derived(drawerOpen && !wide.current);
 
   nameWindow(() => [view.page?.title, title]);
 
@@ -231,9 +232,19 @@
           hidden={!contentsVisible}
           data-print-hide
         >
-          <SiteContents tree={view.tree} {current} {hrefOf} onopen={openPage} />
+          <SiteContents
+            tree={view.tree}
+            {current}
+            {hrefOf}
+            sections={view.sections}
+            covers={drawerCovers}
+            onopen={openPage}
+            onclose={() => {
+              drawerOpen = false;
+            }}
+          />
         </nav>
-        <main class="main" inert={drawerOpen && !wide.current}>
+        <main class="main" inert={drawerCovers}>
           <LazyView chunk={articleChunk}>
             {#snippet children(SiteArticle)}
               <SiteArticle {view} {slug} {shell} {entries} {current} {hrefOf} onopen={openPage} />
