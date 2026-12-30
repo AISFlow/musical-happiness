@@ -6,7 +6,7 @@
  * DOM (`editor.view.dom`) is read; `renderBody` draws the same document; both
  * are reduced to a plain shape (element names in order, text, attributes,
  * classes, and whether a checkbox is ticked) and the shapes must be equal.
- * The documents are the 58 that the built-in templates hold and the ones in
+ * The documents are the 138 that the built-in templates hold and the ones in
  * tests/support/body-docs.ts for everything the templates do not use.
  *
  * A formula and a diagram are compared as the places both sides make for
@@ -442,8 +442,8 @@ function expectSameShape(doc: DocNode): void {
 const templates = templateDocuments();
 
 describe('the view draws what the editor draws', () => {
-  it('has the 110 documents of the built-in templates to compare', () => {
-    expect(templates).toHaveLength(110);
+  it('has the 138 documents of the built-in templates to compare', () => {
+    expect(templates).toHaveLength(138);
   });
 
   it.each(
@@ -475,7 +475,7 @@ describe('the view draws what the editor draws', () => {
 
   it('compared every document', () => {
     expect(compared.documents).toBe(
-      110 + Object.keys(HAND_MADE).length + Object.keys(WITH_DIAGRAMS).length + 1,
+      138 + Object.keys(HAND_MADE).length + Object.keys(WITH_DIAGRAMS).length + 1,
     );
   });
 

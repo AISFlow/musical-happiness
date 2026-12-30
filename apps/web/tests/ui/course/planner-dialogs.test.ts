@@ -3,16 +3,20 @@
  * counted from, and the day that holds more than was meant. Many lectures made at once
  * (`BulkLectureDialog`): what is refused before anything is made,
  * what is left of a batch that stopped, a create whose answer was lost, an opening closed on a
- * batch under way, and the one step of undo that a batch is.
+ * batch under way, and the one step of undo that a batch is. And the row of a lecture: the
+ * schedule's (`ScheduleLectureRow`) in a space of one's own, and today's (`LearningTodayView`).
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
 import BulkLectureDialog from '$lib/features/course/BulkLectureDialog.svelte';
 import CourseScheduleDialog from '$lib/features/course/CourseScheduleDialog.svelte';
+import CourseScheduleTab from '$lib/features/course/CourseScheduleTab.svelte';
+import LearningTodayView from '$lib/features/course/LearningTodayView.svelte';
 import { comparePlaces } from '$lib/logic/page-tree.ts';
 import { BackendError } from '$lib/state/backend.ts';
 import type { CourseStore } from '$lib/state/course.svelte.ts';
+import { LearningTodayStore } from '$lib/state/learning-today.svelte.ts';
 
 import { settle } from '../../state/support.ts';
 
@@ -81,6 +85,12 @@ describe('the schedule being set', () => {
     expect(screen.getByTestId('pace-goal-peak')).toHaveTextContent('1시간 3분');
     await fireEvent.input(perDay, { target: { value: '90' } });
     expect(screen.queryByTestId('pace-goal-peak')).toBeNull();
+    // One a day, and two of them on the first: in the words of the redistribution.
+    await fireEvent.change(kind, { target: { value: 'lectures' } });
+    await fireEvent.input(perDay, { target: { value: '1' } });
+    expect(screen.getByTestId('pace-goal-peak')).toHaveTextContent(
+      '하루 최대 2강 · 실소요 1시간 3분',
+    );
   });
 });
 
@@ -89,6 +99,11 @@ describe('what is listed', () => {
     await openDialog();
     await paste(Array.from({ length: 151 }, (_, at) => `${at + 1}강 58분`).join('\n'));
     expect(screen.getByTestId('bulk-too-many')).toHaveTextContent('강의 150개');
+    expect(screen.getByTestId('bulk-submit')).toBeDisabled();
+
+    // Two lectures only, with more lines between them than are read.
+    await paste(`1강 극한\n${'58분\n'.repeat(4_000)}2강 연속`);
+    expect(screen.getByTestId('bulk-too-many')).toBeInTheDocument();
     expect(screen.getByTestId('bulk-submit')).toBeDisabled();
 
     await paste('1강 극한 58분');
@@ -299,4 +314,84 @@ describe('a batch', () => {
     expect(added(store)).toEqual(made);
     expect(store.units.map((unit) => unit.id)).toEqual(ids);
   });
+});
+
+describe('a lecture’s row in a space of one’s own', () => {
+  it('gives the lecture its one date, as its page does, whichever way it is moved', async () => {
+    const { store } = await openCourse(true);
+    render(CourseScheduleTab, {
+      props: { course: store, unitHref: () => '#', onOpenUnit: vi.fn(), onBulkAdd: vi.fn() },
+    });
+    const id = (title: string): string => store.units.find((one) => one.title === title)?.id ?? '';
+    const inRow = (title: string, control: string) => {
+      const row = document.querySelector<HTMLElement>(`[data-unit="${id(title)}"]`);
+      return within(row ?? document.body).queryByTestId<HTMLInputElement>(control);
+    };
+    const press = (title: string, control: string) =>
+      fireEvent.click(inRow(title, control) ?? document.body);
+    const isGiven = (title: string, date: string | null) =>
+      waitFor(() => {
+        const dates = { scheduledDate: date, myPlannedDate: null, effectiveDate: date };
+        expect(store.schedule.unit(id(title))).toMatchObject(dates);
+        // What its page shows is the unit's own.
+        expect(store.units.find((one) => one.title === title)?.scheduledDate ?? null).toBe(date);
+        expect(inRow(title, 'plan-my-date')).toHaveValue(date ?? '');
+      });
+    const isTold = (words: string) =>
+      waitFor(() => {
+        expect(screen.getByTestId('plan-told')).toHaveTextContent(words);
+      });
+    await isGiven('01강 극한', day(-2));
+
+    // A day of the reader's own, as Today gives one, would go on hiding the date written here.
+    await store.schedule.setUnitPlannedDate(id('01강 극한'), day(1));
+    await settle();
+    expect(inRow('01강 극한', 'plan-my-date')).toHaveValue(day(1));
+    await press('01강 극한', 'plan-to-today');
+    await isGiven('01강 극한', day(0));
+    await isTold(day(0));
+
+    await press('02강 연속', 'plan-next-day');
+    await isGiven('02강 연속', day(1));
+    const field = inRow('04강 적분', 'plan-my-date') ?? document.body;
+    await fireEvent.input(field, { target: { value: day(7) } });
+    await fireEvent.keyDown(field, { key: 'Enter' });
+    await isGiven('04강 적분', day(7));
+
+    await press('01강 극한', 'plan-clear-date');
+    await isGiven('01강 극한', null);
+    expect(inRow('01강 극한', 'plan-clear-date')).toBeNull();
+    await isTold('01강 극한: 날짜 없음');
+  });
+});
+
+it('shows in either list of today where a lecture was paused, and nothing where it was not', async () => {
+  const { store, workspace, backend, spaceId } = await openCourse();
+  const id = (title: string): string => store.units.find((one) => one.title === title)?.id ?? '';
+  await backend.course.patchUnit(store.courseId, id('04강 적분'), { scheduledDate: day(0) });
+  for (const [title, lastPosition] of [
+    ['01강 극한', 'p.118'],
+    ['02강 연속', '24:15'],
+  ] as const) {
+    await backend.course.putUnitProgress(store.courseId, id(title), { lastPosition });
+  }
+  const learning = new LearningTodayStore(workspace);
+  await learning.load(spaceId);
+  const links = { unitHref: () => '#', onOpenUnit: vi.fn(), onRefresh: vi.fn() };
+  render(LearningTodayView, {
+    props: { store: learning, workspaceId: spaceId, timeZone: 'UTC', ...links },
+  });
+  const shown = (kind: string): (string | undefined)[][] =>
+    screen
+      .getAllByTestId(`learning-${kind}-item`)
+      .map((item) =>
+        ['learning-item-title', 'learning-item-position'].map((part) =>
+          within(item).queryByTestId(part)?.textContent.replace(/\s+/g, ' ').trim(),
+        ),
+      );
+  expect(shown('overdue')).toEqual([['01강 극한', '마지막 위치 p.118']]);
+  expect(shown('today')).toEqual([
+    ['02강 연속', '마지막 위치 24:15'],
+    ['04강 적분', undefined],
+  ]);
 });

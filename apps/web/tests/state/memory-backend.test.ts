@@ -601,7 +601,7 @@ describe('a copy of a board', () => {
 describe('the seed made of the boards of `seed/`', () => {
   it('holds every English board as a live board the reader is on, plus localized built-in templates', async () => {
     const templates = await loadTemplates();
-    expect(templates).toHaveLength(18);
+    expect(templates).toHaveLength(20);
     const { backend, world } = setup(templates);
     const [workspace] = await backend.workspaces();
     const workspaceId = workspace?.id ?? '';
@@ -631,7 +631,6 @@ describe('the seed made of the boards of `seed/`', () => {
 
       // Unsupported browser language under 'auto' falls back to English.
       const enTemplates = await backend.templates(workspaceId);
-      expect(enTemplates).toHaveLength(8);
       expect(
         enTemplates.every((t) => t.isBuiltin === true && t.properties.templateLanguage === 'en'),
       ).toBe(true);
@@ -644,6 +643,7 @@ describe('the seed made of the boards of `seed/`', () => {
         'customer-contacts',
         'study-notes',
         'course-study-plan',
+        'csat-lecture-planner',
       ]);
       const enWelcomeId = await backend.onboard(workspaceId);
       const enWelcome = await backend.container(enWelcomeId);
@@ -657,7 +657,7 @@ describe('the seed made of the boards of `seed/`', () => {
       // Regional browser tag ('ko-KR') under 'auto' selects Korean.
       spy.mockReturnValue(['ja', 'ko-KR', 'en']);
       const autoKoTemplates = await backend.templates(workspaceId);
-      expect(autoKoTemplates).toHaveLength(8);
+      expect(autoKoTemplates).toHaveLength(9);
       expect(autoKoTemplates.every((t) => t.properties.templateLanguage === 'ko')).toBe(true);
       expect(autoKoTemplates[0]?.title).toBe('FVOCI 시작하기');
 
@@ -673,12 +673,12 @@ describe('the seed made of the boards of `seed/`', () => {
 
       await backend.patchSettings({ language: 'ko' });
       const koTemplates = await backend.templates(workspaceId);
-      expect(koTemplates).toHaveLength(8);
+      expect(koTemplates).toHaveLength(9);
       expect(
         koTemplates.every((t) => t.isBuiltin === true && t.properties.templateLanguage === 'ko'),
       ).toBe(true);
       expect(koTemplates[0]?.title).toBe('FVOCI 시작하기');
-      expect(koTemplates.at(-1)?.title).toBe('2주 집중 학습 계획');
+      expect(koTemplates.at(-1)?.title).toBe('수능·모의고사 인강 완강 플래너');
       const koWelcomeId = await backend.onboard(workspaceId);
       const koWelcome = await backend.container(koWelcomeId);
       expect(koWelcome.title).toBe('FVOCI 시작하기');

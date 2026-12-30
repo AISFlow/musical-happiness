@@ -17,7 +17,7 @@ use crate::common::{
 use crate::steps::Steps;
 
 /// How many built-in templates there are, and in how many languages each is written.
-const TEMPLATES: usize = 9;
+const TEMPLATES: usize = 10;
 const LANGUAGES: usize = 2;
 
 /// A server with the built-in templates and the users of the tests.
@@ -262,7 +262,7 @@ fn template_folder() -> std::path::PathBuf {
 }
 
 /// The built-in template files (`assets/templates/`), in the order of their names.
-fn template_files() -> Vec<Value> {
+pub(crate) fn template_files() -> Vec<Value> {
     let entries = std::fs::read_dir(template_folder()).expect("the folder of the templates");
     let paths = entries.map(|entry| entry.expect("an entry").path());
     let mut paths: Vec<_> = paths

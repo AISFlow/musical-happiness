@@ -7,8 +7,10 @@ import { describe, expect, it } from 'vitest';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { UNIT_AMOUNT_MAX } from '$lib/logic/course-schedule.ts';
 import {
+  isPastLastLine,
   isTooMany,
   LECTURE_BATCH_MAX,
+  LECTURE_SYLLABUS_MAX_LINES,
   lectureSeries,
   parseLectureSyllabus,
   readStudyAmount,
@@ -225,6 +227,21 @@ Part 3 실전
     expect(isTooMany(syllabusTotals(parseLectureSyllabus(rows(150), null)))).toBe(false);
     const chapters = Array.from({ length: 300 }, (_, at) => `${at + 1}장. 제목`).join('\n');
     expect(isTooMany(syllabusTotals(parseLectureSyllabus(chapters, null)))).toBe(true);
+  });
+
+  it('reads no line past the last of a paste whose lines make no lecture', () => {
+    const lines = (count: number): string => '58분\n\n'.repeat(count);
+    const from = performance.now();
+    expect(parseLectureSyllabus(lines(300_000), null)).toEqual([]);
+    expect(isPastLastLine(lines(300_000))).toBe(true);
+    // Some 10 ms, where all of them took 760: the bound is for a loaded machine.
+    expect(performance.now() - from).toBeLessThan(200);
+
+    const upTo = lines(LECTURE_SYLLABUS_MAX_LINES - 1);
+    expect(parseLectureSyllabus(`${upTo}1강 극한`, null)).toHaveLength(1);
+    expect(isPastLastLine(`${upTo}1강 극한\n\n`)).toBe(false);
+    expect(parseLectureSyllabus(`${upTo}58분\n1강 극한`, null)).toEqual([]);
+    expect(isPastLastLine(`${upTo}58분\n1강 극한`)).toBe(true);
   });
 
   it('reads every preset whole: chapters with lectures, and an amount for each', () => {

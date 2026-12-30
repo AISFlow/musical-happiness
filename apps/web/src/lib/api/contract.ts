@@ -20194,6 +20194,11 @@ export interface components {
             courseTitle: string;
             /** @description Effective date (`myPlannedDate` if set, otherwise `scheduledDate`). */
             effectiveDate: string;
+            /**
+             * @description Where the caller last stopped reading or watching the unit, at most 256 characters
+             *     (`UnitProgress.lastPosition`); omitted when none is saved.
+             */
+            lastPosition?: string | null;
             /** @description Caller's personal planned date (`YYYY-MM-DD`) on the unit, if any. */
             myPlannedDate: string | null;
             /** @description Identifier of the chapter holding this unit; empty for a top-level unit. */
@@ -27060,7 +27065,8 @@ export interface components {
         };
         /**
          * @description A trip's expenses summed in every currency, by category and by day, against its
-         *     budget, with each traveler's balance and the fewest transfers that settle them.
+         *     budget, with each traveler's balance and the transfers that settle them, made by the
+         *     largest debtor paying the largest creditor first.
          */
         TripSettlementSummary: {
             /**
@@ -27158,7 +27164,8 @@ export interface components {
             settings: components["schemas"]["TripSettings"];
             /**
              * @description Totals per currency, category and day, the budget, each traveler's balance and the
-             *     fewest transfers that settle them.
+             *     transfers that settle them, made by the largest debtor paying the largest creditor
+             *     first.
              */
             settlement: components["schemas"]["TripSettlementSummary"];
             /** @description Travelers ordered by `(sortOrder, id)`. */
@@ -41213,7 +41220,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The request has an `If-Unmodified-Since` before `Last-Modified`. */
+            /** @description The request has an `If-Match` that does not name the file's `ETag` (compared strongly: a weak tag names none) and is not `*`; or it has no `If-Match`, and an `If-Unmodified-Since` before `Last-Modified`. */
             412: {
                 headers: {
                     [name: string]: unknown;

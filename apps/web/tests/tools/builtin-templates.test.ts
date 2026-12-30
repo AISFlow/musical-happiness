@@ -131,7 +131,7 @@ const byLanguage = (language: string): BuiltinTemplate[] =>
 describe('the built-in templates', () => {
   const everything = JSON.stringify(templates);
 
-  it('are nine in each language, with personal and shared welcome boards and the course template', () => {
+  it('are ten in each language, with personal and shared welcome boards and the course templates', () => {
     for (const language of LANGUAGES) {
       const written = byLanguage(language);
       expect(written.map((template) => template.key)).toEqual([
@@ -144,15 +144,15 @@ describe('the built-in templates', () => {
         'customer-contacts',
         'study-notes',
         'course-study-plan',
+        'csat-lecture-planner',
       ]);
-      expect(written.filter((template) => template.onboarding).map((t) => t.key)).toEqual([
-        'welcome',
-      ]);
+      const onboarding = written.filter((template) => template.onboarding);
+      expect(onboarding.map(({ key }) => key)).toEqual(['welcome']);
     }
-    expect(templates).toHaveLength(9 * LANGUAGES.length);
+    expect(templates).toHaveLength(10 * LANGUAGES.length);
   });
 
-  it('hold 50 cards, 34 views, 2 chapters, and 5 units in each language, each body accepted by the validator', () => {
+  it('hold 50 cards, 34 views, 6 chapters, and 19 units in each language, each body accepted by the validator', () => {
     for (const language of LANGUAGES) {
       const cards = byLanguage(language).flatMap((template) => template.cards);
       expect(cards).toHaveLength(50);
@@ -160,8 +160,8 @@ describe('the built-in templates', () => {
       expect(byLanguage(language).flatMap((template) => template.views)).toHaveLength(34);
       const chapters = byLanguage(language).flatMap((template) => template.chapters ?? []);
       const units = byLanguage(language).flatMap((template) => template.units ?? []);
-      expect(chapters).toHaveLength(2);
-      expect(units).toHaveLength(5);
+      expect(chapters).toHaveLength(6);
+      expect(units).toHaveLength(19);
       for (const unit of units) expect(validateDoc(unit.body), unit.title).toEqual([]);
     }
   });

@@ -29,6 +29,7 @@ import type {
   UnitProgress,
 } from './course-types.ts';
 import { isBackendError, type BackendError } from './problems.ts';
+import { scheduleTimeZone } from './schedule-day.svelte.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
 export interface CourseScheduleHost {
@@ -213,7 +214,7 @@ export class CourseScheduleState {
    */
   async currentToday(): Promise<CalendarDate | undefined> {
     const { workspace } = this.#host;
-    if (todayInTimeZone(Date.now(), workspace.settings.timeZone) === this.today) {
+    if (todayInTimeZone(Date.now(), scheduleTimeZone(workspace)) === this.today) {
       return parseCalendarDate(this.today);
     }
     try {

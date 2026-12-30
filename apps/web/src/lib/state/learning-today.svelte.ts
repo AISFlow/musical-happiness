@@ -14,6 +14,7 @@ import { addDays, parseCalendarDate, type CalendarDate } from '../logic/dates.ts
 import { AS_RECORDED, lecturePaceKey, lecturePaceOf } from '../logic/lecture-pacing.ts';
 
 import type { Courses, LearningTodayItem } from './course-types.ts';
+import { scheduleTimeZone } from './schedule-day.svelte.ts';
 import type { LoadStatus, Workspace } from './workspace.svelte.ts';
 
 export class LearningTodayStore {
@@ -138,7 +139,7 @@ export class LearningTodayStore {
    * another than the one it is of, as after a midnight.
    */
   async #currentToday(workspaceId: string): Promise<CalendarDate | undefined> {
-    const now = todayInTimeZone(Date.now(), this.workspace.settings.timeZone);
+    const now = todayInTimeZone(Date.now(), scheduleTimeZone(this.workspace));
     if (now === this.today) return now;
     return this.#read(workspaceId, (error) => {
       this.workspace.report('save', error);

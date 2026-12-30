@@ -3,7 +3,7 @@
  * redistribution, personal planned-date overrides, and workspace "today's
  * learning" tests across all time zones (`tools/test-zones.ts`).
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   deleteCourseSchedule,
@@ -37,9 +37,10 @@ import {
 } from '$lib/state/course-types.ts';
 import { CourseStore } from '$lib/state/course.svelte.ts';
 import { LearningTodayStore } from '$lib/state/learning-today.svelte.ts';
+import { scheduleTimeZone } from '$lib/state/schedule-day.svelte.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
 
-import { settle, setup } from './support.ts';
+import { browserTravelsTo, settle, setup } from './support.ts';
 
 const day = (iso: string): CalendarDate => {
   const parsed = parseCalendarDate(iso);
@@ -147,7 +148,8 @@ describe('course schedule API client', () => {
     ): Promise<T> => {
       calls.push({ path, params, options, ws: workspaceId });
       if (path === '/learning/today') {
-        return Promise.resolve({ today: '2026-05-05', todayUnits: [], overdueUnits: [] } as T);
+        const todayUnits = [{ unitId: 'u1', lastPosition: 'p.118' }, { unitId: 'u2' }];
+        return Promise.resolve({ today: '2026-05-05', todayUnits, overdueUnits: [] } as T);
       }
       if (path === '/courses/{courseId}/units/{unitId}/schedule') {
         return Promise.resolve({
@@ -172,7 +174,8 @@ describe('course schedule API client', () => {
     await redistributeCourseSchedule(request, 'ws1', 'c1', { fromDate: '2026-05-05' });
     await redistributeMyCourseSchedule(request, 'ws1', 'c1', { targetDate: '2026-05-12' });
     await putUnitSchedule(request, 'ws1', 'c1', 'u1', { plannedDate: null });
-    await getWorkspaceLearningToday(request, 'ws1');
+    const { todayUnits } = await getWorkspaceLearningToday(request, 'ws1');
+    expect(todayUnits.map((unit) => unit.lastPosition)).toEqual(['p.118', null]);
 
     expect(calls.map((c) => c.path)).toEqual([
       '/courses/{courseId}/schedule',
@@ -188,6 +191,14 @@ describe('course schedule API client', () => {
 });
 
 describe('in-memory course schedule contract & store integration', () => {
+  // The reader's zone is `auto`, the device's: the days below are counted in UTC.
+  beforeEach(() => {
+    browserTravelsTo('UTC');
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('enforces permissions, no auto-shift, personal isolation, chapter 400, and learningToday aggregation', async () => {
     const made = setup();
     // Seeded world timestamps reach Oct 2026, so start our monotonic clock in Nov 2026.
@@ -374,9 +385,59 @@ describe('in-memory course schedule contract & store integration', () => {
     const tpl = await made.backend.duplicateContainer(live.id, true, wsId);
     expect(tpl.isTemplate).toBe(true);
 
+    const [unit] = await made.backend.course.units(live.id);
+    if (!unit) throw new Error('no unit');
+    await made.backend.course.putUnitProgress(live.id, unit.id, { lastPosition: '24:15' });
     const feed = await made.backend.course.learningToday(wsId);
-    expect(feed.todayUnits.map((item) => item.courseId)).toEqual([live.id]);
+    expect(feed.todayUnits).toMatchObject([{ courseId: live.id, lastPosition: '24:15' }]);
     expect(feed.overdueUnits).toEqual([]);
+  });
+});
+
+describe('the day a schedule calls today where the setting follows the device (`auto`)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('begins at midnight in Seoul, not in UTC, for the schedule and the list of today', async () => {
+    browserTravelsTo('Asia/Seoul');
+    // The last second of the 10th in Seoul; the 11th begins at 15:00 in UTC.
+    vi.setSystemTime(Date.UTC(2026, 10, 10, 14, 59, 59));
+    const { workspace, backend, world } = setup();
+    world.useClock(() => Date.now());
+    await workspace.load();
+    await workspace.changeSettings({ timeZone: 'auto' });
+    expect(scheduleTimeZone(workspace)).toBe('Asia/Seoul');
+    const wsId = world.workspace.id;
+    const { id } = await backend.course.createCourse(wsId, { title: 'A', visibility: 'private' });
+    const scheduledDate = '2026-11-10';
+    const { id: unitId } = await backend.course.createUnit(id, { title: 'U', scheduledDate });
+    const store = new CourseStore(workspace, id);
+    await store.load();
+    await store.schedule.refresh();
+    const learning = new LearningTodayStore(workspace);
+    await learning.load(wsId);
+    const [item] = learning.todayUnits;
+    if (!item) throw new Error('nothing is due');
+    const read = vi.spyOn(backend.course, 'schedule');
+    // The day the server says is the reader's: it is not asked again while it lasts.
+    expect(await store.schedule.currentToday()).toBe('2026-11-10');
+    expect(read).not.toHaveBeenCalled();
+
+    vi.setSystemTime(Date.UTC(2026, 10, 10, 15));
+    expect(await store.schedule.currentToday()).toBe('2026-11-11');
+    expect(store.schedule.unit(unitId)?.overdue).toBe(true);
+    expect(await store.schedule.currentToday()).toBe('2026-11-11');
+    expect(read).toHaveBeenCalledOnce();
+    expect(await learning.rescheduleUnit(item, 0, wsId)).toBe('2026-11-11');
+
+    browserTravelsTo('Not/AZone');
+    expect(scheduleTimeZone(workspace)).toBe('UTC');
+    await workspace.changeSettings({ timeZone: 'Europe/Paris' });
+    expect(scheduleTimeZone(workspace)).toBe('Europe/Paris');
+    learning.close();
+    store.close();
   });
 });
 

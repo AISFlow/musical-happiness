@@ -94,7 +94,7 @@ pub(super) fn upload_routes() -> OpenApiRouter<App> {
         (status = 200, description = "The file.", body = inline(Binary), content_type = "application/octet-stream"),
         (status = 206, description = "The range of the file that was asked for.", body = inline(Binary), content_type = "application/octet-stream"),
         (status = 304, description = "The request's `If-None-Match` matches the file's `ETag` (or is `*`), or `If-None-Match` is absent and `If-Modified-Since` is not before `Last-Modified`. No body."),
-        (status = 412, description = "The request has an `If-Unmodified-Since` before `Last-Modified`.", body = Problem, content_type = "application/problem+json"),
+        (status = 412, description = "The request has an `If-Match` that does not name the file's `ETag` (compared strongly: a weak tag names none) and is not `*`; or it has no `If-Match`, and an `If-Unmodified-Since` before `Last-Modified`.", body = Problem, content_type = "application/problem+json"),
         (status = 416, description = "The range is not in the file, or is no range. A range that is not in the file is answered with a `Content-Range` that tells the file's length.", body = Problem, content_type = "application/problem+json"),
     ),
 )]

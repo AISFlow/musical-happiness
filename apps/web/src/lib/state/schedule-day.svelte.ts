@@ -1,16 +1,23 @@
 /**
  * The day a study schedule calls today. The server says it with every schedule, in the time
- * zone of the reader's setting (`auto`: UTC), and is not asked again by itself: past a
- * midnight, or in a tab left open since yesterday, what is shown is of the day before.
+ * zone of the reader's setting (`auto`: the device's), and is not asked again by itself: past
+ * a midnight, or in a tab left open since yesterday, what is shown is of the day before.
  */
 import { untrack } from 'svelte';
+
+import { deviceTimeZone } from '../regional.ts';
 
 import { DeviceToday } from './device-today.svelte.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
-/** The time zone the server reckons a schedule's today in. */
-export const scheduleTimeZone = ({ settings }: Pick<Workspace, 'settings'>): string =>
-  settings.timeZone === 'auto' ? 'UTC' : settings.timeZone;
+/**
+ * The time zone the server reckons a schedule's today in: for `auto` the device's, as each
+ * request names it (`X-Fvoci-Time-Zone`), and UTC where the device has none to name.
+ */
+export const scheduleTimeZone = (reader: { settings: { timeZone: string } }): string => {
+  const { timeZone } = reader.settings;
+  return timeZone === 'auto' ? (deviceTimeZone() ?? 'UTC') : timeZone;
+};
 
 /**
  * Calls `readAgain` when that day moves on, or becomes another with the time zone, and when

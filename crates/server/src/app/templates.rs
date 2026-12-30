@@ -86,7 +86,7 @@ pub(crate) const PERSONAL_ONBOARDING_KEY: &str = "welcome-personal";
 
 /// The template files of `assets/templates/`, by name, in the order of their names:
 /// the order the templates are stored and offered in.
-const TEMPLATE_FILES: [(&str, &str); 18] = embedded!(
+const TEMPLATE_FILES: [(&str, &str); 20] = embedded!(
     text,
     "",
     [
@@ -108,6 +108,8 @@ const TEMPLATE_FILES: [(&str, &str); 18] = embedded!(
         "07-study-notes.ko.json",
         "08-course-study-plan.en.json",
         "08-course-study-plan.ko.json",
+        "09-csat-lecture-planner.en.json",
+        "09-csat-lecture-planner.ko.json",
     ]
 );
 

@@ -26,6 +26,7 @@
   } from '$lib/logic/course-schedule.ts';
   import {
     CHAPTER_BATCH_MAX,
+    isPastLastLine,
     isTooMany,
     LECTURE_BATCH_MAX,
     lectureSeries,
@@ -143,7 +144,9 @@
   /** Where the list comes from is not to be changed: something of it is made, or being made. */
   const locked = $derived(batch.adding !== undefined || batch.rest !== undefined);
   const totals = $derived(syllabusTotals(listed.items));
-  const tooMany = $derived(issue === 'too_many' || isTooMany(totals));
+  /** Lines were left unread: what is listed is not all that was pasted. */
+  const isCut = $derived(mode !== 'series' && isPastLastLine(syllabus[mode]));
+  const tooMany = $derived(issue === 'too_many' || isTooMany(totals) || isCut);
   const valid = $derived(
     listed.items.every(
       ({ title, amount }) => title.trim() !== '' && (amount === null || isValidUnitAmount(amount)),

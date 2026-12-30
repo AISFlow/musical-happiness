@@ -271,6 +271,8 @@ export interface LearningTodayItem {
   scheduledDate: string | null;
   myPlannedDate: string | null;
   effectiveDate: string;
+  /** Where the caller last stopped reading or watching it (`UnitProgress.lastPosition`). */
+  lastPosition?: string | null;
 }
 
 /** Caller's incomplete units due today and overdue across enrolled live courses in a workspace. */

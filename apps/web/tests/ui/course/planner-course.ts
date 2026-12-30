@@ -7,7 +7,7 @@ import { addDays, calendarDate } from '$lib/logic/dates.ts';
 import { isOwnSpace } from '$lib/state/backend.ts';
 import { CourseStore } from '$lib/state/course.svelte.ts';
 
-import { settle, setup } from '../../state/support.ts';
+import { browserTravelsTo, settle, setup } from '../../state/support.ts';
 
 export const TODAY = calendarDate(2026, 12, 30);
 export const day = (offset: number): string => addDays(TODAY, offset);
@@ -18,11 +18,15 @@ export const passTo = (days: number): void => {
 
 const stores: CourseStore[] = [];
 
-/** Korean, an empty browser and the fixed day before each test, and none of it after. */
+/**
+ * Korean, an empty browser and the fixed day before each test, and none of it after. The day is
+ * one of UTC: the browser is there, whose zone the reader's setting follows (`auto`).
+ */
 export function usePlannerCourse(): void {
   beforeEach(async () => {
     localStorage.clear();
     passTo(0);
+    browserTravelsTo('UTC');
     await setLocale('ko', { reload: false });
   });
   afterEach(async () => {

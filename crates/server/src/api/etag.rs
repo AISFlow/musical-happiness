@@ -1,9 +1,9 @@
 //! The validators of answers a client keeps and asks about again (RFC 9110 §8.8.3):
-//! strong entity tags made from what the answer is of, and `If-None-Match` compared
-//! with them (§13.1.2).
+//! strong entity tags made from what the answer is of, and `If-Match` and
+//! `If-None-Match` compared with them (§13.1.1, §13.1.2).
 
-use axum::http::HeaderMap;
-use axum::http::header::IF_NONE_MATCH;
+use axum::http::header::{IF_MATCH, IF_NONE_MATCH};
+use axum::http::{HeaderMap, HeaderName};
 use sha2::{Digest as _, Sha256};
 
 /// A strong quoted entity tag: the SHA-256 digest of `parts` in lowercase hexadecimal.
@@ -23,33 +23,56 @@ pub(super) fn quoted(digest: &[u8]) -> String {
     format!("\"{}\"", fvoci_model::lower_hex(digest))
 }
 
+/// How two entity tags are compared (RFC 9110 §8.8.3.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Comparison {
+    /// A tag marked weak (`W/`) is the same as none, not even as itself.
+    Strong,
+    /// A `W/` before a tag is not looked at.
+    Weak,
+}
+
+/// Whether the request's `If-Match` names `current_etag`, a strong one (or is `*`),
+/// compared strongly as RFC 9110 §13.1.1 asks. Not so for a request without the header:
+/// whether that is let through is the caller's to say.
+pub(super) fn if_match_matches(headers: &HeaderMap, current_etag: &str) -> bool {
+    any_names(headers, &IF_MATCH, current_etag, Comparison::Strong)
+}
+
 /// Whether the request's `If-None-Match` names `current_etag` (or is `*`), compared
-/// weakly as RFC 9110 §13.1.2 asks: a `W/` before a tag is not looked at.
+/// weakly as RFC 9110 §13.1.2 asks.
 pub(super) fn if_none_match_matches(headers: &HeaderMap, current_etag: &str) -> bool {
+    any_names(headers, &IF_NONE_MATCH, current_etag, Comparison::Weak)
+}
+
+/// Whether a field of the request called `name` names `tag`, or is `*`.
+fn any_names(headers: &HeaderMap, name: &HeaderName, tag: &str, comparison: Comparison) -> bool {
     headers
-        .get_all(IF_NONE_MATCH)
+        .get_all(name)
         .iter()
-        .any(|value| names(value.as_bytes(), current_etag.as_bytes()))
+        .any(|value| names(value.as_bytes(), tag.as_bytes(), comparison))
 }
 
 /// Whether the field value `list` is `*`, or a list of entity tags one of which is
-/// `tag`, with or without a `W/`. It is read as bytes, tag by tag: a tag's quotes hold
-/// any byte but a quote (RFC 9110 §8.8.3: `obs-text`, and commas, included). What is
-/// no tag is passed over to the next comma.
-fn names(list: &[u8], tag: &[u8]) -> bool {
+/// `tag` by `comparison`. It is read as bytes, tag by tag: a tag's quotes hold any byte
+/// but a quote (RFC 9110 §8.8.3: `obs-text`, and commas, included). What is no tag is
+/// passed over to the next comma.
+fn names(list: &[u8], tag: &[u8], comparison: Comparison) -> bool {
     if list.trim_ascii() == b"*" {
         return true;
     }
     let mut rest = list;
     loop {
         let element = rest.trim_ascii_start();
-        let opaque = element.strip_prefix(b"W/").unwrap_or(element);
+        let weak = element.strip_prefix(b"W/");
+        let opaque = weak.unwrap_or(element);
+        let comparable = weak.is_none() || comparison == Comparison::Weak;
         let closing = opaque
             .strip_prefix(b"\"")
             .and_then(|inside| inside.iter().position(|&byte| byte == b'"'));
         // A quoted tag runs to its closing quote, over any comma it holds.
         let after = match closing {
-            Some(at) if &opaque[..at + 2] == tag => return true,
+            Some(at) if comparable && &opaque[..at + 2] == tag => return true,
             Some(at) => &opaque[at + 2..],
             None => opaque,
         };

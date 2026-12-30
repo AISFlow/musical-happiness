@@ -142,6 +142,23 @@ describe('the days of study', () => {
     expect(done(90)).toEqual({ date: '2027-01-18', peakMinutes: undefined });
   });
 
+  it('tells of the lectures that come together on a day past a goal of lectures', () => {
+    const goal = { kind: 'lectures', perDay: 2 } as const;
+    const uneven = lectures(60, 60, 5, 5, 5, 5);
+    const target = targetOfGoal(uneven, AS_RECORDED, goal, TODAY, STUDY_DAYS_ALL);
+    // One, one and four of them, though six at two a day are three days.
+    expect(target).toEqual({ date: '2027-01-01', peakLectures: 4, peakMinutes: 60 });
+    const window = { from: TODAY, target: calendarDate(2027, 1, 1), studyDays: STUDY_DAYS_ALL };
+    const { peakLectures, peakMinutes } =
+      previewRedistribution(uneven, 'mine', window, AS_RECORDED)?.after ?? {};
+    expect(target).toMatchObject({ peakLectures, peakMinutes });
+    for (const even of [lectures(60, 60, 60, 60, 60), lectures(null, null, null)]) {
+      const kept = targetOfGoal(even, AS_RECORDED, goal, TODAY, STUDY_DAYS_ALL);
+      expect(kept?.peakLectures).toBeUndefined();
+      expect(kept?.peakMinutes).toBeUndefined();
+    }
+  });
+
   it('gives a day more where that keeps the units dealt out within the goal', () => {
     const units = lectures(20, 20, 50, 50, 50);
     const goal = { kind: 'minutes', perDay: 90 } as const;

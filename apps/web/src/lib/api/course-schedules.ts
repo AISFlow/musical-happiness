@@ -64,6 +64,7 @@ function learningTodayItemOf(item: Schemas['LearningTodayItem']): LearningTodayI
     scheduledDate: item.scheduledDate ?? null,
     myPlannedDate: item.myPlannedDate ?? null,
     effectiveDate: item.effectiveDate,
+    lastPosition: item.lastPosition ?? null,
   };
 }
 

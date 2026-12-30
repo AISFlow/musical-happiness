@@ -83,7 +83,8 @@ pub struct TripSettlementTransfer {
 }
 
 /// A trip's expenses summed in every currency, by category and by day, against its
-/// budget, with each traveler's balance and the fewest transfers that settle them.
+/// budget, with each traveler's balance and the transfers that settle them, made by the
+/// largest debtor paying the largest creditor first.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TripSettlementSummary {

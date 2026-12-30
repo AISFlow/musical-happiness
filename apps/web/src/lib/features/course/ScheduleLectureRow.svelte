@@ -2,7 +2,8 @@
   One lecture of the schedule tab: done or not at one press, where it is in the
   course, how long it takes at the learner's pace, and for a learner of the course
   the quick ways to another day of their own (`setUnitPlannedDate`), which leave
-  the shared date alone.
+  the shared date alone. In a space of one's own they give the lecture its one date
+  (`scheduledDate`), as its page does.
 -->
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
@@ -16,6 +17,7 @@
   import { parseCalendarDate, type CalendarDate } from '$lib/logic/dates.ts';
   import { nextStudyDay } from '$lib/logic/lecture-pacing.ts';
   import { isOwnSpace } from '$lib/state/backend.ts';
+  import type { ScheduleWriteResult } from '$lib/state/course-schedule.svelte.ts';
   import type { ScheduledUnit } from '$lib/state/course-types.ts';
   import type { CourseStore } from '$lib/state/course.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -41,6 +43,8 @@
   const today = $derived(course.schedule.today);
   /** In a space of one's own there is one date, and no other to tell it from. */
   const ownSpace = $derived(isOwnSpace(course.workspace.info));
+  /** The date is the lecture's own, not one beside it for the reader alone. */
+  const oneDate = $derived(ownSpace && course.canEdit);
   const clearLabel = $derived(
     ownSpace ? m.course_unit_planned_date_clear() : m.course_unit_my_date_clear(),
   );
@@ -55,7 +59,7 @@
     const after = parseCalendarDate(own > now ? own : now);
     return after && nextStudyDay(after, course.schedule.schedule?.studyDays ?? STUDY_DAYS_ALL);
   }
-  const saved = $derived(unit.myPlannedDate ?? '');
+  const saved = $derived((oneDate ? unit.effectiveDate : unit.myPlannedDate) ?? '');
   /**
    * The day in the field, which is not given to the lecture as it is typed: a browser has a
    * date of every key that makes one, as the year 2 of the first of 2027.
@@ -78,12 +82,26 @@
     onMoved(unitId, `${title}: ${now}`);
   }
 
+  /**
+   * Gives the lecture its one date. A day of the reader's own, kept from elsewhere (Today),
+   * would go on hiding it, and is cleared once the date is written.
+   */
+  async function giveOneDate(unitId: string, date: string | null): Promise<ScheduleWriteResult> {
+    const { myPlannedDate } = unit;
+    const given = await course.schedule.patchUnitMeta(unitId, { scheduledDate: date });
+    if (!given.ok || myPlannedDate === null) return given;
+    return course.schedule.setUnitPlannedDate(unitId, null);
+  }
+
   async function plan(date: string | null): Promise<boolean> {
     const { unitId, scheduledDate } = unit;
-    const { ok, error } = await course.schedule.setUnitPlannedDate(unitId, date);
+    const isOne = oneDate;
+    const { ok, error } = await (isOne
+      ? giveOneDate(unitId, date)
+      : course.schedule.setUnitPlannedDate(unitId, date));
     refused = error !== undefined;
     if (ok) {
-      const now = date ?? scheduledDate;
+      const now = isOne ? date : (date ?? scheduledDate);
       onMoved(
         unitId,
         now === null
@@ -248,7 +266,7 @@
             leaveDate(event.currentTarget);
           }}
         />
-        {#if unit.myPlannedDate !== null}
+        {#if saved !== ''}
           {@render move(
             clearLabel,
             `${title}: ${clearLabel}`,

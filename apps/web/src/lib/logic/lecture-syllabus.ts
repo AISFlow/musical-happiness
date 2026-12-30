@@ -31,6 +31,12 @@ export interface SyllabusItem extends SyllabusEntry {
 /** The most lectures made at once, and the most chapters they are in. */
 export const LECTURE_BATCH_MAX = 150;
 export const CHAPTER_BATCH_MAX = 50;
+/**
+ * The most lines of a paste that are read, empty ones not counted. A list as long as can be
+ * made at once is some hundreds, however many cells a page copies to lines of their own; past
+ * these a paste is of something else, or of lines that never make a lecture (`58분`).
+ */
+export const LECTURE_SYLLABUS_MAX_LINES = 4_000;
 /** The most characters of a line that are read: a lecture's name is far shorter. */
 const LINE_MAX = 500;
 /** An amount is at most this many words: `1 시간 15 분 30 초`. */
@@ -255,7 +261,24 @@ interface Entry {
   found?: StudyAmount | undefined;
 }
 
-/** The entries of `text`, no further than one more than can be made at once. */
+/** The lines of `text` that are not empty, one by one, no further than `most`. */
+function* linesOf(text: string, most: number): Generator<string, void> {
+  let left = most;
+  for (const [line] of text.matchAll(/[^\r\n]+/g)) {
+    if (left <= 0) return;
+    left -= 1;
+    yield line;
+  }
+}
+
+/** Whether `text` has more lines than are read of it. */
+export const isPastLastLine = (text: string): boolean =>
+  [...linesOf(text, LECTURE_SYLLABUS_MAX_LINES + 1)].length > LECTURE_SYLLABUS_MAX_LINES;
+
+/**
+ * The entries of `text`, no further than one more than can be made at once, or the last line
+ * that is read.
+ */
 function entriesOf(text: string): Entry[] {
   const entries: Entry[] = [];
   const count = { chapter: 0, unit: 0 };
@@ -264,7 +287,7 @@ function entriesOf(text: string): Entry[] {
     count[entry.kind] += 1;
   };
   let waiting = '';
-  for (const [raw] of text.matchAll(/[^\r\n]+/g)) {
+  for (const raw of linesOf(text, LECTURE_SYLLABUS_MAX_LINES)) {
     if (count.unit > LECTURE_BATCH_MAX || count.chapter > CHAPTER_BATCH_MAX) return entries;
     const cells = cellsOf(raw);
     if (cells.length === 0) continue;
@@ -302,7 +325,8 @@ const isNearer = (alone: StudyAmount, found: StudyAmount | undefined): boolean =
  * The chapters and lectures `text` lists. A lecture without an amount of its own is given
  * `defaultMinutes`, or none (`null`). A page whose cells were copied to lines of their own
  * reads as one: a number alone waits for its title, an amount alone is of the line above.
- * Of a list too long to be made at once, only so much is read that this shows.
+ * Of a list too long to be made at once, only so much is read that this shows, and of any
+ * text no more than its first lines (`isPastLastLine`).
  */
 export function parseLectureSyllabus(text: string, defaultMinutes: number | null): SyllabusEntry[] {
   return entriesOf(text).map(({ kind, title, found }) => {

@@ -187,7 +187,12 @@
             })}
             {#if goal.peakMinutes !== undefined}
               <span class="block" data-testid="pace-goal-peak">
-                {m.course_pace_goal_peak({ time: minutesText(goal.peakMinutes) })}
+                {goal.peakLectures === undefined
+                  ? m.course_pace_goal_peak({ time: minutesText(goal.peakMinutes) })
+                  : m.course_schedule_preview_peak({
+                      lectures: goal.peakLectures,
+                      time: minutesText(goal.peakMinutes),
+                    })}
               </span>
             {/if}
           {:else}

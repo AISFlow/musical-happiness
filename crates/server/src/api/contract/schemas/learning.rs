@@ -52,7 +52,7 @@ pub(in crate::api::contract) const LEARNING: &[(&str, Members)] = &[
     ("ScheduledUnit", Members::All),
     ("RedistributeScheduleRequest", Members::Only(&[])),
     ("UnitScheduleUpdate", Members::All),
-    ("LearningTodayItem", Members::All),
+    ("LearningTodayItem", Members::AllBut(&["lastPosition"])),
     ("WorkspaceLearningToday", Members::All),
     ("NewUnitComment", Members::Only(&["body"])),
     ("UnitCommentPatch", Members::Only(&["body", "readAt"])),
