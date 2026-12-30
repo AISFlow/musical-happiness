@@ -266,10 +266,18 @@ describe('the choices', () => {
         .getAllByRole('button', { pressed: true })
         .filter((one) => one.dataset.slot === 'button')
         .map((one) => one.getAttribute('data-testid'));
-    expect(pressed()).toEqual(['insights-scope-view', 'insights-chart-bar']);
+    expect(pressed()).toEqual([
+      'insights-scope-view',
+      'insights-chart-bar',
+      'insights-aging-edited',
+    ]);
     await fireEvent.click(screen.getByTestId('insights-scope-all'));
     await fireEvent.click(screen.getByTestId('insights-chart-donut'));
-    expect(pressed()).toEqual(['insights-scope-all', 'insights-chart-donut']);
+    expect(pressed()).toEqual([
+      'insights-scope-all',
+      'insights-chart-donut',
+      'insights-aging-edited',
+    ]);
     for (const id of ['insights-scope-all', 'insights-chart-donut']) {
       // In the dark `dark:bg-input/30` of the outline button is as specific, and comes later.
       expect(screen.getByTestId(id).className).not.toContain('aria-pressed:');

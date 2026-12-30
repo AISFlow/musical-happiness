@@ -2,7 +2,8 @@
  * What the insights dialog shows, and what the reader chose of it: which
  * cards are counted (all of the board's, or the ones the view shows), the
  * property they are counted by, the chart, the person, status, date and
- * number properties, and the part whose cards are listed.
+ * number properties, what the cards' age is counted from, and the part whose
+ * cards are listed.
  *
  * A choice names a property by its identifier; a property that is gone, or
  * none chosen, gives way to the default, so that a board changed while the
@@ -16,6 +17,8 @@ import { statusPropertyOf } from '$lib/logic/card-hierarchy.ts';
 import { DONE_FILTER_ID } from '$lib/logic/filter-done.ts';
 import type { FilterClause, PropertyTemplate } from '$lib/logic/wire.ts';
 
+import { agingOf, type AgeMeasure, type AgeSpread } from './insights-aging.ts';
+import { bandLabel, measureLabel, staleLabel } from './insights-aging-texts.ts';
 import { assigneeLoadOf, attentionOf, throughputOf, type LoadRow } from './insights-attention.ts';
 import {
   FOLDED_KEY,
@@ -51,7 +54,7 @@ import { horizonLabel, loadLabel } from './insights-texts.ts';
 
 export type Scope = 'all' | 'view';
 export type ChartKind = 'bar' | 'donut';
-export type SectionId = 'distribution' | 'workload' | 'deadlines' | 'load';
+export type SectionId = 'distribution' | 'workload' | 'deadlines' | 'load' | 'aging';
 
 /** What the insights are counted from. */
 export interface InsightsSource {
@@ -98,6 +101,13 @@ const bucketBars = (buckets: readonly Bucket[]): BarInput[] =>
 const horizonBars = (horizon: Horizon): BarInput[] =>
   bucketBars(horizon.buckets.map((bucket) => ({ ...bucket, label: horizonLabel(bucket.key) })));
 
+/** The bars of the bands of the cards' age. */
+const ageBars = ({ bands }: AgeSpread): BarInput[] =>
+  bucketBars(bands.map((band) => ({ ...band, key: band.id, label: bandLabel(band.id) })));
+
+/** The part of a group's row of the aging that lists its stale cards; a band has no part. */
+export const STALE_PART = 'stale';
+
 /** The parts of a person's bar: their open cards, then those done. */
 const LOAD_PARTS = [
   { key: 'open', color: 'option-blue' },
@@ -139,6 +149,8 @@ export class InsightsState {
   statusId = $state<string | undefined>(undefined);
   dateId = $state<string | undefined>(undefined);
   numberId = $state<string | undefined>(undefined);
+  /** What the age of the cards is counted from. */
+  ageBy = $state<AgeMeasure>('edited');
   selection = $state.raw<Selection | undefined>(undefined);
 
   readonly #source: () => InsightsSource;
@@ -243,6 +255,16 @@ export class InsightsState {
       ),
   );
 
+  /** How long the open cards have waited, and which part of the distribution the longest. */
+  readonly aging = $derived(
+    agingOf(this.cards, {
+      nowMs: this.source.clock.nowMs,
+      done: this.done,
+      distribution: this.distribution,
+    }),
+  );
+  readonly ageBars = $derived(this.aging ? ageBars(this.aging[this.ageBy]) : []);
+
   readonly horizonBars = $derived(this.horizon ? horizonBars(this.horizon) : []);
   readonly distributionBars = $derived(
     this.distribution ? bucketBars(this.distribution.buckets) : [],
@@ -274,6 +296,7 @@ export class InsightsState {
     if (selection.section === 'distribution') return this.#distributionDrill(selection);
     if (selection.section === 'workload') return this.#workloadDrill(selection);
     if (selection.section === 'load') return this.#loadDrill(selection);
+    if (selection.section === 'aging') return this.#agingDrill(selection);
     const bucket = this.horizon?.buckets.find((one) => one.key === selection.key);
     return (
       bucket && { selection, label: horizonLabel(bucket.key), cardIds: bucket.cardIds, filters: [] }
@@ -333,6 +356,32 @@ export class InsightsState {
       cardIds: row[part],
       filters: row.filter && doneByRuleOf(this.source.board) ? [row.filter, done] : [],
     };
+  }
+
+  /** The cards of a band, or the stale ones of a group: no filter of a view says how old a card is. */
+  #agingDrill(selection: Selection): Drill | undefined {
+    const { aging, ageBy } = this;
+    if (selection.part === STALE_PART) {
+      const group = aging?.groups.find((one) => one.key === selection.key);
+      if (!group || group.stale.length === 0) return undefined;
+      const label = `${group.label} · ${staleLabel()}`;
+      return { selection, label, cardIds: group.stale, filters: [] };
+    }
+    const band = aging?.[ageBy].bands.find((one) => one.id === selection.key);
+    if (!band) return undefined;
+    const label = `${measureLabel(ageBy)} · ${bandLabel(band.id)}`;
+    return { selection, label, cardIds: band.cardIds, filters: [] };
+  }
+
+  /**
+   * Counts the age of the cards from their last edit or their making. A band listed is of the
+   * other, and is put away; the stale cards of a group are the same by either.
+   */
+  countAgeFrom(measure: AgeMeasure): void {
+    if (this.ageBy === measure) return;
+    this.ageBy = measure;
+    const open = this.selection;
+    if (open?.section === 'aging' && open.part !== STALE_PART) this.selection = undefined;
   }
 
   /** Lists the cards of a part; the part listed already, pressed again, closes its list. */

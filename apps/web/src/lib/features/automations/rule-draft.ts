@@ -333,7 +333,18 @@ export function ruleSummary(rule: AutomationSettings, names: Names) {
   };
 }
 
-/** The names of a board's properties, options and people, for a summary or a dry run. */
+/** Whether a property that holds `value` holds nothing: what a card shows as empty. */
+export const isEmptyValue = (value: unknown): boolean =>
+  value === null ||
+  value === undefined ||
+  value === '' ||
+  (Array.isArray(value) && value.length === 0);
+
+/**
+ * The names of a board's properties, options and people, for a summary or a dry run. A
+ * property or an option the board no longer has is said to be gone, never by its identifier;
+ * so is a value of such a property, which may be one.
+ */
 export function namesOf(
   properties: readonly PropertyTemplate[],
   personName: (userId: string) => string,
@@ -341,19 +352,18 @@ export function namesOf(
 ): Names {
   const property = (id: string) => properties.find((one) => one.id === id);
   const option = (id: string, optionId: string) => {
-    if (property(id)?.type === 'checkbox') {
+    const held = property(id);
+    if (held?.type === 'checkbox') {
       return optionId === 'true' ? m.automation_checked() : m.automation_unchecked();
     }
-    return property(id)?.options.find((one) => one.id === optionId)?.label ?? optionId;
+    const label = held?.options.find((one) => one.id === optionId)?.label;
+    const isText = held !== undefined && held.type !== 'select' && held.type !== 'multiSelect';
+    return label ?? (isText ? optionId : m.automations_gone());
   };
   const value = (id: string, held: unknown): string => {
-    if (held === null || held === undefined || held === '') return m.automation_empty_value();
-    if (Array.isArray(held)) {
-      return held.length === 0
-        ? m.automation_empty_value()
-        : held.map((each) => value(id, each)).join(', ');
-    }
-    if (typeof held === 'object') {
+    if (isEmptyValue(held)) return m.automation_empty_value();
+    if (Array.isArray(held)) return held.map((each) => value(id, each)).join(', ');
+    if (typeof held === 'object' && held !== null) {
       const from: unknown = 'from' in held ? held.from : undefined;
       if (typeof from === 'number') {
         return context ? displayDateTime(from, context) : new Date(from).toLocaleString();
@@ -366,7 +376,7 @@ export function namesOf(
     return option(id, text);
   };
   return {
-    property: (id) => property(id)?.name ?? id,
+    property: (id) => property(id)?.name ?? m.automations_gone(),
     option,
     person: personName,
     value,
