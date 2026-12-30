@@ -1,7 +1,7 @@
 import { FvociApiError, createApiClient } from "./api.mjs";
 import { getSavedServerUrl, getSyncEpoch, loadStoredToken } from "./credentials.mjs";
 import { formatMessageSync } from "./l10n.mjs";
-import { effectiveItemVersion, serializeAnnotationItem, serializeRegularItem } from "./serialize.mjs";
+import { clampCodePoints, effectiveItemVersion, serializeAnnotationItem, serializeRegularItem } from "./serialize.mjs";
 import { planFromDelta, sendSyncPlan } from "./syncPlan.mjs";
 import { collectSyncDelta, loadSyncRecord, recordSentBatch, saveSyncRecord } from "./syncRecord.mjs";
 
@@ -16,6 +16,7 @@ export function resetErrorNoticeState() { lastShownError = null; }
 // an error of the plugin's own (a setting to fix), which says itself.
 function problemMessageId(error) {
   if (!(error instanceof FvociApiError)) return null;
+  if (error.mayBeDone) return "fvoci-error-may-be-done";
   if (error.status === 0) return "fvoci-error-network";
   if (error.status === 401) return "fvoci-error-token";
   if (error.status === 403) return "fvoci-error-forbidden";
@@ -39,13 +40,17 @@ function failureKey(heading, error) {
   return JSON.stringify([heading, ...answer, error instanceof Error ? error.message : String(error)]);
 }
 
+function showProblem(env, heading, error) {
+  env.Services.prompt?.alert?.(env.Zotero.getMainWindows?.()[0] ?? null, heading, problemText(env, error));
+}
+
 export function reportSyncErrorOnce(env, error, title) {
   env.Zotero.logError(error);
   const heading = title || formatMessageSync(env, "fvoci-error-sync-title");
   const key = failureKey(heading, error);
   if (lastShownError === key) return false;
   lastShownError = key;
-  env.Services.prompt?.alert?.(env.Zotero.getMainWindows?.()[0] ?? null, heading, problemText(env, error));
+  showProblem(env, heading, error);
   return true;
 }
 
@@ -77,10 +82,16 @@ function leavingOut(env) {
 
 // The most papers one notice names: an alert taller than the screen has no button to close it.
 const MOST_NAMED = 12;
+// How much of a title it shows: one may be 2,000 characters long.
+const TITLE_SHOWN = 120;
 
 const titlesOf = (delta) => {
   const titles = new Map(delta.items.map((rec) => [rec.itemKey, rec.title]));
-  return (itemKey) => titles.get(itemKey) || itemKey;
+  return (itemKey) => {
+    const title = titles.get(itemKey) || itemKey;
+    const shown = clampCodePoints(title, TITLE_SHOWN);
+    return shown === title ? title : `${shown}…`;
+  };
 };
 
 function tell(env, headingId, intro, lines) {
@@ -149,12 +160,14 @@ export async function previewSync(env, options = {}) {
     const some = Object.values(counts).some((count) => count > 0);
     const intro = some
       ? [formatMessageSync(env, "fvoci-preview-send", counts), formatMessageSync(env, "fvoci-preview-delete", counts)]
-      : [formatMessageSync(env, "fvoci-preview-nothing")];
-    if (left.length) intro.push("", formatMessageSync(env, "fvoci-preview-left-out"));
+      : left.length ? [] : [formatMessageSync(env, "fvoci-preview-nothing")];
+    if (left.length) intro.push(...(some ? [""] : []), formatMessageSync(env, "fvoci-preview-left-out"));
     tell(env, "fvoci-preview-title", intro, leftOutLines(env, delta, left));
     return { libraryId, ...counts, leftOut: left };
   } catch (error) {
-    reportSyncErrorOnce(env, error);
+    // Asked for by hand, it answers each time, also what a sync has told already.
+    env.Zotero.logError(error);
+    showProblem(env, formatMessageSync(env, "fvoci-preview-title"), error);
     throw error;
   }
 }

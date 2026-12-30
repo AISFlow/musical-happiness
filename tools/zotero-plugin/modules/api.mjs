@@ -9,7 +9,7 @@ export const PEER_ROUTES = Object.freeze({
 });
 
 export class FvociApiError extends Error {
-  constructor(message, { status = 0, reason = null, retryable = false, pointers = [] } = {}) {
+  constructor(message, { status = 0, reason = null, retryable = false, pointers = [], mayBeDone = false } = {}) {
     super(message);
     this.name = "FvociApiError";
     this.status = status;
@@ -17,6 +17,8 @@ export class FvociApiError extends Error {
     this.retryable = retryable;
     // Which parts of the request the server refused, as JSON pointers (`/items/3/title`).
     this.pointers = pointers;
+    // The server may have done it all the same, and asked again would do it twice.
+    this.mayBeDone = mayBeDone;
   }
 }
 
@@ -107,7 +109,7 @@ export function createApiClient({ serverUrl, token, fetchImpl = fetch, sleepImpl
         resp = await fetchImpl(`${base}${path}`, init);
       } catch (err) {
         if (!once && attempt < MAX_RETRIES) { await sleepImpl(BASE_BACKOFF_MS * (2 ** attempt)); continue; }
-        throw new FvociApiError(`Network error calling ${path}: ${err.message}`, { retryable: true });
+        throw new FvociApiError(`Network error calling ${path}: ${err.message}`, { retryable: true, mayBeDone: once });
       }
       if (resp.ok) {
         if (resp.status === 204) return null;
@@ -117,11 +119,11 @@ export function createApiClient({ serverUrl, token, fetchImpl = fetch, sleepImpl
         } catch (err) {
           throw new FvociApiError(
             `Invalid JSON response from ${path}: ${err instanceof Error ? err.message : String(err)}`,
-            { status: resp.status },
+            { status: resp.status, mayBeDone: once },
           );
         }
         if (data === null || typeof data !== "object") {
-          throw new FvociApiError(`Unexpected payload from ${path}`, { status: resp.status });
+          throw new FvociApiError(`Unexpected payload from ${path}`, { status: resp.status, mayBeDone: once });
         }
         return data;
       }
@@ -134,7 +136,7 @@ export function createApiClient({ serverUrl, token, fetchImpl = fetch, sleepImpl
         await sleepImpl(delay);
         continue;
       }
-      throw new FvociApiError(detail, { status: resp.status, reason, retryable, pointers });
+      throw new FvociApiError(detail, { status: resp.status, reason, retryable, pointers, mayBeDone: once && retryable && !again });
     }
   }
 

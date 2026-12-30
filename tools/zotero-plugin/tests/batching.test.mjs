@@ -220,10 +220,31 @@ describe("a preview of a sync", () => {
     await syncMod.previewSync(z.env);
     assert.equal(z.alerts.at(-1).msg, "FVOCI already has everything in this library.");
   });
+
+  it("does not say that the server has everything where all that is left is too large", async () => {
+    const name = "\u{20000}".repeat(1000);
+    const creators = Array.from({ length: 500 }, () => ({ firstName: name, lastName: name, fieldMode: 0 }));
+    const huge = { ...regularItem({ id: 5, key: "HUGEPAPR", version: 9, title: "T".repeat(2000) }), getCreators: () => creators };
+    const { z } = await longHighlights(1, { extra: [huge] });
+    await syncMod.syncLibrary(z.env);
+    const { items, leftOut } = await syncMod.previewSync(z.env);
+    assert.deepEqual([items, leftOut.length], [0, 1]);
+    // As much of a title as leaves room for the button that closes it.
+    assert.equal(z.alerts.at(-1).msg, `Too large to send, so left out:\n${"T".repeat(120)}…`);
+  });
+
+  it("answers each time it is asked for, also that it failed as the sync before it", async () => {
+    const { z } = await longHighlights(1);
+    z.env.fetch = async () => { throw new Error("connection refused"); };
+    await assert.rejects(syncMod.syncLibrary(z.env));
+    for (let time = 0; time < 2; time += 1) await assert.rejects(syncMod.previewSync(z.env));
+    assert.deepEqual(z.alerts.map((a) => a.title), ["FVOCI Sync Error", "FVOCI Sync Preview", "FVOCI Sync Preview"]);
+  });
 });
 
 describe("a request that did not go through", () => {
   // Answers in turn with each of `answers`: a status, with `Retry-After` and a reason, or no answer.
+  let error;
   async function asked(answers, call) {
     const waits = [];
     let sent = 0;
@@ -238,10 +259,11 @@ describe("a request that did not go through", () => {
         return new Response(JSON.stringify({ reason }), { status, headers: after === undefined ? {} : { "Retry-After": after } });
       },
     });
-    const error = await call(client).then(() => null, (err) => err);
+    error = await call(client).then(() => null, (err) => err);
     return { waits, sent, status: error && error.status };
   }
   const sync = (client) => client.syncBatch({});
+  const told = () => syncMod.problemText({}, error);
   const cite = (client) => client.citeOnCard("ws-1", "card-9", {});
 
   it("is sent again after any fault of the server's, four times at most", async () => {
@@ -272,7 +294,15 @@ describe("a request that did not go through", () => {
 
   it("cites once: a citation whose answer was lost may be there already", async () => {
     // A bare 503 is a proxy's, which may have lost a server that did it.
-    for (const answer of [[], [500], [502], [503, "1"], [504]]) assert.equal((await asked([answer], cite)).sent, 1, String(answer));
+    for (const answer of [[], [500], [502], [503, "1"], [504]]) {
+      assert.equal((await asked([answer], cite)).sent, 1, String(answer));
+      assert.match(told(), /may have gone through/, String(answer));
+    }
     assert.equal((await asked([[503, "1", "database_busy"], [429, "1"]], cite)).sent, 3, "refused before anything was done");
+    // Where nothing was done of it, and of a batch, which may be sent twice, its reader tries again.
+    for (const [answer, call] of [[[429, "1"], cite], [[502], sync]]) {
+      await asked(Array.from({ length: 4 }, () => answer), call);
+      assert.match(told(), /Try again in a moment/);
+    }
   });
 });

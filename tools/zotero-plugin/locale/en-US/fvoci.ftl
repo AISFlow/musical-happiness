@@ -52,4 +52,5 @@ fvoci-error-token = This device token does not work. Make a new one in FVOCI and
 fvoci-error-forbidden = This token may not do that.
 fvoci-error-gone = It was not found in FVOCI; it may have been deleted.
 fvoci-error-later = It did not go through just now. Try again in a moment.
+fvoci-error-may-be-done = No answer came, so it may have gone through. Look at the card before you cite it again.
 fvoci-error-failed = That did not work with FVOCI.

@@ -52,4 +52,5 @@ fvoci-error-token = 이 기기 토큰으로는 연결할 수 없습니다. FVOCI
 fvoci-error-forbidden = 이 토큰으로는 할 수 없는 일입니다.
 fvoci-error-gone = FVOCI에서 찾지 못했습니다. 지워졌을 수 있습니다.
 fvoci-error-later = 지금은 마치지 못했습니다. 잠시 뒤에 다시 시도해 주세요.
+fvoci-error-may-be-done = 답을 받지 못했지만 인용이 들어갔을 수 있습니다. 카드를 확인한 뒤에 다시 인용해 주세요.
 fvoci-error-failed = FVOCI와 주고받지 못했습니다.
