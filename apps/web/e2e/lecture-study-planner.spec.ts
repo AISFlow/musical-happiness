@@ -307,10 +307,10 @@ test('gives a lecture the day typed once it is entered, and stays on the tab wit
 test('goes on to the next day at midnight, and counts no lecture where none has a day', async ({
   page,
 }) => {
-  await page.clock.install({ time: new Date(`${utcDay(0)}T23:59:00Z`) });
+  await page.clock.install({ time: new Date(`${utcDay(0)}T12:00:00Z`) });
   const courseId = await openCourse(page, LECTURES, '?tab=schedule');
   await expect(page.getByTestId('plan-exam').first()).toHaveText('D-10 6월 모의평가');
-  await page.clock.fastForward('02:00');
+  await page.clock.fastForward('13:00:00');
   await expect(page.getByTestId('plan-exam').first()).toHaveText('D-9 6월 모의평가');
   await lectureRow(page, '01강 극한').getByTestId('plan-to-today').click();
   await expect(dayOf(page, utcDay(1)).getByTestId('plan-lecture-title')).toHaveText('01강 극한');
