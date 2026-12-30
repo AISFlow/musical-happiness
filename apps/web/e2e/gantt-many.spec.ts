@@ -248,6 +248,7 @@ test('a board of 5,000 cards draws the rows and arrows near sight, and loses no 
     arrows: (await page.getByTestId('gantt-arrows').boundingBox())?.height ?? -1,
   });
   await scrollTo(page, 0);
+  await isWindow(page);
   expect((await heights()).arrows).toBeCloseTo((await heights()).rows, 0);
 
   // A focused bar keeps the focus when a card above it leaves the chart and

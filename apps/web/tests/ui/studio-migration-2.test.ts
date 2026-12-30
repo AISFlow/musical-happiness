@@ -9,11 +9,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { budgetKey, readBudget } from '$lib/features/document-studio/studio-budget.ts';
 import { StudioDocument } from '$lib/features/document-studio/studio-document.svelte.ts';
 import { StudioGoal } from '$lib/features/document-studio/studio-goal.svelte.ts';
+import { statsOf } from '$lib/features/document-studio/studio-outline.ts';
 import StudioInspectorDrawer from '$lib/features/document-studio/StudioInspectorDrawer.svelte';
 import MigrationPreviewStep from '$lib/features/migration-hub/MigrationPreviewStep.svelte';
 import MigrationVerification from '$lib/features/migration-hub/MigrationVerification.svelte';
 
 import { setup } from '../state/support.ts';
+
+vi.mock('$lib/features/document-studio/studio-outline.ts', { spy: true });
 
 const saved: { blob: Blob; name: string }[] = [];
 const goalsKept = (): string[] =>
@@ -85,6 +88,19 @@ describe("the studio's panel", () => {
       (figure) => screen.getByTestId(`studio-stats-${figure}`).textContent,
     );
     expect(said).toEqual(['4,936', '1,234', '1,234']);
+  });
+
+  it('counts again only where the text is another', async () => {
+    const [one, other] = await opened({ 'a.md': 'one two', 'b.md': 'one two' });
+    const { show } = drawer(one);
+    const counted = vi.mocked(statsOf).mock.calls.length;
+    await show(other);
+    expect(statsOf).toHaveBeenCalledTimes(counted);
+    other?.setText('one two three');
+    await waitFor(() => {
+      expect(screen.getByTestId('studio-stats-words')).toHaveTextContent('3');
+    });
+    expect(statsOf).toHaveBeenCalledTimes(counted + 1);
   });
 
   it('finds headings by what is typed: Enter goes to the first, Escape empties the field first', async () => {

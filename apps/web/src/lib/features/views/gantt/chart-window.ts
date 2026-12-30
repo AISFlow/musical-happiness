@@ -40,12 +40,12 @@ export function chartPieces(rows: number, band: Band, pins: readonly number[]): 
   const end = Math.min(count, Math.ceil(band.to / BLOCK));
   const drawn = new Set(pins.filter((row) => row >= 0).map((row) => Math.floor(row / BLOCK)));
   for (let at = first; at < end; at += 1) drawn.add(at);
-  const pieces: ChartPiece[] = [];
-  let next = 0;
-  for (const at of [...drawn].sort((one, other) => one - other)) {
-    if (pieces.length === 0 || at > next) {
-      const key = pieces.length === 0 ? 'start' : `before:${String(at)}`;
-      pieces.push({ kind: 'blank', key, rows: (at - next) * BLOCK });
+  const blocks = [...drawn].sort((one, other) => one - other);
+  let next = blocks[0] ?? 0;
+  const pieces: ChartPiece[] = [{ kind: 'blank', key: 'start', rows: next * BLOCK }];
+  for (const at of blocks) {
+    if (at > next) {
+      pieces.push({ kind: 'blank', key: `before:${String(at)}`, rows: (at - next) * BLOCK });
     }
     pieces.push({ kind: 'block', at });
     next = at + 1;
