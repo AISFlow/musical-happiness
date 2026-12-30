@@ -239,7 +239,9 @@ async fn a_member_who_leaves_while_a_sweep_runs_is_told_nothing_after() {
 /// Two organizations, each with a course and a meeting, and one person in both courses.
 /// A handle of one claims and tells its own meeting alone; the sweep of every
 /// organization then tells the other's, to its members alone and as a row of it. Who is
-/// enrolled in a course without working in its workspace is told nothing.
+/// enrolled in a course without working in its workspace is told nothing. A meeting more
+/// of each is then claimed by one sweep of every organization, which reads the members
+/// of both courses in one statement and tells them in one: each within their own.
 #[tokio::test]
 async fn a_sweep_tells_a_meeting_to_the_members_of_its_own_organization_alone() {
     let test = common::setup().await;
@@ -276,10 +278,8 @@ async fn a_sweep_tells_a_meeting_to_the_members_of_its_own_organization_alone() 
     let sent = system.notify_upcoming_meetings(T0, DAY).await;
     let sent = sent.expect("the sweep of every organization");
     assert!(sent.iter().all(|told| told.org_id == other_org), "{sent:?}");
-    let lines = system.texts_unchecked(
-        "SELECT org_id::text || '|' || block_id::text || '|' || recipient_id::text \
-         FROM notifications ORDER BY 1",
-    );
+    let rows = "SELECT org_id::text || '|' || block_id::text || '|' || recipient_id::text \
+                FROM notifications ORDER BY 1";
     let mut expected = vec![
         format!("{}|{mine}|{ann}", test.org_id),
         format!("{}|{mine}|{both}", test.org_id),
@@ -287,7 +287,44 @@ async fn a_sweep_tells_a_meeting_to_the_members_of_its_own_organization_alone() 
         format!("{other_org}|{theirs}|{both}"),
     ];
     expected.sort();
-    assert_eq!(lines.await.expect("read"), expected);
+    let lines = system.texts_unchecked(rows).await;
+    assert_eq!(lines.expect("read"), expected);
+
+    let later = new_meeting("Later", T0 + 2000);
+    let mine = test.create_course_meeting(&here, &later).await;
+    let mine = mine.expect("a meeting here").id;
+    let theirs = other.create_course_meeting(&there, &later).await;
+    let theirs = theirs.expect("a meeting there").id;
+    let sent = system.notify_upcoming_meetings(T0, DAY).await;
+    let sent = sent.expect("a sweep of two organizations");
+    let mut answered: Vec<String> = sent
+        .iter()
+        .map(|told| format!("{}|{}", told.org_id, told.recipient_id))
+        .collect();
+    answered.sort();
+    let mut of_both = vec![
+        format!("{}|{ann}", test.org_id),
+        format!("{}|{both}", test.org_id),
+        format!("{other_org}|{bob}"),
+        format!("{other_org}|{both}"),
+    ];
+    of_both.sort();
+    assert_eq!(answered, of_both);
+    expected.extend([
+        format!("{}|{mine}|{ann}", test.org_id),
+        format!("{}|{mine}|{both}", test.org_id),
+        format!("{other_org}|{theirs}|{bob}"),
+        format!("{other_org}|{theirs}|{both}"),
+    ]);
+    expected.sort();
+    let lines = system.texts_unchecked(rows).await;
+    assert_eq!(lines.expect("read"), expected);
+    let in_one = format!(
+        "SELECT count(DISTINCT xmin::text || '/' || cmin::text)::text FROM notifications \
+         WHERE block_id IN ('{mine}', '{theirs}')"
+    );
+    let in_one = system.texts_unchecked(&in_one).await;
+    assert_eq!(in_one.expect("counted"), ["1"], "one statement of both");
     test.teardown().await;
 }
 
