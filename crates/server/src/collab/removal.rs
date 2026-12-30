@@ -441,8 +441,10 @@ mod tests {
 
     /// How many gates are taken and let go together, and by how many holders each: the
     /// entry of a gate was left behind only when two of its holders ended within the
-    /// same few instructions, which a quarter of this many rounds did.
-    const ROUNDS: usize = 500;
+    /// same few instructions. That takes holders that run at the same time, so the test
+    /// is sure to tell only with more cores than holders: with fewer (it did with two)
+    /// it passes with the fault in as well, and waits without holding the cores.
+    const ROUNDS: usize = 100;
     const HOLDERS: usize = 4;
 
     #[test]
@@ -450,7 +452,14 @@ mod tests {
         let collab = test_collab();
         let containers: Vec<String> = (0..ROUNDS).map(|_| new_id()).collect();
         // The holders of a round wait for it in a loop, not asleep: woken from a sleep
-        // they would end one after the other.
+        // they would end one after the other. With no more cores than holders, or an
+        // unknown number of them, the loop gives its core away.
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let wait: fn() = if cores > HOLDERS {
+            std::hint::spin_loop
+        } else {
+            std::thread::yield_now
+        };
         let (holding, begun) = (AtomicUsize::new(0), AtomicUsize::new(0));
         std::thread::scope(|scope| {
             for _ in 0..HOLDERS {
@@ -459,15 +468,16 @@ mod tests {
                         let held = collab.gate(Tenant::System, container);
                         holding.fetch_add(1, Ordering::SeqCst);
                         while begun.load(Ordering::Acquire) <= round {
-                            std::hint::spin_loop();
+                            wait();
                         }
                         drop(held);
                     }
                 });
             }
+            // This thread only has to see that all hold: it gives its core away meanwhile.
             for round in 0..ROUNDS {
                 while holding.load(Ordering::SeqCst) < HOLDERS * (round + 1) {
-                    std::hint::spin_loop();
+                    std::thread::yield_now();
                 }
                 begun.store(round + 1, Ordering::Release);
             }
