@@ -27,12 +27,14 @@
     drawnRuns,
     guessHeight,
     heightsOf,
+    keptList,
     piecesOf,
     topsOf,
     watchColumnViewport,
     WINDOW_FROM,
   } from './column-window.ts';
   import type { Activation } from '../selection.svelte.ts';
+  import { bandFor } from '../table/table-window.ts';
   import { WindowHeights } from '../window-heights.ts';
 
   import { columnIdOf, type MoveTarget } from './kanban.ts';
@@ -134,18 +136,19 @@
 
   // ------------------------------------------------------------- window
 
-  const windowed = $derived(group.cards.length > WINDOW_FROM);
+  const cards = $derived.by(keptList(() => group.cards));
+  const windowed = $derived(cards.length > WINDOW_FROM);
   let list = $state<HTMLElement | null>(null);
-  let scrollTop = $state(0);
-  /** Immediate scroll position; `scrollTop` follows at the scroll event. */
+  /** The part of the list drawn. It follows `scrolled` at the scroll event, every half screen. */
+  let band = $state.raw(bandFor(undefined, 0, 0));
+  /** Immediate scroll position. */
   let scrolled = 0;
   let atEnd = false;
-  let viewHeight = $state(0);
   let focusId = $state<string | undefined>(undefined);
   const isAtEnd = (el: HTMLElement): boolean =>
     el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
   const watchViewport = watchColumnViewport((height) => {
-    viewHeight = height;
+    band = bandFor(band, scrolled, height);
   });
   const cardHeights = new WindowHeights(
     (cardId) => guesses?.get(cardId),
@@ -170,13 +173,13 @@
   });
 
   const staying = $derived(
-    dragged.length === 0 ? group.cards : group.cards.filter((card) => !away.has(card.id)),
+    dragged.length === 0 ? cards : cards.filter((card) => !away.has(card.id)),
   );
   const carriedAtEnd = $derived(gap === staying.length && carried !== undefined);
   const guesses = $derived(
     windowed
       ? new Map(
-          group.cards.map((card) => [
+          cards.map((card) => [
             card.id,
             guessHeight(card, { templates, shownProperties, shownTemplates }),
           ]),
@@ -196,9 +199,8 @@
   const opened = $derived(board.openCard?.cardId ?? openedLast);
 
   const pieces = $derived.by(() => {
-    if (!atOf) return piecesOf(group.cards, dragged, gap, undefined, heights);
-    const screen = viewHeight || 800;
-    const inSight = cardsBetween(tops, scrollTop - screen, scrollTop + 2 * screen, gap, gapHeight);
+    if (!atOf) return piecesOf(cards, dragged, gap, undefined, heights);
+    const inSight = cardsBetween(tops, band.from, band.to, gap, gapHeight);
     const pin = (cardId: string | undefined): number =>
       cardId === undefined ? -1 : (atOf.get(cardId) ?? -1);
     const runs = drawnRuns(staying.length, inSight, [
@@ -207,7 +209,7 @@
       pin(opened),
       pin(wantedId),
     ]);
-    return piecesOf(group.cards, dragged, gap, runs, heights);
+    return piecesOf(cards, dragged, gap, runs, heights);
   });
 
   // Restore scroll when a column is reordered or shown again after pointer drag.
@@ -280,7 +282,7 @@
       {option}
       {name}
       {named}
-      count={limit === undefined ? group.cards.length : undefined}
+      count={limit === undefined ? cards.length : undefined}
       nameId="{panelId}-name"
       {orderable}
       {lifted}
@@ -293,7 +295,7 @@
     />
     <CardLimit
       {name}
-      count={group.cards.length}
+      count={cards.length}
       {limit}
       bind:open={limitOpen}
       onSet={(next: number | undefined) => {
@@ -350,8 +352,8 @@
     ]}
     onscroll={(event) => {
       const el = event.currentTarget;
-      scrollTop = el.scrollTop;
-      scrolled = scrollTop;
+      scrolled = el.scrollTop;
+      band = bandFor(band, scrolled, el.clientHeight);
       atEnd = isAtEnd(el);
     }}
     onfocusin={onFocusIn}
@@ -375,7 +377,7 @@
           {cardHref}
           at={entry.at}
           position={entry.position}
-          count={group.cards.length}
+          count={cards.length}
           measure={windowed ? cardHeights.measure : undefined}
           dragged={away.has(entry.card.id)}
           selected={chosen.has(entry.card.id)}

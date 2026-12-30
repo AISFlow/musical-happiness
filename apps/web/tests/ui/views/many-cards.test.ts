@@ -8,10 +8,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CanvasState, type CanvasSource } from '$lib/features/canvas/canvas-state.svelte.ts';
 import { Whiteboard } from '$lib/features/canvas/whiteboard.svelte.ts';
+import {
+  cardsBetween,
+  drawnRuns,
+  keptList,
+  piecesOf,
+  topsOf,
+} from '$lib/features/views/kanban/column-window.ts';
+import { Selection } from '$lib/features/views/selection.svelte.ts';
+import type { RowList } from '$lib/features/views/table/row-lists.ts';
+import { TableWindow } from '$lib/features/views/table/table-window.svelte.ts';
 import type { ArrowLine } from '$lib/features/views/gantt/arrow-lines.ts';
 import { ChartWindow, type WindowSource } from '$lib/features/views/gantt/chart-window.svelte.ts';
 import { arrowsNear, BLOCK, chartPieces } from '$lib/features/views/gantt/chart-window.ts';
 import type { Bar } from '$lib/logic/gantt.ts';
+import { getVisibleAndHiddenGroups } from '$lib/logic/group.ts';
 import { relationLink } from '$lib/logic/relations.ts';
 import { createCard, type Card } from '$lib/logic/wire.ts';
 
@@ -183,4 +194,100 @@ describe('a canvas of 5,000 cards', () => {
     expect(draws).toBe(before);
     stop();
   });
+});
+
+describe('a table of 5,000 rows', () => {
+  it('reads its rows once however far it scrolls, and draws those near sight', () => {
+    const read = vi.fn((id: string) => id);
+    const rows = ids.map((id) => ({
+      card: {
+        get id() {
+          return read(id);
+        },
+      },
+    }));
+    const lists = [{ id: 'rows', rows, collapsed: false }] as unknown as RowList[];
+    const table = new TableWindow({
+      lists: () => lists,
+      canAddTo: () => true,
+      looseAdd: () => false,
+      opened: () => undefined,
+      pins: () => ['c4000'],
+      dragged: () => [],
+    });
+    const box = scrollingBox(800, MANY * 37);
+    const detach = table.attach(box);
+    let { layout } = table;
+    const stop = watched(() => {
+      layout = table.layout;
+    });
+    const readOnce = read.mock.calls.length;
+    for (let top = 0; top < 150_000; top += 7000) {
+      box.scrollTop = top;
+      box.dispatchEvent(new Event('scroll'));
+      flushSync();
+      const pieces = layout.lists[0]?.pieces ?? [];
+      const drawn = pieces.flatMap((piece) => (piece.kind === 'row' ? [piece.index] : []));
+      expect(drawn).toEqual(expect.arrayContaining([Math.ceil(top / 37), 4000]));
+      expect(drawn.length).toBeLessThan((3 * 800) / 37 + 10);
+      const left = pieces.reduce(
+        (sum, piece) => sum + (piece.kind === 'blank' ? piece.rows : 0),
+        0,
+      );
+      expect(left + drawn.length).toBe(MANY);
+    }
+    expect(read.mock.calls.length).toBe(readOnce);
+    stop();
+    detach?.();
+  });
+
+  it('looks a card up in the view for each press without going through the view again', () => {
+    const shown = vi.fn(() => ids);
+    const selection = new Selection(shown);
+    const stop = watched(() => selection.ids);
+    for (const id of ids.slice(100, 120)) {
+      selection.toggle(id);
+      flushSync();
+    }
+    expect(selection.ids).toEqual(ids.slice(100, 120));
+    expect(shown).toHaveBeenCalledTimes(1);
+    stop();
+  });
+});
+
+describe('a board of 5,000 cards', () => {
+  const options = ['todo', 'doing', 'done'].map((id) => ({ id, label: id, color: 'gray' }));
+  const status = { id: 'status', name: 'Status', type: 'select', options } as never;
+  const at = (id: string, column: string): Card =>
+    createCard({ id, type: 'card', fields: { properties: { status: column } } } as never);
+  const cards = ids.map((id, place) => at(id, options[place % 3]?.id ?? ''));
+
+  it('gives every column but those of the card changed the list it had', () => {
+    let board = cards;
+    const columns = options.map(({ id }) =>
+      keptList(() => {
+        const { visible } = getVisibleAndHiddenGroups(board, [], [], status, () => '');
+        return visible.find((group) => group.option.id === id)?.cards ?? [];
+      }),
+    );
+    const before = columns.map((column) => column());
+    board = cards.map((card) => (card.id === 'c3' ? { ...card, title: 'Changed' } : card));
+    const after = columns.map((column) => column());
+    expect(after.map((list, column) => list === before[column])).toEqual([false, true, true]);
+    expect(after[0]?.[1]?.title).toBe('Changed');
+  });
+
+  it('draws of a column the cards that reach the band, and stands for every other', () => {
+    const heights = cards.map(() => 92);
+    const inSight = cardsBetween(topsOf(heights), 200_000, 202_400);
+    const pieces = piecesOf(cards, [], -1, drawnRuns(MANY, inSight, [7]), heights);
+    const drawn = pieces.flatMap((piece) => (piece.kind === 'card' ? [piece.position] : []));
+    expect(drawn).toEqual([...range(4, 11), ...range(2000, 2024)]);
+    const left = pieces.reduce((sum, piece) => sum + (piece.kind === 'blank' ? piece.cards : 0), 0);
+    expect(left + drawn.length).toBe(MANY);
+  });
+
+  function range(from: number, to: number): number[] {
+    return Array.from({ length: to - from }, (_, step) => from + step);
+  }
 });
