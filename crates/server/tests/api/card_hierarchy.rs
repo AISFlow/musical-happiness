@@ -29,6 +29,12 @@ async fn make_card(client: &Client, board_id: &str, body: Value) -> Card {
         .created_json()
 }
 
+/// A card of the board made under the card `parent_id`.
+async fn make_card_under(client: &Client, board_id: &str, title: &str, parent_id: &str) -> Card {
+    let body = json!({ "title": title, "parentId": parent_id });
+    make_card(client, board_id, body).await
+}
+
 fn build_zip(board_id: &str, container_jsonl: &str) -> Vec<u8> {
     let mut cursor = std::io::Cursor::new(Vec::new());
     {
@@ -55,19 +61,9 @@ async fn card_api_creates_reads_and_patches_parent_id() {
 
     let d1 = make_card(&th.client, &board.id, json!({ "title": "d1" })).await;
     assert_eq!(d1.parent_id, "", "root card parentId is empty");
-    let d2 = make_card(
-        &th.client,
-        &board.id,
-        json!({ "title": "d2", "parentId": d1.id }),
-    )
-    .await;
+    let d2 = make_card_under(&th.client, &board.id, "d2", &d1.id).await;
     assert_eq!(d2.parent_id, d1.id, "depth 2 parentId");
-    let d3 = make_card(
-        &th.client,
-        &board.id,
-        json!({ "title": "d3", "parentId": d2.id }),
-    )
-    .await;
+    let d3 = make_card_under(&th.client, &board.id, "d3", &d2.id).await;
     assert_eq!(d3.parent_id, d2.id, "depth 3 parentId");
 
     // GET single and GET list expose parentId.
@@ -125,18 +121,8 @@ async fn card_api_rejects_invalid_hierarchy_operations() {
         .await;
 
     let d1 = make_card(&th.client, &board.id, json!({ "title": "d1" })).await;
-    let d2 = make_card(
-        &th.client,
-        &board.id,
-        json!({ "title": "d2", "parentId": d1.id }),
-    )
-    .await;
-    let d3 = make_card(
-        &th.client,
-        &board.id,
-        json!({ "title": "d3", "parentId": d2.id }),
-    )
-    .await;
+    let d2 = make_card_under(&th.client, &board.id, "d2", &d1.id).await;
+    let d3 = make_card_under(&th.client, &board.id, "d3", &d2.id).await;
 
     // Depth 4 on create returns 400 with reason card_too_deep, limit 3, pointer /parentId.
     let too_deep = th
@@ -224,18 +210,8 @@ async fn ws_broadcasts_subcard_deletion_and_restoration() {
         .await;
     let me = th.client.me().await.id;
     let d1 = make_card(&th.client, &board.id, json!({ "title": "d1" })).await;
-    let d2 = make_card(
-        &th.client,
-        &board.id,
-        json!({ "title": "d2", "parentId": d1.id }),
-    )
-    .await;
-    let d3 = make_card(
-        &th.client,
-        &board.id,
-        json!({ "title": "d3", "parentId": d2.id }),
-    )
-    .await;
+    let d2 = make_card_under(&th.client, &board.id, "d2", &d1.id).await;
+    let d3 = make_card_under(&th.client, &board.id, "d3", &d2.id).await;
 
     let mut socket = WorkspaceSocket::subscribe(&th, &th.client, TEST_WORKSPACE_ID, &me).await;
 
@@ -289,12 +265,7 @@ async fn export_import_roundtrip_preserves_card_hierarchy() {
         .patch(&card_path(&child.id), &json!({ "parentId": parent.id }))
         .await
         .check_ok();
-    let _grand = make_card(
-        &th.client,
-        &board.id,
-        json!({ "title": "grand", "parentId": child.id }),
-    )
-    .await;
+    let _grand = make_card_under(&th.client, &board.id, "grand", &child.id).await;
 
     let exported = th
         .client

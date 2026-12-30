@@ -6,20 +6,11 @@ use serde_json::{Value, json};
 use crate::common::ROOT_WS;
 use crate::common::TEST_WS;
 use crate::common::{Client, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TestServer};
+use crate::templates::with_templates;
 
 /// The title of the built-in welcome board, in English and in Korean.
 const WELCOME_TITLE: &str = "Getting started with FVOCI";
 const WELCOME_TITLE_KO: &str = "FVOCI 시작하기";
-
-/// A server that stores the built-in templates, with the users of every test.
-async fn with_templates() -> TestServer {
-    Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await
-}
 
 /// The client's user is onboarded in the workspace: the board that was made for them.
 async fn onboard(client: &Client, workspace: &str) -> String {

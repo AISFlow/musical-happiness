@@ -257,6 +257,16 @@ async fn until_busy(client: &Client, path: &str, body: &str) -> ApiResponse {
     panic!("the held requests took no permit");
 }
 
+/// A server that reads at most `most` large bodies at once, with the users of every test.
+async fn reading_at_once(most: u32) -> TestServer {
+    Setup::native()
+        .configure(move |config| config.large_bodies.max_concurrent_large_bodies = most)
+        .start()
+        .await
+        .init_basic()
+        .await
+}
+
 /// A write the page sends again names, in `X-Fvoci-Account`, the user it was first sent
 /// as: under another user's session it is refused 412 (`another_account`) and does
 /// nothing; under that user's own it is read as any.
@@ -329,12 +339,7 @@ async fn one_account_sends_two_large_bodies_at_once() {
 /// whoever sends them.
 #[tokio::test]
 async fn the_server_reads_as_many_large_bodies_at_once_as_configured() {
-    let th = Setup::native()
-        .configure(|config| config.large_bodies.max_concurrent_large_bodies = 2)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = reading_at_once(2).await;
     let other = th.add_user("other").await;
     let token = th.client.token.clone();
     let held = [
@@ -422,12 +427,7 @@ async fn a_body_that_only_says_it_is_large_holds_no_permit() {
 /// 408 with the reason `request_too_slow`.
 #[tokio::test]
 async fn a_large_body_that_stops_coming_gives_its_permit_back_in_seconds() {
-    let th = Setup::native()
-        .configure(|config| config.large_bodies.max_concurrent_large_bodies = 1)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = reading_at_once(1).await;
     let other = th.add_user("other").await;
     let token = th.client.token.clone();
     let mut stalled = past_the_line(&th.base_url, &token, &boards(), 4 * SMALL).await;
@@ -450,12 +450,7 @@ async fn a_large_body_that_stops_coming_gives_its_permit_back_in_seconds() {
 /// reset of a connection closed with its body unread.
 #[tokio::test]
 async fn a_body_refused_as_it_comes_is_answered_while_it_still_comes() {
-    let th = Setup::native()
-        .configure(|config| config.large_bodies.max_concurrent_large_bodies = 1)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = reading_at_once(1).await;
     let other = th.add_user("other").await;
     let token = th.client.token.clone();
     let _held = Held::open(&th, &token, &boards()).await;
@@ -503,12 +498,7 @@ async fn a_body_refused_as_it_comes_is_answered_while_it_still_comes() {
 /// it may take.
 #[tokio::test]
 async fn a_large_body_whose_client_leaves_gives_its_permit_back_at_once() {
-    let th = Setup::native()
-        .configure(|config| config.large_bodies.max_concurrent_large_bodies = 1)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = reading_at_once(1).await;
     let other = th.add_user("other").await;
     let token = th.client.token.clone();
     let leaving = past_the_line(&th.base_url, &token, &boards(), 4 * SMALL).await;
@@ -615,12 +605,7 @@ async fn four_accounts_that_drip_request_after_request_leave_room_for_a_fifth() 
 /// next for about a second, so another account's body is read within seconds.
 #[tokio::test]
 async fn an_account_whose_body_needed_its_grace_keeps_the_floor_next_time() {
-    let th = Setup::native()
-        .configure(|config| config.large_bodies.max_concurrent_large_bodies = 1)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = reading_at_once(1).await;
     let other = th.add_user("other").await;
     let token = th.client.token.clone();
     let first = past_the_line(&th.base_url, &token, &boards(), DECLARED).await;
