@@ -29,6 +29,19 @@ const SAMPLE_ENTRY: TimeEntry = {
   updatedAt: 1_700_000_000_000,
 };
 
+/** The screen of `tracker` in English and in UTC, where a target opens nothing. */
+function shown(tracker: NonNullable<ReturnType<typeof timeTracker>>) {
+  return render(MyTimeScreen, {
+    props: {
+      tracker,
+      locale: 'en',
+      regional: { timeZone: 'UTC', weekStart: 1, hourCycle: 'h23' },
+      targetHref: () => undefined,
+      onOpenTarget: () => undefined,
+    },
+  });
+}
+
 afterEach(() => {
   vi.useRealTimers();
   cleanup();
@@ -254,15 +267,7 @@ describe('MyTimeScreen', () => {
     const tracker = timeTracker(workspace);
     if (!tracker) throw new Error('expected tracker');
 
-    render(MyTimeScreen, {
-      props: {
-        tracker,
-        locale: 'en',
-        regional: { timeZone: 'UTC', weekStart: 1, hourCycle: 'h23' },
-        targetHref: () => undefined,
-        onOpenTarget: () => undefined,
-      },
-    });
+    shown(tracker);
 
     await vi.waitFor(() => {
       expect(screen.getByTestId('time-period-label').textContent).toContain('24');
@@ -300,15 +305,7 @@ describe('MyTimeScreen', () => {
     const tracker = timeTracker(workspace);
     if (!tracker) throw new Error('expected tracker');
 
-    render(MyTimeScreen, {
-      props: {
-        tracker,
-        locale: 'en',
-        regional: { timeZone: 'UTC', weekStart: 1, hourCycle: 'h23' },
-        targetHref: () => undefined,
-        onOpenTarget: () => undefined,
-      },
-    });
+    shown(tracker);
 
     await fireEvent.click(screen.getByTestId('time-period-month'));
     await waitFor(() => {
@@ -371,15 +368,7 @@ describe('MyTimeScreen', () => {
 
     await tracker.startTimer({ kind: 'work', note: 'Late shift' });
 
-    render(MyTimeScreen, {
-      props: {
-        tracker,
-        locale: 'en',
-        regional: { timeZone: 'UTC', weekStart: 1, hourCycle: 'h23' },
-        targetHref: () => undefined,
-        onOpenTarget: () => undefined,
-      },
-    });
+    shown(tracker);
 
     await vi.waitFor(() => {
       expect(screen.getByTestId('time-entry-note').textContent).toBe('Late shift');
@@ -415,15 +404,7 @@ describe('MyTimeScreen', () => {
     vi.spyOn(backend.time, 'listTimeEntries').mockRejectedValueOnce(
       new BackendError(401, { detail: 'session expired' }),
     );
-    const first = render(MyTimeScreen, {
-      props: {
-        tracker,
-        locale: 'en',
-        regional: { timeZone: 'UTC', weekStart: 1, hourCycle: 'h23' },
-        targetHref: () => undefined,
-        onOpenTarget: () => undefined,
-      },
-    });
+    const first = shown(tracker);
     await waitFor(() => {
       expect(workspace.status).toBe('signedOut');
     });
@@ -436,15 +417,7 @@ describe('MyTimeScreen', () => {
       new BackendError(401, { detail: 'session expired' }),
     );
 
-    render(MyTimeScreen, {
-      props: {
-        tracker,
-        locale: 'en',
-        regional: { timeZone: 'UTC', weekStart: 1, hourCycle: 'h23' },
-        targetHref: () => undefined,
-        onOpenTarget: () => undefined,
-      },
-    });
+    shown(tracker);
 
     await waitFor(() => {
       expect(screen.getByTestId('time-empty-state')).toBeTruthy();
@@ -502,15 +475,7 @@ describe('MyTimeScreen', () => {
       };
     });
 
-    render(MyTimeScreen, {
-      props: {
-        tracker,
-        locale: 'en',
-        regional: { timeZone: 'UTC', weekStart: 1, hourCycle: 'h23' },
-        targetHref: () => undefined,
-        onOpenTarget: () => undefined,
-      },
-    });
+    shown(tracker);
 
     const loadMoreBtn = await screen.findByTestId('time-load-more');
     expect(loadMoreBtn).not.toBeDisabled();
@@ -589,15 +554,7 @@ describe('MyTimeScreen', () => {
       };
     });
 
-    render(MyTimeScreen, {
-      props: {
-        tracker,
-        locale: 'en',
-        regional: { timeZone: 'UTC', weekStart: 1, hourCycle: 'h23' },
-        targetHref: () => undefined,
-        onOpenTarget: () => undefined,
-      },
-    });
+    shown(tracker);
 
     // Trigger page 1 load on Day A (stays in flight).
     await fireEvent.click(await screen.findByTestId('time-load-more'));
@@ -674,15 +631,7 @@ describe('MyTimeScreen', () => {
       });
     });
 
-    render(MyTimeScreen, {
-      props: {
-        tracker,
-        locale: 'en',
-        regional: { timeZone: 'UTC', weekStart: 1, hourCycle: 'h23' },
-        targetHref: () => undefined,
-        onOpenTarget: () => undefined,
-      },
-    });
+    shown(tracker);
 
     // Start Period A's loadMore (stays pending).
     await fireEvent.click(await screen.findByTestId('time-load-more'));
