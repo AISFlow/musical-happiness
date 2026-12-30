@@ -14,6 +14,9 @@ import { on } from 'svelte/events';
 import { SvelteMap } from 'svelte/reactivity';
 
 import type { LibraryItemView } from '$lib/state/library-types.ts';
+import { m } from '$lib/i18n/paraglide/messages.js';
+import type { CanvasItem } from '$lib/logic/canvas-items.ts';
+import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 /** How many keys the server resolves at once. */
@@ -111,4 +114,21 @@ export function bylineOf(paper: Pick<LibraryItemView, 'authors' | 'year'>): stri
   const author = first && (first.family ?? first.literal ?? first.given);
   const authors = author && (others.length > 0 ? `${author} et al.` : author);
   return [authors, paper.year].filter(Boolean).join(' · ');
+}
+
+/**
+ * What a reference is titled for its reader, who may be told that they cannot see what it
+ * names; nothing while that is asked for.
+ */
+export function titleOfReference(
+  { targetKind, targetId }: Extract<CanvasItem, { kind: 'reference' }>,
+  papers: CitedPapers,
+  workspace: Workspace,
+): string | undefined {
+  const named =
+    targetKind === 'paper' ? papers.of(targetId) : referenceTitles(workspace).of(targetId);
+  if (named === undefined) return undefined;
+  if (named && 'libraryId' in named) return named.title ?? named.citekey ?? targetId;
+  if (named?.kind === 'page') return named.title || m['KanbanCard.untitled']();
+  return m.canvas_reference_unseen();
 }

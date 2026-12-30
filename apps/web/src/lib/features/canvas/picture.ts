@@ -6,17 +6,16 @@
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { Picture } from '$lib/logic/canvas-svg.ts';
-import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
 
 import type { CanvasContext } from './canvas-context.ts';
 import { cardParts } from './card-parts.ts';
 import { cardBox } from './canvas.ts';
+import { titleOfReference } from './cited-papers.svelte.ts';
 import { colorOfItem, paintOf } from './tints.ts';
 
 /** The canvas as its reader sees it: a reference by the title they may read. */
 function pictureOf({ board, view, whiteboard, papers }: CanvasContext): Picture {
   const { canvas, slides, edges } = whiteboard;
-  const titles = referenceTitles(board.workspace);
   const slide = new Map(slides.map(([id], index) => [id, index + 1]));
   return {
     title: view.title,
@@ -38,12 +37,8 @@ function pictureOf({ board, view, whiteboard, papers }: CanvasContext): Picture 
         case 'shape':
           return { item, color, words: item.label };
         case 'reference': {
-          const page = item.targetKind === 'wiki' ? titles.of(item.targetId) : undefined;
-          const seen =
-            item.targetKind === 'paper'
-              ? papers.of(item.targetId)?.title
-              : page?.kind === 'page' && page.title;
-          return { item, color, words: seen || m.canvas_reference_unseen() };
+          const title = titleOfReference(item, papers, board.workspace);
+          return { item, color, words: title ?? m.canvas_reference_unseen() };
         }
       }
     }),

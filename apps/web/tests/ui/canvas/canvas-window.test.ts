@@ -10,7 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CanvasState, type CanvasSource } from '$lib/features/canvas/canvas-state.svelte.ts';
 import { CanvasWindow, WINDOW_FROM } from '$lib/features/canvas/canvas-window.svelte.ts';
 import { foundAt, foundWithin } from '$lib/features/canvas/canvas-window.ts';
-import { mapView } from '$lib/features/canvas/plane-painting.ts';
+import { cardFeet } from '$lib/features/canvas/card-foot.ts';
+import type { CanvasFlowNode } from '$lib/features/canvas/flow-nodes.ts';
+import { mapView, paintPlane } from '$lib/features/canvas/plane-painting.ts';
+import type { ScreenPaint } from '$lib/features/canvas/tints.ts';
 import { Whiteboard } from '$lib/features/canvas/whiteboard.svelte.ts';
 import { newEdgeName } from '$lib/logic/canvas-items.ts';
 import { relationLink } from '$lib/logic/relations.ts';
@@ -247,5 +250,64 @@ describe('a canvas of 5,000 cards', () => {
     const { x, y, zoom } = mapView(all, sight, 210, 120);
     expect(zoom).toBeCloseTo(0.1);
     expect([x, y]).toEqual([105, expect.closeTo(55)]);
+  });
+});
+
+describe('a card that is painted', () => {
+  it('says what a made one says: its title, its chips, when it is due and who it is for', () => {
+    const template = (id: string, type: string, options: unknown[] = []) => ({
+      id,
+      name: id,
+      type,
+      options,
+    });
+    const options = [{ id: 'o1', label: 'In review', color: 'green' }];
+    const board = {
+      board: {
+        cardProperties: [
+          template('state', 'select', options),
+          template('day', 'date'),
+          template('owner', 'person'),
+        ],
+      },
+      workspace: { users: [], userName: (id: string) => (id === 'u1' ? 'Hana' : undefined) },
+    };
+    const properties = { state: 'o1', day: { from: '2026-11-09', to: '2026-11-12' }, owner: 'u1' };
+    const nodes = ['Plan', 'Made'].map((title, at) => ({
+      id: title,
+      type: 'card',
+      position: { x: at * 250, y: 0 },
+      width: 220,
+      height: 76,
+      data: {
+        card: createCard({ id: title, title, type: 'card', fields: { properties } } as never),
+      },
+    })) as unknown as CanvasFlowNode[];
+    const words: string[] = [];
+    // A surface that keeps what is written on it, each letter 6 wide.
+    const on = new Proxy(
+      {},
+      {
+        get: (_, name) => {
+          if (name === 'measureText') return (text: string) => ({ width: text.length * 6 });
+          return (text: unknown) => name === 'fillText' && words.push(String(text));
+        },
+        set: () => true,
+      },
+    ) as unknown as CanvasRenderingContext2D;
+    const paint = { tints: {}, inks: {}, options: {} } as unknown as ScreenPaint;
+    const now = Date.UTC(2026, 10, 1);
+    const footOf = cardFeet(board as never, [], { locale: 'en', timeZone: 'UTC', now });
+    const sight = { minX: 0, minY: 0, maxX: 9000, maxY: 9000 };
+    const show = (zoom: number) => {
+      words.length = 0;
+      const look = { sight, zoom, paint, font: 'x', footOf, titleOf: () => undefined };
+      paintPlane(on, nodes, [], (id) => id === 'Made', look);
+      return words;
+    };
+    // The date takes the room it needs, and the chip gives way.
+    expect(show(0.5)).toEqual(['Plan', '', 'November 09 → November 12', 'H']);
+    // From far off there is nothing to read.
+    expect(show(0.2)).toEqual([]);
   });
 });

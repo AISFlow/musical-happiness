@@ -2,6 +2,7 @@
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { CANVAS_COLORS, type CanvasColor, type CanvasItem } from '$lib/logic/canvas-items.ts';
 import type { Paint } from '$lib/logic/canvas-svg.ts';
+import { PROPERTY_COLORS, type PropertyColor } from '$lib/logic/wire.ts';
 
 const TOKENS: Record<CanvasColor, string> = {
   amber: '--option-yellow',
@@ -40,16 +41,20 @@ export function tintStyle(color: CanvasColor): string {
   return `--tint: var(${TOKENS[color]})`;
 }
 
-function ofEach(give: (color: CanvasColor) => string): Record<CanvasColor, string> {
-  return Object.fromEntries(CANVAS_COLORS.map((color) => [color, give(color)])) as Record<
-    CanvasColor,
-    string
-  >;
+function ofEach<Color extends string>(
+  colors: readonly Color[],
+  give: (color: Color) => string,
+): Record<Color, string> {
+  return Object.fromEntries(colors.map((color) => [color, give(color)])) as Record<Color, string>;
 }
 
-/** The colors a canvas is painted in on the screen: besides, what is selected is outlined. */
+/** The colors a canvas is painted in on the screen: besides, those of what cards show. */
 export interface ScreenPaint extends Paint {
+  /** The outline of what is selected. */
   readonly chosen: string;
+  /** The edge of a reference. */
+  readonly ring: string;
+  readonly options: Readonly<Record<PropertyColor, string>>;
 }
 
 /**
@@ -83,7 +88,9 @@ export function paintOf(root: Element): ScreenPaint {
     card: read('--card'),
     border: read('--border'),
     chosen: read('--primary'),
-    tints: ofEach((color) => read(tintToken(color))),
-    inks: ofEach((color) => read(tintToken(color), 0.3)),
+    ring: read('--ring'),
+    tints: ofEach(CANVAS_COLORS, (color) => read(tintToken(color))),
+    inks: ofEach(CANVAS_COLORS, (color) => read(tintToken(color), 0.3)),
+    options: ofEach(PROPERTY_COLORS, (color) => read(`--option-${color}`)),
   };
 }

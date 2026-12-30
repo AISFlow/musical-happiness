@@ -1,8 +1,9 @@
 /**
  * Paints the elements of a canvas that are not made (canvas-window.svelte.ts) onto one surface,
- * where they lie and in their colors: their outlines and words, near enough to what they look
- * like made that one taking the place of the other is not noticed. Looked at from far off, the
- * words, the heads and the dashes, smaller than a dot, are left out.
+ * where they lie and in their colors: their outlines, their words and what a card tells of
+ * itself, close to what they look like made. How a page begins and who wrote a paper only a
+ * made reference tells. Looked at from far off, the words, the heads and the dashes, smaller
+ * than a dot, are left out.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { Boxes } from '$lib/logic/canvas-arrange.ts';
@@ -10,7 +11,9 @@ import type { Items } from '$lib/logic/canvas-items.ts';
 import { arrowsOf, shapePath } from '$lib/logic/canvas-paths.ts';
 import { wrapped } from '$lib/logic/canvas-svg.ts';
 import type { Box, Point, Viewport } from '$lib/logic/viewport.ts';
+import type { Card } from '$lib/logic/wire.ts';
 
+import { paintFoot, type CardFoot } from './card-foot.ts';
 import {
   nameOfTarget,
   type CanvasFlowEdge,
@@ -32,16 +35,22 @@ export interface Look {
   readonly zoom: number;
   readonly paint: ScreenPaint;
   readonly font: string;
+  /** What the row under the title of a card says. */
+  readonly footOf: (card: Card) => CardFoot;
+  /** The title of the reference of a name, once it is known. */
+  readonly titleOf: (id: string) => string | undefined;
 }
 
 type LineData = NonNullable<CanvasFlowEdge['data']>;
 type ItemNode = Exclude<CanvasFlowNode, CardFlowNode>;
 
 /** The words of an element in lines, kept while the element is what it was. */
-const linesOf = new WeakMap<object, string[]>();
+const linesOf = new WeakMap<object, { words: string; lines: string[] }>();
 function brokenLines(of: object, words: string, width: number, most: number): string[] {
-  const lines = linesOf.get(of) ?? wrapped(words, width, 14, most);
-  linesOf.set(of, lines);
+  const kept = linesOf.get(of);
+  if (kept?.words === words) return kept.lines;
+  const lines = wrapped(words, width, 14, most);
+  linesOf.set(of, { words, lines });
   return lines;
 }
 
@@ -59,7 +68,7 @@ function paintWords(
 function paintItem(
   on: CanvasRenderingContext2D,
   node: ItemNode,
-  { paint, font, zoom }: Look,
+  { paint, font, zoom, titleOf }: Look,
 ): void {
   const { item } = node.data;
   const { x, y, width, height } = item;
@@ -84,6 +93,14 @@ function paintItem(
   on.stroke(outline);
   if (zoom >= DETAIL_FROM) {
     on.clip(outline);
+    if (item.kind === 'reference') {
+      on.fillStyle = paint.ring;
+      on.fillRect(0, 0, 4, height);
+      on.fillStyle = paint.muted;
+      on.font = `12px ${font}`;
+      // Beside the icon a made one has there.
+      on.fillText(nameOfTarget(item.targetKind), 35, 25);
+    }
     on.fillStyle = paint.foreground;
     on.font = `${item.kind === 'frame' ? '600 16px' : '14px'} ${font}`;
     const most = Math.max(1, Math.floor((height - 24) / 20));
@@ -95,9 +112,12 @@ function paintItem(
       on.textAlign = 'center';
       const top = height / 2 - (lines.length * 20) / 2 + 15;
       paintWords(on, lines, { x: width / 2, y: top }, 20);
+    } else if (item.kind === 'reference') {
+      on.font = `600 14px ${font}`;
+      const title = titleOf(node.id) ?? m.canvas_reference_loading();
+      paintWords(on, brokenLines(item, title, width - 30, 2), { x: 16, y: 48 }, 19);
     } else {
-      const words = item.kind === 'sticky' ? item.text : nameOfTarget(item.targetKind);
-      paintWords(on, brokenLines(item, words, width - 24, most), { x: 13, y: 28 }, 20);
+      paintWords(on, brokenLines(item, item.text, width - 24, most), { x: 13, y: 28 }, 20);
     }
   }
   on.restore();
@@ -107,7 +127,7 @@ function paintItem(
 function paintCards(
   on: CanvasRenderingContext2D,
   cards: readonly CardFlowNode[],
-  { paint, font, zoom }: Look,
+  { paint, font, zoom, footOf }: Look,
 ): void {
   const isNear = zoom >= DETAIL_FROM;
   for (const chosen of [false, true]) {
@@ -132,6 +152,10 @@ function paintCards(
     const words = `${fields.icon ? `${fields.icon} ` : ''}${title || m['KanbanCard.untitled']()}`;
     const lines = brokenLines(data.card, words, width - 22, 2);
     paintWords(on, lines, { x: position.x + 11, y: position.y + 21 }, 17);
+  }
+  for (const { position, data, width = 0, height = 0 } of cards) {
+    const at = { x: position.x + 11, y: position.y + height - 28 };
+    paintFoot(on, footOf(data.card), at, width - 22, paint, font);
   }
 }
 

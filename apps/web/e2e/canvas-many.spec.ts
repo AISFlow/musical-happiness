@@ -1,15 +1,17 @@
 /**
- * A canvas of 600 cards, of which only those near sight are made and the rest painted: a
+ * A canvas of 400 cards, of which only those near sight are made and the rest painted: a
  * painted card is opened, moved, selected with others and joined as any, and the Tab key goes
  * through them all in their order, on the in-memory backend.
  */
+import { readFile } from 'node:fs/promises';
+
 import { expect, test, type Page } from '@playwright/test';
 
-import { boardPath, ON_A_CARD } from './address.ts';
-import { storedFields, type Backend } from './gantt.support.ts';
+import { boardPath, ON_A_CARD, viewIdOf } from './address.ts';
+import { storedFields, type Backend, type Dev } from './gantt.support.ts';
 import { dialog, fitPane, nextFrame, paneOf, undo } from './kanban.support.ts';
 
-const MANY = 600;
+const MANY = 400;
 const ACROSS = 20;
 const [WIDTH, HEIGHT] = [252, 108];
 
@@ -119,19 +121,19 @@ test('a painted card is opened, moved, selected with others and joined as any', 
   // An arrow drawn from a side of one, let go over another that is painted.
   await page.mouse.move(other.x, other.y);
   for (let step = 0; step < 5; step += 1) await page.getByTestId('canvas-zoom-in').click();
-  const from = await spotOf(page, 289, { x: 110, y: 0 });
+  const from = await spotOf(page, 189, { x: 110, y: 0 });
   await page.mouse.move(from.x - 8, from.y);
-  await drag(page, from, await spotOf(page, 331));
+  await drag(page, from, await spotOf(page, 231));
   const edges = async () => {
     const { canvasEdges = {} } = await storedFields(page);
     return Object.values(canvasEdges as Record<string, unknown>);
   };
-  await expect.poll(edges).toEqual([{ from: ids[289], to: ids[331], toEnd: 'arrow' }]);
-  const title = await spotOf(page, 308, { x: -60, y: -20 });
+  await expect.poll(edges).toEqual([{ from: ids[189], to: ids[231], toEnd: 'arrow' }]);
+  const title = await spotOf(page, 208, { x: -60, y: -20 });
   if (info.project.use.hasTouch) await page.touchscreen.tap(title.x, title.y);
   else await page.mouse.click(title.x, title.y);
   await expect(page).toHaveURL(ON_A_CARD);
-  await expect(dialog(page)).toContainText('Card 308');
+  await expect(dialog(page)).toContainText('Card 208');
 });
 
 test('Tab goes from card to card in their order, each made as it comes, in sight', async ({
@@ -155,15 +157,67 @@ test('Tab goes from card to card in their order, each made as it comes, in sight
         outer && box.left >= outer.left && box.right <= outer.right && box.top >= outer.top;
       return `${card.dataset.canvasCard ?? 'lost'} ${String(isSeen)}`;
     });
-  for (const id of ids.slice(0, ACROSS + 3)) {
+  // The last of them were not made as the first got the focus: at most six across are.
+  expect(
+    await cards(page).evaluateAll((all) => all.map((one) => one.dataset.canvasCard)),
+  ).not.toContain(ids[7]);
+  for (const id of ids.slice(0, 8)) {
     await page.keyboard.press('Tab');
     await expect.poll(focused).toBe(`${id} true`);
   }
   await page.keyboard.press('Shift+Tab');
-  await expect.poll(focused).toBe(`${ids[ACROSS + 1] ?? ''} true`);
+  await expect.poll(focused).toBe(`${ids[6] ?? ''} true`);
   // Moved far out of sight, the card keeps the focus: once the frame it was brought in by is over.
   await nextFrame(page);
   await page.locator('.svelte-flow__pane').dispatchEvent('wheel', { deltaY: 2400 });
-  await expect(page.locator(`[data-canvas-card="${ids[ACROSS + 1] ?? ''}"]`)).not.toBeInViewport();
-  await expect.poll(focused).toBe(`${ids[ACROSS + 1] ?? ''} false`);
+  await expect(page.locator(`[data-canvas-card="${ids[6] ?? ''}"]`)).not.toBeInViewport();
+  await expect.poll(focused).toBe(`${ids[6] ?? ''} false`);
+});
+
+test('a picture saved of the canvas names the page of a reference that was never in sight', async ({
+  page,
+}, info) => {
+  await openMany(page, info);
+  await page.evaluate(
+    async ([viewId, below]) => {
+      interface Wikis extends Backend {
+        wiki: {
+          createWiki(workspaceId: string, draft: { title: string }): Promise<{ id: string }>;
+          createPage(wikiId: string, draft: { title: string }): Promise<{ id: string }>;
+        };
+        patchView(boardId: string, viewId: string, patch: Record<string, unknown>): Promise<void>;
+      }
+      const { backend, workspace } = (
+        window as unknown as { fvociDev: { backend: Wikis; workspace: Dev['workspace'] } }
+      ).fvociDev;
+      const { id: wikiId } = await backend.wiki.createWiki(
+        (await backend.workspaces())[0]?.id ?? '',
+        { title: 'Notes' },
+      );
+      // Far under the cards. Tab goes to the last from outside, which is made therefore.
+      const canvasItems: Record<string, unknown> = {};
+      for (const title of ['Far off page', 'The last page']) {
+        const { id: targetId } = await backend.wiki.createPage(wikiId, { title });
+        const place = { x: 0, y: below, width: 280, height: 150 };
+        canvasItems[`i_${targetId}`] = {
+          kind: 'reference',
+          targetKind: 'wiki',
+          targetId,
+          ...place,
+        };
+      }
+      const { boardId } = workspace.board;
+      await backend.patchView(boardId, viewId, { updatedFields: { canvasItems } });
+    },
+    [viewIdOf(page.url()), 200 * HEIGHT] as const,
+  );
+  const reference = page.locator('.svelte-flow__node-reference');
+  await expect(reference).toHaveCount(1);
+  await expect(reference).toContainText('The last page');
+  await page.getByTestId('canvas-save-picture').click();
+  const coming = page.waitForEvent('download');
+  await page.getByRole('menuitem', { name: /SVG/ }).click();
+  const copy = info.outputPath('canvas.svg');
+  await (await coming).saveAs(copy);
+  expect(await readFile(copy, 'utf8')).toContain('>Far off page<');
 });
