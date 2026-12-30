@@ -396,7 +396,15 @@ mod tests {
                     drop(of_org);
                 }
             };
-            let holders: Vec<_> = (0..HOLDERS).map(|_| scope.spawn(hold)).collect();
+            // Where the system has no thread for a holder, those begun are let through
+            // before the test fails: the scope waits for them, and they for all of them.
+            let begin = |_| {
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, hold)
+                    .inspect_err(|_| apart.store(true, Ordering::Release))
+                    .expect("a thread for every holder")
+            };
+            let holders: Vec<_> = (0..HOLDERS).map(begin).collect();
             // This thread only watches the time. A holder that failed has ended too: the
             // others are let through, and the scope fails with it.
             let started = std::time::Instant::now();
