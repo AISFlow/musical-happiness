@@ -116,6 +116,21 @@ describe("sync batches stay under the request body limit", () => {
     assert.equal(sent.at(-1).cursorVersion, 9, "the last batch moves the cursor");
   });
 
+  it("moves the cursor with the batch before, where a refused paper empties the last one", async () => {
+    const sent = [];
+    const client = {
+      syncBatch: async (payload) => {
+        if (payload.items.some((item) => item.itemKey === "BAD")) throw Object.assign(new Error("bad"), { status: 400, pointers: ["/items~11~1title"] });
+        sent.push([payload.items.length, payload.annotations.length, payload.cursorVersion]);
+        return {};
+      },
+    };
+    const step = (items, annotations) => ({ items, annotations, deletedItemKeys: [], deletedAnnotationKeys: [] });
+    const plan = [step([{ itemKey: "GOOD" }, { itemKey: "BAD" }], []), step([], [{ annotationKey: "A1", itemKey: "BAD" }])];
+    await sendSyncPlan(client, { libraryId: "users/42", plan, cursor: 0, finalCursor: 9, onSent: () => {}, skip: () => {} });
+    assert.deepEqual(sent, [[1, 0, 9]], "one batch, which is the last");
+  });
+
   it("tells the papers whose key was not settled in a batch that got through, though a later batch fails", async () => {
     const unsettled = (body) => body.items.map((item) => ({ libraryId: "users/42", itemKey: item.itemKey, wanted: "kim2026deep" }));
     const { z, server } = await longHighlights(3, { slowBytes: 1024, unsettled });
