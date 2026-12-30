@@ -34,6 +34,13 @@ impl Store {
     /// Any other rule starts from the card as it is stored, with all its actions, and
     /// tells its people for itself.
     ///
+    /// Zones are told apart by their names, not by the sweep that settles the deadline.
+    /// One sweep runs the rules of two zones together where the day begins in both at
+    /// the same instant (`Europe/Paris` and `Europe/Berlin`), or had begun in both
+    /// before a sweep could take it (a deadline of yesterday, a rule just made). Here
+    /// they are asked apart all the same, so each is answered with all the card's
+    /// actions and tells its people for itself, where the sweep lets them share both.
+    ///
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] if there is no such board that is no template,
