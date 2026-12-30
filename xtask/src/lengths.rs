@@ -26,7 +26,7 @@ pub(crate) const MAX_FUNCTION_LINES: usize = 100;
 /// The most lines a file of tests may have (see [`has_test_limits`]): more than code may,
 /// as a test file is a list of cases that are read one at a time. It is a number of its
 /// own, so that either limit is lowered alone.
-pub(crate) const MAX_TEST_FILE_LINES: usize = 1200;
+pub(crate) const MAX_TEST_FILE_LINES: usize = 1000;
 
 /// The most lines a function of tests may have, twice what one of code may, as a test is
 /// often one long scene: one in a file that has the limits of tests, or in a module named
