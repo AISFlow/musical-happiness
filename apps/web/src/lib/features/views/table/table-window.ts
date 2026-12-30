@@ -16,7 +16,7 @@
  * A row is counted for a drag (`at`) as the drag counts it: among the rows
  * of its group that are not being dragged.
  */
-import { drawnRuns, search, type Run } from '../kanban/column-window.ts';
+import { CARD_GAP, cardsBetween, drawnRuns, type Run } from '../kanban/column-window.ts';
 
 /** A table of more rows than this is drawn in part. */
 export const WINDOW_FROM = 80;
@@ -125,10 +125,8 @@ function placesIn(rows: readonly string[]): ReadonlyMap<string, number> {
 
 /** The runs of a group's rows that are drawn: those between `from` and `to`, and those near `pins`. */
 function runsOf(tops: RowTops, from: number, to: number, pins: readonly number[]): Run[] {
-  const count = tops.length - 1;
-  const first = search(count, (index) => (tops[index + 1] ?? 0) > from);
-  const end = search(count, (index) => (tops[index] ?? 0) >= to);
-  return drawnRuns(count, { first, end: Math.max(first, end) }, pins);
+  // Rows touch: the room a column leaves under each card is given back.
+  return drawnRuns(tops.length - 1, cardsBetween(tops, from - CARD_GAP, to), pins);
 }
 
 /**

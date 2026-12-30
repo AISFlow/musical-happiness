@@ -90,7 +90,7 @@ export function cardsBetween(
 }
 
 /** The first of `count` places for which `past` holds, `past` holding from some place on; `count` if none. */
-export function search(count: number, past: (at: number) => boolean): number {
+function search(count: number, past: (at: number) => boolean): number {
   let low = 0;
   let high = count;
   while (low < high) {

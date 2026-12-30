@@ -28,7 +28,7 @@ import { createCard, type Card } from '$lib/logic/wire.ts';
 
 import { watched } from '../../state/watched.svelte.ts';
 
-import { fakeFrames, fakeResizeObservers, scrollingBox } from './window-fakes.ts';
+import { fakeFrames, fakeResizeObservers, placed, scrollingBox } from './window-fakes.ts';
 
 const MANY = 5000;
 const ids = Array.from({ length: MANY }, (_, at) => `c${String(at)}`);
@@ -197,6 +197,18 @@ describe('a canvas of 5,000 cards', () => {
 });
 
 describe('a table of 5,000 rows', () => {
+  const tableOf = (rows: readonly { card: { id: string } }[]): TableWindow => {
+    const lists = [{ id: 'rows', rows, collapsed: false }] as unknown as RowList[];
+    return new TableWindow({
+      lists: () => lists,
+      canAddTo: () => true,
+      looseAdd: () => false,
+      opened: () => undefined,
+      pins: () => ['c4000'],
+      dragged: () => [],
+    });
+  };
+
   it('reads its rows once however far it scrolls, and draws those near sight', () => {
     const read = vi.fn((id: string) => id);
     const rows = ids.map((id) => ({
@@ -206,15 +218,7 @@ describe('a table of 5,000 rows', () => {
         },
       },
     }));
-    const lists = [{ id: 'rows', rows, collapsed: false }] as unknown as RowList[];
-    const table = new TableWindow({
-      lists: () => lists,
-      canAddTo: () => true,
-      looseAdd: () => false,
-      opened: () => undefined,
-      pins: () => ['c4000'],
-      dragged: () => [],
-    });
+    const table = tableOf(rows);
     const box = scrollingBox(800, MANY * 37);
     const detach = table.attach(box);
     let { layout } = table;
@@ -238,6 +242,25 @@ describe('a table of 5,000 rows', () => {
     }
     expect(read.mock.calls.length).toBe(readOnce);
     stop();
+    detach?.();
+  });
+
+  it('of another shape lays its rows out at once, though the lowest of them is as low', async () => {
+    const table = tableOf(ids.map((id) => ({ card: { id } })));
+    const detach = table.attach(scrollingBox(800, MANY * 40));
+    let grown = 40;
+    for (const at of [0, 1, 2, 3]) {
+      const row = placed(at * 40);
+      row.getBoundingClientRect = () => new DOMRect(0, 0, 0, at === 3 ? grown : 40);
+      table.measure(`c${String(at)}`)?.(row);
+    }
+    const lastNear = (): unknown =>
+      table.layout.lists[0]?.pieces.findLast((one) => one.kind === 'row' && one.index < 3000);
+    await table.reshape();
+    expect(lastNear()).toMatchObject({ index: 38 });
+    grown = 200;
+    await table.reshape();
+    expect(lastNear()).toMatchObject({ index: 34 });
     detach?.();
   });
 

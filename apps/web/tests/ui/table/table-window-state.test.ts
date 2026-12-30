@@ -184,13 +184,6 @@ describe('the window of a long table, as the page keeps it', () => {
     expect(box.scrollTop).toBe(1600);
     expect(drawn(table.layout)).toContain(40);
     expect(above()).toBe((drawn(table.layout)[0] ?? 0) * 40);
-
-    // Only c23 grows, by 160: the lowest is as low as before, and the rows are laid out at once.
-    const [, , , grown] = elements.slice(20);
-    if (grown) grown.getBoundingClientRect = () => new DOMRect(0, 0, 0, 200);
-    await table.reshape();
-    expect(box.scrollTop).toBe(1760);
-    expect(drawn(table.layout).at(-1)).toBe(78);
     detach?.();
   });
 });
