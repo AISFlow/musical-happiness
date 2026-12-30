@@ -349,3 +349,59 @@ fn distribute_units_edge_cases_and_span_limits() {
         "2,000 max-weight units remain monotonic"
     );
 }
+
+/// Where a learner stopped goes with the unit into both lists, and is left out of the JSON
+/// where nothing is saved.
+#[test]
+fn learning_today_tells_where_the_caller_stopped_in_each_unit() {
+    let unit = |id: &str, order: &str, date: &str| UnitNode {
+        id: id.to_owned(),
+        kind: UnitKind::Unit,
+        order: order.to_owned(),
+        scheduled_date: Some(date.to_owned()),
+        ..UnitNode::default()
+    };
+    let courses = [CourseOutlineNodes {
+        course_id: "c".to_owned(),
+        course_title: "수학 I".to_owned(),
+        nodes: vec![
+            unit("late", "V", "2026-12-28"),
+            unit("due", "W", "2026-12-30"),
+            unit("fresh", "X", "2026-12-30"),
+        ],
+    }];
+    let stopped = |unit_id: &str, at: Option<&str>| {
+        let row = UnitProgress {
+            unit_id: unit_id.to_owned(),
+            completed_at: None,
+            planned_date: None,
+            last_position: at.map(str::to_owned),
+            updated_at: 1,
+            suggested_next_interval_days: None,
+        };
+        (unit_id.to_owned(), row)
+    };
+    let progress = BTreeMap::from([
+        stopped("late", Some("p.118")),
+        stopped("due", Some("24:15")),
+        // A day of one's own, or a unit marked incomplete again, leaves a row without one.
+        stopped("fresh", None),
+    ]);
+    let today = build_workspace_learning_today(&courses, &progress, day("2026-12-30"));
+    let told = |items: &[LearningTodayItem]| -> Vec<(String, Option<String>)> {
+        let stopped = |item: &LearningTodayItem| (item.unit_id.clone(), item.last_position.clone());
+        items.iter().map(stopped).collect()
+    };
+    let at = |unit_id: &str, at: Option<&str>| (unit_id.to_owned(), at.map(str::to_owned));
+    assert_eq!(told(&today.overdue_units), [at("late", Some("p.118"))]);
+    assert_eq!(
+        told(&today.today_units),
+        [at("due", Some("24:15")), at("fresh", None)]
+    );
+    let written = serde_json::to_value(&today.today_units).expect("the items as JSON");
+    assert_eq!(written[0]["lastPosition"], "24:15");
+    assert!(
+        written[1].get("lastPosition").is_none(),
+        "left out: {written}"
+    );
+}

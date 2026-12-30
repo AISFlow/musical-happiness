@@ -131,7 +131,7 @@
           type="button"
           variant="secondary"
           size="sm"
-          disabled={busy}
+          disabled={busy || course.schedule.isWritingUnit}
           data-testid="redistribute-my-schedule"
           class="roomy:min-h-touch"
           onclick={onMine}

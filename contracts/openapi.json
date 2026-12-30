@@ -13303,6 +13303,13 @@
             "description": "Effective date (`myPlannedDate` if set, otherwise `scheduledDate`).",
             "type": "string"
           },
+          "lastPosition": {
+            "description": "Where the caller last stopped reading or watching the unit, at most 256 characters\n(`UnitProgress.lastPosition`); omitted when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "myPlannedDate": {
             "description": "Caller's personal planned date (`YYYY-MM-DD`) on the unit, if any.",
             "type": [
@@ -28702,7 +28709,7 @@
         "type": "object"
       },
       "TripSettlementSummary": {
-        "description": "A trip's expenses summed in every currency, by category and by day, against its\nbudget, with each traveler's balance and the fewest transfers that settle them.",
+        "description": "A trip's expenses summed in every currency, by category and by day, against its\nbudget, with each traveler's balance and the transfers that settle them, made by the\nlargest debtor paying the largest creditor first.",
         "properties": {
           "budgetHomeMinor": {
             "description": "The trip's budget in `homeCurrency` minor units, if it has one.",
@@ -28751,7 +28758,7 @@
             "type": "array"
           },
           "transfers": {
-            "description": "Minimized directed settlement transfers (`<= travelers.len() - 1`).",
+            "description": "The transfers that settle the balances (`<= travelers.len() - 1`), the largest debtor\npaying the largest creditor first.",
             "items": {
               "$ref": "#/components/schemas/TripSettlementTransfer"
             },
@@ -28799,7 +28806,7 @@
         "type": "object"
       },
       "TripSettlementTransfer": {
-        "description": "One directed transfer in the minimized settlement plan.",
+        "description": "One transfer, from a debtor to a creditor, of those that settle the balances.",
         "properties": {
           "amountHomeMinor": {
             "description": "Transfer amount in `homeCurrency` minor units (`> 0`).",
@@ -28889,7 +28896,7 @@
           },
           "settlement": {
             "$ref": "#/components/schemas/TripSettlementSummary",
-            "description": "Totals per currency, category and day, the budget, each traveler's balance and the\nfewest transfers that settle them."
+            "description": "Totals per currency, category and day, the budget, each traveler's balance and the\ntransfers that settle them, made by the largest debtor paying the largest creditor\nfirst."
           },
           "travelers": {
             "description": "Travelers ordered by `(sortOrder, id)`.",
@@ -51232,7 +51239,7 @@
                 }
               }
             },
-            "description": "The request has an `If-Unmodified-Since` before `Last-Modified`."
+            "description": "The request has an `If-Match` that does not name the file's `ETag` (compared strongly: a weak tag names none) and is not `*`; or it has no `If-Match`, and an `If-Unmodified-Since` before `Last-Modified`."
           },
           "416": {
             "content": {

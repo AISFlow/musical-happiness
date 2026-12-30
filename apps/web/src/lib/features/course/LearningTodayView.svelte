@@ -11,6 +11,7 @@
 
   import AlertCircleIcon from '@lucide/svelte/icons/alert-circle';
   import BookOpenIcon from '@lucide/svelte/icons/book-open';
+  import BookmarkIcon from '@lucide/svelte/icons/bookmark';
   import CalendarCheckIcon from '@lucide/svelte/icons/calendar-check';
   import CircleIcon from '@lucide/svelte/icons/circle';
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
@@ -170,6 +171,17 @@
   </button>
 {/snippet}
 
+{#snippet pausedAt(position: string)}
+  <span
+    class="flex min-w-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-muted-foreground"
+    data-testid="learning-item-position"
+  >
+    <BookmarkIcon class="size-3.5 shrink-0" aria-hidden="true" />
+    <span class="sr-only">{m.course_last_position_label()}</span>
+    <span class="truncate">{position}</span>
+  </span>
+{/snippet}
+
 {#snippet unitRow(item: LearningTodayItem, kind: 'overdue' | 'today')}
   {@const amountText = formatAmount(item.amount, item.amountUnit)}
   {@const unitTitle = item.title || m.course_unit_untitled()}
@@ -240,6 +252,7 @@
               {amountText}
             </span>
           {/if}
+          {#if item.lastPosition}{@render pausedAt(item.lastPosition)}{/if}
         </div>
       </a>
       <div

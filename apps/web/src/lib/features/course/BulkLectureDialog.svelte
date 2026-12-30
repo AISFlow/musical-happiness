@@ -28,12 +28,13 @@
     CHAPTER_BATCH_MAX,
     isTooMany,
     LECTURE_BATCH_MAX,
+    LECTURE_SYLLABUS_MAX_LINES,
     lectureSeries,
     parseLectureSyllabus,
     seriesIssue,
     syllabusTotals,
-    type SyllabusEntry,
     type SyllabusItem,
+    type SyllabusReading,
   } from '$lib/logic/lecture-syllabus.ts';
   import type { CourseStore } from '$lib/state/course.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -115,7 +116,7 @@
   const issue = $derived(
     mode === 'series' ? seriesIssue(series.from ?? NaN, series.to ?? NaN) : undefined,
   );
-  const read = $derived.by((): SyllabusEntry[] => {
+  const read = $derived.by((): SyllabusReading => {
     if (mode !== 'series') {
       const minutes = defaultMinutes !== null && defaultMinutes > 0 ? defaultMinutes : null;
       return parseLectureSyllabus(syllabus[mode], minutes);
@@ -127,15 +128,14 @@
       to: to ?? NaN,
       numbered: (number) => m.course_bulk_numbered({ number }),
     });
-    if (chapter !== NEW_CHAPTER || lectures.length === 0) return lectures;
-    return [
-      { kind: 'chapter', title: chapterName.trim(), amount: null, amountUnit: null },
-      ...lectures,
-    ];
+    const isAlone = chapter !== NEW_CHAPTER || lectures.length === 0;
+    const title = chapterName.trim();
+    const above = { kind: 'chapter', title, amount: null, amountUnit: null } as const;
+    return { entries: isAlone ? lectures : [above, ...lectures], isCut: false };
   });
   /** What was read, with the reader's corrections over it until what it is read from changes. */
   let drafted = $derived<Listed>({
-    items: read.map((entry, key) => ({ ...entry, key })),
+    items: read.entries.map((entry, key) => ({ ...entry, key })),
     parentId: mode === 'series' && series.chapter !== NEW_CHAPTER ? series.chapter : NO_CHAPTER,
   });
   const batch = new LectureBatch();
@@ -143,7 +143,7 @@
   /** Where the list comes from is not to be changed: something of it is made, or being made. */
   const locked = $derived(batch.adding !== undefined || batch.rest !== undefined);
   const totals = $derived(syllabusTotals(listed.items));
-  const tooMany = $derived(issue === 'too_many' || isTooMany(totals));
+  const tooMany = $derived(issue === 'too_many' || isTooMany(totals) || read.isCut);
   const valid = $derived(
     listed.items.every(
       ({ title, amount }) => title.trim() !== '' && (amount === null || isValidUnitAmount(amount)),
@@ -406,7 +406,11 @@
         <h3 id="{uid}-preview" class="text-sm font-semibold">{m.course_bulk_preview()}</h3>
         {#if tooMany}
           <p class="text-xs text-destructive" role="alert" data-testid="bulk-too-many">
-            {m.course_bulk_too_many({ max: LECTURE_BATCH_MAX, chapters: CHAPTER_BATCH_MAX })}
+            {read.isCut
+              ? m.course_bulk_cut({
+                  max: LECTURE_SYLLABUS_MAX_LINES.toLocaleString(course.workspace.locale),
+                })
+              : m.course_bulk_too_many({ max: LECTURE_BATCH_MAX, chapters: CHAPTER_BATCH_MAX })}
           </p>
         {:else if listed.items.length === 0}
           <p class="text-xs text-muted-foreground">{m.course_bulk_preview_empty()}</p>

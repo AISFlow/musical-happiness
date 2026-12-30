@@ -66,6 +66,7 @@ import { ServerBulk } from './bulk-requests.ts';
 import { ServerContainers } from './container-requests.ts';
 import { ClientConfig, mapBasemapOf, ServerContentSearch } from './content-search.ts';
 import { settingsChangeOf, settingsOf, todayCardOf, userOf, type Schemas } from './convert.ts';
+import { todayUnitOf } from './course-schedules.ts';
 import { Http } from './http.ts';
 import { LiveChanges } from './live.ts';
 import { JournalRequests } from './journal-requests.ts';
@@ -297,23 +298,17 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
     const today = await this.#http.request<Schemas['AccountToday']>('/api/v1/users/me/today');
     // What the hub changes of these (a card done) is asked for under the space each is in.
     this.learnPlaces([
-      ...today.cards.map((card) => ({ id: card.boardId, workspaceId: card.workspace.workspaceId })),
-      ...today.units.map((unit) => ({
-        id: unit.courseId,
-        workspaceId: unit.workspace.workspaceId,
-      })),
-      ...today.trips.map((trip) => ({
-        id: trip.containerId,
-        workspaceId: trip.workspace.workspaceId,
-      })),
+      ...today.cards.map(({ boardId: id, workspace }) => ({ id, ...workspace })),
+      ...today.units.map(({ courseId: id, workspace }) => ({ id, ...workspace })),
+      ...today.trips.map(({ containerId: id, workspace }) => ({ id, ...workspace })),
     ]);
-    return { ...today, cards: today.cards.map(todayCardOf) };
+    return { ...today, cards: today.cards.map(todayCardOf), units: today.units.map(todayUnitOf) };
   }
   async workspaceToday(workspaceId: string): Promise<WorkspaceToday> {
     const today = await this.#http.request<Schemas['WorkspaceToday']>(underWorkspace('/today'), {
       workspaceId,
     });
-    return { ...today, cards: today.cards.map(todayCardOf) };
+    return { ...today, cards: today.cards.map(todayCardOf), units: today.units.map(todayUnitOf) };
   }
 
   createCategory(workspaceId: string, draft: CategoryDraft): Promise<Category> {

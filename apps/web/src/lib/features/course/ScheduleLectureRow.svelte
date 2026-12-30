@@ -2,7 +2,8 @@
   One lecture of the schedule tab: done or not at one press, where it is in the
   course, how long it takes at the learner's pace, and for a learner of the course
   the quick ways to another day of their own (`setUnitPlannedDate`), which leave
-  the shared date alone.
+  the shared date alone. In a space of one's own they give the lecture its one date
+  (`scheduledDate`), as its page does.
 -->
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
@@ -16,6 +17,7 @@
   import { parseCalendarDate, type CalendarDate } from '$lib/logic/dates.ts';
   import { nextStudyDay } from '$lib/logic/lecture-pacing.ts';
   import { isOwnSpace } from '$lib/state/backend.ts';
+  import type { ScheduleWriteResult } from '$lib/state/course-schedule.svelte.ts';
   import type { ScheduledUnit } from '$lib/state/course-types.ts';
   import type { CourseStore } from '$lib/state/course.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -41,13 +43,18 @@
   const today = $derived(course.schedule.today);
   /** In a space of one's own there is one date, and no other to tell it from. */
   const ownSpace = $derived(isOwnSpace(course.workspace.info));
+  /** The date is the lecture's own, not one beside it for the reader alone. */
+  const oneDate = $derived(ownSpace && course.canEdit);
   const clearLabel = $derived(
     ownSpace ? m.course_unit_planned_date_clear() : m.course_unit_my_date_clear(),
   );
   const length = $derived(lengthText(unit, course.lecturePace));
   const position = $derived(course.progress.of(unit.unitId)?.lastPosition);
+  /** Every lecture's day may be about to change, or something of this one. */
   const busy = $derived(
-    course.schedule.isUnitBusy(unit.unitId) || course.progress.isBusy(unit.unitId),
+    course.schedule.busy ||
+      course.schedule.isUnitBusy(unit.unitId) ||
+      course.progress.isBusy(unit.unitId),
   );
   /** The study day after the lecture's own, or after `now` for one that is overdue or has none. */
   function dayAfter(now: string): CalendarDate | undefined {
@@ -55,7 +62,7 @@
     const after = parseCalendarDate(own > now ? own : now);
     return after && nextStudyDay(after, course.schedule.schedule?.studyDays ?? STUDY_DAYS_ALL);
   }
-  const saved = $derived(unit.myPlannedDate ?? '');
+  const saved = $derived((oneDate ? unit.effectiveDate : unit.myPlannedDate) ?? '');
   /**
    * The day in the field, which is not given to the lecture as it is typed: a browser has a
    * date of every key that makes one, as the year 2 of the first of 2027.
@@ -78,24 +85,50 @@
     onMoved(unitId, `${title}: ${now}`);
   }
 
-  async function plan(date: string | null): Promise<boolean> {
-    const { unitId, scheduledDate } = unit;
-    const { ok, error } = await course.schedule.setUnitPlannedDate(unitId, date);
-    refused = error !== undefined;
-    if (ok) {
-      const now = date ?? scheduledDate;
-      onMoved(
-        unitId,
-        now === null
-          ? m.course_plan_date_cleared({ title })
-          : m.learning_today_moved({ title, date: now }),
-      );
+  /** Tells the day the lecture is on now: its row may stand elsewhere. */
+  function tellDay(unitId: string, now: string | null): void {
+    onMoved(
+      unitId,
+      now === null
+        ? m.course_plan_date_cleared({ title })
+        : m.learning_today_moved({ title, date: now }),
+    );
+  }
+
+  /**
+   * Gives the lecture its one date. A day of the reader's own, kept from elsewhere (Today),
+   * would hide it, and is cleared first: where only one of the two is written, the day shown is
+   * the lecture's date still.
+   */
+  async function giveOneDate(unitId: string, date: string | null): Promise<ScheduleWriteResult> {
+    const { myPlannedDate, scheduledDate } = unit;
+    if (myPlannedDate !== null) {
+      const cleared = await course.schedule.setUnitPlannedDate(unitId, null);
+      if (!cleared.ok) return cleared;
     }
+    const given = await course.schedule.patchUnitMeta(unitId, { scheduledDate: date });
+    if (given.ok || myPlannedDate === null) return given;
+    // Cleared, the lecture went to the date it has, and this row with its alert may be gone.
+    tellDay(unitId, scheduledDate);
+    if (given.error) course.workspace.report('save', given.error);
+    return { ok: false };
+  }
+
+  async function plan(date: string | null): Promise<boolean> {
+    if (busy) return false;
+    const { unitId, scheduledDate } = unit;
+    const isOne = oneDate;
+    const { ok, error } = await (isOne
+      ? giveOneDate(unitId, date)
+      : course.schedule.setUnitPlannedDate(unitId, date));
+    refused = error !== undefined;
+    if (ok) tellDay(unitId, isOne ? date : (date ?? scheduledDate));
     return ok;
   }
 
   /** Gives the lecture a day counted from today: the day it is now, however long ago this was drawn. */
   async function planFrom(dayOf: (now: CalendarDate) => CalendarDate | undefined): Promise<void> {
+    if (busy) return;
     const now = await course.schedule.currentToday();
     const date = now && dayOf(now);
     if (date) await plan(date);
@@ -109,7 +142,7 @@
 
   /** Gives the lecture the day in the field, once it is done with: put back where it is not taken. */
   async function giveTyped(input: HTMLInputElement): Promise<boolean> {
-    if (busy || dateDraft === saved) return true;
+    if (dateDraft === saved) return true;
     if (await plan(dateDraft)) return true;
     putBack(input);
     return false;
@@ -237,7 +270,9 @@
         <Input
           type="date"
           class="h-7 w-auto text-xs roomy:min-h-touch"
-          aria-label={m.course_plan_my_date({ title })}
+          aria-label={ownSpace
+            ? `${title}: ${m.course_unit_planned_date()}`
+            : m.course_plan_my_date({ title })}
           aria-invalid={refused ? 'true' : undefined}
           disabled={busy}
           bind:value={dateDraft}
@@ -248,7 +283,7 @@
             leaveDate(event.currentTarget);
           }}
         />
-        {#if unit.myPlannedDate !== null}
+        {#if saved !== ''}
           {@render move(
             clearLabel,
             `${title}: ${clearLabel}`,

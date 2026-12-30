@@ -2,7 +2,7 @@
 //! templates and courses from templates (including the built-in course template with day
 //! shifting), authorization/guest/SSO/cross-org isolation, and course Prometheus metrics.
 
-use fvoci_model::DuplicateAs;
+use fvoci_model::{DuplicateAs, STUDY_DAYS_WEEKDAYS, StudyDays};
 use fvoci_server::app::Device;
 use serde_json::{Value, json};
 
@@ -411,8 +411,12 @@ POST {ws}/containers/{builtin}/copy-to-workspace {"targetWorkspaceId": "{own}"} 
         [before, after].iter().any(|day| day == started),
         "starts on {started}"
     );
-    let first =
-        r#"GET /w/{own}/courses/{copy}/schedule => 200 | /units/0/scheduledDate is "{started}""#;
-    steps.run(first).await;
+    // Its first unit is on that day, or on the Monday after where the day is of a weekend.
+    let weekdays = StudyDays::try_new(STUDY_DAYS_WEEKDAYS).expect("a mask");
+    let first = weekdays.first_from(started.parse().expect("a day"));
+    steps.name("first", first.expect("a weekday").to_string());
+    let asked =
+        r#"GET /w/{own}/courses/{copy}/schedule => 200 | /units/0/scheduledDate is "{first}""#;
+    steps.run(asked).await;
     ts.teardown().await;
 }

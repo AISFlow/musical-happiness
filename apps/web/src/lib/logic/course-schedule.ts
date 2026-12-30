@@ -75,8 +75,9 @@ export function studyDaysIncludes(studyDays: number, date: CalendarDate): boolea
 }
 
 /**
- * Returns today's calendar date for `nowMillis` in `timeZone`.
- * Matches server behavior: `"auto"` or an unknown zone resolves in UTC.
+ * Returns today's calendar date for `nowMillis` in `timeZone`, an IANA name; an unknown one is
+ * read as UTC. A setting of `"auto"` names no zone: it is the device's, which the caller finds
+ * out first (`effectiveTimeZone`).
  */
 export function todayInTimeZone(nowMillis: number, timeZone: string): CalendarDate {
   if (timeZone === 'auto' || !isTimeZone(timeZone)) return dateOfUtc(nowMillis);

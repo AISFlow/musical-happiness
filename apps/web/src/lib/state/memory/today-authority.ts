@@ -10,6 +10,7 @@ import {
   type Card,
   type Container,
 } from '../../logic/wire.ts';
+import { effectiveTimeZone } from '../schedule-day.svelte.ts';
 import type {
   AccountToday,
   TodayCardItem,
@@ -143,8 +144,7 @@ export async function memoryWorkspaceToday(
   workspaceId: string,
 ): Promise<WorkspaceToday> {
   spaces.checkWorkspace(ctx.world, ctx.userId, workspaceId);
-  const rawTz = settingsOf(ctx.world, ctx.userId).timeZone;
-  const timeZone = !rawTz || rawTz === 'auto' ? 'UTC' : rawTz;
+  const timeZone = effectiveTimeZone(settingsOf(ctx.world, ctx.userId).timeZone);
   const now = ctx.world.now();
   const today = dateOfInstant(now, timeZone);
   const soonCutoff = dateOfInstant(now + 2 * 86_400_000, timeZone);
@@ -176,8 +176,7 @@ export async function memoryWorkspaceToday(
 }
 
 export async function memoryAccountToday(ctx: MemoryContainerContext): Promise<AccountToday> {
-  const rawTz = settingsOf(ctx.world, ctx.userId).timeZone;
-  const timeZone = !rawTz || rawTz === 'auto' ? 'UTC' : rawTz;
+  const timeZone = effectiveTimeZone(settingsOf(ctx.world, ctx.userId).timeZone);
   const today = dateOfInstant(ctx.world.now(), timeZone);
   const all = spaces.workspacesOf(ctx.world, ctx.userId);
   const open = all.filter((w) => !w.ssoRequired && !w.passwordRequired);

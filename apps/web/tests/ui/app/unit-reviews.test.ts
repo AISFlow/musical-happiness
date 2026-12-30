@@ -16,6 +16,7 @@ import { UnitOpenings } from '$lib/features/course/unit-openings.svelte.ts';
 import { addDays, dateOfInstant } from '$lib/logic/dates.ts';
 import type { TodayReviewItem } from '$lib/state/course-types.ts';
 import { CourseStore } from '$lib/state/course.svelte.ts';
+import { effectiveTimeZone } from '$lib/state/schedule-day.svelte.ts';
 import { courseReviews, todayReviews } from '$lib/state/unit-reviews.svelte.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
 import { noteReviewDue } from '$lib/state/memory/notifications.ts';
@@ -71,7 +72,7 @@ describe('course unit reviews & notes UI', () => {
       visibility: 'open',
     });
     const u1 = await made.backend.course.createUnit(course.id, { kind: 'unit', title: 'Threads' });
-    const today = dateOfInstant(made.world.now(), 'UTC');
+    const today = dateOfInstant(made.world.now(), effectiveTimeZone('auto'));
     await made.backend.course.reviews.scheduleUnitReview(course.id, u1.id, {
       scheduledDate: today,
       intervalDays: 1,
@@ -202,7 +203,7 @@ describe('course unit reviews & notes UI', () => {
       kind: 'unit',
       title: 'Kinematics',
     });
-    const today = dateOfInstant(made.world.now(), 'UTC');
+    const today = dateOfInstant(made.world.now(), effectiveTimeZone('auto'));
     await made.backend.course.reviews.scheduleUnitReview(course.id, u1.id, {
       scheduledDate: addDays(today, -3),
       intervalDays: 1,
@@ -311,7 +312,7 @@ describe('course unit reviews & notes UI', () => {
     expect(courseReviews(store).reviews[0]?.intervalDays).toBe(9);
 
     // Date-only scheduling derives intervalDays from the date (does not send stale suggested interval).
-    const today = dateOfInstant(made.world.now(), 'UTC');
+    const today = dateOfInstant(made.world.now(), effectiveTimeZone('auto'));
     const inFiveDays = addDays(today, 5);
     await fireEvent.click(screen.getByTestId('unit-review-add-toggle'));
     await fireEvent.click(screen.getByTestId('unit-review-manual-picker-custom'));

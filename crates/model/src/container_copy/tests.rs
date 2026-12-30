@@ -277,3 +277,68 @@ fn the_days_of_the_cards_views_and_units_of_a_copy_move() {
         "the unit's date, by the days of its schedule"
     );
 }
+
+/// The dates of units after a copy `days` later of a course whose lectures are Monday to
+/// Saturday (`63`), with its period: a built-in template's, from Tuesday 2026-12-01.
+fn units_moved(days: i64, target: &str, dates: &[&str]) -> (Vec<String>, String) {
+    let example = json!({"startDate": "2026-12-01", "targetDate": target, "studyDays": 63});
+    let mut copied = course(Source::BuiltIn, Some(example)).copied_schedule(None, days);
+    let mut blocks: Vec<Block> = dates
+        .iter()
+        .map(|date| block(BlockType::Unit, &json!({"scheduledDate": date})))
+        .collect();
+    copied.move_days(&mut blocks, &[], days);
+    let moved = blocks.iter().filter_map(unit_day);
+    let target = copied.schedule.expect("a schedule").target_date;
+    (
+        moved.map(|day| day.to_string()).collect(),
+        target.to_string(),
+    )
+}
+
+#[test]
+fn a_unit_that_a_copy_moves_to_a_day_off_goes_on_to_the_next_study_day() {
+    // From Sunday 2027-01-03: the first goes on to Monday and pushes those right after it,
+    // as far as the free Friday, and the two of one day stay together.
+    let week = [
+        "2026-12-01",
+        "2026-12-02",
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-07",
+    ];
+    let (moved, target) = units_moved(33, "2026-12-26", &week);
+    let pushed = [
+        "2027-01-04",
+        "2027-01-05",
+        "2027-01-05",
+        "2027-01-06",
+        "2027-01-09",
+    ];
+    assert_eq!(moved, pushed);
+    assert_eq!(target, "2027-01-28", "the period is long enough");
+
+    // To Sunday 2027-01-10, the last of the period: the period goes on with the unit.
+    let (moved, target) = units_moved(33, "2026-12-08", &["2026-12-07", "2026-12-08"]);
+    assert_eq!(moved, ["2027-01-09", "2027-01-11"]);
+    assert_eq!(target, "2027-01-11");
+
+    // By whole weeks, every date is as it was.
+    let (moved, target) = units_moved(14, "2026-12-08", &["2026-12-05", "2026-12-07"]);
+    assert_eq!(moved, ["2026-12-19", "2026-12-21"]);
+    assert_eq!(target, "2026-12-22");
+}
+
+#[test]
+fn a_date_somebody_gave_on_a_day_off_stays_in_a_copy_of_their_course() {
+    let own = course(Source::Own, None);
+    let mut copied = own.copied_schedule(Some(&stored("2026-12-01", "2026-12-04")), 0);
+    let mut blocks = [
+        block(BlockType::Unit, &json!({"scheduledDate": "2026-12-05"})),
+        block(BlockType::Unit, &json!({"amount": 5})),
+    ];
+    let given = blocks.clone();
+    copied.move_days(&mut blocks, &[], 0);
+    assert_eq!(blocks, given, "a Saturday beside a schedule of weekdays");
+    assert_eq!(dates(&copied).expect("a schedule").1, "2026-12-04");
+}

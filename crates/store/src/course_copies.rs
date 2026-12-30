@@ -29,7 +29,7 @@ impl Store {
     /// Built-in course templates are read without taking a write lock (compatible with
     /// PostgreSQL read-only template RLS), have their template marks stripped via `changes`,
     /// and have both their example schedule and unit `scheduledDate` values shifted by
-    /// `changes.days_later` days.
+    /// `changes.days_later` days, each unit to a study day.
     ///
     /// # Errors
     ///
@@ -80,7 +80,7 @@ async fn duplicate_course(
         let org = scope.org()?;
         course_schedules::fetch_course_schedule(scope, &container.id, org).await?
     };
-    let schedule = container.copied_schedule(stored.as_ref(), changes.days_later);
+    let mut schedule = container.copied_schedule(stored.as_ref(), changes.days_later);
     if let Some(note) = &schedule.note {
         tracing::warn!(
             course_id = %container.id,
@@ -114,13 +114,7 @@ async fn duplicate_course(
         .filter(|block| matches!(block.block_type, BlockType::Chapter | BlockType::Unit))
         .collect();
     check_course_block_limits(course_id, &blocks, CourseLimits::DEFAULT)?;
-    let days = changes.days_later;
-    fvoci_model::move_copied_days(
-        &mut blocks,
-        &container.card_properties,
-        days,
-        schedule.unit_days,
-    );
+    schedule.move_days(&mut blocks, &container.card_properties, changes.days_later);
 
     let mut copies = renew_containers_and_blocks_ids(ContainersAndBlocks {
         containers: vec![container],

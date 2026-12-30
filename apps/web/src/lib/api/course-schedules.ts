@@ -5,6 +5,7 @@
  * All 7 operations run under `/api/v1/w/{workspaceId}/...` and are never called
  * from public share links (`/shared/{courseId}`).
  */
+import type { TodayUnitEntry } from '../state/authority-types.ts';
 import type {
   CourseScheduleView,
   LearningTodayItem,
@@ -64,8 +65,15 @@ function learningTodayItemOf(item: Schemas['LearningTodayItem']): LearningTodayI
     scheduledDate: item.scheduledDate ?? null,
     myPlannedDate: item.myPlannedDate ?? null,
     effectiveDate: item.effectiveDate,
+    lastPosition: item.lastPosition ?? null,
   };
 }
+
+/** A unit of the hub's today, which is of any workspace. */
+export const todayUnitOf = (unit: Schemas['TodayUnitEntry']): TodayUnitEntry => ({
+  ...learningTodayItemOf(unit),
+  workspace: unit.workspace,
+});
 
 function redistributeBodyOf(
   body: RedistributeScheduleRequest,
