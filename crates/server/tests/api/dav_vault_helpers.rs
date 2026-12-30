@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use fvoci_model::Container;
 use fvoci_store::{Store, StoreError};
 use reqwest::StatusCode;
 use serde_json::json;
@@ -73,6 +74,18 @@ pub(crate) fn enc(seg: &str) -> String {
         }
     }
     out
+}
+
+/// A container that only its maker sees, made at `{TEST_WS}/{kind}` (`wikis`, `boards`,
+/// `trips`) under `title`.
+pub(crate) async fn private(ts: &TestServer, kind: &str, title: &str) -> Container {
+    ts.client
+        .post(
+            &format!("{TEST_WS}/{kind}"),
+            &json!({"title": title, "visibility": "private"}),
+        )
+        .await
+        .created_json()
 }
 
 pub(crate) async fn send(

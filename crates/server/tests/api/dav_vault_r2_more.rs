@@ -8,13 +8,13 @@
 //!   attachments (`409`), destination title preservation on `COPY`, Board sub-card rename
 //!   `MOVE`, and atomic Wiki reparent+rename+overwrite.
 
-use fvoci_model::{Card, Container, Page, PageNode, TripSnapshot};
+use fvoci_model::{Card, Page, PageNode, TripSnapshot};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::dav_client::issue_dav_token;
-use crate::dav_vault_helpers::{check, check_hdr, enc, send};
+use crate::dav_vault_helpers::{check, check_hdr, enc, private, send};
 
 #[tokio::test]
 async fn dav_vault_r2_wikilinks_frontmatter_trip_date_and_transfer_integrity() {
@@ -41,14 +41,7 @@ async fn verify_literal_wikilink_and_frontmatter_preservation(
     base: &str,
     tok: &str,
 ) {
-    let wiki: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/wikis"),
-            &json!({"title": "FidelityWiki", "visibility": "private"}),
-        )
-        .await
-        .created_json();
+    let wiki = private(ts, "wikis", "FidelityWiki").await;
     let existing: Page = ts
         .client
         .post(
@@ -176,14 +169,7 @@ async fn assert_plain_roundtrip_and_properties(
 }
 
 async fn verify_trip_date_inference(ts: &TestServer, base: &str, tok: &str) {
-    let trip: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/trips"),
-            &json!({"title": "DateTrip", "visibility": "private"}),
-        )
-        .await
-        .created_json();
+    let trip = private(ts, "trips", "DateTrip").await;
     let at = format!("{base}/DateTrip/2026-12-18-Day-1.md");
     check(ts, "PUT", &at, tok, b"Shinkansen.\n", StatusCode::CREATED).await;
     let snap: TripSnapshot = ts
@@ -205,14 +191,7 @@ async fn verify_trip_date_inference(ts: &TestServer, base: &str, tok: &str) {
 
 async fn verify_board_subcard_rename_and_copy(ts: &TestServer, base: &str, tok: &str) {
     // Board sub-card rename MOVE succeeds while preserving parentId + COPY keeps destination title.
-    let board: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "SubBoard", "visibility": "private"}),
-        )
-        .await
-        .created_json();
+    let board = private(ts, "boards", "SubBoard").await;
     let parent: Card = ts
         .client
         .post(
@@ -274,14 +253,7 @@ async fn verify_board_subcard_rename_and_copy(ts: &TestServer, base: &str, tok: 
     );
 
     // Cross-container MOVE of Board parent card with sub-card is refused (409).
-    let board2: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "OtherBoard", "visibility": "private"}),
-        )
-        .await
-        .created_json();
+    let board2 = private(ts, "boards", "OtherBoard").await;
     let _ = board2;
     check_hdr(
         ts,
@@ -296,22 +268,8 @@ async fn verify_board_subcard_rename_and_copy(ts: &TestServer, base: &str, tok: 
 }
 
 async fn verify_cross_container_guards(ts: &TestServer, base: &str, tok: &str) -> (String, String) {
-    let src_wiki: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/wikis"),
-            &json!({"title": "MoveSrc", "visibility": "private"}),
-        )
-        .await
-        .created_json();
-    let dst_wiki: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/wikis"),
-            &json!({"title": "MoveDst", "visibility": "private"}),
-        )
-        .await
-        .created_json();
+    let src_wiki = private(ts, "wikis", "MoveSrc").await;
+    let dst_wiki = private(ts, "wikis", "MoveDst").await;
 
     // 1) Cross-container MOVE of Wiki page with child subpage -> 409 Conflict.
     let at = format!("{base}/MoveSrc/Parent");

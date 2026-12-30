@@ -8,15 +8,15 @@
 //! - Cross-container `MOVE` RBAC (`src Viewer` + `dst Editor` -> `403`, zero mutation to `dst`),
 //!   complex-block guard (`409`), and `PROPPATCH` RBAC/existence (`403`/`404`/`207`).
 
-use fvoci_model::{Card, Container, Page, PageNode, TripSnapshot};
+use fvoci_model::{Card, Page, PageNode, TripSnapshot};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::dav_client::issue_dav_token;
 use crate::dav_vault_helpers::{
-    PROPPATCH_XML, check, check_hdr, enc, parse_propfind_entries, propfind, send, send_hdr,
-    set_member_role, user_id_of,
+    PROPPATCH_XML, check, check_hdr, enc, parse_propfind_entries, private, propfind, send,
+    send_hdr, set_member_role, user_id_of,
 };
 
 #[tokio::test]
@@ -29,14 +29,7 @@ async fn dav_vault_preconditions_empty_range_416_and_transfer_rules() {
     .await
     .token;
     let base = format!("/dav/vault/w/{TEST_WORKSPACE_ID}");
-    let wiki: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/wikis"),
-            &json!({"title": "ProtoWiki", "visibility": "private"}),
-        )
-        .await
-        .created_json();
+    let wiki = private(&ts, "wikis", "ProtoWiki").await;
 
     let note = verify_if_match_and_tagged_if(&ts, &base, &tok).await;
     verify_empty_range_depth_and_wiki_copy(&ts, &wiki.id, &base, &tok, &note).await;
@@ -193,14 +186,7 @@ async fn verify_empty_range_depth_and_wiki_copy(
 }
 
 async fn verify_trip_section_change_and_put_alias_href(ts: &TestServer, base: &str, tok: &str) {
-    let trip: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/trips"),
-            &json!({"title": "Kyoto", "visibility": "private"}),
-        )
-        .await
-        .created_json();
+    let trip = private(ts, "trips", "Kyoto").await;
     let path = format!("{base}/Kyoto/2026-12-20-Day1.md");
     let day_md = b"---\ntitle: \"Day 1\"\nsection: day\ndayDate: 2026-12-20\n---\nWalk.\n";
     check(ts, "PUT", &path, tok, day_md, StatusCode::CREATED).await;
@@ -227,30 +213,9 @@ async fn verify_trip_section_change_and_put_alias_href(ts: &TestServer, base: &s
 async fn dav_vault_lossless_roundtrip_cross_container_rbac_and_proppatch() {
     let ts = Setup::native().start().await.init_basic().await;
     let bob_id = user_id_of(&ts.client2).await;
-    let src_wiki: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/wikis"),
-            &json!({"title": "SrcWiki", "visibility": "private"}),
-        )
-        .await
-        .created_json();
-    let dst_wiki: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/wikis"),
-            &json!({"title": "DstWiki", "visibility": "private"}),
-        )
-        .await
-        .created_json();
-    let board: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "RefBoard", "visibility": "private"}),
-        )
-        .await
-        .created_json();
+    let src_wiki = private(&ts, "wikis", "SrcWiki").await;
+    let dst_wiki = private(&ts, "wikis", "DstWiki").await;
+    let board = private(&ts, "boards", "RefBoard").await;
     set_member_role(&ts, &src_wiki.id, &bob_id, "viewer").await;
     set_member_role(&ts, &dst_wiki.id, &bob_id, "editor").await;
 

@@ -37,14 +37,7 @@ async fn a_title_written_while_a_body_is_written_keeps_what_the_editors_typed() 
     let collab = e.app.collab().clone();
     let mut events = collab.subscribe();
     let (editor, editor_epoch) = joined(&collab, &e.app, &e.card_id, 101).await;
-    collab
-        .take(
-            &e.app,
-            &e.card_id,
-            editor_epoch,
-            &e.user1,
-            &editor.append_paragraph("typed"),
-        )
+    e.writes(&collab, editor_epoch, &e.user1, &editor, "typed")
         .await
         .expect("taken");
     let (waiting, go) = collab.pause_next_projection();
@@ -83,14 +76,7 @@ async fn a_body_written_while_a_body_is_written_is_not_written_over() {
     let collab = e.app.collab().clone();
     let mut events = collab.subscribe();
     let (editor, editor_epoch) = joined(&collab, &e.app, &e.card_id, 101).await;
-    collab
-        .take(
-            &e.app,
-            &e.card_id,
-            editor_epoch,
-            &e.user1,
-            &editor.append_paragraph("typed"),
-        )
+    e.writes(&collab, editor_epoch, &e.user1, &editor, "typed")
         .await
         .expect("taken");
     let (waiting, go) = collab.pause_next_projection();
@@ -143,14 +129,7 @@ async fn a_body_written_whole_over_a_log_not_written_yet_is_refused_until_read_a
     let e = editing(&th, &paragraphs(&["first"])).await;
     let collab = e.app.collab();
     let (editor, editor_epoch) = joined(collab, &e.app, &e.card_id, 101).await;
-    collab
-        .take(
-            &e.app,
-            &e.card_id,
-            editor_epoch,
-            &e.user1,
-            &editor.append_paragraph("typed"),
-        )
+    e.writes(collab, editor_epoch, &e.user1, &editor, "typed")
         .await
         .expect("taken");
     collab.abandon().await;

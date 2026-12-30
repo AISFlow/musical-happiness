@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use fvoci_collab::testing::Editor;
 use fvoci_model::{Card, ContainerVisibility, Session};
 use fvoci_server::app::App;
-use fvoci_server::collab::{Collab, DocChange};
+use fvoci_server::collab::{Collab, DocChange, Taken};
+use fvoci_server::error::AppError;
 use serde_json::{Value, json};
 
 use crate::common::TEST_WS;
@@ -27,6 +28,29 @@ pub(crate) struct Editing {
     pub(crate) card_id: String,
     pub(crate) user1: String,
     pub(crate) user2: String,
+}
+
+impl Editing {
+    /// What `collab` answers `user` for a paragraph of `text` written with `editor`,
+    /// which loaded the document of the card at `epoch`.
+    pub(crate) async fn writes(
+        &self,
+        collab: &Collab,
+        epoch: i64,
+        user: &str,
+        editor: &Editor,
+        text: &str,
+    ) -> Result<Taken, AppError> {
+        collab
+            .take(
+                &self.app,
+                &self.card_id,
+                epoch,
+                user,
+                &editor.append_paragraph(text),
+            )
+            .await
+    }
 }
 
 pub(crate) async fn editing(th: &TestServer, body: &Value) -> Editing {
@@ -162,14 +186,7 @@ async fn the_body_is_written_a_little_after_the_last_update() {
     let e = editing(&th, &paragraphs(&["first"])).await;
     let collab = e.app.collab();
     let (editor, editor_epoch) = joined(collab, &e.app, &e.card_id, 101).await;
-    collab
-        .take(
-            &e.app,
-            &e.card_id,
-            editor_epoch,
-            &e.user1,
-            &editor.append_paragraph("later"),
-        )
+    e.writes(collab, editor_epoch, &e.user1, &editor, "later")
         .await
         .expect("taken");
     let wanted = editor.body().map(|body| body.document().0.clone());
@@ -248,14 +265,7 @@ async fn a_body_written_past_a_closed_document_makes_it_again() {
     let collab = e.app.collab();
     let mut events = collab.subscribe();
     let (editor, editor_epoch) = joined(collab, &e.app, &e.card_id, 101).await;
-    collab
-        .take(
-            &e.app,
-            &e.card_id,
-            editor_epoch,
-            &e.user1,
-            &editor.append_paragraph("typed"),
-        )
+    e.writes(collab, editor_epoch, &e.user1, &editor, "typed")
         .await
         .expect("taken");
     collab.close(&e.app, &e.card_id).await.expect("closed");
@@ -300,13 +310,7 @@ async fn a_take_given_up_half_way_is_done_whole() {
     let (editor, editor_epoch) = joined(collab, &e.app, &e.card_id, 101).await;
     let given_up = tokio::time::timeout(
         Duration::ZERO,
-        collab.take(
-            &e.app,
-            &e.card_id,
-            editor_epoch,
-            &e.user1,
-            &editor.append_paragraph("left"),
-        ),
+        e.writes(collab, editor_epoch, &e.user1, &editor, "left"),
     )
     .await;
     assert!(given_up.is_err(), "given up before it was done");
@@ -360,14 +364,7 @@ async fn a_body_written_whole_makes_the_open_document_that_body() {
     let mut events = collab.subscribe();
     let (editor, editor_epoch) = joined(collab, &e.app, &e.card_id, 101).await;
     let read_before = card(&th.client, &e.card_id).await;
-    collab
-        .take(
-            &e.app,
-            &e.card_id,
-            editor_epoch,
-            &e.user1,
-            &editor.append_paragraph("typed"),
-        )
+    e.writes(collab, editor_epoch, &e.user1, &editor, "typed")
         .await
         .expect("taken");
     let whole = paragraphs(&["written whole"]);
@@ -402,14 +399,8 @@ async fn a_body_written_whole_makes_the_open_document_that_body() {
         again.body().map(|body| body.document().0.clone()),
         Some(whole.clone())
     );
-    let refused = collab
-        .take(
-            &e.app,
-            &e.card_id,
-            editor_epoch,
-            &e.user1,
-            &editor.append_paragraph("late"),
-        )
+    let refused = e
+        .writes(collab, editor_epoch, &e.user1, &editor, "late")
         .await
         .expect_err("made against the document before");
     assert_eq!(
@@ -428,14 +419,7 @@ async fn a_body_written_whole_makes_the_open_document_that_body() {
         (stored.log_end, stored.log_end, 0),
         "the log is folded into the document made again"
     );
-    collab
-        .take(
-            &e.app,
-            &e.card_id,
-            again_epoch,
-            &e.user1,
-            &again.append_paragraph("on"),
-        )
+    e.writes(collab, again_epoch, &e.user1, &again, "on")
         .await
         .expect("an editor that loaded it again goes on");
     collab.close(&e.app, &e.card_id).await.expect("closed");
@@ -456,14 +440,7 @@ async fn a_body_written_past_an_open_document_is_not_written_over() {
     let collab = e.app.collab();
     let mut events = collab.subscribe();
     let (editor, editor_epoch) = joined(collab, &e.app, &e.card_id, 101).await;
-    collab
-        .take(
-            &e.app,
-            &e.card_id,
-            editor_epoch,
-            &e.user1,
-            &editor.append_paragraph("typed"),
-        )
+    e.writes(collab, editor_epoch, &e.user1, &editor, "typed")
         .await
         .expect("taken");
     let whole = paragraphs(&["written past"]);
