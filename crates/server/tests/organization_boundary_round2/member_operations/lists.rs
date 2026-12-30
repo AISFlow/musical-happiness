@@ -2,20 +2,12 @@
 
 use std::sync::LazyLock;
 
-/// The operations a list names, which are its words but those of a line that begins with
-/// `#`, a comment.
-fn names(list: &'static str) -> Vec<&'static str> {
-    list.lines()
-        .filter(|line| !line.trim_start().starts_with('#'))
-        .flat_map(str::split_whitespace)
-        .collect()
-}
-
 /// What a plain member who is on the board is answered 404 in the first organization
 /// too, for what the sweep names: one board and one card for every operation. Any
 /// other 404 fails the test, as an answer of the second organization equal to a
 /// wrong first one would hide a lookup in another organization.
-pub(super) static NOT_THERE_FOR_A_MEMBER: LazyLock<Vec<&str>> = LazyLock::new(|| names(NOT_THERE));
+pub(super) static NOT_THERE_FOR_A_MEMBER: LazyLock<Vec<&str>> =
+    LazyLock::new(|| crate::names(NOT_THERE));
 const NOT_THERE: &str = "
     # No workspace of an organization has a diary: a diary is of a user's own space.
     getDiaries createDiary importDiaryDayOne getDiaryDays getDiaryRuns getDiaryEntriesOn
@@ -75,7 +67,8 @@ const NOT_THERE: &str = "
 ";
 
 /// Read operations a plain member reaches with 200 in their workspace in both organizations.
-pub(super) static MEMBER_READ_OPERATIONS: LazyLock<Vec<&str>> = LazyLock::new(|| names(READ));
+pub(super) static MEMBER_READ_OPERATIONS: LazyLock<Vec<&str>> =
+    LazyLock::new(|| crate::names(READ));
 const READ: &str = "
     getWorkspace getWorkspaceBoards searchWorkspaceBoards getContainer getCards getBoardSnapshot
     getBoardComputed getCard getCardByNumber getWikis getPageTree getPage getCourses getUnitTree

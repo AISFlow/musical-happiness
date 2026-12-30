@@ -201,15 +201,15 @@ async fn course_and_block_type_rules_are_enforced() {
 
     // Chapter below chapter or unit is refused, and unit below unit (max depth 2:
     // chapter -> unit).
-    for (kind, parent, refused) in [
-        (Chapter, &ch1.id, BlockError::ChapterBelowBlock),
-        (Chapter, &u_top.id, BlockError::ChapterBelowBlock),
-        (Unit, &u1.id, BlockError::UnitParentNotChapter),
+    for (kind, below, parent, refused) in [
+        (Chapter, "a chapter", &ch1.id, BlockError::ChapterBelowBlock),
+        (Chapter, "a unit", &u_top.id, BlockError::ChapterBelowBlock),
+        (Unit, "a unit", &u1.id, BlockError::UnitParentNotChapter),
     ] {
         assert_eq!(
             block_error(course.create(&new_unit(kind, parent, "", None)).await),
             refused,
-            "{kind:?} below {parent}"
+            "{kind:?} below {below}"
         );
     }
 
@@ -269,11 +269,14 @@ async fn course_comments_restore_order_and_sharing_rules_hold() {
         parent_id: parent.to_owned(),
         ..a_block(&course.id, BlockType::Comment, "")
     };
-    for bad_parent in ["", ch1.id.as_str()] {
+    for (on, bad_parent) in [
+        ("the top of the course", ""),
+        ("a chapter", ch1.id.as_str()),
+    ] {
         assert_eq!(
             course.refused(&mut comment_on(bad_parent)).await,
             BlockError::CommentNotOnCardOrPage,
-            "{bad_parent}"
+            "a comment on {on}"
         );
     }
     let mut unit_comment = comment_on(&u1.id);

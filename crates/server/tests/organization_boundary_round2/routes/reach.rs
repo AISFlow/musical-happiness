@@ -63,8 +63,7 @@ pub(super) const REFUSED_IN_REACH: [StatusCode; 4] = [
 /// The operations of `WORKSPACE_ROUTES` that a guest of the workspace reaches by what
 /// they name, as a member does: for the guest the workspace is there, and what is refused
 /// is what the path names (a board, a card, an upload, a user), or the operation.
-pub(super) static REACHED_BY_ITEM: LazyLock<Vec<&str>> =
-    LazyLock::new(|| REACHED.split_whitespace().collect());
+pub(super) static REACHED_BY_ITEM: LazyLock<Vec<&str>> = LazyLock::new(|| crate::names(REACHED));
 const REACHED: &str = "
     getReferencesTo createSyncedBlock getSyncedBlock updateSyncedBlock deleteSyncedBlock
     putFavorite deleteFavorite createBoard previewSpreadsheet importSpreadsheetBoard

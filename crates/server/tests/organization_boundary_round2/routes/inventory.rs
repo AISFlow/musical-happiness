@@ -14,7 +14,7 @@ type Route = (&'static str, &'static str, &'static str);
 
 pub(in super::super) fn workspace_routes() -> impl Iterator<Item = &'static Route> {
     static ROUTES: LazyLock<Vec<Route>> = LazyLock::new(|| {
-        let written = |table: &'static str| table.lines().filter_map(route);
+        let written = |table: &'static str| crate::rows(table).map(route);
         let mut routes: Vec<Route> = written(WORKSPACE_ROUTES_HEAD).collect();
         routes.extend(written(inventory_tail::WORKSPACE_ROUTES_TAIL));
         routes.extend(written(inventory_blocks::BLOCK_ROUTES));
@@ -25,23 +25,23 @@ pub(in super::super) fn workspace_routes() -> impl Iterator<Item = &'static Rout
     ROUTES.iter()
 }
 
-/// The route a line of a table says: none for an empty line and for a comment, which
-/// begins with `#`. The workspace itself has no path suffix.
-fn route(line: &'static str) -> Option<Route> {
-    let words: Vec<&str> = line.split_whitespace().collect();
+/// The route a row of a table says, in three words: its method, its path suffix, which
+/// begins with `/`, and its operation. The workspace itself has no suffix, written `-`,
+/// so that a row that lost its path is no route.
+fn route(row: &'static str) -> Route {
+    let words: Vec<&str> = row.split_whitespace().collect();
     match words[..] {
-        [] | ["#", ..] => None,
-        [method, operation] => Some((method, "", operation)),
-        [method, suffix, operation] => Some((method, suffix, operation)),
-        _ => panic!("a route is a method, a path suffix and an operation: {line}"),
+        [method, "-", operation] => (method, "", operation),
+        [method, suffix, operation] if suffix.starts_with('/') => (method, suffix, operation),
+        _ => panic!("a route is a method, a path suffix and an operation: {row}"),
     }
 }
 
-// Method, path suffix, operation ID, a route to a line: every operation under
+// Method, path suffix (`-` for none), operation ID, a route to a line: every operation under
 // `/w/{workspaceId}`, also compared against the published contract. A parameter of the
 // path is filled in with an identifier of nothing; `{partNumber}` with 1, `{emoji}` with 👍.
 pub(in super::super) const WORKSPACE_ROUTES_HEAD: &str = "
-    GET getWorkspace
+    GET - getWorkspace
     GET /accounting-data/status getAccountingDataStatus
     GET /accounting-data/dictionary getAccountingDictionary
     POST /accounting-data/preview previewAccountingExtraction
