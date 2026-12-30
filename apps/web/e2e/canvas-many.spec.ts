@@ -166,18 +166,25 @@ test('an arrow let go over a painted card leads to it, and over a control to not
     await spotOf(page, 229, { x: 0, y: -18 }),
     await spotOf(page, 189, { x: 126, y: 54 }),
   ];
+  const onPlane = ({ x, y }: Spot) =>
+    document.elementFromPoint(x, y)?.matches('.svelte-flow__pane');
+  expect(await page.evaluate(onPlane, bare)).toBe(true);
   await drag(page, bare, { x: bare.x + button.x - beside.x, y: bare.y + button.y - beside.y });
-  const lies = await spotOf(page, 229, { x: 0, y: -18 });
-  expect(Math.hypot(lies.x - button.x, lies.y - button.y)).toBeLessThan(2);
+  const handle = (at: number, of: string) =>
+    page.locator(`.svelte-flow__node[data-id="${ids[at] ?? ''}"] .svelte-flow__handle.${of}`);
   await draw(button, () =>
     expect(async () => {
       await page.mouse.move(button.x + 1, button.y);
       await page.mouse.move(button.x, button.y);
-      expect(await page.locator('.svelte-flow__handle.valid').count()).toBe(1);
-    }).toPass(),
+      expect(await handle(229, 'valid').count()).toBe(1);
+    }).toPass({ timeout: 5_000 }),
   );
   await draw(await spotOf(page, 209));
   await expect.poll(edges).toEqual([first, { ...first, to: ids[209] }]);
+  // Two handles clicked one after the other are joined as well: no arrow is let go there.
+  await handle(189, 'right').click();
+  await handle(190, 'left').click();
+  await expect.poll(edges).toEqual([first, { ...first, to: ids[209] }, { ...first, to: ids[190] }]);
 });
 
 test('a painted card is dragged where the plane came to lie under a pointer at rest', async ({

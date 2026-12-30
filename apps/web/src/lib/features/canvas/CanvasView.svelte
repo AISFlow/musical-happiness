@@ -197,13 +197,16 @@
     void addCard(toPlane(shown, onScreen(event)));
   }
 
+  /** An arrow is being dragged: where it is let go draws it, not the `onconnect` before. */
+  let dragged = false;
+
   /**
    * An arrow let go leads to the handle Svelte Flow brought it to, one within 32 pixels, or
-   * else to the element it is let go over. It is drawn here and nowhere else (no `onconnect`,
-   * which is told before where it was let go is known): never under a button or beside the
-   * canvas, where nobody sees what lies there.
+   * else to the element it is let go over: never under a button or beside the canvas, where
+   * nobody sees what lies there. One made by two clicks is not let go: `onconnect` draws it.
    */
   const onconnectend: OnConnectEnd = (event, { isValid, fromNode, toNode }) => {
+    dragged = false;
     const { clientX, clientY } =
       'changedTouches' in event ? (event.changedTouches[0] ?? {}) : event;
     if (!fromNode || clientX === undefined || clientY === undefined) return;
@@ -316,6 +319,10 @@
     onselectiondragstart={whiteboard.dragBegan}
     onedgeschange={(changes) => {
       if (!area.drawn) whiteboard.edgesChanged(changes);
+    }}
+    onconnectstart={() => (dragged = true)}
+    onconnect={({ source, target }) => {
+      if (!dragged) void whiteboard.connect(source, target);
     }}
     {onconnectend}
     {nodeTypes}
