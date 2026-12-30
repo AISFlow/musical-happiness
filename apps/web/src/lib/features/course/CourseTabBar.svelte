@@ -1,54 +1,98 @@
 <!--
-  Horizontal WAI-ARIA tab strip for switching a course between Units,
+  Horizontal WAI-ARIA tab strip for switching a course between Units, Schedule,
   Study Meetings, and Exams. A tab with nothing in it is left out unless it is
-  the one shown: the course menu makes the first meeting or exam. Supports
+  the one shown: the course menu makes the first meeting or exam, and the
+  schedule panel opens a schedule that is still empty. Supports
   keyboard ArrowLeft/ArrowRight/Home/End navigation and compact wrapping on
   390px screens. Never mounted on public share links (`/shared/...`).
 -->
 <script lang="ts">
   import BookOpenIcon from '@lucide/svelte/icons/book-open';
+  import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
   import ClipboardCheckIcon from '@lucide/svelte/icons/clipboard-check';
   import UsersIcon from '@lucide/svelte/icons/users';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
 
-  import { courseExamsTabChunk, courseMeetingsTabChunk } from './course-chunks.ts';
+  import {
+    courseExamsTabChunk,
+    courseMeetingsTabChunk,
+    courseScheduleTabChunk,
+  } from './course-chunks.ts';
   import type { CourseSectionTab } from './course-meeting-labels.ts';
 
   interface Props {
     active: CourseSectionTab;
+    /** There is a schedule to show, though no unit may have a day yet. */
+    hasSchedule: boolean;
+    /** How many units have a day. */
+    scheduledUnitCount: number;
     meetingsCount: number;
     examsCount: number;
     panelIdPrefix: string;
     onSelect: (tab: CourseSectionTab) => void;
   }
 
-  let { active, meetingsCount, examsCount, panelIdPrefix, onSelect }: Props = $props();
+  let {
+    active,
+    hasSchedule,
+    scheduledUnitCount,
+    meetingsCount,
+    examsCount,
+    panelIdPrefix,
+    onSelect,
+  }: Props = $props();
 
-  let listElement: HTMLElement | undefined;
+  let listElement = $state<HTMLElement>();
 
   const all = $derived([
-    { id: 'units' as const, label: m.course_tab_units(), count: 0, icon: BookOpenIcon },
+    {
+      id: 'units' as const,
+      label: m.course_tab_units(),
+      isHeld: true,
+      count: 0,
+      icon: BookOpenIcon,
+    },
+    {
+      id: 'schedule' as const,
+      label: m.course_tab_schedule(),
+      isHeld: hasSchedule,
+      count: scheduledUnitCount,
+      icon: CalendarClockIcon,
+    },
     {
       id: 'meetings' as const,
       label: m.course_tab_meetings(),
+      isHeld: meetingsCount > 0,
       count: meetingsCount,
       icon: UsersIcon,
     },
     {
       id: 'exams' as const,
       label: m.course_tab_exams(),
+      isHeld: examsCount > 0,
       count: examsCount,
       icon: ClipboardCheckIcon,
     },
   ]);
-  const tabs = $derived(
-    all.filter((tab) => tab.id === 'units' || tab.count > 0 || tab.id === active),
-  );
+  const tabs = $derived(all.filter((tab) => tab.isHeld || tab.id === active));
   const order = $derived(tabs.map((tab) => tab.id));
 
+  // A phone has no room for every tab: the one shown is brought to where it is seen, again
+  // as the tabs before it come and go.
+  $effect(() => {
+    const at = tabs.findIndex((one) => one.id === active);
+    const tab = listElement?.querySelectorAll<HTMLElement>('[role="tab"]')[at];
+    if (!listElement || !tab) return;
+    const [start, room] = [tab.offsetLeft - listElement.offsetLeft, listElement.clientWidth];
+    const beyond = start + tab.offsetWidth - room;
+    if (listElement.scrollLeft > start) listElement.scrollLeft = start;
+    else if (listElement.scrollLeft < beyond) listElement.scrollLeft = beyond;
+  });
+
   function warmTab(id: CourseSectionTab): void {
-    if (id === 'meetings') courseMeetingsTabChunk.prefetch();
+    if (id === 'schedule') courseScheduleTabChunk.prefetch();
+    else if (id === 'meetings') courseMeetingsTabChunk.prefetch();
     else if (id === 'exams') courseExamsTabChunk.prefetch();
   }
 

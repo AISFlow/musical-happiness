@@ -7,12 +7,14 @@
 //! identically, re-runs `checks::database_role` on the restored volume, verifies all four
 //! PIPA immutability triggers block live `UPDATE`/`DELETE` as role `fvoci`, verifies
 //! `_sqlx_migrations` stays read-only, `pg_stat_statements` stays confined to database
-//! `postgres`, and all `public` trigger functions keep their pinned `search_path` and
-//! owner-only `EXECUTE` privileges.
+//! `postgres`, and the public schema functions (those no extension brought) are the ones
+//! listed before the backup, name by name, keep their pinned `search_path`, run as their
+//! caller and are their owner's alone to `EXECUTE`, but for the search helpers, which
+//! run as their owner for the role `fvoci` alone.
 
 mod security;
 
-pub(super) use security::verify_post_restore_security;
+pub(super) use security::{public_functions, verify_post_restore_security};
 
 use std::collections::BTreeMap;
 use std::path::Path;

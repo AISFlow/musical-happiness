@@ -11,6 +11,9 @@ const OF_TESTS: &str = "crates/a/src/app/tests.rs";
 const UNDER_TESTS: &str = "under a directory `tests`";
 const AMONG_EXAMPLES: &str = "among the examples of a crate";
 
+/// What a refusal says of a file outside the directories the step measures.
+const NOT_MEASURED: &str = "outside the directories that are measured";
+
 /// Holds that `source`, read as the file `file`, has one module refused, for `why`.
 #[track_caller]
 fn assert_refused(file: &str, source: &str, why: &str) {
@@ -294,5 +297,112 @@ fn code_is_not_kept_among_the_examples_which_keep_theirs_among_the_tests() {
         ),
     ] {
         assert_kept(file, source, what);
+    }
+}
+
+#[test]
+fn a_module_is_not_kept_outside_the_directories_that_are_measured() {
+    for path in [
+        "../../../vendor/ledger.rs",
+        "../../../../ledger.rs",
+        "/srv/ledger.rs",
+        "/crates/a/src/ledger.rs",
+        "../../../cratesx/ledger.rs",
+        r"..\..\..\apps\web\ledger.rs",
+    ] {
+        assert_refused(
+            CODE,
+            &format!("#[path = {path:?}]\nmod ledger;"),
+            NOT_MEASURED,
+        );
+    }
+    // A file that is not measured has no limit at all, of code or of tests.
+    for (file, source) in [
+        (
+            CODE,
+            "#[cfg(test)]\n#[path = \"../../../vendor/scenes.rs\"]\nmod scenes;",
+        ),
+        (
+            CODE,
+            "#[cfg_attr(unix, path = \"../../../vendor/unix.rs\")]\nmod platform;",
+        ),
+        (
+            "crates/a/tests/api/main.rs",
+            "#[path = \"../../../../shared/common.rs\"]\nmod common;",
+        ),
+        (
+            "crates/a/examples/fake.rs",
+            "#[path = \"../../../shared/fake.rs\"]\nmod fake;",
+        ),
+        (
+            "xtask/src/main.rs",
+            "#[path = \"../../scripts/steps.rs\"]\nmod steps;",
+        ),
+    ] {
+        assert_refused(file, source, NOT_MEASURED);
+    }
+    for (file, path) in [
+        (CODE, "../../b/src/ledger.rs"),
+        (CODE, "../../../xtask/src/shared.rs"),
+        (CODE, "../../../crates/a/src/ledger.rs"),
+        ("xtask/src/main.rs", "../../crates/a/src/shared.rs"),
+    ] {
+        assert_kept(
+            file,
+            &format!("#[path = {path:?}]\nmod ledger;"),
+            "a file of a directory that is measured, in whichever crate",
+        );
+    }
+}
+
+#[test]
+fn a_path_among_the_tokens_of_a_macro_is_refused_wherever_it_points() {
+    for source in [
+        "macro_rules! keep { () => { #[path = \"../../outside.rs\"] mod hidden; }; }",
+        "macro_rules! keep { () => { #[path = \"ledger.rs\"] mod ledger; }; }",
+        "macro_rules! keep { ($file:literal) => { #[path = $file] mod hidden; }; }",
+        "macro_rules! keep { () => { #[cfg_attr(unix, path = \"unix.rs\")] mod platform; }; }",
+        "macro_rules! keep { () => { #[cfg_attr(unix, allow(unused), cfg_attr(test, path = \"scenes.rs\"))] mod scenes; }; }",
+        "macro_rules! keep { () => { mod outer { #![path = \"named\"] mod inner; } }; }",
+        "macro_rules! keep { () => { mod outer { mod inner { #[r#path = \"ledger.rs\"] mod ledger; } } }; }",
+        "keep!(#[path = \"ledger.rs\"] mod ledger;);",
+        "fn body() { keep! { #[path = \"ledger.rs\"] mod ledger; } }",
+    ] {
+        let problems = refused(CODE, source);
+        assert_eq!(problems.len(), 1, "{source}: {problems:?}");
+        assert!(
+            problems[0].starts_with("crates/a/src/lib.rs:1: a #[path] inside a macro"),
+            "{source}: {problems:?}"
+        );
+    }
+    let problems = refused(
+        CODE,
+        "macro_rules! keep {\n    () => {\n        #[path = \"../../outside.rs\"]\n        \
+         mod hidden;\n    };\n}\nkeep!();",
+    );
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].starts_with("crates/a/src/lib.rs:3: a #[path] inside a macro"),
+        "the line is the attribute's, not the macro's: {problems:?}"
+    );
+    for (source, what) in [
+        (
+            "macro_rules! route { () => { #[utoipa::path(get, path = \"/api/v1/things\")] fn things() {} }; }",
+            "an attribute of another name that has a `path` of its own",
+        ),
+        (
+            "macro_rules! made { () => { #[doc = \"path = x\"] #[serde(rename = \"path\")] struct Made; }; }",
+            "the word in a text",
+        ),
+        (
+            "macro_rules! pass { ($(#[$meta:meta])* $name:ident) => { $(#[$meta])* mod $name {} }; }",
+            "attributes passed on as they were given",
+        ),
+        (
+            "fn body(path: &str) -> bool { matches!([path == \"x\"], [true]) && vec![path = \"y\"].is_empty() }",
+            "a value of the name in brackets",
+        ),
+    ] {
+        assert_kept(CODE, source, what);
     }
 }

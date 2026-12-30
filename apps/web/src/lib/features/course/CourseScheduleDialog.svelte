@@ -1,14 +1,12 @@
 <!--
-  Modal dialog for configuring a course's shared study schedule (editors/admins)
-  and manually redistributing either the learner's own incomplete units (every
-  enrolled member, including viewers and guests) or the course's shared dates
-  (editors/admins, with confirmation).
+  A course's study schedule: its dates and study days (editors), what they ask of
+  a learner (`SchedulePacingCard`), and dealing the units out anew, on request
+  alone (`ScheduleRedistributeSection`; the shared dates are asked about again).
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
 
   import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
-  import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
   import XIcon from '@lucide/svelte/icons/x';
 
@@ -17,9 +15,14 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
-  import { addDays, parseCalendarDate } from '$lib/logic/dates.ts';
+  import { addDays, parseCalendarDate, type CalendarDate } from '$lib/logic/dates.ts';
   import { validateScheduleWindow } from '$lib/logic/course-schedule.ts';
-  import { STUDY_DAYS_WEEKDAYS, STUDY_WEEKDAYS } from '$lib/state/course-types.ts';
+  import {
+    STUDY_DAYS_WEEKDAYS,
+    STUDY_WEEKDAYS,
+    type RedistributeScheduleRequest,
+  } from '$lib/state/course-types.ts';
+  import type { ScheduleWriteResult } from '$lib/state/course-schedule.svelte.ts';
   import type { CourseStore } from '$lib/state/course.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Checkbox } from '$lib/ui/checkbox/index.js';
@@ -33,6 +36,8 @@
     weekdayLabel,
     type ScheduleFieldErrors,
   } from './course-schedule-labels.ts';
+  import SchedulePacingCard from './SchedulePacingCard.svelte';
+  import ScheduleRedistributeSection from './ScheduleRedistributeSection.svelte';
 
   interface Props {
     open: boolean;
@@ -46,23 +51,22 @@
   const viewReady = $derived(course.schedule.view !== null);
   const saved = $derived(course.schedule.schedule);
   const today = $derived(course.schedule.today);
-  const todayCount = $derived(course.schedule.todayCount);
   const overdueCount = $derived(course.schedule.overdueCount);
   const busy = $derived(course.schedule.busy || !viewReady);
 
-  function defaultTarget(base: string): string {
-    const parsed = parseCalendarDate(base);
-    return parsed ? addDays(parsed, 14) : base;
-  }
-
-  let startDate = $state('');
-  let targetDate = $state('');
+  let dates = $state({ startDate: '', targetDate: '' });
   let studyDays = $state(STUDY_DAYS_WEEKDAYS);
   let autoAssign = $state(true);
-  let fromDate = $state('');
   let errors = $state.raw<ScheduleFieldErrors>({});
   let confirmSharedOpen = $state(false);
   let snapshotKey = '';
+
+  /** The units are dealt out from today on, or from a start still to come. */
+  const firstDay = $derived(dates.startDate > today ? dates.startDate : today);
+  /** The day the reader has them dealt out from, where that is another. */
+  let fromDate = $derived(firstDay);
+  const dealFrom = $derived(fromDate || firstDay);
+  const dealTarget = $derived(dates.targetDate || saved?.targetDate || '');
 
   // Snapshot store values on open, course switch, or initial view arrival so background refreshes never wipe edits.
   $effect(() => {
@@ -76,12 +80,16 @@
     untrack(() => {
       const current = course.schedule.schedule;
       const baseToday = course.schedule.today;
-      startDate = current?.startDate ?? baseToday;
-      targetDate = current?.targetDate ?? defaultTarget(baseToday);
+      const baseDay = parseCalendarDate(baseToday);
+      dates = {
+        startDate: current?.startDate ?? baseToday,
+        targetDate: current?.targetDate ?? (baseDay ? addDays(baseDay, 14) : ''),
+      };
       studyDays = current?.studyDays ?? STUDY_DAYS_WEEKDAYS;
       autoAssign = current === null;
-      fromDate = baseToday;
+      fromDate = firstDay;
       errors = {};
+      if (!course.events.examsLoaded) void course.events.refreshExams();
     });
   });
 
@@ -93,99 +101,93 @@
   );
 
   function toggleDay(bit: number): void {
-    studyDays = (studyDays & bit) !== 0 ? studyDays & ~bit : studyDays | bit;
-    if (errors.studyDays) errors = { ...errors, studyDays: undefined };
+    studyDays ^= bit;
+    errors = { ...errors, studyDays: undefined };
   }
 
-  function validateWindow(
-    startText: string,
-    targetText: string,
-    days: number,
-    startField: 'startDate' | 'fromDate',
-  ): boolean {
-    const issues = validateScheduleWindow(startText, targetText, days, startField);
-    if (issues.length === 0) {
-      errors = {};
-      return true;
-    }
+  function validateWindow(start: string, target: string, field: 'startDate' | 'fromDate'): boolean {
+    const issues = validateScheduleWindow(start, target, studyDays, field);
     const next: ScheduleFieldErrors = {};
-    for (const issue of issues) {
-      if (issue.field === 'startDate' && !next.startDate) next.startDate = issueMessage(issue);
-      else if (issue.field === 'fromDate' && !next.fromDate) next.fromDate = issueMessage(issue);
-      else if (issue.field === 'targetDate' && !next.targetDate) {
-        next.targetDate = issueMessage(issue);
-      } else if (issue.field === 'studyDays' && !next.studyDays) {
-        next.studyDays = issueMessage(issue);
-      }
-    }
+    for (const issue of issues) next[issue.field] ??= issueMessage(issue);
     errors = next;
-    return false;
+    return issues.length === 0;
+  }
+
+  /** Takes the answer to a write: what the server refused is told at its field. */
+  function settle({ ok, error }: ScheduleWriteResult): void {
+    if (ok) errors = {};
+    else if (error) errors = fieldErrorsFromBackend(error);
   }
 
   async function saveSchedule(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (!course.canEdit || busy) return;
-    if (!validateWindow(startDate, targetDate, studyDays, 'startDate')) return;
-    const result = await course.schedule.saveSchedule({
-      startDate,
-      targetDate,
-      studyDays,
-      autoAssign,
-    });
-    if (result.ok) {
-      errors = {};
-    } else if (result.error) {
-      errors = fieldErrorsFromBackend(result.error);
-    }
+    if (!validateWindow(dates.startDate, dates.targetDate, 'startDate')) return;
+    settle(await course.schedule.saveSchedule({ ...dates, studyDays, autoAssign }));
   }
 
   async function clearSchedule(): Promise<void> {
     if (!course.canEdit || busy || !saved) return;
-    const ok = await course.schedule.deleteSchedule();
-    if (ok) errors = {};
+    if (await course.schedule.deleteSchedule()) errors = {};
   }
 
-  function resolvedRedistributeArgs():
-    { fromDate: string; targetDate: string; studyDays: number } | undefined {
-    const effFrom = fromDate || today;
-    const effTarget = targetDate || saved?.targetDate || '';
-    if (!effTarget) {
+  /** What the form asks a redistribution for, its faults told where they are. */
+  function resolvedRedistributeArgs(): RedistributeScheduleRequest | undefined {
+    if (!dealTarget) {
       errors = { targetDate: m.course_schedule_error_target_required() };
       return undefined;
     }
-    if (!validateWindow(effFrom, effTarget, studyDays, 'fromDate')) return undefined;
-    return { fromDate: effFrom, targetDate: effTarget, studyDays };
+    if (!validateWindow(dealFrom, dealTarget, 'fromDate')) return undefined;
+    return { fromDate: dealFrom, targetDate: dealTarget, studyDays };
   }
 
-  async function redistributeMine(): Promise<void> {
-    if (!course.canTrackProgress || busy) return;
-    const args = resolvedRedistributeArgs();
+  async function redistribute(scope: 'mine' | 'shared'): Promise<void> {
+    const args = busy ? undefined : resolvedRedistributeArgs();
     if (!args) return;
-    const result = await course.schedule.redistributeMine(args);
-    if (result.ok) {
-      errors = {};
-    } else if (result.error) {
-      errors = fieldErrorsFromBackend(result.error);
-    }
+    settle(
+      await (scope === 'mine'
+        ? course.schedule.redistributeMine(args)
+        : course.schedule.redistributeShared(args)),
+    );
   }
 
   function askRedistributeShared(): void {
-    if (!course.canEdit || busy) return;
-    if (!resolvedRedistributeArgs()) return;
-    confirmSharedOpen = true;
-  }
-
-  async function runRedistributeShared(): Promise<void> {
-    const args = resolvedRedistributeArgs();
-    if (!args) return;
-    const result = await course.schedule.redistributeShared(args);
-    if (result.ok) {
-      errors = {};
-    } else if (result.error) {
-      errors = fieldErrorsFromBackend(result.error);
-    }
+    if (course.canEdit && !busy && resolvedRedistributeArgs()) confirmSharedOpen = true;
   }
 </script>
+
+{#snippet fieldError(name: string, error: string | undefined)}
+  {#if error}
+    <p
+      id="{uid}-{name}-err"
+      class="text-xs text-destructive"
+      role="alert"
+      data-testid="schedule-error-{name}"
+    >
+      {error}
+    </p>
+  {/if}
+{/snippet}
+
+{#snippet dateField(name: 'start' | 'target')}
+  {@const field = `${name}Date` as const}
+  <div class="grid min-w-0 gap-1.5">
+    <Label for="{uid}-{name}">
+      {name === 'start' ? m.course_schedule_start_date() : m.course_schedule_target_date()}
+    </Label>
+    <Input
+      id="{uid}-{name}"
+      type="date"
+      bind:value={dates[field]}
+      disabled={busy}
+      aria-invalid={errors[field] ? 'true' : undefined}
+      aria-describedby={errors[field] ? `${uid}-${name}-err` : undefined}
+      data-testid="schedule-{name}-date"
+      class="roomy:min-h-touch"
+    />
+    {@render fieldError(name, errors[field])}
+  </div>
+{/snippet}
 
 <Dialog.Root bind:open>
   <Dialog.Content
@@ -231,7 +233,7 @@
               class="rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-medium text-primary tabular-nums"
               data-testid="schedule-dialog-today-count"
             >
-              {m.course_schedule_today_count({ count: todayCount })}
+              {m.course_schedule_today_count({ count: course.schedule.todayCount })}
             </span>
             <span
               class={[
@@ -254,63 +256,14 @@
         </p>
       </div>
 
-      {#if errors.general}
-        <p class="text-xs text-destructive" role="alert" data-testid="schedule-error-general">
-          {errors.general}
-        </p>
-      {/if}
+      {@render fieldError('general', errors.general)}
 
       <form class="grid gap-4" onsubmit={(event) => void saveSchedule(event)}>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {#if course.canEdit}
-            <div class="grid min-w-0 gap-1.5">
-              <Label for="{uid}-start">{m.course_schedule_start_date()}</Label>
-              <Input
-                id="{uid}-start"
-                type="date"
-                bind:value={startDate}
-                disabled={busy}
-                aria-invalid={errors.startDate ? 'true' : undefined}
-                aria-describedby={errors.startDate ? `${uid}-start-err` : undefined}
-                data-testid="schedule-start-date"
-                class="roomy:min-h-touch"
-              />
-              {#if errors.startDate}
-                <p
-                  id="{uid}-start-err"
-                  class="text-xs text-destructive"
-                  role="alert"
-                  data-testid="schedule-error-start"
-                >
-                  {errors.startDate}
-                </p>
-              {/if}
-            </div>
+            {@render dateField('start')}
           {/if}
-
-          <div class="grid min-w-0 gap-1.5">
-            <Label for="{uid}-target">{m.course_schedule_target_date()}</Label>
-            <Input
-              id="{uid}-target"
-              type="date"
-              bind:value={targetDate}
-              disabled={busy}
-              aria-invalid={errors.targetDate ? 'true' : undefined}
-              aria-describedby={errors.targetDate ? `${uid}-target-err` : undefined}
-              data-testid="schedule-target-date"
-              class="roomy:min-h-touch"
-            />
-            {#if errors.targetDate}
-              <p
-                id="{uid}-target-err"
-                class="text-xs text-destructive"
-                role="alert"
-                data-testid="schedule-error-target"
-              >
-                {errors.targetDate}
-              </p>
-            {/if}
-          </div>
+          {@render dateField('target')}
         </div>
 
         <fieldset
@@ -318,11 +271,7 @@
           aria-describedby={errors.studyDays ? `${uid}-days-err` : undefined}
         >
           <legend class="text-sm font-medium">{m.course_schedule_study_days()}</legend>
-          <div
-            class="flex flex-wrap gap-1.5"
-            role="group"
-            aria-label={m.course_schedule_study_days()}
-          >
+          <div class="flex flex-wrap gap-1.5">
             {#each STUDY_WEEKDAYS as day (day.key)}
               {@const checked = (studyDays & day.bit) !== 0}
               <button
@@ -331,7 +280,7 @@
                 disabled={busy}
                 data-testid="schedule-day-{day.key}"
                 class={[
-                  'min-h-8 min-w-10 rounded-md border px-2.5 text-xs font-medium transition-colors roomy:min-h-touch',
+                  'min-h-8 min-w-10 rounded-md border px-2.5 text-xs font-medium transition-colors roomy:min-h-touch roomy:min-w-touch',
                   checked
                     ? 'border-primary bg-primary text-primary-foreground'
                     : 'border-border bg-background text-muted-foreground hover:bg-muted',
@@ -344,20 +293,11 @@
               </button>
             {/each}
           </div>
-          {#if errors.studyDays}
-            <p
-              id="{uid}-days-err"
-              class="text-xs text-destructive"
-              role="alert"
-              data-testid="schedule-error-days"
-            >
-              {errors.studyDays}
-            </p>
-          {/if}
+          {@render fieldError('days', errors.studyDays)}
         </fieldset>
 
         {#if course.canEdit}
-          <label class="flex cursor-pointer items-center gap-2 text-sm">
+          <label class="flex cursor-pointer items-center gap-2 text-sm roomy:min-h-touch">
             <Checkbox
               bind:checked={autoAssign}
               disabled={busy}
@@ -397,79 +337,28 @@
         {/if}
       </form>
 
-      <section class="grid gap-3 border-t pt-4" aria-labelledby="{uid}-redist">
-        <h3 id="{uid}-redist" class="text-sm font-semibold">
-          {m.course_schedule_redistribute_title()}
-        </h3>
+      <SchedulePacingCard
+        {course}
+        from={dealFrom}
+        target={dates.targetDate}
+        {studyDays}
+        disabled={busy}
+        onTarget={(date: CalendarDate) => {
+          [dates.targetDate, errors] = [date, {}];
+        }}
+      />
 
-        <div class="grid min-w-0 gap-1.5">
-          <Label for="{uid}-from">{m.course_schedule_redistribute_from()}</Label>
-          <Input
-            id="{uid}-from"
-            type="date"
-            bind:value={fromDate}
-            disabled={busy}
-            aria-invalid={errors.fromDate ? 'true' : undefined}
-            aria-describedby={errors.fromDate ? `${uid}-from-err` : undefined}
-            data-testid="schedule-from-date"
-            class="sm:max-w-52 roomy:min-h-touch"
-          />
-          {#if errors.fromDate}
-            <p
-              id="{uid}-from-err"
-              class="text-xs text-destructive"
-              role="alert"
-              data-testid="schedule-error-from"
-            >
-              {errors.fromDate}
-            </p>
-          {/if}
-        </div>
-
-        {#if course.canTrackProgress}
-          <div class="grid gap-2 rounded-lg border bg-card p-3">
-            <p class="text-xs text-muted-foreground">
-              {m.course_schedule_redistribute_mine_hint()}
-            </p>
-            <div>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={busy}
-                data-testid="redistribute-my-schedule"
-                class="roomy:min-h-touch"
-                onclick={() => void redistributeMine()}
-              >
-                <RefreshCwIcon class="size-3.5" aria-hidden="true" />
-                {m.course_schedule_redistribute_mine()}
-              </Button>
-            </div>
-          </div>
-        {/if}
-
-        {#if course.canEdit}
-          <div class="grid gap-2 rounded-lg border bg-card p-3">
-            <p class="text-xs text-muted-foreground">
-              {m.course_schedule_redistribute_shared_hint()}
-            </p>
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                data-testid="redistribute-shared-schedule"
-                class="roomy:min-h-touch"
-                onclick={askRedistributeShared}
-              >
-                <RefreshCwIcon class="size-3.5" aria-hidden="true" />
-                {m.course_schedule_redistribute_shared()}
-              </Button>
-            </div>
-          </div>
-        {/if}
-      </section>
+      <ScheduleRedistributeSection
+        {course}
+        bind:fromDate
+        from={dealFrom}
+        target={dealTarget}
+        {studyDays}
+        fromError={errors.fromDate}
+        {busy}
+        onMine={() => void redistribute('mine')}
+        onShared={askRedistributeShared}
+      />
     </div>
   </Dialog.Content>
 </Dialog.Root>
@@ -479,5 +368,5 @@
   title={m.course_schedule_redistribute_shared_confirm_title()}
   description={m.course_schedule_redistribute_shared_confirm_body()}
   confirmLabel={m.course_schedule_redistribute_shared_confirm_action()}
-  onConfirm={() => void runRedistributeShared()}
+  onConfirm={() => void redistribute('shared')}
 />

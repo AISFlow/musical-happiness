@@ -1,11 +1,13 @@
 /**
  * The address of a course (`/w/<workspace>/courses/<course>/<unit>?tab=…&meeting=…`),
- * for `route-path.ts`: the unit open, the tab past the units (`tab`: the meetings or the
- * exams), and on the meetings' tab the meeting in focus (`meeting`).
+ * for `route-path.ts`: the unit open, the tab past the units (`tab`: the schedule, the
+ * meetings or the exams), and on the meetings' tab the meeting in focus (`meeting`).
  */
 import { buildUrl } from '$lib/logic/urls.ts';
 
-export type CourseTab = 'units' | 'meetings' | 'exams';
+export type CourseTab = 'units' | 'schedule' | 'meetings' | 'exams';
+
+const TABS_PAST_UNITS = ['schedule', 'meetings', 'exams'] as const;
 
 export interface CourseRoute {
   readonly kind: 'course';
@@ -29,8 +31,7 @@ export function courseRoute(
   courseId: string,
   fields: CourseFields,
 ): CourseRoute {
-  const courseTab =
-    fields.courseTab === 'meetings' || fields.courseTab === 'exams' ? fields.courseTab : undefined;
+  const courseTab = TABS_PAST_UNITS.find((tab) => tab === fields.courseTab);
   const meetingId = courseTab === 'meetings' ? fields.meetingId || undefined : undefined;
   const unitId = fields.unitId || undefined;
   return {

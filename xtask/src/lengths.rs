@@ -16,7 +16,7 @@ use crate::files;
 use crate::steps;
 
 /// The most lines a file may have.
-pub(crate) const MAX_FILE_LINES: usize = 700;
+pub(crate) const MAX_FILE_LINES: usize = 600;
 
 /// The most lines a function may have, from the line of its `fn` to the line of its
 /// closing brace, comments and empty lines included. (clippy's `too_many_lines`, which
@@ -158,6 +158,32 @@ pub(crate) struct Measured {
     /// What is refused whatever its length, because it would make the measure say
     /// less than there is: each a line for the reader.
     pub(crate) refused: Vec<String>,
+    /// The files that modules are kept in by `#[path]`, where the measure reads them.
+    pub(crate) kept: Vec<Kept>,
+}
+
+/// A file that a `#[path]` keeps a module in, where the measure reads it.
+///
+/// The measure reads one source alone, and takes the directory a `#[path]` is read from
+/// by the name and the place of the file it is written in. The compiler knows more: a
+/// file that is itself kept by a `#[path]`, or that a manifest names as a root, is the
+/// module of its directory whatever its name. Where the two read differently the
+/// measure would judge a file that is not the one compiled, so the file has to be where
+/// the measure reads it. That is all that is asked: another file planted where the
+/// measure reads would answer for the one compiled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Kept {
+    /// The files, from the workspace root, one of which is the module's.
+    pub(crate) read_as: Vec<String>,
+    /// What to say if none of them is there: a line for the reader.
+    pub(crate) missing: String,
+}
+
+impl Kept {
+    /// Whether one of the files is in the workspace `root`.
+    fn is_there(&self, root: &Path) -> bool {
+        self.read_as.iter().any(|file| root.join(file).is_file())
+    }
 }
 
 /// The step: measures the files and says what is over its limit.
@@ -196,6 +222,8 @@ fn measure_all(root: &Path) -> Result<Measured> {
                 .with_context(|| format!("reading {shown}"))?;
             measured.lengths.extend(source.lengths);
             measured.refused.extend(source.refused);
+            let missing = (source.kept.into_iter()).filter(|kept| !kept.is_there(root));
+            measured.refused.extend(missing.map(|kept| kept.missing));
         }
     }
     Ok(measured)

@@ -6,7 +6,8 @@
  *
  * A day is a `VALUE=DATE`, and the end of days is the day after the last of
  * them, as RFC 5545 has it (`DTEND` is not part of the event): a card of the
- * 3rd to the 5th ends on the 6th. A moment is written in UTC (`Z`). A range
+ * 3rd to the 5th ends on the 6th. One day alone is a day long without an end
+ * (3.6.1), which the last day there is could not have. A moment is written in UTC (`Z`). A range
  * that ends before it starts is read the other way round, and one of a single
  * moment has no end. A text is escaped (`\\`, `;`, `,`, a new line) and holds
  * no other control character, which RFC 5545 does not take in a text; a link
@@ -24,6 +25,10 @@ export interface IcsEvent {
   readonly when: DateValue;
   /** A link to the thing, if it has one. */
   readonly url?: string | undefined;
+  /** What is said of it past its title. */
+  readonly about?: string | undefined;
+  /** It leaves the reader free: a calendar takes others for busy. */
+  readonly isFree?: boolean | undefined;
 }
 
 const encoder = new TextEncoder();
@@ -104,7 +109,8 @@ function whenLines(when: DateValue): string[] | undefined {
   if (from.date !== undefined) {
     const other = to?.date ?? from.date;
     const [first, last] = other < from.date ? [other, from.date] : [from.date, other];
-    return [`DTSTART;VALUE=DATE:${dayOf(first)}`, `DTEND;VALUE=DATE:${dayOf(addDays(last, 1))}`];
+    const begins = `DTSTART;VALUE=DATE:${dayOf(first)}`;
+    return first === last ? [begins] : [begins, `DTEND;VALUE=DATE:${dayOf(addDays(last, 1))}`];
   }
   const other = to?.instant ?? from.instant;
   const [start, end] = [Math.min(from.instant, other), Math.max(from.instant, other)];
@@ -134,6 +140,8 @@ export function icsCalendar(name: string, events: readonly IcsEvent[], now: numb
     );
     const url = icsUrl(event.url);
     if (url) lines.push(`URL:${url}`);
+    if (event.about) lines.push(`DESCRIPTION:${icsText(event.about)}`);
+    if (event.isFree) lines.push('TRANSP:TRANSPARENT');
     lines.push('END:VEVENT');
   }
   lines.push('END:VCALENDAR');

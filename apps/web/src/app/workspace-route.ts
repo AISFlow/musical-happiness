@@ -1,6 +1,7 @@
 /** What follows `/w/{workspace}` in an address: a board, wiki, diary, journal, course, trip, graph, my work, routines, goals, reader, library, module or studio (`route-path.ts`). */
 import { buildUrl } from '$lib/logic/urls.ts';
 
+import { courseRoute } from './course-route.ts';
 import type { Route } from './route-path.ts';
 import { tripAddress } from './trip-route.ts';
 
@@ -89,18 +90,11 @@ export function workspaceRoute(segments: readonly string[], search: string): Rou
   }
   if (section === 'courses' && boardId !== undefined && cardId === undefined) {
     const params = new URLSearchParams(search);
-    const rawTab = params.get('tab');
-    const courseTab = rawTab === 'meetings' || rawTab === 'exams' ? rawTab : undefined;
-    const rawMeeting = courseTab === 'meetings' ? params.get('meeting') : null;
-    const meetingId = rawMeeting ? rawMeeting : undefined;
-    return {
-      kind: 'course',
-      workspaceId,
-      courseId: boardId,
-      ...(viewId !== undefined ? { unitId: viewId } : {}),
-      ...(courseTab ? { courseTab } : {}),
-      ...(meetingId ? { meetingId } : {}),
-    };
+    return courseRoute(workspaceId, boardId, {
+      unitId: viewId,
+      courseTab: params.get('tab') ?? undefined,
+      meetingId: params.get('meeting') ?? undefined,
+    });
   }
   if (section === 'trips') return tripAddress(workspaceId, boardId, viewId, search);
   if (section === 'learning' && boardId === 'today' && viewId === undefined) {
