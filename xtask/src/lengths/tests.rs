@@ -89,7 +89,7 @@ fn what_is_at_its_limit_is_within_it() {
 #[test]
 fn a_long_file_and_a_long_function_are_refused() {
     let measured = [
-        file(CODE, 601),
+        file(CODE, 501),
         file("crates/a/tests/api/main.rs", 1201),
         function("grown", 101, 7),
         function("tests::a_scene", 201, 900),
@@ -97,7 +97,7 @@ fn a_long_file_and_a_long_function_are_refused() {
     assert_eq!(
         judge(&measured),
         [
-            "crates/a/src/lib.rs:1: crates/a/src/lib.rs has 601 lines, the limit is 600",
+            "crates/a/src/lib.rs:1: crates/a/src/lib.rs has 501 lines, the limit is 500",
             "crates/a/tests/api/main.rs:1: crates/a/tests/api/main.rs has 1201 lines, the limit is 1200",
             "crates/a/src/lib.rs:7: crates/a/src/lib.rs: fn grown has 101 lines, the limit is 100",
             "crates/a/src/lib.rs:900: crates/a/src/lib.rs: fn tests::a_scene has 201 lines, the limit is 200",
@@ -143,7 +143,7 @@ fn what_a_test_module_keeps_under_its_directory_gets_the_limits_of_tests() {
         "a directory of another name is code: {over:?}"
     );
     assert!(
-        over[0].ends_with("the limit is 600") && over[1].ends_with("the limit is 100"),
+        over[0].ends_with("the limit is 500") && over[1].ends_with("the limit is 100"),
         "{over:?}"
     );
     // The file does not say that it is of tests: the module above it does, or is refused.
@@ -391,7 +391,7 @@ fn planted_long_code_is_found_in_a_workspace() {
     assert_eq!(
         differences(&root),
         [
-            "crates/a/src/long.rs:1: crates/a/src/long.rs has 601 lines, the limit is 600",
+            "crates/a/src/long.rs:1: crates/a/src/long.rs has 501 lines, the limit is 500",
             "crates/a/src/lib.rs:1: crates/a/src/lib.rs: fn planted has 101 lines, the limit is 100",
         ],
         "a test file and a test of that length are within their limits, and only Rust is measured"
