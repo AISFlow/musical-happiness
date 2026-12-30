@@ -179,12 +179,6 @@ pub(super) async fn files_of_card(
             .iter()
             .filter_map(|attachment| attachment.fields.get_str("fileId").map(str::to_owned)),
     );
-    let mut files = Vec::with_capacity(named.len());
-    for file_id in named {
-        if let Some(record) = ws.app.file_record(board_id, &file_id).await? {
-            files.push(ListedFile::from(record));
-        }
-    }
-    files.sort_by(|a, b| (a.created_at, &a.file_id).cmp(&(b.created_at, &b.file_id)));
-    Ok(files)
+    let named: Vec<&str> = named.iter().map(String::as_str).collect();
+    ws.app.files_named(board_id, &named).await
 }

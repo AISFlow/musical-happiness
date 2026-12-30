@@ -3,6 +3,7 @@
 //! and is never served without a record on that board.
 
 mod copies;
+mod records;
 
 use futures_util::StreamExt as _;
 use fvoci_model::{

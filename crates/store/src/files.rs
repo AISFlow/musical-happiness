@@ -4,6 +4,8 @@
 //! and the record ties that name to the board, to the place in the file storage and to
 //! the name the file was uploaded with.
 
+mod records;
+
 use std::collections::HashSet;
 
 use fvoci_model::{Block, BlockType, ContainerKinds, FileRecord};

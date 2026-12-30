@@ -149,14 +149,8 @@ async fn files_of_body(
     container_id: &str,
     body: Option<&Body>,
 ) -> Result<Vec<ListedFile>, AppError> {
-    let mut files = Vec::new();
-    for file_id in body.map_or_default(Body::file_ids) {
-        if let Some(record) = app.file_record(container_id, file_id).await? {
-            files.push(ListedFile::from(record));
-        }
-    }
-    files.sort_by(|a, b| (a.created_at, &a.file_id).cmp(&(b.created_at, &b.file_id)));
-    Ok(files)
+    app.files_named(container_id, &body.map_or_default(Body::file_ids))
+        .await
 }
 
 /// The item of a page or unit: what it is in, and its identifier.
