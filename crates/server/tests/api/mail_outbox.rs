@@ -20,7 +20,6 @@ use crate::fake_smtp::{FakeSmtp, Received};
 use crate::metrics::{sample, scrape};
 use crate::oidc::secret_key;
 
-/// The outbox as `kind recipient outcome last_error attempts`, oldest first.
 /// A server that sends its mail to `smtp`, with the basic accounts.
 async fn mailing(smtp: &FakeSmtp) -> TestServer {
     Setup::native()
@@ -40,6 +39,7 @@ async fn user1(th: &TestServer) -> User {
         .expect("user1")
 }
 
+/// The outbox as `kind recipient outcome last_error attempts`, oldest first.
 async fn outbox(th: &TestServer) -> Vec<String> {
     outbox_of(th.app.store()).await
 }

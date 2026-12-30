@@ -77,7 +77,7 @@ pub(crate) fn enc(seg: &str) -> String {
 }
 
 /// A container that only its maker sees, made at `{TEST_WS}/{kind}` (`wikis`, `boards`,
-/// `trips`) under `title`.
+/// `trips`, `journals` or `courses`) under `title`.
 pub(crate) async fn private(ts: &TestServer, kind: &str, title: &str) -> Container {
     ts.client
         .post(

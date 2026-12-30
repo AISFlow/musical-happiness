@@ -129,8 +129,9 @@ enum Occasion {
     /// What fires the rule, where each rule is asked as if its own had happened: its
     /// trigger, and of a deadline that is a day the rule's time zone, where the day
     /// begins. What fires one rule of these fires the others. Another's may not: a
-    /// value changes to one option or to another in a write, not to both, and a day
-    /// begins in two zones at two times.
+    /// value changes to one option or to another in a write, not to both, and the
+    /// rules of two zones are asked apart, told by the names of the zones, though a
+    /// day may begin in both at one instant ([`Store::dry_run_board_automations`]).
     Of(AutomationTrigger, Option<TimeZone>),
 }
 
@@ -161,8 +162,8 @@ impl Asking<'_> {
         if self.fired_by.is_some() {
             return Occasion::Written;
         }
-        // The sweep takes a deadline with a time for the rules of every zone at once,
-        // and a day for the rules of a zone as it begins there.
+        // A deadline with a time comes in every zone at once. A day is asked of the
+        // rules of one zone, told by its name: the sweep may take two zones together.
         let at_a_time = self.due.as_ref().is_some_and(|due| due.at.is_some());
         let of_a_day = settings.trigger == AutomationTrigger::DueReached && !at_a_time;
         Occasion::Of(
