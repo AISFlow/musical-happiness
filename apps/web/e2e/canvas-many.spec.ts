@@ -158,14 +158,17 @@ test('an arrow let go over a painted card leads to it, and over a control to not
 
   // Nearer, the cards in sight are made, and Svelte Flow leads an arrow to a handle within
   // its reach of the pointer: one is brought under the button, a handle of it beside that.
+  // The plane is taken where two gaps cross by the card the arrows leave: in sight at any width.
   while (Number(await surface(page).getAttribute('data-zoom')) < 1) {
     await page.getByTestId('canvas-zoom-in').click();
   }
   const [beside, bare] = [
     await spotOf(page, 229, { x: 0, y: -18 }),
-    await spotOf(page, 210, { x: 126, y: 0 }),
+    await spotOf(page, 189, { x: 126, y: 54 }),
   ];
   await drag(page, bare, { x: bare.x + button.x - beside.x, y: bare.y + button.y - beside.y });
+  const lies = await spotOf(page, 229, { x: 0, y: -18 });
+  expect(Math.hypot(lies.x - button.x, lies.y - button.y)).toBeLessThan(2);
   await draw(button, () =>
     expect(async () => {
       await page.mouse.move(button.x + 1, button.y);
