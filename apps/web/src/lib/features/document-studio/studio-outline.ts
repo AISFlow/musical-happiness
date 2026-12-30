@@ -36,7 +36,8 @@ export function markdownHeadings(text: string): Heading[] {
   const headings: Heading[] = [];
   let at = 0;
   let open = '';
-  for (const line of text.split('\n')) {
+  for (const whole of text.split('\n')) {
+    const line = whole.replace(/\r$/, '');
     const fence = FENCE.exec(line);
     const run = fence?.[1] ?? '';
     const rest = fence?.[2] ?? '';
@@ -46,7 +47,7 @@ export function markdownHeadings(text: string): Heading[] {
       open = '';
     const match = wasOpen || open ? null : HEADING.exec(line);
     if (match) headings.push({ level: match[1]?.length ?? 1, text: match[2] ?? '', at });
-    at += line.length + 1;
+    at += whole.length + 1;
   }
   return headings;
 }
@@ -63,8 +64,12 @@ export function headingsOf(
   );
 }
 
-/** How many characters a text has, as code points (a syllable is one), line breaks not counted. */
-export function characterCount(text: string): number {
+/**
+ * How many characters a text has, as code points, line breaks not counted. A syllable is one,
+ * whether it is stored whole or as its letters (as macOS writes a name).
+ */
+export function characterCount(stored: string): number {
+  const text = stored.normalize('NFC');
   let count = 0;
   for (let index = 0; index < text.length; index += 1) {
     const code = text.charCodeAt(index);
@@ -78,7 +83,7 @@ export function characterCount(text: string): number {
 /** The figures of a document: of its text where it is a text file, else of its paragraphs' texts. */
 export function statsOf(isText: boolean, texts: readonly string[]): Stats {
   const paragraphs = isText
-    ? (texts[0] ?? '').split(/\n[ \t]*\n/).filter((part) => part.trim() !== '').length
+    ? (texts[0] ?? '').split(/\n[ \t\r]*\n/).filter((part) => part.trim() !== '').length
     : texts.filter((text) => text.trim() !== '').length;
   const all = texts.join('\n');
   return {

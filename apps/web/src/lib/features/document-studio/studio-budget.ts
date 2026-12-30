@@ -42,7 +42,8 @@ export interface Length {
 export function lengthOf(stats: Stats, texts: readonly string[]): Length {
   if (stats.words === 0) return { pages: 0, minutes: 0 };
   let [letters, spelled] = [0, 0];
-  for (const text of texts) {
+  for (const stored of texts) {
+    const text = stored.normalize('NFC');
     for (const run of text.match(LETTERS) ?? []) letters += run.length;
     spelled += text.match(SPELLED)?.length ?? 0;
   }
@@ -89,7 +90,8 @@ export function sectionsOf(
 }
 
 /** The sections whose heading has `query` in it, whatever its case; all of them for none. */
-export function matchingSections(sections: readonly Section[], query: string): Section[] {
+export function matchingSections(sections: readonly Section[], query: string): readonly Section[] {
+  if (query.trim() === '') return sections;
   return sections.filter((section) => hasText(section.text, query));
 }
 
@@ -107,9 +109,16 @@ export const TARGET_MAX = 10_000_000;
 export const isTarget = (value: unknown): value is number =>
   Number.isInteger(value) && (value as number) >= 1 && (value as number) <= TARGET_MAX;
 
-/** The goal a reader typed (`12,000`, or in the wide digits of an input method); none where it is no goal. */
+/** A whole number in digits, its thousands parted by commas or not at all. */
+const WHOLE = /^(?:\d+|\d{1,3}(?:,\d{3})+)$/;
+
+/**
+ * The goal a reader typed (`12,000`, or in the wide digits of an input method). None where it is
+ * no whole number: `1,5` and `12.000` may mean something else than their digits do.
+ */
 export function targetOf(typed: string): number | undefined {
-  const target = Number(typed.normalize('NFKC').replace(/[\s,]/g, '') || Number.NaN);
+  const digits = typed.normalize('NFKC').trim();
+  const target = WHOLE.test(digits) ? Number(digits.replaceAll(',', '')) : undefined;
   return isTarget(target) ? target : undefined;
 }
 

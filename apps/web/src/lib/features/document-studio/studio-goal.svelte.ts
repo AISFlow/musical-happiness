@@ -23,9 +23,16 @@ export class StudioGoal {
     this.kept = this.#place !== undefined && keepBudget(this.#place, budget);
   }
 
-  /** Another tab of this browser changed what is kept: the same goal is shown here. */
+  /**
+   * Reads again what is kept, as the panel is opened: another tab may have changed it while
+   * nothing here was listening. A goal kept nowhere but here stays.
+   */
+  refresh(): void {
+    if (this.#place && this.kept) this.budget = readBudget(this.#place);
+  }
+
+  /** Another tab of this browser changed what is kept under `key`, or (no key) emptied it all. */
   follow(key: string | null): void {
-    if (this.#place && this.kept && key === budgetKey(this.#place))
-      this.budget = readBudget(this.#place);
+    if (this.#place && (key === null || key === budgetKey(this.#place))) this.refresh();
   }
 }

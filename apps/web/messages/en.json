@@ -655,7 +655,7 @@
   "viewer_studio_goal_met": "The goal is met.",
   "viewer_studio_goal_unkept": "This goal is not kept on this browser. It lasts until the document is closed.",
   "viewer_studio_save_as": "Save as .{format}",
-  "viewer_studio_saved": "Saved {name}.",
+  "viewer_studio_saved": "Downloaded {name}.",
   "file_versions_title": "Versions of the file",
   "file_versions_close": "Close the versions",
   "file_versions_failed": "The versions could not be read.",

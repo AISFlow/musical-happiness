@@ -22,6 +22,7 @@
   let { sections, onJump }: Props = $props();
 
   let query = $state('');
+  const filtering = $derived(query.trim() !== '');
   const found = $derived(matchingSections(sections, query));
 
   function onkeydown(event: KeyboardEvent): void {
@@ -32,7 +33,7 @@
     } else if (event.key === 'Enter') {
       event.preventDefault();
       const [first] = found;
-      if (first && query.trim() !== '') onJump(first);
+      if (first && filtering) onJump(first);
     }
   }
 </script>
@@ -52,9 +53,9 @@
       {onkeydown}
     />
     <p class="sr-only" role="status">
-      {query.trim() === ''
-        ? ''
-        : m.viewer_studio_filter_found({ count: found.length, total: sections.length })}
+      {filtering
+        ? m.viewer_studio_filter_found({ count: found.length, total: sections.length })
+        : ''}
     </p>
     {#if found.length === 0}
       <p class="text-sm text-muted-foreground" data-testid="studio-outline-none">
@@ -75,11 +76,15 @@
               onJump(section);
             }}
           >
-            {#each matchParts(section.text, query) as part (part.at)}<span
-                class={{ 'font-semibold': part.matched }}
-              >
-                {part.text}
-              </span>{:else}—{/each}
+            {#if filtering}
+              {#each matchParts(section.text, query) as part (part.at)}<span
+                  class={{ 'font-semibold': part.matched }}
+                >
+                  {part.text}
+                </span>{/each}
+            {:else}
+              {section.text || '—'}
+            {/if}
           </button>
           <span
             class="shrink-0 text-xs text-muted-foreground tabular-nums"

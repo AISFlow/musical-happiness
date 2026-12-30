@@ -35,6 +35,7 @@ describe('the length of a document', () => {
     ['marks alone', '— ※', 1, 1],
   ])('is guessed of %s', (_, text, pages, minutes) => {
     expect(lengthOfText(text)).toEqual({ pages, minutes });
+    expect(lengthOfText(text.normalize('NFD'))).toEqual({ pages, minutes });
   });
 });
 
@@ -51,6 +52,19 @@ describe('the sections of a document', () => {
     ]);
   });
 
+  it('are found in a text with the line ends of Windows, by their place in it', () => {
+    const text = '# One\r\n\r\ntext\r\n## Two\r\n';
+    const found = markdownHeadings(text).map(({ text: name, at }) => [
+      name,
+      text.slice(at, at + 3),
+    ]);
+    expect(found).toEqual([
+      ['One', '# O'],
+      ['Two', '## '],
+    ]);
+    expect(statsOf(true, [text]).paragraphs).toBe(2);
+  });
+
   it('are counted by paragraph in a Word or Hangul document', () => {
     const headings = [
       { level: 2, text: '가', at: 0 },
@@ -65,7 +79,7 @@ describe('the sections of a document', () => {
     const found = (query: string) => matchingSections(headings, query).map((one) => one.text);
     expect(found(' DUCT ')).toEqual(['Introduction']);
     expect(found('서'.normalize('NFD'))).toEqual(['서론']);
-    expect(found('')).toHaveLength(2);
+    expect(matchingSections(headings, ' ')).toBe(headings);
     expect(found('none')).toEqual([]);
   });
 });
@@ -93,6 +107,10 @@ describe('the goal', () => {
     ['0', undefined],
     ['-5', undefined],
     ['1.5', undefined],
+    ['1,5', undefined],
+    ['12.000', undefined],
+    ['0x10', undefined],
+    ['1e3', undefined],
     ['many', undefined],
     [String(TARGET_MAX + 1), undefined],
   ])('is read from what is typed: "%s"', (typed, target) => {
@@ -134,6 +152,13 @@ describe('the file its text is saved as', () => {
       ].join('\n\n'),
     );
     expect(documentMarkdown([], [])).toBe('');
+    const ends = ['Ticket #', 'C#', '##'];
+    expect(
+      documentMarkdown(
+        ends.map(() => block(2)),
+        ends,
+      ),
+    ).toBe('## Ticket \\#\n\n## C#\n\n## \\##\n');
   });
 
   it('is named after the document, and after the version where an older one is shown', async () => {
@@ -146,5 +171,7 @@ describe('the file its text is saved as', () => {
     ]);
     const older = snapshotOf({ ...shown, version: 3 }, 'txt');
     expect([older.name, await older.blob.text()]).toEqual(['보고서_ 초안 (v3).txt', '제목']);
+    const long = snapshotOf({ ...shown, name: `${'가'.repeat(84)}.docx`, version: 12 }, 'md');
+    expect(long.name).toMatch(/^가{80,} \(v12\)\.md$/);
   });
 });

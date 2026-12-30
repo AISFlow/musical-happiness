@@ -9,7 +9,7 @@
 import { isMarkdownName } from '$lib/file-viewer/studio.ts';
 import { markdownTable } from '$lib/logic/table-export.ts';
 import { markdownText } from '$lib/logic/view-markdown.ts';
-import { fileName } from '$lib/save.ts';
+import { fileName, markedName } from '$lib/save.ts';
 
 import type { Block } from './studio-blocks.ts';
 import { canvasItems, type CanvasItem } from './studio-view.ts';
@@ -31,6 +31,10 @@ function paragraph(text: string): string {
     .replace(/^(?=[>#+=-])/, '\\');
 }
 
+/** A heading in Markdown; a `#` it ends in, which would be read as closing it, is its own. */
+const heading = (level: number, text: string): string =>
+  `${'#'.repeat(Math.min(level, 6))} ${markdownText(text, ' ').replace(/(^|\s)(#+)$/, '$1\\$2')}`;
+
 /** A Word or Hangul document's paragraphs in Markdown, `texts` being theirs as edited. */
 export function documentMarkdown(blocks: readonly Block[], texts: readonly string[]): string {
   const textOf = (index: number): string => texts[index] ?? '';
@@ -44,7 +48,7 @@ export function documentMarkdown(blocks: readonly Block[], texts: readonly strin
   const written = (item: CanvasItem): string => {
     if (item.kind === 'table') {
       // What is past the first row's cells is not shown: that row has as many as the longest one.
-      const columns = Math.max(0, ...item.rows.map((row) => row.length));
+      const columns = item.rows.reduce((most, row) => Math.max(most, row.length), 0);
       return markdownTable(
         item.rows.map((row) => Array.from({ length: columns }, (_, at) => inCell(row[at] ?? []))),
       );
@@ -52,7 +56,7 @@ export function documentMarkdown(blocks: readonly Block[], texts: readonly strin
     const level = blocks[item.index]?.level ?? 0;
     const text = textOf(item.index);
     if (level === 0 || text.trim() === '') return paragraph(text);
-    return `${'#'.repeat(Math.min(level, 6))} ${markdownText(text, ' ')}`;
+    return heading(level, text);
   };
   const parts = canvasItems(blocks)
     .map(written)
@@ -74,8 +78,10 @@ export function snapshotOf(shown: Shown, format: SnapshotFormat): { blob: Blob; 
   const { isText, blocks, texts, version } = shown;
   const text = isText || format === 'txt' ? texts.join('\n') : documentMarkdown(blocks, texts);
   const stem = shown.name.replace(/\.[^./\\]+$/, '');
+  const name = fileName(stem, `.${format}`, 'FVOCI');
   return {
     blob: new Blob([text], { type: `${MIME[format]};charset=utf-8` }),
-    name: fileName(version === undefined ? stem : `${stem} (v${version})`, `.${format}`, 'FVOCI'),
+    // Marked after it is cut to what a name may be long, so that the version is never what is cut.
+    name: version === undefined ? name : markedName(name, (cut) => `${cut} (v${version})`),
   };
 }

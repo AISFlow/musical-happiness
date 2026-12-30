@@ -655,7 +655,7 @@
   "viewer_studio_goal_met": "목표를 채웠습니다.",
   "viewer_studio_goal_unkept": "이 목표는 이 브라우저에 저장되지 않으며, 문서를 닫으면 사라집니다.",
   "viewer_studio_save_as": ".{format} 파일로 저장",
-  "viewer_studio_saved": "저장했습니다: {name}",
+  "viewer_studio_saved": "내려받았습니다: {name}",
   "file_versions_title": "파일의 판",
   "file_versions_close": "판 목록 닫기",
   "file_versions_failed": "판을 읽지 못했습니다.",

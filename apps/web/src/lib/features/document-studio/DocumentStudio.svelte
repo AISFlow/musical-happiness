@@ -46,6 +46,7 @@
 
   import { StudioDocument } from './studio-document.svelte.ts';
   import { keeps } from './studio-drafts.ts';
+  import { goToHeading } from './studio-jump.ts';
   import { studioKey } from './studio-keys.ts';
   import type { Heading } from './studio-outline.ts';
   import {
@@ -349,17 +350,7 @@
       inspectorOpen = false;
       await tick();
     }
-    if (doc?.kind === 'text') {
-      const field = document.querySelector<HTMLTextAreaElement>(
-        '[data-testid="studio-text-field"]',
-      );
-      field?.focus();
-      field?.setSelectionRange(heading.at, heading.at);
-      return;
-    }
-    const target = document.getElementById(`studio-block-${heading.at}`);
-    target?.scrollIntoView({ block: 'center' });
-    target?.focus({ preventScroll: true });
+    if (doc) goToHeading(heading, doc.kind === 'text' ? (doc.older?.text ?? doc.text) : undefined);
   }
 
   const containerTitle = $derived(containerOf(containerId)?.title);
@@ -380,7 +371,9 @@
     {dirtyOf}
     {hrefOf}
     onPick={pick}
-    onClose={close}
+    onClose={(tab: StudioTab) => {
+      close(tab);
+    }}
     onOpenPicker={() => {
       picking = true;
     }}

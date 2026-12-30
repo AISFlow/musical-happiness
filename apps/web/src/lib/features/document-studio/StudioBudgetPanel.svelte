@@ -6,7 +6,7 @@
   browser (a diary's file, one of the own space, storage off), it says so.
 -->
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
@@ -33,6 +33,10 @@
   }
 
   let { goal, stats, texts }: Props = $props();
+
+  onMount(() => {
+    goal.refresh();
+  });
 
   const uid = $props.id();
   const numbers = new Intl.NumberFormat(getLocale());
