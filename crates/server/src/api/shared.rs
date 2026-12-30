@@ -3,14 +3,15 @@
 //! are stripped, and failed/invalid reads are rate-limited per client address (`App::shared_reads`).
 
 mod journal;
+mod pages;
 
 use axum::extract::rejection::RawPathParamsRejection;
 use axum::extract::{FromRequestParts, Path, RawPathParams};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method};
 use fvoci_model::{
-    Block, BlockType, Card, CardPreviewEntry, Container, ContainerKind, FileRecord, Page, PageNode,
-    PersonProperties, SharedTripSnapshot, Unit, UnitNode,
+    Block, BlockType, Card, CardPreviewEntry, Container, ContainerKind, FileRecord,
+    SharedTripSnapshot,
 };
 use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
@@ -19,8 +20,8 @@ use utoipa_axum::routes;
 use super::cards::{CardsListQuery, cards_page};
 use super::contract::bodies::Binary;
 use super::contract::params::{
-    BlockTypeFilter, ContainerId, FileId, OneBlockId, Page as PageNumber, PageId, ParentId,
-    PerPage, Preview, SharedReadToken, UnitId,
+    BlockTypeFilter, ContainerId, FileId, OneBlockId, Page as PageNumber, ParentId, PerPage,
+    Preview, SharedReadToken,
 };
 use super::contract::tag;
 use super::files::{FileRequest, container_file_record, serve_container_file};
@@ -76,10 +77,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_get_shared_card_previews))
         .routes(routes!(handle_get_shared_file))
         .routes(routes!(handle_get_shared_file_record))
-        .routes(routes!(handle_get_shared_page_tree))
-        .routes(routes!(handle_get_shared_page))
-        .routes(routes!(handle_get_shared_unit_tree))
-        .routes(routes!(handle_get_shared_unit))
+        .merge(pages::routes())
         .routes(routes!(handle_get_shared_trip))
         .merge(journal::routes())
         // A published site is read without a session too (`/public/sites/{slug}`).
@@ -419,128 +417,6 @@ async fn handle_get_shared_file_record(
     Ok(json_response(
         &container_file_record(&shared.app, &shared.container_id, &file_id).await?,
     ))
-}
-
-/// The pages of a shared wiki
-///
-/// What `getPageTree` gives of the wiki, read with its read token as `getSharedContainer`
-/// is: every page without its body, naming nobody. By `order` as strings compare by
-/// code unit, then by `id`. A board's or a course's token reads no pages (404).
-#[utoipa::path(
-    get,
-    path = "/shared/{containerId}/pages",
-    operation_id = "getSharedPageTree",
-    tag = tag::PUBLIC_LINKS,
-    params(ContainerId, SharedReadToken),
-    security(()),
-    responses((status = 200, description = "The pages.", body = Vec<PageNode>)),
-)]
-async fn handle_get_shared_page_tree(
-    shared: InSharedContainer,
-    QueryParams(_): QueryParams<SharedTokenQuery>,
-) -> ApiResult {
-    shared.require_kind(ContainerKind::Wiki)?;
-    Ok(json_response(
-        &shared.app.page_tree(&shared.container_id).await?,
-    ))
-}
-
-/// A page of a shared wiki
-///
-/// What `getPage` gives of a page of the wiki, read with its read token as
-/// `getSharedContainer` is. No page names a user: `createdBy` and `modifiedBy` are empty,
-/// and so is the `userId` of every mention in its body. A reference in the body keeps
-/// its `id` if it names a page of this wiki, and has an empty one for anything else: of
-/// what is elsewhere in the workspace nothing is told, nor whether there is anything.
-/// Its comments and its versions are not read by the link. A page of another wiki, one
-/// in the trash, and a board's or a course's token are 404.
-#[utoipa::path(
-    get,
-    path = "/shared/{containerId}/pages/{pageId}",
-    operation_id = "getSharedPage",
-    tag = tag::PUBLIC_LINKS,
-    params(ContainerId, PageId, SharedReadToken),
-    security(()),
-    responses((status = 200, description = "The page.", body = Page)),
-)]
-async fn handle_get_shared_page(
-    shared: InSharedContainer,
-    Path((_, page_id)): Path<(String, String)>,
-    QueryParams(_): QueryParams<SharedTokenQuery>,
-) -> ApiResult {
-    shared.require_kind(ContainerKind::Wiki)?;
-    let mut page = shared.app.page_of(&shared.container_id, &page_id).await?;
-    let shown = shared
-        .app
-        .pages_named_on(&shared.container_id, page.body.as_ref())
-        .await?;
-    // A wiki has no properties of people: the writers and the mentions are what name one.
-    page.hide_people(&PersonProperties::default());
-    page.clear_references_but(&shown);
-    Ok(json_response(&Page::from(page)))
-}
-
-/// The chapters and units of a shared course
-///
-/// What `getUnitTree` gives of the course, read with its read token as
-/// `getSharedContainer` is: every chapter and unit without its body, naming nobody. By
-/// `order` as strings compare by code unit, then by `id`. A board's or a wiki's token
-/// reads no units (404).
-#[utoipa::path(
-    get,
-    path = "/shared/{containerId}/units",
-    operation_id = "getSharedUnitTree",
-    tag = tag::PUBLIC_LINKS,
-    params(ContainerId, SharedReadToken),
-    security(()),
-    responses((status = 200, description = "The chapters and units.", body = Vec<UnitNode>)),
-)]
-async fn handle_get_shared_unit_tree(
-    shared: InSharedContainer,
-    QueryParams(_): QueryParams<SharedTokenQuery>,
-) -> ApiResult {
-    shared.require_kind(ContainerKind::Course)?;
-    Ok(json_response(
-        &shared.app.unit_tree(&shared.container_id).await?,
-    ))
-}
-
-/// A unit of a shared course
-///
-/// What `getUnit` gives of a unit of the course, read with its read token as
-/// `getSharedContainer` is. No unit names a user: `createdBy` and `modifiedBy` are
-/// empty, and so is the `userId` of every mention in its body. A reference in the body
-/// keeps its `id` if it names a unit of this course, and has an empty one for anything
-/// else: of what is elsewhere in the workspace nothing is told, nor whether there is
-/// anything. Its comments and its versions are not read by the link. A chapter, a unit
-/// of another course, one in the trash, and a board's or wiki's token are 404.
-#[utoipa::path(
-    get,
-    path = "/shared/{containerId}/units/{unitId}",
-    operation_id = "getSharedUnit",
-    tag = tag::PUBLIC_LINKS,
-    params(ContainerId, UnitId, SharedReadToken),
-    security(()),
-    responses((status = 200, description = "The unit.", body = Unit)),
-)]
-async fn handle_get_shared_unit(
-    shared: InSharedContainer,
-    Path((_, unit_id)): Path<(String, String)>,
-    QueryParams(_): QueryParams<SharedTokenQuery>,
-) -> ApiResult {
-    shared.require_kind(ContainerKind::Course)?;
-    let mut unit = shared
-        .app
-        .content_unit_of(&shared.container_id, &unit_id)
-        .await?;
-    let shown = shared
-        .app
-        .units_named_on(&shared.container_id, unit.body.as_ref())
-        .await?;
-    // A course has no properties of people: the writers and the mentions are what name one.
-    unit.hide_people(&PersonProperties::default());
-    unit.clear_references_but(&shown);
-    Ok(json_response(&Unit::from(unit)))
 }
 
 /// Sanitized read-only snapshot of a shared trip

@@ -1,11 +1,14 @@
 //! Reading stored states and settling documents by re-reading their encoded states
 //! (`same_state`), run at open, fold, and close rather than on every live update.
 
+mod counted;
+
 use yrs::updates::decoder::Decode;
 use yrs::{ClientID, Doc, ReadTxn, Transact, Update};
 
+use self::counted::{Counted, ReadOutcome, count_and_read, count_and_read_fresh};
 use crate::build::doc_of_client;
-use crate::reading::{self, ReadingCache};
+use crate::reading;
 use crate::scan::{self, Refusal};
 use crate::update::{
     Outcome, Settled, UpdateError, UpdateLimits, check_applied, check_client_changes,
@@ -48,142 +51,6 @@ fn read_walked(state: &[u8], walked: &scan::Walked, writer: Option<u64>) -> Resu
         }
     }
     Ok(doc)
-}
-
-/// A document read from a state, with what was counted of the state before the library
-/// read it.
-struct Counted {
-    doc: Doc,
-    /// How many changes the state holds.
-    changes: u64,
-    /// The most changes of one client.
-    client_changes: u64,
-    /// The steps the reading took; 0 where they are not counted.
-    reading_steps: u64,
-    /// The most steps it may take once one more client has written; 0 likewise.
-    steps_ahead: u64,
-    /// Synchronized Pass 5–6 cache built during the strict count pass, if cacheable.
-    reading_cache: Option<Box<ReadingCache>>,
-}
-
-/// What [`count_and_read`] did with a state.
-enum ReadOutcome {
-    /// Within [`UpdateLimits::reading_steps`] (or uncounted) and read back into a fresh
-    /// `Doc` (after dropping the prior `Doc`).
-    Read(Counted),
-    /// Past [`UpdateLimits::reading_steps`]: the library did not read it, and the prior
-    /// `Doc` comes back unsettled.
-    PastLimit {
-        doc: Doc,
-        changes: u64,
-        client_changes: u64,
-        steps: u64,
-        steps_ahead: u64,
-        limit: u64,
-    },
-}
-
-/// Counts `state` against [`UpdateLimits::reading_steps`], [`UpdateLimits::client_changes`],
-/// [`UpdateLimits::total_changes`], and strict origin placement; when within the reading-step
-/// limit, drops `doc` before reading `state` back into a fresh `Doc` so only one `Doc` is live
-/// in memory at a time. A state past the limit does not reach the library and keeps `doc` in
-/// [`ReadOutcome::PastLimit`].
-fn count_and_read(
-    doc: Doc,
-    state: &[u8],
-    limits: &UpdateLimits,
-) -> Result<ReadOutcome, UpdateError> {
-    let unreadable = |refusal: Refusal| UpdateError::LeavesUnreadable(refusal.reason().to_owned());
-    let Some(limit) = limits.reading_steps else {
-        let read = reading::check_origins(state).map_err(unreadable)?;
-        check_client_changes(read.walked.most, limits)?;
-        check_total_changes(read.walked.changes, limits)?;
-        drop(doc);
-        let again =
-            read_walked(state, &read.walked, None).map_err(UpdateError::LeavesUnreadable)?;
-        check_applied(&again)?;
-        check_ends(&again, &read.ends).map_err(unreadable)?;
-        return Ok(ReadOutcome::Read(Counted {
-            doc: again,
-            changes: read.walked.changes,
-            client_changes: read.walked.most,
-            reading_steps: 0,
-            steps_ahead: 0,
-            reading_cache: None,
-        }));
-    };
-    let (read, reading_cache) =
-        reading::count_strict_with_cache(state, limit).map_err(unreadable)?;
-    check_client_changes(read.walked.most, limits)?;
-    check_total_changes(read.walked.changes, limits)?;
-    if read.steps > limit {
-        return Ok(ReadOutcome::PastLimit {
-            doc,
-            changes: read.walked.changes,
-            client_changes: read.walked.most,
-            steps: read.steps,
-            steps_ahead: read.ahead,
-            limit,
-        });
-    }
-    drop(doc);
-    let again = read_walked(state, &read.walked, None).map_err(UpdateError::LeavesUnreadable)?;
-    check_applied(&again)?;
-    check_ends(&again, &read.ends).map_err(unreadable)?;
-    Ok(ReadOutcome::Read(Counted {
-        doc: again,
-        changes: read.walked.changes,
-        client_changes: read.walked.most,
-        reading_steps: read.steps,
-        steps_ahead: read.ahead,
-        reading_cache,
-    }))
-}
-
-/// Validates and reads `state` back into a fresh `Doc` without dropping any caller-owned
-/// `Doc` beforehand, returning an error if `state` exceeds `state_bytes`,
-/// `client_changes`, `total_changes`, `reading_steps`, fails strict origin checks, or fails
-/// post-apply invariants.
-fn count_and_read_fresh(state: &[u8], limits: &UpdateLimits) -> Result<Counted, UpdateError> {
-    if state.len() > limits.state_bytes {
-        return Err(UpdateError::DocumentTooLarge {
-            size: state.len(),
-            limit: limits.state_bytes,
-        });
-    }
-    let unreadable = |refusal: Refusal| UpdateError::LeavesUnreadable(refusal.reason().to_owned());
-    let (read, reading_steps, steps_ahead, reading_cache) =
-        if let Some(limit) = limits.reading_steps {
-            let (read, reading_cache) =
-                reading::count_strict_with_cache(state, limit).map_err(unreadable)?;
-            check_client_changes(read.walked.most, limits)?;
-            check_total_changes(read.walked.changes, limits)?;
-            if read.steps > limit {
-                return Err(UpdateError::TooManyReadingSteps {
-                    steps: read.steps,
-                    limit,
-                });
-            }
-            let steps = read.steps;
-            let ahead = read.ahead;
-            (read, steps, ahead, reading_cache)
-        } else {
-            let read = reading::check_origins(state).map_err(unreadable)?;
-            check_client_changes(read.walked.most, limits)?;
-            check_total_changes(read.walked.changes, limits)?;
-            (read, 0, 0, None)
-        };
-    let doc = read_walked(state, &read.walked, None).map_err(UpdateError::LeavesUnreadable)?;
-    check_applied(&doc)?;
-    check_ends(&doc, &read.ends).map_err(unreadable)?;
-    Ok(Counted {
-        doc,
-        changes: read.walked.changes,
-        client_changes: read.walked.most,
-        reading_steps,
-        steps_ahead,
-        reading_cache,
-    })
 }
 
 /// Verifies that the library read every client's changes to the same length as
