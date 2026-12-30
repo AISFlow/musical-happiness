@@ -24,10 +24,8 @@
     Background,
     BackgroundVariant,
     ConnectionMode,
-    MiniMap,
     SvelteFlow,
     type EdgeTypes,
-    type Node,
     type NodeTypes,
     type OnConnectEnd,
   } from '@xyflow/svelte';
@@ -42,22 +40,26 @@
   import { whileHere } from '$lib/state/here.ts';
 
   import ArrowHeads from './ArrowHeads.svelte';
-  import { allInSight, CANVAS_ZOOM, CARD_HEIGHT, CARD_WIDTH, inSight } from './canvas.ts';
+  import { allInSight, CANVAS_ZOOM, CARD_HEIGHT, CARD_WIDTH } from './canvas.ts';
   import { setCanvas, type CanvasContext } from './canvas-context.ts';
   import { CanvasState } from './canvas-state.svelte.ts';
+  import { CanvasWindow } from './canvas-window.svelte.ts';
   import CanvasControls from './CanvasControls.svelte';
+  import CanvasMap from './CanvasMap.svelte';
+  import CanvasPicture from './CanvasPicture.svelte';
   import CanvasPresentation from './CanvasPresentation.svelte';
   import CanvasToolbar from './CanvasToolbar.svelte';
   import CardNode from './CardNode.svelte';
   import { CitedPapers } from './cited-papers.svelte.ts';
   import EdgeLine from './EdgeLine.svelte';
+  import { FocusSight, idOf } from './focus-sight.svelte.ts';
   import FrameNode from './FrameNode.svelte';
   import { Presenting } from './presenting.svelte.ts';
   import ReferenceNode from './ReferenceNode.svelte';
+  import { SelectionArea } from './selection-area.svelte.ts';
   import SelectionBar from './SelectionBar.svelte';
   import ShapeNode from './ShapeNode.svelte';
   import StickyNode from './StickyNode.svelte';
-  import { mapColor } from './tints.ts';
   import { GRID, KEY_WAYS, Whiteboard } from './whiteboard.svelte.ts';
 
   /** What every view of a board is given (BoardPage.svelte); a card opens over the canvas. */
@@ -120,6 +122,19 @@
   const map = $derived(mapAsked ?? width >= 900);
   const shown = $derived(canvas.viewport ?? { x: 0, y: 0, zoom: 1 });
 
+  const sight = {
+    whiteboard,
+    viewport: () => shown,
+    width: () => width,
+    height: () => height,
+    shownToOthers: () => presenting.on,
+  };
+  const focus = new FocusSight(sight);
+  const elements = new CanvasWindow({ ...sight, focused: () => focus.last });
+  const area = new SelectionArea(whiteboard, () => shown);
+  $effect(() => elements.follow());
+  $effect(area.select);
+
   /** Svelte Flow holds no elements: what it does to them it tells (`onnodeschange`). */
   const toldBelow = () => undefined;
   /** The room the tools take at the top and at the bottom, where nothing is fitted. */
@@ -139,7 +154,7 @@
 
   // What was moved is written before the view goes.
   $effect(() => () => {
-    if (sightFrame !== undefined) cancelAnimationFrame(sightFrame);
+    focus.close();
     canvas.close();
   });
 
@@ -185,21 +200,19 @@
     if (card) onOpenCard(card.id);
   }
 
-  /** The name of the element or the arrow `target` is of. */
-  function idOf(target: EventTarget | null): string | undefined {
-    if (!(target instanceof Element)) return undefined;
-    const of = target.closest('.svelte-flow__node, .svelte-flow__edge');
-    return of?.getAttribute('data-id') ?? undefined;
+  /** Where a pointer is on the screen the plane is shown on. */
+  function onScreen({ clientX, clientY }: { clientX: number; clientY: number }): Point {
+    const { left = 0, top = 0 } = root?.getBoundingClientRect() ?? {};
+    return { x: clientX - left, y: clientY - top };
   }
 
-  function ondblclick(event: MouseEvent & { currentTarget: HTMLElement }): void {
-    const { target, currentTarget, clientX, clientY } = event;
+  function ondblclick(event: MouseEvent): void {
+    const { target } = event;
     if (!writes || !(target instanceof Element)) return;
     const edgeId = target.closest('.svelte-flow__edge')?.getAttribute('data-id');
     if (edgeId && canvas.edges.some(([id]) => id === edgeId)) whiteboard.editing = edgeId;
     if (!target.classList.contains('svelte-flow__pane')) return;
-    const rect = currentTarget.getBoundingClientRect();
-    void addCard(toPlane(shown, { x: clientX - rect.left, y: clientY - rect.top }));
+    void addCard(toPlane(shown, onScreen(event)));
   }
 
   /** An arrow let go over an element, and on none of its handles, leads to that element. */
@@ -208,47 +221,21 @@
     const { clientX, clientY } =
       'changedTouches' in event ? (event.changedTouches[0] ?? {}) : event;
     if (clientX === undefined || clientY === undefined) return;
-    const to = idOf(document.elementFromPoint(clientX, clientY));
+    const at = toPlane(shown, onScreen({ clientX, clientY }));
+    const to = idOf(document.elementFromPoint(clientX, clientY)) ?? elements.at(at)[0];
     if (to && whiteboard.boxes.has(to)) void whiteboard.connect(fromNode.id, to);
   };
 
-  /**
-   * The surface itself never scrolls: the plane moves. Where the browser scrolled it to bring
-   * an element into sight (Tab moved the focus there), that becomes a move of the plane and the
-   * surface goes back, so that what is drawn from the viewport stays where it is shown.
-   */
-  function unscroll(surface: HTMLElement): void {
-    const { scrollLeft, scrollTop } = surface;
-    if (scrollLeft === 0 && scrollTop === 0) return;
-    surface.scrollLeft = 0;
-    surface.scrollTop = 0;
-    canvas.look(panBy(shown, -scrollLeft, -scrollTop), !presenting.on);
+  /** What is under the pointer is made before it is pressed, and held on to while it is. */
+  function onpointermove(event: PointerEvent): void {
+    area.move(onScreen(event));
+    elements.hover(toPlane(shown, onScreen(event)), idOf(event.target));
   }
 
-  /** The frame in which an element the keys focused is brought into sight. */
-  let sightFrame: number | undefined;
-
-  /**
-   * An element the keys focus is brought into sight once the browser has done what it does: it
-   * scrolls the surface only where it can, towards the right and the bottom. One the pointer
-   * pressed is left where it is: it may be about to be dragged.
-   */
-  function onfocusin(event: FocusEvent & { currentTarget: HTMLElement }): void {
-    const { target, currentTarget: surface } = event;
-    const id = idOf(target);
-    if (!id || !(target instanceof Element) || !target.matches(':focus-visible')) return;
-    if (sightFrame !== undefined) cancelAnimationFrame(sightFrame);
-    sightFrame = requestAnimationFrame(() => {
-      sightFrame = undefined;
-      keepInSight(surface, id);
-    });
-  }
-
-  function keepInSight(surface: HTMLElement, id: string): void {
-    unscroll(surface);
-    const box = whiteboard.boxes.get(id);
-    const next = box && inSight(shown, box, width, height);
-    if (next && next !== shown) canvas.look(next);
+  function onpointerdowncapture(event: PointerEvent): void {
+    const at = toPlane(shown, onScreen(event));
+    area.pressed(at);
+    elements.press(at, idOf(event.target));
   }
 
   /** Opens the element `id` of `target`, or lets its words be written. */
@@ -301,6 +288,8 @@
   );
 </script>
 
+<svelte:window onpointerup={elements.release} onpointercancel={elements.release} />
+
 <div
   bind:this={root}
   bind:clientWidth={width}
@@ -314,16 +303,16 @@
   {@attach presenting.on && presenting.cover}
 >
   <SvelteFlow
-    bind:nodes={() => whiteboard.nodes, toldBelow}
-    bind:edges={() => whiteboard.edges, toldBelow}
+    bind:nodes={() => elements.nodes, toldBelow}
+    bind:edges={() => elements.edges, toldBelow}
     bind:viewport={() => shown, looked}
     onnodeschange={(changes) => {
-      whiteboard.nodesChanged(changes);
+      if (!area.drawn) whiteboard.nodesChanged(changes);
     }}
     onnodedragstart={whiteboard.dragBegan}
     onselectiondragstart={whiteboard.dragBegan}
     onedgeschange={(changes) => {
-      whiteboard.edgesChanged(changes);
+      if (!area.drawn) whiteboard.edgesChanged(changes);
     }}
     onconnect={({ source, target }) => void whiteboard.connect(source, target)}
     {onconnectend}
@@ -358,14 +347,25 @@
     data-zoom={shown.zoom}
     style={dots}
     onscroll={(event: Event & { currentTarget: HTMLElement }) => {
-      unscroll(event.currentTarget);
+      focus.unscroll(event.currentTarget);
     }}
-    onselectionend={() => root?.querySelector<HTMLElement>('.svelte-flow')?.focus()}
+    onselectionstart={(event) => {
+      area.begin(onScreen(event));
+    }}
+    onselectionend={() => {
+      area.end();
+      root?.querySelector<HTMLElement>('.svelte-flow')?.focus();
+    }}
     {ondblclick}
-    {onfocusin}
+    {onpointermove}
+    {onpointerdowncapture}
+    onfocusin={focus.onfocusin}
     {onkeydown}
   >
     <ArrowHeads viewId={view.id} />
+    {#if elements.windowed}
+      <CanvasPicture {whiteboard} {elements} view={shown} {width} {height} />
+    {/if}
     {#if whiteboard.snaps}
       <Background variant={BackgroundVariant.Lines} gap={GRID} />
     {/if}
@@ -373,13 +373,7 @@
       <CanvasPresentation slides={whiteboard.slides} {width} {height} onEnd={presenting.end} />
     {:else}
       {#if map}
-        <MiniMap
-          ariaLabel={m.canvas_map()}
-          nodeColor={(node: Node) => mapColor(canvas.items[node.id])}
-          width={Math.min(200, width / 3)}
-          height={120}
-          data-testid="canvas-minimap"
-        />
+        <CanvasMap {whiteboard} view={shown} {width} {height} onZoom={zoomBy} />
       {/if}
       <CanvasControls
         zoom={shown.zoom}
@@ -433,8 +427,6 @@
     --xy-resize-background-color: var(--primary);
     --xy-selection-background-color: color-mix(in oklab, var(--primary) 10%, transparent);
     --xy-selection-border: 1px dashed var(--primary);
-    --xy-minimap-background-color: var(--card);
-    --xy-minimap-mask-background-color: color-mix(in oklab, var(--muted) 65%, transparent);
     --xy-attribution-background-color: transparent;
   }
   .canvas :global(.svelte-flow) {
@@ -467,11 +459,6 @@
   .canvas :global(.svelte-flow__handle.connectingfrom),
   .canvas :global(.svelte-flow__handle.connectingto) {
     opacity: 1;
-  }
-  .canvas :global(.svelte-flow__minimap) {
-    overflow: hidden;
-    border: 1px solid var(--border);
-    border-radius: 8px;
   }
   .canvas :global(.canvas-controls) {
     display: flex;

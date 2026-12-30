@@ -1,0 +1,169 @@
+/**
+ * A canvas of 600 cards, of which only those near sight are made and the rest painted: a
+ * painted card is opened, moved, selected with others and joined as any, and the Tab key goes
+ * through them all in their order, on the in-memory backend.
+ */
+import { expect, test, type Page } from '@playwright/test';
+
+import { boardPath, ON_A_CARD } from './address.ts';
+import { storedFields, type Backend } from './gantt.support.ts';
+import { dialog, fitPane, nextFrame, paneOf, undo } from './kanban.support.ts';
+
+const MANY = 600;
+const ACROSS = 20;
+const [WIDTH, HEIGHT] = [252, 108];
+
+const cards = (page: Page) => page.locator('[data-canvas-card]');
+const surface = (page: Page) => page.getByTestId('canvas-surface');
+
+/** The canvas shown, its cards in rows of twenty: their names in the order of Tab. */
+async function openMany(page: Page, info: Parameters<typeof paneOf>[0]): Promise<string[]> {
+  await page.goto('/');
+  await expect(page.getByTestId('board-page')).toBeVisible();
+  await fitPane(page, paneOf(info));
+  const made = await page.evaluate(
+    async ([count, across, width, height]) => {
+      const { backend } = (window as unknown as { fvociDev: { backend: Backend } }).fvociDev;
+      backend.latency = 0;
+      const boards = await backend.boards((await backend.workspaces())[0]?.id ?? '');
+      const boardId = boards.find((board) => board.title === 'Content calendar')?.id ?? '';
+      const canvasPositions: Record<string, { x: number; y: number }> = {};
+      for (let at = 0; at < count; at += 1) {
+        const { id } = await backend.createCard(boardId, { title: `Card ${String(at)}` });
+        canvasPositions[id] = { x: (at % across) * width, y: Math.floor(at / across) * height };
+      }
+      const filter = {
+        operation: 'and',
+        filters: [{ propertyId: 'title', condition: 'startsWith', values: ['Card '] }],
+      };
+      const view = await backend.createView(boardId, {
+        title: 'Many',
+        fields: { viewType: 'canvas', canvasPositions, filter, sort: [] },
+      });
+      return { boardId, viewId: view.id, ids: Object.keys(canvasPositions) };
+    },
+    [MANY, ACROSS, WIDTH, HEIGHT] as const,
+  );
+  await page.evaluate(
+    (address) => {
+      history.pushState(null, '', address);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    },
+    boardPath(made.boardId, made.viewId),
+  );
+  await expect(page.getByTestId('canvas-picture')).toBeVisible();
+  return made.ids;
+}
+
+/** Where on the screen the middle of card `at` is, made or not, and `aside` of it on the plane. */
+async function spotOf(page: Page, at: number, aside = { x: 0, y: 0 }) {
+  const seen = await surface(page).evaluate((element) => {
+    const { x, y } = element.getBoundingClientRect();
+    const [left = 0, top = 0] = element.style.backgroundPosition.split(' ').map(parseFloat);
+    return { x: x + left, y: y + top, zoom: Number(element.dataset.zoom) };
+  });
+  return {
+    x: seen.x + ((at % ACROSS) * WIDTH + 110 + aside.x) * seen.zoom,
+    y: seen.y + (Math.floor(at / ACROSS) * HEIGHT + 38 + aside.y) * seen.zoom,
+  };
+}
+
+async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.mouse.up();
+}
+
+/** The cards that lie elsewhere than they were put. */
+async function moved(page: Page, ids: readonly string[]): Promise<number[]> {
+  const places = (await storedFields(page)).canvasPositions as Record<string, { x: number }>;
+  return ids.flatMap((id, at) => (places[id]?.x === (at % ACROSS) * WIDTH ? [] : [at]));
+}
+
+test('a painted card is opened, moved, selected with others and joined as any', async ({
+  page,
+}, info) => {
+  const ids = await openMany(page, info);
+  // All of them are in sight, far too many to be made: the first and the last are, for Tab.
+  await expect(cards(page)).toHaveCount(2);
+  const one = await spotOf(page, 212);
+  await page.mouse.move(one.x, one.y);
+  await expect(page.locator(`[data-canvas-card="${ids[212] ?? ''}"]`)).toBeVisible();
+  await drag(page, one, { x: one.x + 30, y: one.y });
+  await expect.poll(() => moved(page, ids)).toEqual([212]);
+  await undo(page);
+  await expect.poll(() => moved(page, ids)).toEqual([]);
+
+  // Nine selected by a rectangle around them, none of them made: one is dragged, all move.
+  await page.getByTestId('canvas-marquee').click();
+  const away = { x: WIDTH / 2, y: HEIGHT / 2 };
+  await drag(
+    page,
+    await spotOf(page, 205, { x: -away.x, y: -away.y }),
+    await spotOf(page, 247, away),
+  );
+  await expect(page.getByTestId('canvas-selection')).toBeVisible();
+  const other = await spotOf(page, 226);
+  await drag(page, other, { x: other.x + 30, y: other.y });
+  const nine = [205, 206, 207, 225, 226, 227, 245, 246, 247];
+  await expect.poll(() => moved(page, ids)).toEqual(nine);
+  await undo(page);
+  await expect.poll(() => moved(page, ids)).toEqual([]);
+  // A press on an empty place lets go of them all.
+  const between = await spotOf(page, 212, away);
+  await page.mouse.click(between.x, between.y);
+  await expect(page.getByTestId('canvas-selection')).toBeHidden();
+  await page.getByTestId('canvas-marquee').click();
+
+  // An arrow drawn from a side of one, let go over another that is painted.
+  await page.mouse.move(other.x, other.y);
+  for (let step = 0; step < 5; step += 1) await page.getByTestId('canvas-zoom-in').click();
+  const from = await spotOf(page, 289, { x: 110, y: 0 });
+  await page.mouse.move(from.x - 8, from.y);
+  await drag(page, from, await spotOf(page, 331));
+  const edges = async () => {
+    const { canvasEdges = {} } = await storedFields(page);
+    return Object.values(canvasEdges as Record<string, unknown>);
+  };
+  await expect.poll(edges).toEqual([{ from: ids[289], to: ids[331], toEnd: 'arrow' }]);
+  const title = await spotOf(page, 308, { x: -60, y: -20 });
+  if (info.project.use.hasTouch) await page.touchscreen.tap(title.x, title.y);
+  else await page.mouse.click(title.x, title.y);
+  await expect(page).toHaveURL(ON_A_CARD);
+  await expect(dialog(page)).toContainText('Card 308');
+});
+
+test('Tab goes from card to card in their order, each made as it comes, in sight', async ({
+  page,
+}, info) => {
+  const ids = await openMany(page, info);
+  while (Number(await surface(page).getAttribute('data-zoom')) < 1) {
+    await page.getByTestId('canvas-zoom-in').click();
+  }
+  await expect.poll(() => cards(page).count()).toBeGreaterThan(4);
+  expect(await cards(page).count()).toBeLessThan(MANY / 4);
+  await surface(page).focus();
+  const focused = () =>
+    page.evaluate(() => {
+      const card = document.activeElement as HTMLElement;
+      const outer = document
+        .querySelector('[data-testid="canvas-surface"]')
+        ?.getBoundingClientRect();
+      const box = card.getBoundingClientRect();
+      const isSeen =
+        outer && box.left >= outer.left && box.right <= outer.right && box.top >= outer.top;
+      return `${card.dataset.canvasCard ?? 'lost'} ${String(isSeen)}`;
+    });
+  for (const id of ids.slice(0, ACROSS + 3)) {
+    await page.keyboard.press('Tab');
+    await expect.poll(focused).toBe(`${id} true`);
+  }
+  await page.keyboard.press('Shift+Tab');
+  await expect.poll(focused).toBe(`${ids[ACROSS + 1] ?? ''} true`);
+  // Moved far out of sight, the card keeps the focus: once the frame it was brought in by is over.
+  await nextFrame(page);
+  await page.locator('.svelte-flow__pane').dispatchEvent('wheel', { deltaY: 2400 });
+  await expect(page.locator(`[data-canvas-card="${ids[ACROSS + 1] ?? ''}"]`)).not.toBeInViewport();
+  await expect.poll(focused).toBe(`${ids[ACROSS + 1] ?? ''} false`);
+});

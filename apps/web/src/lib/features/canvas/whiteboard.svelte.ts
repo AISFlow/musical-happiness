@@ -29,6 +29,7 @@ import {
   newItemName,
   nextOrder,
   slidesOf,
+  type Box,
   type CanvasColor,
   type CanvasItem,
   type DrawnEdge,
@@ -41,6 +42,7 @@ import type { Card } from '$lib/logic/wire.ts';
 
 import type { Direction } from './auto-layout.ts';
 import type { CanvasState } from './canvas-state.svelte.ts';
+import { foundWithin } from './canvas-window.ts';
 import type { CanvasEdit } from './canvas-writes.ts';
 import {
   boxesOf,
@@ -188,6 +190,13 @@ export class Whiteboard {
 
   selectOnly(ids: Iterable<string>): void {
     this.selected.clear();
+    for (const id of ids) this.selected.add(id);
+  }
+
+  /** Selects what lies whole in `area`, and the arrows drawn from it and to it. */
+  selectWithin(area: Box): void {
+    const ids = foundWithin(area, this.boxes, this.canvas.edges);
+    for (const id of [...this.selected]) if (!ids.has(id)) this.selected.delete(id);
     for (const id of ids) this.selected.add(id);
   }
 

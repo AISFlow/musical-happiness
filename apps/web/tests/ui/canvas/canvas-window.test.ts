@@ -1,0 +1,251 @@
+/**
+ * A canvas of 5,000 cards: what is made of it is what is near sight and what is held on to, and
+ * a selection, a move or another place looked at makes anew only what it touches. What was not
+ * made anew is told by its being the same object; no time is measured.
+ */
+import { flushSync } from 'svelte';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { CanvasState, type CanvasSource } from '$lib/features/canvas/canvas-state.svelte.ts';
+import { CanvasWindow, WINDOW_FROM } from '$lib/features/canvas/canvas-window.svelte.ts';
+import { foundAt, foundWithin } from '$lib/features/canvas/canvas-window.ts';
+import { mapView } from '$lib/features/canvas/plane-painting.ts';
+import { Whiteboard } from '$lib/features/canvas/whiteboard.svelte.ts';
+import { newEdgeName } from '$lib/logic/canvas-items.ts';
+import { relationLink } from '$lib/logic/relations.ts';
+import { createCard, type Card } from '$lib/logic/wire.ts';
+
+import { watched } from '../../state/watched.svelte.ts';
+import { fakeFrames, type Frames } from '../views/window-fakes.ts';
+
+const MANY = 5000;
+const ids = Array.from({ length: MANY }, (_, at) => `c${String(at)}`);
+
+/** Card `at`, which comes after the one before it. */
+function cardAt(id: string, at: number): Card {
+  const before = ids[at - 1];
+  const properties = before === undefined ? {} : { after: [relationLink(before)] };
+  return createCard({ id, title: id, type: 'card', fields: { properties } } as never);
+}
+
+/** The names of what is another object than it was. */
+function madeAnew<One extends { id: string }>(was: readonly One[], is: readonly One[]): string[] {
+  expect(is).toHaveLength(was.length);
+  return is.filter((one, at) => one !== was[at]).map((one) => one.id);
+}
+
+let frames: Frames;
+beforeEach(() => {
+  frames = fakeFrames();
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('a canvas of 5,000 cards', () => {
+  const drawnByHand = newEdgeName();
+
+  /** The canvas of the first `many` cards, where `fields` say. */
+  function canvasOf(many: number, fields: Record<string, unknown>) {
+    const cards = ids.slice(0, many).map(cardAt);
+    const property = { id: 'after', name: 'After', type: 'relation', options: [] };
+    const source = {
+      board: { workspace: {}, realCards: cards, board: { cardProperties: [property] } },
+      view: { id: 'v', fields },
+      cards,
+    } as unknown as CanvasSource;
+    const canvas = new CanvasState(() => source);
+    const use = { writes: true, reached: true };
+    const whiteboard = new Whiteboard(
+      canvas,
+      () => cards,
+      () => use,
+      'uid',
+    );
+    return { canvas, whiteboard };
+  }
+
+  it('makes anew only the node selected or moved, and the lines to it', () => {
+    const { canvas, whiteboard } = canvasOf(MANY, {
+      canvasPositions: { c7: { x: 5000, y: 0 } },
+      canvasEdges: { [drawnByHand]: { from: 'c200', to: 'c300' } },
+    });
+    let drawn = { nodes: whiteboard.nodes, edges: whiteboard.edges };
+    let draws = 0;
+    const stop = watched(() => {
+      drawn = { nodes: whiteboard.nodes, edges: whiteboard.edges };
+      draws += 1;
+    });
+    const after = (change: () => void): [string[], string[]] => {
+      const was = drawn;
+      change();
+      flushSync();
+      return [madeAnew(was.nodes, drawn.nodes), madeAnew(was.edges, drawn.edges)];
+    };
+    expect(drawn.edges).toHaveLength(MANY);
+    expect(after(() => whiteboard.selected.add('c100'))).toEqual([['c100'], []]);
+    // A step of a drag: the card, and the lines that come to it and leave it.
+    const drag = () => {
+      canvas.preview('c100', { x: 9, y: 9 });
+    };
+    expect(after(drag)).toEqual([['c100'], ['c99>c100', 'c100>c101']]);
+    // A plane that moves or is zoomed asks for nothing at all.
+    const before = draws;
+    after(() => {
+      canvas.look({ x: 40, y: -300, zoom: 0.5 });
+    });
+    expect(draws).toBe(before);
+    stop();
+  });
+
+  /** A canvas looked at on a screen of 1,000 by 600, its cards in rows of fifty. */
+  function windowOf(many: number) {
+    const canvasPositions = Object.fromEntries(
+      ids
+        .slice(0, many)
+        .map((id, at) => [id, { x: (at % 50) * 250, y: Math.floor(at / 50) * 100 }]),
+    );
+    // Tab goes to the first arrow and the last from outside: their ends are held as well.
+    const ends = { from: 'c0', to: 'c4999' };
+    const canvasEdges = {
+      [newEdgeName()]: ends,
+      [drawnByHand]: { from: 'c4000', to: 'c4900' },
+      [newEdgeName()]: ends,
+    };
+    const { whiteboard } = canvasOf(many, { canvasPositions, canvasEdges });
+    const view = new SvelteMap([['shown', { x: 0, y: 0, zoom: 1 }]]);
+    const focused = new SvelteSet<string>();
+    const look = (x: number, y: number, zoom = 1) => view.set('shown', { x, y, zoom });
+    const elements = new CanvasWindow({
+      whiteboard,
+      viewport: () => view.get('shown') ?? { x: 0, y: 0, zoom: 1 },
+      width: () => 1000,
+      height: () => 600,
+      focused: () => [...focused][0],
+    });
+    // As an effect does, the frame asked for before is let go of.
+    let drop: (() => void) | undefined;
+    const stop = watched(() => {
+      drop?.();
+      drop = elements.follow();
+    });
+    const names = () => elements.nodes.map(({ id }) => id);
+    /** The most that were made anew in one of the frames until nothing more is to be made. */
+    const settle = (): number => {
+      let most = 0;
+      flushSync();
+      // A screenful takes some ten frames; one that never comes to its end is a fault.
+      for (let frame = 0; frames.waiting() > 0; frame += 1) {
+        if (frame === 60) throw new Error('more is made in each of sixty frames');
+        const was = new Set(names());
+        frames.run();
+        flushSync();
+        most = Math.max(most, names().filter((id) => !was.has(id)).length);
+      }
+      return most;
+    };
+    return { whiteboard, look, focused, elements, names, settle, stop };
+  }
+
+  it('makes those near sight, a few in each frame, and none where they are too many', () => {
+    const { whiteboard, look, elements, names, settle, stop } = windowOf(MANY);
+    // Before any frame there are the first and the last, which Tab goes to.
+    expect(names()).toEqual(['c0', 'c4999']);
+    expect(settle()).toBeLessThanOrEqual(4);
+    // Five across and seven down reach what the screen shows and a sixteenth more.
+    const near = ids.filter((_, at) => at % 50 < 5 && at < 7 * 50);
+    expect(names()).toEqual([...near, 'c4999']);
+    // The same nodes as those of the whole canvas, which knows them all.
+    expect(elements.nodes.every((node) => whiteboard.nodes.includes(node))).toBe(true);
+    const [made, drawn] = [elements.isMade, elements.nodes];
+    look(-20, -10);
+    expect(settle()).toBe(0);
+    expect(elements.isMade).toBe(made);
+    expect(elements.nodes).toBe(drawn);
+
+    look(-6000, -5000);
+    expect(settle()).toBeLessThanOrEqual(4);
+    expect(names()).toContain('c2525');
+    expect(names()).not.toContain('c1');
+    expect(names().length).toBeLessThan(60);
+    look(0, 0, 0.1);
+    settle();
+    expect(names()).toEqual(['c0', 'c4999']);
+    stop();
+  });
+
+  it('holds on to those beside the focus, the one pressed and the ends of a line in use', () => {
+    const { look, focused, elements, names, settle, stop } = windowOf(MANY);
+    look(0, 0, 0.1);
+    settle();
+    focused.add('c2000');
+    expect(names()).toEqual(['c0', 'c1999', 'c2000', 'c2001', 'c4999']);
+    focused.clear();
+    focused.add(drawnByHand);
+    expect(names()).toEqual(['c0', 'c4000', 'c4900', 'c4999']);
+    expect(elements.edges.map(({ id }) => id)).toContain(drawnByHand);
+    focused.clear();
+    elements.hover({ x: 10 * 250 + 5, y: 20 * 100 + 5 });
+    expect(names()).toEqual(['c0', 'c1010', 'c4999']);
+    // Pressed, it is held on to wherever the pointer goes, until it is let go.
+    elements.press({ x: 10 * 250 + 5, y: 20 * 100 + 5 });
+    elements.hover({ x: 5, y: 105 });
+    expect(names()).toContain('c1010');
+    elements.release();
+    elements.hover({ x: 5, y: 105 });
+    expect(names()).toEqual(['c0', 'c50', 'c4999']);
+    stop();
+  });
+
+  it('gives Svelte Flow the selected ones that are not made as hidden, the same each time', () => {
+    const { whiteboard, look, elements, settle, stop } = windowOf(MANY);
+    look(0, 0, 0.1);
+    settle();
+    whiteboard.selectWithin({ x: 2490, y: 1990, width: 500, height: 200 });
+    const chosen = () => elements.nodes.filter(({ selected }) => selected);
+    expect(chosen().map(({ id, hidden }) => [id, hidden])).toEqual([
+      ['c1010', true],
+      ['c1011', true],
+      ['c1060', true],
+      ['c1061', true],
+    ]);
+    const was = chosen();
+    elements.hover({ x: 11 * 250 + 5, y: 20 * 100 + 5 });
+    expect(chosen().map((node, at) => node === was[at])).toEqual([true, false, true, true]);
+    expect(chosen()[1]?.hidden).toBeUndefined();
+    stop();
+  });
+
+  it('is made whole where the cards are few', () => {
+    const { whiteboard, elements, stop } = windowOf(WINDOW_FROM - 1);
+    expect(elements.nodes).toBe(whiteboard.nodes);
+    expect(elements.edges).toBe(whiteboard.edges);
+    stop();
+  });
+
+  it('finds what is at a point, and what lies whole in a rectangle with its lines', () => {
+    const { whiteboard, stop } = windowOf(MANY);
+    const { nodes, edges, boxes, canvas } = whiteboard;
+    const at = (x: number, y: number, zoom = 1) => foundAt({ x, y }, nodes, edges, zoom);
+    expect(at(255, 105)).toEqual(['c51']);
+    expect(at(235, 90)).toEqual([]);
+    // From the bottom of c4000 to the top of c4900: beside it, nearer the farther it is looked at from.
+    expect(at(118, 8089)).toEqual([drawnByHand]);
+    expect(at(130, 8089)).toEqual([]);
+    expect(at(130, 8089, 0.5)).toEqual([drawnByHand]);
+    const area = { x: -1, y: 7999, width: 480, height: 78 };
+    expect([...foundWithin(area, boxes, canvas.edges)]).toEqual(['c4000', 'c4001', drawnByHand]);
+    stop();
+  });
+
+  it('shows the whole plane and what is in sight in the middle of its map', () => {
+    const [all, sight] = [
+      { minX: 0, minY: 0, maxX: 1000, maxY: 100 },
+      { minX: -1000, minY: 0, maxX: 0, maxY: 100 },
+    ];
+    const { x, y, zoom } = mapView(all, sight, 210, 120);
+    expect(zoom).toBeCloseTo(0.1);
+    expect([x, y]).toEqual([105, expect.closeTo(55)]);
+  });
+});

@@ -1,6 +1,7 @@
 /** The colors of what lies on a canvas: tokens of the theme (styles/app.css), and their names. */
 import { m } from '$lib/i18n/paraglide/messages.js';
-import type { CanvasColor, CanvasItem } from '$lib/logic/canvas-items.ts';
+import { CANVAS_COLORS, type CanvasColor, type CanvasItem } from '$lib/logic/canvas-items.ts';
+import type { Paint } from '$lib/logic/canvas-svg.ts';
 
 const TOKENS: Record<CanvasColor, string> = {
   amber: '--option-yellow',
@@ -39,10 +40,50 @@ export function tintStyle(color: CanvasColor): string {
   return `--tint: var(${TOKENS[color]})`;
 }
 
-/** The color of an element on the map: a card's where it is no item. */
-export function mapColor(item: CanvasItem | undefined): string {
-  if (!item) return 'var(--muted-foreground)';
-  const color = `var(${tintToken(colorOfItem(item))})`;
-  // What a frame holds is seen through it.
-  return item.kind === 'frame' ? `color-mix(in oklab, ${color} 45%, transparent)` : color;
+function ofEach(give: (color: CanvasColor) => string): Record<CanvasColor, string> {
+  return Object.fromEntries(CANVAS_COLORS.map((color) => [color, give(color)])) as Record<
+    CanvasColor,
+    string
+  >;
+}
+
+/** The colors a canvas is painted in on the screen: besides, what is selected is outlined. */
+export interface ScreenPaint extends Paint {
+  readonly chosen: string;
+}
+
+/**
+ * The colors of the theme as `#rrggbb`: a token may be of any color space, which a picture
+ * opened elsewhere may not know, so each is painted once and read back.
+ */
+export function paintOf(root: Element): ScreenPaint {
+  const surface = document.createElement('canvas');
+  [surface.width, surface.height] = [1, 1];
+  const context = surface.getContext('2d', { willReadFrequently: true });
+  const style = getComputedStyle(root);
+  const paint = (token: string, alpha = 1): void => {
+    if (!context) return;
+    context.globalAlpha = alpha;
+    context.fillStyle = style.getPropertyValue(token);
+    context.fillRect(0, 0, 1, 1);
+  };
+  /** The color of `token`, with so much of the text's color over it as `ink`. */
+  const read = (token: string, ink = 0): string => {
+    if (!context) return 'currentColor';
+    paint('--background');
+    paint(token);
+    paint('--foreground', ink);
+    const [r = 0, g = 0, b = 0] = context.getImageData(0, 0, 1, 1).data;
+    return `#${[r, g, b].map((part) => part.toString(16).padStart(2, '0')).join('')}`;
+  };
+  return {
+    background: read('--background'),
+    foreground: read('--foreground'),
+    muted: read('--muted-foreground'),
+    card: read('--card'),
+    border: read('--border'),
+    chosen: read('--primary'),
+    tints: ofEach((color) => read(tintToken(color))),
+    inks: ofEach((color) => read(tintToken(color), 0.3)),
+  };
 }

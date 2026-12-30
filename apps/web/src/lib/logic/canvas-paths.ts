@@ -10,6 +10,8 @@ import type { Point } from './viewport.ts';
 export interface Curve {
   readonly path: string;
   readonly middle: Point;
+  /** Where it starts, the two points it is bent by, and where it ends. */
+  readonly points: readonly [Point, Point, Point, Point];
 }
 
 /** The curve between the points `s` and `t`, bent by the handles `a` and `b`. */
@@ -18,7 +20,39 @@ function bezier(s: Point, a: Point, b: Point, t: Point): Curve {
   return {
     path: `M${s.x} ${s.y} C${a.x} ${a.y} ${b.x} ${b.y} ${t.x} ${t.y}`,
     middle: { x: mid('x'), y: mid('y') },
+    points: [s, a, b, t],
   };
+}
+
+/** In how many straight pieces a curve is gone along to tell how near something is to it. */
+const PIECES = 24;
+
+/** Whether `at` is no farther than `reach` from the curve. */
+export function isNearCurve({ points }: Curve, at: Point, reach: number): boolean {
+  const [xs, ys] = [points.map(({ x }) => x), points.map(({ y }) => y)];
+  // The whole curve lies among its four points.
+  if (
+    at.x < Math.min(...xs) - reach ||
+    at.x > Math.max(...xs) + reach ||
+    at.y < Math.min(...ys) - reach ||
+    at.y > Math.max(...ys) + reach
+  ) {
+    return false;
+  }
+  const along = ([s = 0, a = 0, b = 0, t = 0]: number[], part: number): number => {
+    const left = 1 - part;
+    return left ** 3 * s + 3 * left ** 2 * part * a + 3 * left * part ** 2 * b + part ** 3 * t;
+  };
+  let [x, y] = [points[0].x, points[0].y];
+  for (let piece = 1; piece <= PIECES; piece += 1) {
+    const [toX, toY] = [along(xs, piece / PIECES), along(ys, piece / PIECES)];
+    const [dx, dy] = [toX - x, toY - y];
+    const part = ((at.x - x) * dx + (at.y - y) * dy) / (dx * dx + dy * dy || 1);
+    const on = Math.min(1, Math.max(0, part));
+    if (Math.hypot(at.x - x - on * dx, at.y - y - on * dy) <= reach) return true;
+    [x, y] = [toX, toY];
+  }
+  return false;
 }
 
 /** The curve from `from` to `to`, sideways where one is beside the other, else down or up. */
