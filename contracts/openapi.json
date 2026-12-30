@@ -28758,7 +28758,7 @@
             "type": "array"
           },
           "transfers": {
-            "description": "Minimized directed settlement transfers (`<= travelers.len() - 1`).",
+            "description": "The transfers that settle the balances (`<= travelers.len() - 1`), the largest debtor\npaying the largest creditor first.",
             "items": {
               "$ref": "#/components/schemas/TripSettlementTransfer"
             },
@@ -28806,7 +28806,7 @@
         "type": "object"
       },
       "TripSettlementTransfer": {
-        "description": "One directed transfer in the minimized settlement plan.",
+        "description": "One transfer, from a debtor to a creditor, of those that settle the balances.",
         "properties": {
           "amountHomeMinor": {
             "description": "Transfer amount in `homeCurrency` minor units (`> 0`).",

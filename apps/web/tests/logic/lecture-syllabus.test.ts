@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { UNIT_AMOUNT_MAX } from '$lib/logic/course-schedule.ts';
 import {
-  isPastLastLine,
   isTooMany,
   LECTURE_BATCH_MAX,
   LECTURE_SYLLABUS_MAX_LINES,
@@ -21,7 +20,7 @@ import {
 
 /** Each entry in a line: `# chapter`, `title | 58 minutes`. */
 const read = (text: string, minutes: number | null = null): string[] =>
-  parseLectureSyllabus(text, minutes).map(({ kind, title, amount, amountUnit }) =>
+  parseLectureSyllabus(text, minutes).entries.map(({ kind, title, amount, amountUnit }) =>
     kind === 'chapter' ? `# ${title}` : [title, amount && `${amount} ${amountUnit}`].join(' | '),
   );
 
@@ -220,28 +219,39 @@ Part 3 실전
       Array.from({ length: count }, (_, at) => `${at + 1}강 제목 58분`).join('\n');
     const many = rows(300_000);
     const from = performance.now();
-    const totals = syllabusTotals(parseLectureSyllabus(many, null));
+    const totals = syllabusTotals(parseLectureSyllabus(many, null).entries);
     expect(performance.now() - from).toBeLessThan(200);
     expect(totals.lectures).toBe(LECTURE_BATCH_MAX + 1);
     expect(isTooMany(totals)).toBe(true);
-    expect(isTooMany(syllabusTotals(parseLectureSyllabus(rows(150), null)))).toBe(false);
+    expect(isTooMany(syllabusTotals(parseLectureSyllabus(rows(150), null).entries))).toBe(false);
     const chapters = Array.from({ length: 300 }, (_, at) => `${at + 1}장. 제목`).join('\n');
-    expect(isTooMany(syllabusTotals(parseLectureSyllabus(chapters, null)))).toBe(true);
+    expect(isTooMany(syllabusTotals(parseLectureSyllabus(chapters, null).entries))).toBe(true);
   });
 
   it('reads no line past the last of a paste whose lines make no lecture', () => {
     const lines = (count: number): string => '58분\n\n'.repeat(count);
     const from = performance.now();
-    expect(parseLectureSyllabus(lines(300_000), null)).toEqual([]);
-    expect(isPastLastLine(lines(300_000))).toBe(true);
+    expect(parseLectureSyllabus(lines(300_000), null)).toEqual({ entries: [], isCut: true });
     // Some 10 ms, where all of them took 760: the bound is for a loaded machine.
     expect(performance.now() - from).toBeLessThan(200);
 
     const upTo = lines(LECTURE_SYLLABUS_MAX_LINES - 1);
-    expect(parseLectureSyllabus(`${upTo}1강 극한`, null)).toHaveLength(1);
-    expect(isPastLastLine(`${upTo}1강 극한\n\n`)).toBe(false);
-    expect(parseLectureSyllabus(`${upTo}58분\n1강 극한`, null)).toEqual([]);
-    expect(isPastLastLine(`${upTo}58분\n1강 극한`)).toBe(true);
+    const whole = parseLectureSyllabus(`${upTo}1강 극한\r\n\n`, null);
+    expect([whole.entries.length, whole.isCut]).toEqual([1, false]);
+    const cut = parseLectureSyllabus(`${upTo}58분\n1강 극한`, null);
+    expect(cut).toEqual({ entries: [], isCut: true });
+  });
+
+  it.each([
+    ['empty lines', '\n'.repeat(20_000_000)],
+    ['one line', '가'.repeat(20_000_000)],
+  ])('looks at no more than its bound of %s before a lecture', (_name, before) => {
+    const text = `${before}\n1강 극한`;
+    const from = performance.now();
+    const { entries, isCut } = parseLectureSyllabus(text, null);
+    expect(performance.now() - from).toBeLessThan(500);
+    expect(isCut).toBe(true);
+    expect(entries.map(({ title }) => title.length)).toEqual(before.startsWith('\n') ? [] : [500]);
   });
 
   it('reads every preset whole: chapters with lectures, and an amount for each', () => {
@@ -254,7 +264,7 @@ Part 3 실전
     ];
     for (const preset of presets) {
       const shapes = (['ko', 'en'] as const).map((locale) => {
-        const entries = parseLectureSyllabus(preset({}, { locale }), null);
+        const { entries } = parseLectureSyllabus(preset({}, { locale }), null);
         expect(entries[0]?.kind).toBe('chapter');
         expect(entries.filter(({ kind, amount }) => kind === 'unit' && amount === null)).toEqual(
           [],
@@ -303,6 +313,6 @@ describe('a numbered series', () => {
 });
 
 it('adds up chapters, lectures and minutes, not pages', () => {
-  const entries = parseLectureSyllabus('1장. 극한\n1강 뜻 58분\n2강 계산 75분\n3강 32쪽', null);
+  const { entries } = parseLectureSyllabus('1장. 극한\n1강 뜻 58분\n2강 계산 75분\n3강 32쪽', null);
   expect(syllabusTotals(entries)).toEqual({ chapters: 1, lectures: 3, minutes: 133 });
 });

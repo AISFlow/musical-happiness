@@ -7,16 +7,26 @@ import { untrack } from 'svelte';
 
 import { deviceTimeZone } from '../regional.ts';
 
+import { reactiveBrowserTimeZone } from './device-time-zone.svelte.ts';
 import { DeviceToday } from './device-today.svelte.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
 /**
- * The time zone the server reckons a schedule's today in: for `auto` the device's, as each
- * request names it (`X-Fvoci-Time-Zone`), and UTC where the device has none to name.
+ * The time zone the server reckons in for an account whose setting is `setting`: for `auto`
+ * the device's, as each request names it (`X-Fvoci-Time-Zone`), and UTC where the device has
+ * none to name.
+ */
+export const effectiveTimeZone = (setting: string): string =>
+  setting === 'auto' ? (deviceTimeZone() ?? 'UTC') : setting;
+
+/**
+ * The time zone the server reckons a schedule's today in (`effectiveTimeZone`). Where it is the
+ * device's, it is followed as the device travels, for what reads it in an effect or a `$derived`.
  */
 export const scheduleTimeZone = (reader: { settings: { timeZone: string } }): string => {
   const { timeZone } = reader.settings;
-  return timeZone === 'auto' ? (deviceTimeZone() ?? 'UTC') : timeZone;
+  if (timeZone === 'auto') reactiveBrowserTimeZone();
+  return effectiveTimeZone(timeZone);
 };
 
 /**

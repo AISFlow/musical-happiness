@@ -23,7 +23,7 @@ use crate::error::AppError;
 use builtin::{BuiltinTemplates, TemplateAsset, builtin_templates, mistake};
 
 /// The current version of the built-in templates. Raising it stores them again.
-const DEFAULT_TEMPLATE_VERSION: i64 = 0;
+const DEFAULT_TEMPLATE_VERSION: i64 = 1;
 
 /// The longest the storing of one file of the templates may take. The files are a few
 /// kilobytes each, and a server does not serve, nor a request for a first board that

@@ -28,6 +28,7 @@ import {
 import type { WikiRequest } from '$lib/api/wikis.ts';
 import { notificationText } from '$lib/features/notifications/notification-words.ts';
 import { addDays, dateOfInstant } from '$lib/logic/dates.ts';
+import { effectiveTimeZone } from '$lib/state/schedule-day.svelte.ts';
 import { BackendError } from '$lib/state/backend.ts';
 import {
   suggestedNextIntervalDays,
@@ -284,9 +285,8 @@ describe('unit reviews & notes in memory backend', () => {
     ).toBe(404);
 
     // Schedule overdue & today reviews, verify overdueDays and sorting.
-    const today = dateOfInstant(made.world.now(), 'UTC');
-    const twoDaysAgo = addDays(today, -2);
-    const tomorrow = addDays(today, 1);
+    const today = dateOfInstant(made.world.now(), effectiveTimeZone('auto'));
+    const [twoDaysAgo, tomorrow] = [addDays(today, -2), addDays(today, 1)];
 
     const overdueRev = await made.backend.course.reviews.scheduleUnitReview(course.id, u1.id, {
       scheduledDate: twoDaysAgo,
@@ -429,7 +429,7 @@ describe('unit reviews & notes in memory backend', () => {
     const reviewsStore = courseReviews(store);
     const todayStore = todayReviews(made.workspace);
 
-    const today = dateOfInstant(made.world.now(), 'UTC');
+    const today = dateOfInstant(made.world.now(), effectiveTimeZone('auto'));
     const created = await reviewsStore.scheduleReview(u1.id, {
       scheduledDate: today,
       intervalDays: 1,
@@ -497,7 +497,7 @@ describe('unit reviews & notes in memory backend', () => {
     });
     const u1 = await made.backend.course.createUnit(course.id, { kind: 'unit', title: 'Graphs' });
     const u2 = await made.backend.course.createUnit(course.id, { kind: 'unit', title: 'DP' });
-    const today = dateOfInstant(made.world.now(), 'UTC');
+    const today = dateOfInstant(made.world.now(), effectiveTimeZone('auto'));
     await made.backend.course.reviews.scheduleUnitReview(course.id, u1.id, {
       scheduledDate: today,
       intervalDays: 1,

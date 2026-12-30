@@ -1,5 +1,6 @@
 //! A server whose file storage takes nothing when it starts: it starts all the same,
-//! owes the built-in templates, and stores them once the storage takes their files.
+//! owes the built-in templates, and stores them once the storage takes their files. And a
+//! server on the database of an older one: it stores the templates that came since.
 
 #![cfg(unix)]
 
@@ -11,6 +12,7 @@ use fvoci_model::{Container, OrgRole, User, WorkspaceRole, new_id};
 use fvoci_server::config::Configuration;
 
 use crate::common::{PASSWORD, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer, USER1_USERNAME};
+use crate::templates::with_templates;
 
 /// How many built-in templates a reader is listed: each once, in one language.
 const TEMPLATES: usize = 10;
@@ -247,5 +249,65 @@ async fn a_member_let_in_while_the_templates_are_owed_has_them_stored_in_the_bac
         .await
         .expect("the boards are read");
     assert_eq!(boards, Vec::<String>::new(), "let in without one");
+    ts.teardown().await;
+}
+
+/// A database that an older server stored its built-in templates in, of the version before
+/// and without the lecture planner, gets the planner in either language as the server is
+/// started again; the board somebody made of an old template stays as it is.
+#[tokio::test]
+async fn a_database_of_the_version_before_gets_the_lecture_planner_and_keeps_what_was_copied() {
+    let ts = with_templates().await;
+    // The built-in templates are the system's: to any other organization they are read-only.
+    let store = ts.system_store();
+    let made = ts
+        .client
+        .post_empty(&format!("{ROOT_WS}/onboard"))
+        .await
+        .ok_json::<serde_json::Value>();
+    let id = made["boardId"].as_str().expect("an id");
+    let copied = format!("{ROOT_WS}/containers/{id}");
+    let read = async |path: &str| {
+        let answer = ts.client.get(path).await;
+        answer.ok_json::<serde_json::Value>()
+    };
+    let cards = format!("{ROOT_WS}/boards/{id}/cards");
+    let before = (read(&copied).await, read(&cards).await);
+    assert_ne!(before.1, serde_json::json!([]), "the board has cards");
+
+    let planner = "is_builtin AND properties->>'templateKey' = 'csat-lecture-planner'";
+    for older in [
+        format!(
+            "DELETE FROM blocks WHERE container_id IN (SELECT id FROM containers WHERE {planner})"
+        ),
+        format!("DELETE FROM containers WHERE {planner}"),
+        "UPDATE containers SET template_version = 0 WHERE is_builtin".to_owned(),
+    ] {
+        let changed = store.execute_unchecked(&older).await.expect("made older");
+        assert_ne!(changed, 0, "{older}");
+    }
+    assert_eq!(
+        listed(&ts).await,
+        TEMPLATES - 1,
+        "as the older server left it"
+    );
+
+    assert!(
+        ts.app.init_templates().await.expect("stored"),
+        "they were old"
+    );
+    let languages = store
+        .texts_unchecked(&format!(
+            "SELECT properties->>'templateLanguage' FROM containers WHERE {planner} ORDER BY 1"
+        ))
+        .await;
+    assert_eq!(languages.expect("the planners are read"), ["en", "ko"]);
+    assert_eq!(listed(&ts).await, TEMPLATES);
+    assert_eq!(
+        (read(&copied).await, read(&cards).await),
+        before,
+        "what was copied"
+    );
+    assert!(!ts.app.init_templates().await.expect("read"), "now current");
     ts.teardown().await;
 }

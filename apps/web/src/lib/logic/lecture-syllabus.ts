@@ -39,6 +39,8 @@ export const CHAPTER_BATCH_MAX = 50;
 export const LECTURE_SYLLABUS_MAX_LINES = 4_000;
 /** The most characters of a line that are read: a lecture's name is far shorter. */
 const LINE_MAX = 500;
+/** The most characters of a paste that are looked at, its empty lines and long ones as well. */
+const PASTE_MAX = LECTURE_SYLLABUS_MAX_LINES * LINE_MAX;
 /** An amount is at most this many words: `1 시간 15 분 30 초`. */
 const AMOUNT_WORDS = 6;
 
@@ -247,7 +249,6 @@ const beforeTitle = (number: string): string => (/^\d+$/.test(number) ? `${numbe
 /** The cells of a line that say something of its lecture; none for a line of column names. */
 function cellsOf(raw: string): string[] {
   const cells = raw
-    .slice(0, LINE_MAX)
     .split('\t')
     .map((cell) => cell.replace(/\s+/g, ' ').trim())
     .filter((cell) => cell !== '' && !isButton(cell) && !DATE_RATE_OR_NONE.test(plainOf(cell)));
@@ -261,25 +262,28 @@ interface Entry {
   found?: StudyAmount | undefined;
 }
 
-/** The lines of `text` that are not empty, one by one, no further than `most`. */
-function* linesOf(text: string, most: number): Generator<string, void> {
-  let left = most;
-  for (const [line] of text.matchAll(/[^\r\n]+/g)) {
-    if (left <= 0) return;
-    left -= 1;
-    yield line;
+/**
+ * The lines of `text` that are read: those that are not empty, each to its bound and no more
+ * of them than theirs; and whether something after them was left. Told in one walk over no
+ * more of the text than its own bound, before any pattern is tried on a line.
+ */
+function linesOf(text: string): { readonly lines: readonly string[]; readonly isCut: boolean } {
+  const lines: string[] = [];
+  const end = Math.min(text.length, PASTE_MAX);
+  let from = 0;
+  for (let at = 0; at <= end; at += 1) {
+    if (at < end && text[at] !== '\n' && text[at] !== '\r') continue;
+    if (at > from) {
+      if (lines.length === LECTURE_SYLLABUS_MAX_LINES) return { lines, isCut: true };
+      lines.push(text.slice(from, Math.min(at, from + LINE_MAX)));
+    }
+    from = at + 1;
   }
+  return { lines, isCut: end < text.length };
 }
 
-/** Whether `text` has more lines than are read of it. */
-export const isPastLastLine = (text: string): boolean =>
-  [...linesOf(text, LECTURE_SYLLABUS_MAX_LINES + 1)].length > LECTURE_SYLLABUS_MAX_LINES;
-
-/**
- * The entries of `text`, no further than one more than can be made at once, or the last line
- * that is read.
- */
-function entriesOf(text: string): Entry[] {
+/** The entries of `lines`, no further than one more than can be made at once. */
+function entriesOf(lines: readonly string[]): Entry[] {
   const entries: Entry[] = [];
   const count = { chapter: 0, unit: 0 };
   const add = (entry: Entry): void => {
@@ -287,7 +291,7 @@ function entriesOf(text: string): Entry[] {
     count[entry.kind] += 1;
   };
   let waiting = '';
-  for (const raw of linesOf(text, LECTURE_SYLLABUS_MAX_LINES)) {
+  for (const raw of lines) {
     if (count.unit > LECTURE_BATCH_MAX || count.chapter > CHAPTER_BATCH_MAX) return entries;
     const cells = cellsOf(raw);
     if (cells.length === 0) continue;
@@ -321,15 +325,23 @@ function entriesOf(text: string): Entry[] {
 const isNearer = (alone: StudyAmount, found: StudyAmount | undefined): boolean =>
   !found || (alone.amountUnit === 'minutes' && found.amountUnit !== 'minutes');
 
+/** What is read of a syllabus. */
+export interface SyllabusReading {
+  readonly entries: readonly SyllabusEntry[];
+  /** Lines were left unread: what is listed is not all that was pasted. */
+  readonly isCut: boolean;
+}
+
 /**
  * The chapters and lectures `text` lists. A lecture without an amount of its own is given
  * `defaultMinutes`, or none (`null`). A page whose cells were copied to lines of their own
  * reads as one: a number alone waits for its title, an amount alone is of the line above.
  * Of a list too long to be made at once, only so much is read that this shows, and of any
- * text no more than its first lines (`isPastLastLine`).
+ * text no more than its first lines.
  */
-export function parseLectureSyllabus(text: string, defaultMinutes: number | null): SyllabusEntry[] {
-  return entriesOf(text).map(({ kind, title, found }) => {
+export function parseLectureSyllabus(text: string, defaultMinutes: number | null): SyllabusReading {
+  const { lines, isCut } = linesOf(text);
+  const entries = entriesOf(lines).map(({ kind, title, found }) => {
     if (kind === 'chapter') return chapter(title);
     const given = found ?? (defaultMinutes === null ? null : amountOf(defaultMinutes, 'minutes'));
     return {
@@ -339,6 +351,7 @@ export function parseLectureSyllabus(text: string, defaultMinutes: number | null
       amountUnit: given?.amountUnit ?? null,
     };
   });
+  return { entries, isCut };
 }
 
 /** Whether `totals` is more than can be made at once. */

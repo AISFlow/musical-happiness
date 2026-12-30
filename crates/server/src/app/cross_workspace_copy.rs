@@ -434,14 +434,14 @@ async fn finish_workspace_copy(
 /// The shared schedule of a course's copy, as the commit stores it (by the index of the
 /// copied container), with the days of the snapshot's blocks moved for the copy: the
 /// cards' and views' by `days_later`, the units' by the schedule's
-/// ([`Container::copied_schedule`], [`fvoci_model::move_copied_days`]). What of the
+/// ([`Container::copied_schedule`], [`fvoci_model::CopiedSchedule::move_days`]). What of the
 /// source's schedule the copy does not take is logged.
 fn copied_schedule_and_days(
     snapshot: &mut SourceSnapshot,
     days_later: i64,
 ) -> Vec<(usize, ValidatedCourseSchedule)> {
     let source = &snapshot.container;
-    let schedule = source.copied_schedule(snapshot.schedule.as_ref(), days_later);
+    let mut schedule = source.copied_schedule(snapshot.schedule.as_ref(), days_later);
     if let Some(note) = &schedule.note {
         tracing::warn!(
             container_id = %source.id,
@@ -450,13 +450,7 @@ fn copied_schedule_and_days(
             "the course is copied without its schedule as it stands"
         );
     }
-    let (days, unit_days) = (days_later, schedule.unit_days);
-    fvoci_model::move_copied_days(
-        &mut snapshot.blocks,
-        &source.card_properties,
-        days,
-        unit_days,
-    );
+    schedule.move_days(&mut snapshot.blocks, &source.card_properties, days_later);
     schedule
         .schedule
         .map(|copied| (0, copied))

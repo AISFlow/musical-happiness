@@ -50,8 +50,11 @@
   );
   const length = $derived(lengthText(unit, course.lecturePace));
   const position = $derived(course.progress.of(unit.unitId)?.lastPosition);
+  /** Every lecture's day may be about to change, or something of this one. */
   const busy = $derived(
-    course.schedule.isUnitBusy(unit.unitId) || course.progress.isBusy(unit.unitId),
+    course.schedule.busy ||
+      course.schedule.isUnitBusy(unit.unitId) ||
+      course.progress.isBusy(unit.unitId),
   );
   /** The study day after the lecture's own, or after `now` for one that is overdue or has none. */
   function dayAfter(now: string): CalendarDate | undefined {
@@ -82,38 +85,50 @@
     onMoved(unitId, `${title}: ${now}`);
   }
 
+  /** Tells the day the lecture is on now: its row may stand elsewhere. */
+  function tellDay(unitId: string, now: string | null): void {
+    onMoved(
+      unitId,
+      now === null
+        ? m.course_plan_date_cleared({ title })
+        : m.learning_today_moved({ title, date: now }),
+    );
+  }
+
   /**
    * Gives the lecture its one date. A day of the reader's own, kept from elsewhere (Today),
-   * would go on hiding it, and is cleared once the date is written.
+   * would hide it, and is cleared first: where only one of the two is written, the day shown is
+   * the lecture's date still.
    */
   async function giveOneDate(unitId: string, date: string | null): Promise<ScheduleWriteResult> {
-    const { myPlannedDate } = unit;
+    const { myPlannedDate, scheduledDate } = unit;
+    if (myPlannedDate !== null) {
+      const cleared = await course.schedule.setUnitPlannedDate(unitId, null);
+      if (!cleared.ok) return cleared;
+    }
     const given = await course.schedule.patchUnitMeta(unitId, { scheduledDate: date });
-    if (!given.ok || myPlannedDate === null) return given;
-    return course.schedule.setUnitPlannedDate(unitId, null);
+    if (given.ok || myPlannedDate === null) return given;
+    // Cleared, the lecture went to the date it has, and this row with its alert may be gone.
+    tellDay(unitId, scheduledDate);
+    if (given.error) course.workspace.report('save', given.error);
+    return { ok: false };
   }
 
   async function plan(date: string | null): Promise<boolean> {
+    if (busy) return false;
     const { unitId, scheduledDate } = unit;
     const isOne = oneDate;
     const { ok, error } = await (isOne
       ? giveOneDate(unitId, date)
       : course.schedule.setUnitPlannedDate(unitId, date));
     refused = error !== undefined;
-    if (ok) {
-      const now = isOne ? date : (date ?? scheduledDate);
-      onMoved(
-        unitId,
-        now === null
-          ? m.course_plan_date_cleared({ title })
-          : m.learning_today_moved({ title, date: now }),
-      );
-    }
+    if (ok) tellDay(unitId, isOne ? date : (date ?? scheduledDate));
     return ok;
   }
 
   /** Gives the lecture a day counted from today: the day it is now, however long ago this was drawn. */
   async function planFrom(dayOf: (now: CalendarDate) => CalendarDate | undefined): Promise<void> {
+    if (busy) return;
     const now = await course.schedule.currentToday();
     const date = now && dayOf(now);
     if (date) await plan(date);
@@ -127,7 +142,7 @@
 
   /** Gives the lecture the day in the field, once it is done with: put back where it is not taken. */
   async function giveTyped(input: HTMLInputElement): Promise<boolean> {
-    if (busy || dateDraft === saved) return true;
+    if (dateDraft === saved) return true;
     if (await plan(dateDraft)) return true;
     putBack(input);
     return false;
@@ -255,7 +270,9 @@
         <Input
           type="date"
           class="h-7 w-auto text-xs roomy:min-h-touch"
-          aria-label={m.course_plan_my_date({ title })}
+          aria-label={ownSpace
+            ? `${title}: ${m.course_unit_planned_date()}`
+            : m.course_plan_my_date({ title })}
           aria-invalid={refused ? 'true' : undefined}
           disabled={busy}
           bind:value={dateDraft}

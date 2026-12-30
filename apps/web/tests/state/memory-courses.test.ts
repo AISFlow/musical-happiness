@@ -267,8 +267,8 @@ describe('a course in memory', () => {
     expect(copy.isBuiltin).toBe(false);
     expect(copy.properties.templateKey).toBeUndefined();
     expect(copy.properties.templateSchedule).toBeUndefined();
-    const today = new Date(world.now()).toISOString().slice(0, 10);
-    expect(world.courseSchedules.get(copy.id)?.startDate).toBe(today);
+    const { schedule, today } = await backend.course.schedule(copy.id);
+    expect(schedule?.startDate).toBe(today);
     const units = await backend.course.units(copy.id);
     const concepts = units.find((u) => u.title === 'Summarize Core Concepts');
     const practice = units.find((u) => u.title === 'Solve Practice Problems');

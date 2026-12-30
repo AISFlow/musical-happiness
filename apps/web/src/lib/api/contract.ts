@@ -27093,7 +27093,10 @@ export interface components {
             totalsByCurrency: components["schemas"]["TripCurrencyTotal"][];
             /** @description Totals grouped by date with active headcount per date. */
             totalsByDay: components["schemas"]["TripDayExpenseTotal"][];
-            /** @description Minimized directed settlement transfers (`<= travelers.len() - 1`). */
+            /**
+             * @description The transfers that settle the balances (`<= travelers.len() - 1`), the largest debtor
+             *     paying the largest creditor first.
+             */
             transfers: components["schemas"]["TripSettlementTransfer"][];
             /** @description Per-traveler paid, owed, and net balances ordered by `(sortOrder, id)`. */
             travelerBalances: components["schemas"]["TripTravelerBalance"][];
@@ -27111,7 +27114,7 @@ export interface components {
              */
             unmappedCurrencies: string[];
         };
-        /** @description One directed transfer in the minimized settlement plan. */
+        /** @description One transfer, from a debtor to a creditor, of those that settle the balances. */
         TripSettlementTransfer: {
             /**
              * Format: int64

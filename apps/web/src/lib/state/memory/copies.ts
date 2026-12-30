@@ -5,7 +5,11 @@
  * or the board of an archive, is stored.
  */
 import type { DocNode } from '../../editor/schema.ts';
+import { studyDaysIncludes, todayInTimeZone } from '../../logic/course-schedule.ts';
+import { parseCalendarDate, type CalendarDate } from '../../logic/dates.ts';
+import { nextStudyDay } from '../../logic/lecture-pacing.ts';
 import type { Container } from '../../logic/wire.ts';
+import { effectiveTimeZone } from '../schedule-day.svelte.ts';
 
 import { settingsOf } from './account.ts';
 import { parseIsoDateDays } from './archive.ts';
@@ -161,23 +165,81 @@ function templateScheduleOf(
   return undefined;
 }
 
-function shiftIsoDate(value: string, days: number): string | undefined {
-  if (days === 0) return value;
+function shiftIsoDate(value: string, days: number): CalendarDate | undefined {
   const parsed = parseIsoDateDays(value);
   if (parsed === undefined) return undefined;
   const shifted = new Date((parsed + days) * 86_400_000);
   const year = shifted.getUTCFullYear();
   if (year < 1 || year > 9999) return undefined;
-  return shifted.toISOString().slice(0, 10);
+  return parseCalendarDate(shifted.toISOString().slice(0, 10));
 }
 
-function builtinCourseDayShift(source: Container, now: number): number {
+function builtinCourseDayShift(source: Container, today: CalendarDate): number {
   if (!source.isBuiltin || source.kind !== 'course') return 0;
   const base = source.properties.templateBaseDate;
   if (typeof base !== 'string') return 0;
   const baseDays = parseIsoDateDays(base);
-  const todayDays = parseIsoDateDays(new Date(now).toISOString().slice(0, 10));
+  const todayDays = parseIsoDateDays(today);
   return baseDays !== undefined && todayDays !== undefined ? todayDays - baseDays : 0;
+}
+
+/**
+ * The study day for each of `dates`: the first from it on that no earlier one of them has. A
+ * date the calendar has no study day left for is not among them.
+ */
+function studyDaysFrom(
+  dates: readonly CalendarDate[],
+  studyDays: number,
+): Map<CalendarDate, CalendarDate> {
+  const given = new Map<CalendarDate, CalendarDate>();
+  let last: CalendarDate | undefined;
+  for (const date of [...new Set(dates)].sort()) {
+    const taken = last !== undefined && last >= date ? last : undefined;
+    const isFree = taken === undefined && studyDaysIncludes(studyDays, date);
+    const day = isFree ? date : nextStudyDay(taken ?? date, studyDays);
+    if (!day) break;
+    given.set(date, day);
+    last = day;
+  }
+  return given;
+}
+
+/**
+ * Stores the schedule of the course `courseId`, a copy of `source` with `blocks`, and answers
+ * the dates its units are given for the ones they have, as the server does
+ * (`CopiedSchedule::move_days`): those of a built-in template move to `today`, each unit to a
+ * study day, and the target date goes on to the last of them. All others are kept.
+ */
+function storeCopiedSchedule(
+  world: World,
+  courseId: string,
+  { source, blocks }: Copied,
+  schedule: Copied['schedule'],
+  today: CalendarDate,
+): Map<unknown, string> {
+  const days = builtinCourseDayShift(source, today);
+  const startDate = schedule && shiftIsoDate(schedule.startDate, days);
+  const targetDate = schedule && shiftIsoDate(schedule.targetDate, days);
+  const isStuck = schedule !== undefined && !(startDate && targetDate);
+  const shifted = new Map<string, CalendarDate>();
+  for (const { type, fields } of days === 0 || isStuck ? [] : blocks) {
+    const date = type === 'unit' ? fields.scheduledDate : undefined;
+    const later = typeof date === 'string' ? shiftIsoDate(date, days) : undefined;
+    if (typeof date === 'string' && later) shifted.set(date, later);
+  }
+  const onto = schedule ? studyDaysFrom([...shifted.values()], schedule.studyDays) : undefined;
+  const moved = new Map([...shifted].map(([date, later]) => [date, onto?.get(later) ?? later]));
+  if (schedule) {
+    const period = startDate && targetDate ? { startDate, targetDate } : schedule;
+    const [last = ''] = [...moved.values()].sort().reverse();
+    world.courseSchedules.set(courseId, {
+      startDate: period.startDate,
+      targetDate: last > period.targetDate ? last : period.targetDate,
+      studyDays: schedule.studyDays,
+      updatedAt: world.now(),
+    });
+  }
+  return moved;
 }
 
 /**
@@ -219,22 +281,11 @@ export function insertCopy(world: World, userId: string, copied: Copied): Contai
     (source.kind === 'course'
       ? (builtinSchedule ?? world.courseSchedules.get(source.id))
       : undefined);
-  let dayShift = builtinCourseDayShift(source, now);
-  if (board.kind === 'course' && rawSchedule) {
-    const startDate = shiftIsoDate(rawSchedule.startDate, dayShift);
-    const targetDate = shiftIsoDate(rawSchedule.targetDate, dayShift);
-    if (startDate && targetDate) {
-      world.courseSchedules.set(board.id, {
-        startDate,
-        targetDate,
-        studyDays: rawSchedule.studyDays,
-        updatedAt: now,
-      });
-    } else {
-      dayShift = 0;
-      world.courseSchedules.set(board.id, { ...rawSchedule, updatedAt: now });
-    }
-  }
+  const today = todayInTimeZone(now, effectiveTimeZone(settingsOf(world, userId).timeZone));
+  const movedDates =
+    board.kind === 'course'
+      ? storeCopiedSchedule(world, board.id, copied, rawSchedule, today)
+      : undefined;
   const externalTransclusion =
     !source.isBuiltin && source.workspaceId !== '' && source.workspaceId !== workspaceId
       ? crossWorkspaceTransclusion(world, userId, source.workspaceId)
@@ -242,15 +293,8 @@ export function insertCopy(world: World, userId: string, copied: Copied): Contai
   for (const block of blocks) {
     const made = copy(block);
     renameCopied(source, made, ids, cardIds, externalTransclusion);
-    if (
-      dayShift !== 0 &&
-      board.kind === 'course' &&
-      made.type === 'unit' &&
-      typeof made.fields.scheduledDate === 'string'
-    ) {
-      const shifted = shiftIsoDate(made.fields.scheduledDate, dayShift);
-      if (shifted) made.fields.scheduledDate = shifted;
-    }
+    const movedDate = made.type === 'unit' && movedDates?.get(made.fields.scheduledDate);
+    if (movedDate) made.fields.scheduledDate = movedDate;
     const stored: StoredBlock = {
       ...made,
       id: renamed(block.id),

@@ -427,7 +427,7 @@ describe('a lecture of today given another day', () => {
 
 describe('writes and readings of a schedule that cross', () => {
   /** Holds the answer of the next `name` until the function returned is called. */
-  function holdAnswer(courses: object, name: 'putUnitSchedule' | 'schedule'): () => void {
+  function holdAnswer(courses: object, name: 'patchUnit' | 'schedule'): () => void {
     const real = (Reflect.get(courses, name) as (...args: unknown[]) => Promise<unknown>).bind(
       courses,
     );
@@ -451,11 +451,11 @@ describe('writes and readings of a schedule that cross', () => {
     const { store, backend } = await openCourse();
     const last = store.schedule.view?.units.at(-1);
     if (!last) throw new Error('no lecture');
-    const release = holdAnswer(backend.course, 'putUnitSchedule');
-    const moving = store.schedule.setUnitPlannedDate(last.unitId, day(30));
+    const release = holdAnswer(backend.course, 'patchUnit');
+    const moving = store.schedule.patchUnitMeta(last.unitId, { scheduledDate: day(30) });
     await settle();
     const dealt = { fromDate: day(0), targetDate: day(3), studyDays: 127 };
-    expect((await store.schedule.redistributeMine(dealt)).ok).toBe(true);
+    expect((await store.schedule.redistributeShared(dealt)).ok).toBe(true);
     const after = dayOf(store, last.unitId);
     expect(after).toBe(day(3));
 

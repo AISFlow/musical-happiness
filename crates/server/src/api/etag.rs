@@ -3,7 +3,7 @@
 //! `If-None-Match` compared with them (§13.1.1, §13.1.2).
 
 use axum::http::header::{IF_MATCH, IF_NONE_MATCH};
-use axum::http::{HeaderMap, HeaderName};
+use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use sha2::{Digest as _, Sha256};
 
 /// A strong quoted entity tag: the SHA-256 digest of `parts` in lowercase hexadecimal.
@@ -45,23 +45,30 @@ pub(super) fn if_none_match_matches(headers: &HeaderMap, current_etag: &str) -> 
     any_names(headers, &IF_NONE_MATCH, current_etag, Comparison::Weak)
 }
 
-/// Whether a field of the request called `name` names `tag`, or is `*`.
+/// Whether the request's field `name` names `tag`, or is `*`. The lines of a field sent in
+/// several are one list, as if a comma parted them (RFC 9110 §5.3): a `*` beside a tag is
+/// then no `*` of its own.
 fn any_names(headers: &HeaderMap, name: &HeaderName, tag: &str, comparison: Comparison) -> bool {
-    headers
+    let lines: Vec<&[u8]> = headers
         .get_all(name)
         .iter()
-        .any(|value| names(value.as_bytes(), tag.as_bytes(), comparison))
+        .map(HeaderValue::as_bytes)
+        .collect();
+    !lines.is_empty() && names(&lines.join(b", ".as_slice()), tag.as_bytes(), comparison)
 }
 
-/// Whether the field value `list` is `*`, or a list of entity tags one of which is
-/// `tag` by `comparison`. It is read as bytes, tag by tag: a tag's quotes hold any byte
-/// but a quote (RFC 9110 §8.8.3: `obs-text`, and commas, included). What is no tag is
-/// passed over to the next comma.
+/// Whether the field value `list` is `*` and nothing else, or a list of entity tags one of
+/// which is `tag` by `comparison`. It is read as bytes, tag by tag: a tag's quotes hold any
+/// byte but a quote (RFC 9110 §8.8.3: `obs-text`, and commas, included). What has no quote
+/// where a tag begins is passed over to the next comma. A list where anything but space
+/// comes between a closing quote and the next comma names nothing: where its tags begin
+/// and end is a guess.
 fn names(list: &[u8], tag: &[u8], comparison: Comparison) -> bool {
     if list.trim_ascii() == b"*" {
         return true;
     }
     let mut rest = list;
+    let mut is_named = false;
     loop {
         let element = rest.trim_ascii_start();
         let weak = element.strip_prefix(b"W/");
@@ -71,22 +78,22 @@ fn names(list: &[u8], tag: &[u8], comparison: Comparison) -> bool {
             .strip_prefix(b"\"")
             .and_then(|inside| inside.iter().position(|&byte| byte == b'"'));
         // A quoted tag runs to its closing quote, over any comma it holds.
-        let after = match closing {
-            Some(at) if comparable && &opaque[..at + 2] == tag => return true,
-            Some(at) => &opaque[at + 2..],
-            None => opaque,
-        };
-        match after.iter().position(|&byte| byte == b',') {
+        let (quoted, after) = opaque.split_at(closing.map_or(0, |at| at + 2));
+        let comma = after.iter().position(|&byte| byte == b',');
+        let between = &after[..comma.unwrap_or(after.len())];
+        if closing.is_some() && !between.trim_ascii().is_empty() {
+            return false;
+        }
+        is_named |= comparable && quoted == tag;
+        match comma {
             Some(comma) => rest = &after[comma + 1..],
-            None => return false,
+            None => return is_named,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use axum::http::HeaderValue;
-
     use super::*;
 
     #[test]
@@ -137,5 +144,47 @@ mod tests {
         assert!(!asked(b"\"\x80\""));
         let quoted_inside = [b"\"x, ".as_slice(), &tag.as_bytes()[1..]].concat();
         assert!(!asked(&quoted_inside));
+    }
+
+    /// A field is one list however many lines it is sent in (`|` parts them here), a `*` is
+    /// all of it or nothing, and a tag ends with its closing quote.
+    #[test]
+    fn if_match_is_one_list_of_whole_tags_or_a_star_alone() {
+        let tag = strong(&[b"x"]);
+        for (value, matches) in [
+            ("TAG", true),
+            ("*", true),
+            (" \t*\t ", true),
+            ("\"stale\", TAG", true),
+            ("\"stale\"|TAG", true),
+            ("TAG \t, \"stale\"", true),
+            ("TAG,\"stale\"", true),
+            (", ,TAG,,", true),
+            ("|TAG|", true),
+            ("\"a,b\", TAG", true),
+            ("\"stale\", *", false),
+            ("*, \"stale\"", false),
+            ("\"stale\"|*", false),
+            ("*|\"stale\"", false),
+            ("*|*", false),
+            ("**", false),
+            ("TAGjunk", false),
+            ("TAG junk", false),
+            ("TAGTAG", false),
+            ("TAG, \"stale\"junk", false),
+            ("\"stale\"junk, TAG", false),
+            ("junkTAG", false),
+            ("\"a, TAG", false),
+            ("W/TAG", false),
+            ("", false),
+            (",", false),
+        ] {
+            let mut headers = HeaderMap::new();
+            for line in value.replace("TAG", &tag).split('|') {
+                headers.append(IF_MATCH, HeaderValue::from_str(line).unwrap());
+            }
+            assert_eq!(if_match_matches(&headers, &tag), matches, "{value:?}");
+        }
+        assert!(!if_match_matches(&HeaderMap::new(), &tag), "no field");
     }
 }

@@ -66,7 +66,7 @@ pub struct TripTravelerBalance {
     pub net_home_minor: i64,
 }
 
-/// One directed transfer in the minimized settlement plan.
+/// One transfer, from a debtor to a creditor, of those that settle the balances.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TripSettlementTransfer {
@@ -107,7 +107,8 @@ pub struct TripSettlementSummary {
     pub totals_by_day: Vec<TripDayExpenseTotal>,
     /// Per-traveler paid, owed, and net balances ordered by `(sortOrder, id)`.
     pub traveler_balances: Vec<TripTravelerBalance>,
-    /// Minimized directed settlement transfers (`<= travelers.len() - 1`).
+    /// The transfers that settle the balances (`<= travelers.len() - 1`), the largest debtor
+    /// paying the largest creditor first.
     pub transfers: Vec<TripSettlementTransfer>,
     /// Distinct currency codes of the expenses left out of every home-currency total: no
     /// usable exchange rate, or an amount that converts to more than 10^15 minor units.

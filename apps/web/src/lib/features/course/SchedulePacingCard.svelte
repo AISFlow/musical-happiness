@@ -73,6 +73,16 @@
       : [],
   );
 
+  /** What the fullest day holds past the goal: its lectures, and the time where that is known. */
+  function peakText(minutes: number, lectures: number | undefined): string {
+    const time = minutesText(minutes);
+    if (lectures === undefined) return m.course_pace_goal_peak({ time });
+    const over = { lectures, goal: perDay.lectures ?? 0 };
+    return minutes > 0
+      ? m.course_pace_goal_over_timed({ ...over, time })
+      : m.course_pace_goal_over(over);
+  }
+
   function examText({ title, days: before }: ExamDay): string {
     if (before === 0) return m.course_pace_exam_same({ title });
     return before > 0
@@ -187,12 +197,7 @@
             })}
             {#if goal.peakMinutes !== undefined}
               <span class="block" data-testid="pace-goal-peak">
-                {goal.peakLectures === undefined
-                  ? m.course_pace_goal_peak({ time: minutesText(goal.peakMinutes) })
-                  : m.course_schedule_preview_peak({
-                      lectures: goal.peakLectures,
-                      time: minutesText(goal.peakMinutes),
-                    })}
+                {peakText(goal.peakMinutes, goal.peakLectures)}
               </span>
             {/if}
           {:else}

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use fvoci_model::{ContainerKind, ContainerVisibility, DiaryDate, StudyDays};
+use fvoci_model::{BlockType, ContainerKind, ContainerVisibility, DiaryDate, StudyDays};
 
 use super::*;
 
@@ -292,6 +292,43 @@ fn the_units_of_a_course_template_are_on_study_days_in_the_order_of_the_outline(
         assert_eq!(dates.last(), Some(&day(&schedule["targetDate"])), "{key}");
         for date in dates {
             assert!(study_days.includes_date(date), "{key}: no study on {date}");
+        }
+    }
+}
+
+/// Whatever weekday a course template is copied on, its lectures are on study days, as many
+/// a day as in the template and in its order, up to the target date.
+#[test]
+fn a_course_template_copied_on_any_weekday_keeps_its_days_off() {
+    let mut templates = builtin_templates("t-root").expect("the embedded template files are read");
+    for board in &mut templates.boards_and_blocks.containers {
+        if board.kind != ContainerKind::Course {
+            continue;
+        }
+        board.is_builtin = true;
+        for days in 0..14 {
+            let mut schedule = board.copied_schedule(None, days);
+            let mut units = templates.boards_and_blocks.blocks.clone();
+            units.retain(|block| {
+                block.container_id == board.id && block.block_type == BlockType::Unit
+            });
+            let lectures = units.len();
+            schedule.move_days(&mut units, &board.card_properties, days);
+            let given = schedule.schedule.expect("the example schedule");
+            let dates: Vec<DiaryDate> = units
+                .iter()
+                .filter_map(|unit| unit.fields.get_str("scheduledDate")?.parse().ok())
+                .collect();
+            let copy = format!("{} from {}: {dates:?}", board.title, given.start_date);
+            assert_eq!(dates.len(), lectures, "{copy}");
+            assert!(
+                dates.is_sorted_by(|a, b| a < b),
+                "one a day, in order: {copy}"
+            );
+            let is_study_day = |date: &DiaryDate| given.study_days.includes_date(*date);
+            assert!(dates.iter().all(is_study_day), "{copy}");
+            assert!(dates.first() >= Some(&given.start_date), "{copy}");
+            assert!(dates.last() <= Some(&given.target_date), "{copy}");
         }
     }
 }

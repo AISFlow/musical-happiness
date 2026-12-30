@@ -29,6 +29,7 @@ const unit = (
   scheduledDate: '2026-12-02',
   myPlannedDate: null,
   effectiveDate: '2026-12-02',
+  lastPosition: null,
 });
 
 describe('the pace of the units', () => {

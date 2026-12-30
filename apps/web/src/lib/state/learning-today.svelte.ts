@@ -126,9 +126,15 @@ export class LearningTodayStore {
     if (!today) return undefined;
     const plannedDate = addDays(today, daysFromToday);
     const isGiven = await this.#change(item, workspaceId, async (courses) => {
-      await courses.putUnitSchedule(item.courseId, item.unitId, { plannedDate }, workspaceId);
+      const { plannedDate: myPlannedDate, lastPosition } = await courses.putUnitSchedule(
+        item.courseId,
+        item.unitId,
+        { plannedDate },
+        workspaceId,
+      );
+      // The answer has where the reader stopped by now: the list may be of before that.
       return daysFromToday === 0
-        ? { ...item, myPlannedDate: plannedDate, effectiveDate: plannedDate }
+        ? { ...item, myPlannedDate, effectiveDate: plannedDate, lastPosition }
         : undefined;
     });
     return isGiven ? plannedDate : undefined;

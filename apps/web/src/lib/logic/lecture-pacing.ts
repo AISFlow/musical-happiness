@@ -123,7 +123,8 @@ export interface GoalTarget {
   readonly peakMinutes: number | undefined;
   /**
    * The most lectures a day is given, where that is more than a goal of lectures: short ones
-   * after long ones come together. `peakMinutes` is then the most minutes of a day.
+   * after long ones come together. `peakMinutes` is then what such a day takes at most, of the
+   * lectures whose length is known: 0 where it is of none.
    */
   readonly peakLectures?: number;
 }
@@ -191,7 +192,8 @@ export function targetOfGoal(
     const loads = dealtLoads(units, { from: start, target: date, studyDays }, pace);
     const peakLectures = Math.max(...loads.map(({ lectures }) => lectures));
     if (peakLectures <= goal.perDay) return { date, peakMinutes: undefined };
-    return { date, peakLectures, peakMinutes: Math.max(...loads.map(({ minutes }) => minutes)) };
+    const fullest = loads.filter(({ lectures }) => lectures === peakLectures);
+    return { date, peakLectures, peakMinutes: Math.max(...fullest.map(({ minutes }) => minutes)) };
   }
   const fewest = packedDays(units, pace, goal.perDay);
   let first: GoalTarget | undefined;

@@ -524,7 +524,7 @@
         "modifiedBy": "<id:22>",
         "properties": {},
         "showDescription": true,
-        "templateVersion": 0,
+        "templateVersion": 1,
         "title": "Getting started with FVOCI",
         "updatedAt": "<ts>",
         "visibility": "private",

@@ -81,7 +81,7 @@ async fn get_templates_returns_the_built_in_templates() {
     );
     for board in &boards {
         let is = (board.is_template, board.visibility, board.template_version);
-        let open = (true, ContainerVisibility::Open, 0);
+        let open = (true, ContainerVisibility::Open, 1);
         assert_eq!(is, open, "{}: a template, open, current", board.title);
     }
     let mut titles = boards.iter().map(|board| board.title.as_str());

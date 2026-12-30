@@ -240,7 +240,7 @@ export interface ScheduledUnit {
 /** Full schedule view of a course for the calling user. */
 export interface CourseScheduleView {
   schedule: CourseSchedule | null;
-  /** Caller's today (`YYYY-MM-DD`) in `UserSettings.timeZone` (UTC when `auto`). */
+  /** Caller's today (`YYYY-MM-DD`) in `UserSettings.timeZone` (the device's zone when `auto`). */
   today: string;
   todayCount: number;
   overdueCount: number;
@@ -272,7 +272,7 @@ export interface LearningTodayItem {
   myPlannedDate: string | null;
   effectiveDate: string;
   /** Where the caller last stopped reading or watching it (`UnitProgress.lastPosition`). */
-  lastPosition?: string | null;
+  lastPosition: string | null;
 }
 
 /** Caller's incomplete units due today and overdue across enrolled live courses in a workspace. */

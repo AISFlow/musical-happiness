@@ -161,6 +161,14 @@ export class CourseScheduleState {
     return this.#busyUnits.has(unitId);
   }
 
+  /**
+   * Whether a unit is being written. The reader's own days are not dealt out across that: the
+   * day it gives the unit would hide the one being written, whichever is answered first.
+   */
+  get isWritingUnit(): boolean {
+    return this.#busyUnits.size > 0;
+  }
+
   reconcileCompletion(unitId: string, completed: boolean): void {
     this.#written();
     if (!this.view?.units.some((unit) => unit.unitId === unitId)) this.#owed ||= this.view !== null;
@@ -293,7 +301,7 @@ export class CourseScheduleState {
   }
 
   async redistributeMine(request: RedistributeScheduleRequest = {}): Promise<ScheduleWriteResult> {
-    if (!this.#host.canTrack() || this.busy) return { ok: false };
+    if (!this.#host.canTrack() || this.busy || this.isWritingUnit) return { ok: false };
     return this.#writeWhole(
       (courses, workspaceId) =>
         courses.redistributeMySchedule(this.#host.courseId, request, workspaceId),
