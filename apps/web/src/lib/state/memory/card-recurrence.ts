@@ -89,6 +89,11 @@ function chained(had: Recurrence | undefined, sent: Recurrence, offChain: boolea
   return { ...base, ...(keepFrom ? { from: keepFrom } : {}) };
 }
 
+/**
+ * The zone a card's chain is reckoned in: UTC for `auto`, as on the server, which knows of no
+ * device where it writes a card (`crates/store/src/card_recurrence.rs`, `time_zone_of`). What
+ * is told of today is another matter (`effectiveTimeZone`).
+ */
 function userTimeZone(ctx: MemoryContainerContext): string {
   const zone = settingsOf(ctx.world, ctx.userId).timeZone;
   return zone === 'auto' ? 'UTC' : zone;

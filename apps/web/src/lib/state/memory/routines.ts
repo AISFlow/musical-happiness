@@ -20,6 +20,7 @@ import type {
   RoutineView,
   TodayRoutines,
 } from '../routine-types.ts';
+import { effectiveTimeZone } from '../schedule-day.svelte.ts';
 
 import { settingsOf } from './account.ts';
 import { fail } from './refuse.ts';
@@ -119,9 +120,10 @@ export class MemoryRoutines implements RoutinesApi {
     return { shared: true, admin: world.workspace.role === 'admin' };
   }
 
+  /** The day in the zone of the reader's setting, `auto` the device's, as the server has it. */
   #today(): CalendarDate {
-    const tz = settingsOf(this.#world, this.#userId).timeZone;
-    return dateOfInstant(this.#world.now(), tz !== 'auto' && isTimeZone(tz) ? tz : 'UTC');
+    const zone = effectiveTimeZone(settingsOf(this.#world, this.#userId).timeZone);
+    return dateOfInstant(this.#world.now(), isTimeZone(zone) ? zone : 'UTC');
   }
 
   #routine(workspaceId: string, routineId: string): Stored {

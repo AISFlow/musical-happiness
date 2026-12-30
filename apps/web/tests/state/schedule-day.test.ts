@@ -67,15 +67,16 @@ it.each([
   const { id } = await courses.createCourse(ws, { title: 'A', visibility: 'private' });
   const unit = await courses.createUnit(id, { title: 'U', scheduledDate: today });
   await courses.reviews.scheduleUnitReview(id, unit.id, { scheduledDate: today });
-  const [hub, workspace, learning, reviews, copy] = [
+  const [hub, workspace, learning, reviews, copy, routines] = [
     await backend.accountToday(),
     await backend.workspaceToday(ws),
     await courses.learningToday(ws),
     await courses.reviews.getWorkspaceTodayReviews(ws),
     await copyOf('csat-lecture-planner'),
+    await (await backend.routines()).today(ws),
   ];
-  const days = [hub.today, workspace.today, learning.today, copy.today, copy.schedule?.startDate];
-  expect(days).toEqual(days.map(() => today));
+  const days = [hub, workspace, learning, copy, routines].map((told) => told.today);
+  expect([...days, copy.schedule?.startDate]).toEqual([...days, today].map(() => today));
   expect(hub.units.map((one) => one.title)).toContain('U');
   expect(reviews.map(({ unitTitle, overdueDays }) => [unitTitle, overdueDays])).toEqual([['U', 0]]);
 });
