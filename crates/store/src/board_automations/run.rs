@@ -9,7 +9,7 @@ use fvoci_model::{
     BlockType, Container, JsonMap, new_id,
 };
 
-use super::decide::{Ask, Decision, Standings, decide, told};
+use super::decide::{Ask, Decision, Standings, Tellings, decide, told};
 use super::due;
 use super::engine::{Event, Happened, Settled};
 use super::owner::AutomationGate;
@@ -198,7 +198,7 @@ impl Run {
             after.clone()
         };
         let mut values = Values::default();
-        let mut notifications = Notifications::default();
+        let mut notifications = Tellings::new();
         for index in 0..board.rules.len() {
             if let Happened::DueReached {
                 only_rule: Some(only),
@@ -239,7 +239,7 @@ impl Run {
                 } => {
                     values.set(set, &rule);
                     if let Some((line_idx, recipients)) = notify {
-                        notifications.record(line_idx, &rule, recipients);
+                        notifications.record((line_idx, rule), recipients);
                     }
                     current = *card;
                 }
@@ -250,8 +250,7 @@ impl Run {
             apply::write_values(scope, &after.id, &values.values, values.rules).await?;
             self.settled.changed.insert(after.id.clone());
         }
-        notifications.flush(scope, &after, &mut self.lines).await?;
-        Ok(())
+        tell(scope, notifications, &after, &mut self.lines).await
     }
 
     /// Does what `decision` says of `automation` on `card`, with a line in its log.
@@ -334,48 +333,26 @@ enum Acted {
     Paused,
 }
 
-/// Notifications deferred until every rule for an event on one card has planned, so each
-/// recipient's coalesced outbox row and the run log `Notified` effect are attributed to
-/// the final rule whose `automation_name` remains on the row.
-#[derive(Default)]
-struct Notifications {
-    by_rule: Vec<(usize, ActingRule)>,
-    owner: HashMap<String, usize>,
-}
-
-impl Notifications {
-    fn record(&mut self, line_idx: usize, rule: &ActingRule, recipients: Vec<String>) {
-        let slot = self.by_rule.len();
-        self.by_rule.push((line_idx, rule.clone()));
-        for user in recipients {
-            self.owner.insert(user, slot);
-        }
+/// Notes on the notification list whom the rules that fired on an event of `card` tell,
+/// once every rule has planned: each person for the last rule that names them
+/// ([`Tellings`]), whose `automation_name` stays on their row, and the `Notified` effect
+/// of each rule's line in the run log says whom the list took for it.
+async fn tell(
+    scope: &mut Scope<'_>,
+    notifications: Tellings<(usize, ActingRule)>,
+    card: &Block,
+    lines: &mut [RunLine],
+) -> Result<(), StoreError> {
+    for ((line_idx, rule), users) in notifications.into_each() {
+        let notified = if users.is_empty() {
+            Vec::new()
+        } else {
+            apply::notify(scope, &rule, card, &users).await?
+        };
+        let effects = std::mem::take(&mut lines[line_idx].effects);
+        lines[line_idx].effects = told(effects, &notified);
     }
-
-    async fn flush(
-        self,
-        scope: &mut Scope<'_>,
-        card: &Block,
-        lines: &mut [RunLine],
-    ) -> Result<(), StoreError> {
-        for (slot, (line_idx, rule)) in self.by_rule.into_iter().enumerate() {
-            let mut users: Vec<String> = self
-                .owner
-                .iter()
-                .filter(|&(_, winner)| *winner == slot)
-                .map(|(user, _)| user.clone())
-                .collect();
-            users.sort();
-            let notified = if users.is_empty() {
-                Vec::new()
-            } else {
-                apply::notify(scope, &rule, card, &users).await?
-            };
-            let effects = std::mem::take(&mut lines[line_idx].effects);
-            lines[line_idx].effects = told(effects, &notified);
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 /// The values the rules that fired on a card set, to be written together, with the rule
