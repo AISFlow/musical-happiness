@@ -318,189 +318,51 @@ async fn a_workspaces_records_tell_no_identity_whatever_is_stored() {
     test.teardown().await;
 }
 
-const INVALID_AUDIT_ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
-    (
-        "org_ai_updated missing changes",
-        "audit_log_changes_check",
-        "org_ai_updated",
-        "NULL",
-        "NULL",
-        "NULL",
-    ),
-    (
-        "org_ai_updated empty changes",
-        "audit_log_changes_check",
-        "org_ai_updated",
-        "ARRAY[]::text[]",
-        "NULL",
-        "NULL",
-    ),
-    (
-        "org_ai_updated zero-based 1D changes",
-        "audit_log_changes_check",
-        "org_ai_updated",
-        "'[0:0]={enabled}'::text[]",
-        "NULL",
-        "NULL",
-    ),
-    (
-        "org_ai_updated duplicate changes",
-        "audit_log_changes_check",
-        "org_ai_updated",
-        "ARRAY['enabled', 'enabled']::text[]",
-        "NULL",
-        "NULL",
-    ),
-    (
-        "org_ai_updated 2D changes",
-        "audit_log_changes_check",
-        "org_ai_updated",
-        "ARRAY[['enabled']]::text[]",
-        "NULL",
-        "NULL",
-    ),
-    (
-        "org_ai_updated NULL element",
-        "audit_log_changes_check",
-        "org_ai_updated",
-        "ARRAY['enabled', NULL]::text[]",
-        "NULL",
-        "NULL",
-    ),
-    (
-        "org_ai_updated disallowed setting",
-        "audit_log_changes_check",
-        "org_ai_updated",
-        "ARRAY['endpoint']::text[]",
-        "NULL",
-        "NULL",
-    ),
-    (
-        "org_embeddings_updated disallowed setting",
-        "audit_log_changes_check",
-        "org_embeddings_updated",
-        "ARRAY['opencode_plan']::text[]",
-        "NULL",
-        "NULL",
-    ),
-    (
-        "org_geo_updated disallowed setting",
-        "audit_log_changes_check",
-        "org_geo_updated",
-        "ARRAY['model']::text[]",
-        "NULL",
-        "NULL",
-    ),
-    (
-        "unrelated action with changes",
-        "audit_log_changes_check",
-        "sso_released",
-        "ARRAY['enabled']::text[]",
-        "NULL",
-        "NULL",
-    ),
-    (
-        "oidc_identity_bound missing issuer",
-        "audit_log_issuer_check",
-        "oidc_identity_bound",
-        "NULL",
-        "NULL",
-        "NULL",
-    ),
-    (
-        "oidc_former_provider_kept blank issuer",
-        "audit_log_issuer_check",
-        "oidc_former_provider_kept",
-        "NULL",
-        "'   '",
-        "NULL",
-    ),
-    (
-        "unrelated action with issuer",
-        "audit_log_issuer_check",
-        "sso_released",
-        "NULL",
-        "'https://issuer.example'",
-        "NULL",
-    ),
-    (
-        "api_token_revoked missing token_prefix",
-        "audit_log_token_prefix_check",
-        "api_token_revoked",
-        "NULL",
-        "NULL",
-        "NULL",
-    ),
-    (
-        "api_token_revoked blank token_prefix",
-        "audit_log_token_prefix_check",
-        "api_token_revoked",
-        "NULL",
-        "NULL",
-        "' '",
-    ),
-    (
-        "api_token_revoked malformed token_prefix",
-        "audit_log_token_prefix_check",
-        "api_token_revoked",
-        "NULL",
-        "NULL",
-        "'fvoci_1234'",
-    ),
-    (
-        "api_token_revoked over-long token_prefix",
-        "audit_log_token_prefix_check",
-        "api_token_revoked",
-        "NULL",
-        "NULL",
-        "'fvoci_pat_abcdef7'",
-    ),
-    (
-        "unrelated action with token_prefix",
-        "audit_log_token_prefix_check",
-        "api_tokens_enabled",
-        "NULL",
-        "NULL",
-        "'fvoci_pat_abcdef'",
-    ),
-    (
-        "org_ai_updated with issuer too",
-        "audit_log_issuer_check",
-        "org_ai_updated",
-        "ARRAY['enabled']::text[]",
-        "'https://issuer.example'",
-        "NULL",
-    ),
-];
+// What `audit_log` refuses, a row to a line: what the row is, the constraint that refuses
+// it, its action, and the SQL of its `changes`, its `issuer` and its `token_prefix`.
+const INVALID_AUDIT_ROWS: &str = "
+    org_ai_updated missing changes | audit_log_changes_check | org_ai_updated | NULL | NULL | NULL
+    org_ai_updated empty changes | audit_log_changes_check | org_ai_updated | ARRAY[]::text[] | NULL | NULL
+    org_ai_updated zero-based 1D changes | audit_log_changes_check | org_ai_updated | '[0:0]={enabled}'::text[] | NULL | NULL
+    org_ai_updated duplicate changes | audit_log_changes_check | org_ai_updated | ARRAY['enabled', 'enabled']::text[] | NULL | NULL
+    org_ai_updated 2D changes | audit_log_changes_check | org_ai_updated | ARRAY[['enabled']]::text[] | NULL | NULL
+    org_ai_updated NULL element | audit_log_changes_check | org_ai_updated | ARRAY['enabled', NULL]::text[] | NULL | NULL
+    org_ai_updated disallowed setting | audit_log_changes_check | org_ai_updated | ARRAY['endpoint']::text[] | NULL | NULL
+    org_embeddings_updated disallowed setting | audit_log_changes_check | org_embeddings_updated | ARRAY['opencode_plan']::text[] | NULL | NULL
+    org_geo_updated disallowed setting | audit_log_changes_check | org_geo_updated | ARRAY['model']::text[] | NULL | NULL
+    unrelated action with changes | audit_log_changes_check | sso_released | ARRAY['enabled']::text[] | NULL | NULL
+    oidc_identity_bound missing issuer | audit_log_issuer_check | oidc_identity_bound | NULL | NULL | NULL
+    oidc_former_provider_kept blank issuer | audit_log_issuer_check | oidc_former_provider_kept | NULL | '   ' | NULL
+    unrelated action with issuer | audit_log_issuer_check | sso_released | NULL | 'https://issuer.example' | NULL
+    api_token_revoked missing token_prefix | audit_log_token_prefix_check | api_token_revoked | NULL | NULL | NULL
+    api_token_revoked blank token_prefix | audit_log_token_prefix_check | api_token_revoked | NULL | NULL | ' '
+    api_token_revoked malformed token_prefix | audit_log_token_prefix_check | api_token_revoked | NULL | NULL | 'fvoci_1234'
+    api_token_revoked over-long token_prefix | audit_log_token_prefix_check | api_token_revoked | NULL | NULL | 'fvoci_pat_abcdef7'
+    unrelated action with token_prefix | audit_log_token_prefix_check | api_tokens_enabled | NULL | NULL | 'fvoci_pat_abcdef'
+    org_ai_updated with issuer too | audit_log_issuer_check | org_ai_updated | ARRAY['enabled']::text[] | 'https://issuer.example' | NULL
+";
 
-const VALID_AUDIT_ROWS: &[(&str, &str, &str, &str)] = &[
-    (
-        "org_ai_updated",
-        "ARRAY['enabled', 'key_set']::text[]",
-        "NULL",
-        "NULL",
-    ),
-    (
-        "org_embeddings_updated",
-        "ARRAY['provider', 'endpoint', 'private_only']::text[]",
-        "NULL",
-        "NULL",
-    ),
-    (
-        "org_geo_updated",
-        "ARRAY['deleted']::text[]",
-        "NULL",
-        "NULL",
-    ),
-    (
-        "oidc_former_provider_kept",
-        "NULL",
-        "'https://before.example'",
-        "NULL",
-    ),
-    ("api_token_revoked", "NULL", "NULL", "'fvoci_pat_123456'"),
-    ("container_copied_out", "NULL", "NULL", "NULL"),
-];
+// What `audit_log` takes, a row to a line: its action, and the SQL of its `changes`, its
+// `issuer` and its `token_prefix`.
+const VALID_AUDIT_ROWS: &str = "
+    org_ai_updated | ARRAY['enabled', 'key_set']::text[] | NULL | NULL
+    org_embeddings_updated | ARRAY['provider', 'endpoint', 'private_only']::text[] | NULL | NULL
+    org_geo_updated | ARRAY['deleted']::text[] | NULL | NULL
+    oidc_former_provider_kept | NULL | 'https://before.example' | NULL
+    api_token_revoked | NULL | NULL | 'fvoci_pat_123456'
+    container_copied_out | NULL | NULL | NULL
+";
+
+/// The rows of a table, each as its `N` cells: a row to a line, `|` between its cells.
+fn rows<const N: usize>(table: &'static str) -> impl Iterator<Item = [&'static str; N]> {
+    table
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+            <[&str; N]>::try_from(cells).unwrap_or_else(|_| panic!("a row of {N} cells: {line}"))
+        })
+}
 
 fn assert_check_violation(error: fvoci_store::StoreError, expected_constraint: &str, label: &str) {
     match error {
@@ -523,7 +385,15 @@ async fn audit_log_typed_columns_enforce_action_check_invariants() {
     let org = &test.org_id;
     let at = time_sql(1);
 
-    for (label, constraint, action, changes_sql, issuer_sql, prefix_sql) in INVALID_AUDIT_ROWS {
+    for [
+        label,
+        constraint,
+        action,
+        changes_sql,
+        issuer_sql,
+        prefix_sql,
+    ] in rows(INVALID_AUDIT_ROWS)
+    {
         let id = new_id();
         let error = test
             .execute_unchecked(&format!(
@@ -552,7 +422,7 @@ async fn audit_log_typed_columns_enforce_action_check_invariants() {
         "api_token_revoked full-length token",
     );
 
-    for (action, changes_sql, issuer_sql, prefix_sql) in VALID_AUDIT_ROWS {
+    for [action, changes_sql, issuer_sql, prefix_sql] in rows(VALID_AUDIT_ROWS) {
         let id = new_id();
         test.execute_unchecked(&format!(
             "INSERT INTO audit_log (id, org_id, actor_id, actor_kind, action, target_id, \

@@ -76,7 +76,16 @@ const csv = (cards: InsightsCard[], by: By = {}, scope = 'Current view filter'):
     formatsOf('en-US'),
   );
 /** The lines of a file, its mark taken off. */
-const linesOf = (text: string): string[] => text.slice(CSV_BOM.length).split('\r\n');
+/** The lines of a file with no ages counted, less the two columns of them, there all the same. */
+const linesOf = (text: string): string[] => {
+  const [head, ...rows] = text.slice(CSV_BOM.length).split('\r\n');
+  const ages = ',"Days since last edit","Days since created"';
+  const cut = (line: string, end: string): string => {
+    expect(line.endsWith(end)).toBe(true);
+    return line.slice(0, line.length - end.length);
+  };
+  return [cut(head ?? '', ages), ...rows.map((row) => row && cut(row, ',,'))];
+};
 
 afterEach(() => {
   void setLocale('en', { reload: false });

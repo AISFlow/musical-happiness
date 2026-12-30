@@ -21,7 +21,7 @@ const TEMPLATES: usize = 9;
 const LANGUAGES: usize = 2;
 
 /// A server with the built-in templates and the users of the tests.
-async fn with_templates() -> TestServer {
+pub(crate) async fn with_templates() -> TestServer {
     let setup = Setup::native().with_templates();
     setup.start().await.init_basic().await
 }

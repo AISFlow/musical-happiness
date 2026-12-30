@@ -127,6 +127,8 @@ describe('Migration Hub structured spreadsheet warnings', () => {
         workspaceId: 'ws-1',
         workspaceName: 'Personal',
         result: COMMITTED,
+        inspection: { targetModules: ['board'], detectedAuthors: [] },
+        ownSpace: true,
         containerHref: (place: ContainerPlace) => `/w/${place.workspaceId}/boards/${place.id}`,
         onOpenContainer: vi.fn(),
         onImportAnother: vi.fn(),

@@ -76,7 +76,7 @@ const WIDE = /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/u;
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 /** The characters of `text` as a reader sees them: an emoji of several code points is one. */
-const charactersOf = (text: string): string[] =>
+export const charactersOf = (text: string): string[] =>
   Array.from(graphemes.segment(text), (part) => part.segment);
 
 /** An estimate of how wide `text` is drawn at `fontSize` pixels. */

@@ -4,7 +4,8 @@
  * did not change (`prunedSettings` as it opens, `sentSettings` as it saves,
  * which keeps what the admin typed); and the day a date set unasked starts on,
  * where the admin is (`localDay`). The server checks what is left
- * (`BoardFormSettings::check`).
+ * (`BoardFormSettings::check`). And the form those settings make for whoever fills
+ * it in (`formShown`).
  */
 import { isAskedType } from '$lib/logic/intake-form.ts';
 import { isEmailEntry, isNumberEntry, isUrlEntry } from '$lib/logic/property-entry.ts';
@@ -12,6 +13,7 @@ import type { PropertyTemplate } from '$lib/logic/wire.ts';
 import type {
   BoardFormSettings,
   FormField,
+  PublicForm,
   RandomAssignment,
 } from '$lib/state/board-form-types.ts';
 
@@ -138,6 +140,39 @@ function pruned(
     (id) => asked.has(id) || id in defaultProperties,
   );
   return { ...settings, fields, defaultProperties, randomAssignment };
+}
+
+/**
+ * The form whoever holds its address would read once `settings` were saved, as the server
+ * makes it (`PublicBoardForm::of`), less the digest of its consent and the badge, which are
+ * the server's to give.
+ */
+export function formShown(
+  settings: BoardFormSettings,
+  properties: readonly PropertyTemplate[],
+): PublicForm {
+  const { fields, ...sent } = sentSettings(settings, properties);
+  return {
+    title: sent.title.trim(),
+    description: sent.description,
+    titleFieldLabel: sent.titleFieldLabel,
+    submitLabel: sent.submitLabel,
+    thankYouMessage: sent.thankYouMessage,
+    consentRequired: sent.consentRequired,
+    consentText: sent.consentText,
+    fields: fields.flatMap((field) => {
+      const property = properties.find(({ id }) => id === field.propertyId);
+      if (!property || !isAskedType(property.type)) return [];
+      const { type, name, options } = property;
+      const chooses = type === 'select' || type === 'multiSelect';
+      return {
+        ...field,
+        label: field.label.trim() === '' ? name : field.label,
+        type,
+        options: chooses ? options : [],
+      };
+    }),
+  };
 }
 
 /** The day `now` is on where the admin is, as a date input writes it: `YYYY-MM-DD`. */

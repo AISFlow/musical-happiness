@@ -428,7 +428,7 @@ describe('narrowing a view', () => {
 
   it('offers it only where the view shows every card listed already', () => {
     // The board's cards, one of them hidden by a quick filter or the search of the reader.
-    const shown = [card('a'), card('b')];
+    const shown = new Set(['a', 'b']);
     expect(showsEvery(['a', 'b'], shown)).toBe(true);
     expect(showsEvery([], shown)).toBe(true);
     expect(showsEvery(['a', 'done'], shown)).toBe(false);

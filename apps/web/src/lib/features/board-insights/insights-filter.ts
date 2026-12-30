@@ -34,16 +34,15 @@ export function emptyToFilters(card: Card, property: PropertyTemplate): boolean 
 }
 
 /**
- * Whether the view, showing `shown` now, shows every card listed. Narrowed by
+ * Whether the view, showing the cards `shown` now, shows every card listed. Narrowed by
  * a part's filter, the view keeps its own filter and the reader's quick
  * filters and search: it then shows just the listed cards only where each of
  * them passes those already. Of the view's cards it always does; of the
  * board's, a card the view's filter, a quick filter ("Not done") or the
  * search leaves out would be listed and never shown.
  */
-export function showsEvery(cardIds: readonly string[], shown: readonly Card[]): boolean {
-  const ids = new Set(shown.map((card) => card.id));
-  return cardIds.every((id) => ids.has(id));
+export function showsEvery(cardIds: readonly string[], shown: ReadonlySet<string>): boolean {
+  return cardIds.every((id) => shown.has(id));
 }
 
 /**

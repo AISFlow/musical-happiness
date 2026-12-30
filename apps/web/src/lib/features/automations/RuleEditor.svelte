@@ -4,9 +4,11 @@
   (what it does, in order). Nothing is sent until "Save"; what the server
   refuses is said above the buttons, by where it is, and the editor stays.
   Saving a rule makes the admin who saves it the one it runs as. What the rule
-  as it stands will do is said in a sentence under its parts. A new rule can
-  start from a template, which fills in the parts; a name the admin gave stays,
-  and what the template took the place of can be brought back.
+  as it stands will do is said in a sentence under its parts, and under that what
+  of it may not go as it seems to, by itself or beside the board's other rules:
+  it can be saved all the same. A new rule can start from a template, which fills
+  in the parts; a name the admin gave stays, and what the template took the place
+  of can be brought back.
 -->
 <script lang="ts">
   import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
@@ -33,6 +35,7 @@
   import ConditionFields from './ConditionFields.svelte';
   import type { Preset, PresetRule } from './presets.ts';
   import { automationProblem } from './problems.ts';
+  import { draftNotices } from './rule-conflicts.ts';
   import {
     ACTION_TYPES,
     ACTIONS_MAX,
@@ -44,6 +47,7 @@
     newRule,
     ruleReady,
   } from './rule-draft.ts';
+  import RuleNotices from './RuleNotices.svelte';
   import { ruleSentence, type RuleParts } from './rule-summary.ts';
   import { ACTION_NAMES, CONDITION_NAMES } from './texts.ts';
   import TriggerFields from './TriggerFields.svelte';
@@ -51,6 +55,8 @@
   interface Props {
     /** The rule changed; none for a new one. */
     rule: Automation | undefined;
+    /** The board's rules, in the order they run. */
+    rules: readonly Automation[];
     properties: readonly PropertyTemplate[];
     people: readonly User[];
     personName: (userId: string) => string;
@@ -68,6 +74,7 @@
 
   let {
     rule,
+    rules,
     properties,
     people,
     personName,
@@ -97,6 +104,12 @@
   let saving = $state(false);
   let failure = $state('');
   const ready = $derived(ruleReady(draft));
+  const notices = $derived(draftNotices(draft, rule?.id, rules, properties));
+  /** A rule by its name; the one written here by the name it has now, if it has one. */
+  function ruleName(id: string): string {
+    const other = rules.find((one) => one.id === id && one.id !== rule?.id);
+    return other?.name ?? (draft.name.trim() || rule?.name || m.automation_editor_new());
+  }
   const sentence = (of: RuleParts): string => ruleSentence(of, { properties, personName, locale });
 
   /** The draft as it was made or last filled in, to tell whether anybody has written in it since. */
@@ -311,6 +324,12 @@
         {sentence(draft)}
       </p>
     </section>
+    <RuleNotices
+      {notices}
+      {ruleName}
+      propertyName={(id: string) =>
+        properties.find((one) => one.id === id)?.name ?? m.automations_gone()}
+    />
   </div>
   <div class="grid gap-2 border-t px-4 py-3">
     <p class="text-sm text-destructive empty:hidden" role="alert">

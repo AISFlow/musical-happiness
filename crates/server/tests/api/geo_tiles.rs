@@ -21,7 +21,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
-use crate::common::{Client, ROOT_WS, Setup};
+use crate::common::{Client, ROOT_WS, Setup, TestServer};
 use crate::fake_s3::FakeS3;
 use crate::oidc::org_of;
 
@@ -60,6 +60,16 @@ fn fixture_dir() -> PathBuf {
 fn with_local_fixture(config: &mut fvoci_server::config::Configuration) {
     "local".clone_into(&mut config.map_tiles.map_tiles_storage);
     config.map_tiles.map_tiles_path = fixture_dir().to_string_lossy().into_owned();
+}
+
+/// A server that reads its tiles from the fixture directory, with the users of every test.
+async fn with_local_tiles() -> TestServer {
+    Setup::local_mode()
+        .configure(with_local_fixture)
+        .start()
+        .await
+        .init_basic()
+        .await
 }
 
 /// `map_base_path` surfaces dynamically through `/api/v1/client-config` and `/api/v1/ping`
@@ -140,12 +150,7 @@ async fn pmtiles_bounded_range_headers_etag_and_416_caps() {
     assert!(expected.len() < 50 * 1024, "fixture stays under 50 KB");
     assert!(expected.starts_with(b"PMTiles\x03"), "PMTiles v3 magic");
 
-    let th = Setup::local_mode()
-        .configure(with_local_fixture)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = with_local_tiles().await;
 
     // Initial PMTiles 16 KiB header fetch clamps cleanly to the small fixture length.
     let partial = pmtiles_get(&th.client, Some("bytes=0-16383")).await;
@@ -247,12 +252,7 @@ async fn pmtiles_bounded_range_headers_etag_and_416_caps() {
 async fn if_range_mismatch_ignores_range_for_pmtiles_and_sprites() {
     let expected =
         std::fs::read(fixture_dir().join("planet.pmtiles")).expect("fixture planet.pmtiles");
-    let th = Setup::local_mode()
-        .configure(with_local_fixture)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = with_local_tiles().await;
 
     let initial = pmtiles_get(&th.client, Some("bytes=0-126")).await;
     assert_eq!(initial.status, StatusCode::PARTIAL_CONTENT);
@@ -398,12 +398,7 @@ async fn pmtiles_enforces_exact_4_mib_range_cap_on_large_archive() {
 /// PBF glyphs and light/dark sprites stream same-origin and reject invalid/traversal paths.
 #[tokio::test]
 async fn glyphs_and_sprites_stream_same_origin_and_reject_traversal() {
-    let th = Setup::local_mode()
-        .configure(with_local_fixture)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = with_local_tiles().await;
 
     let glyph = Client::send(
         th.client
@@ -467,12 +462,7 @@ async fn glyphs_and_sprites_stream_same_origin_and_reject_traversal() {
 /// and optional `map_tiles_public = true` edge-cacheable mode.
 #[tokio::test]
 async fn access_policy_enforces_org_wall_share_tokens_and_public_flag() {
-    let th = Setup::local_mode()
-        .configure(with_local_fixture)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = with_local_tiles().await;
 
     // Anonymous is rejected when `map_tiles_public = false`.
     let anon = Client::send(
@@ -574,12 +564,7 @@ async fn create_shared_container(
 /// and revoked Board tokens all return `401 Unauthorized`.
 #[tokio::test]
 async fn share_token_boundaries_allow_board_and_refuse_wiki_diary_revoked_and_cross_container() {
-    let th = Setup::local_mode()
-        .configure(with_local_fixture)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = with_local_tiles().await;
 
     let share_range = |share_id: &str, token: &str| {
         Client::send(

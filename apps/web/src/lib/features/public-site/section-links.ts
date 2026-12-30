@@ -1,6 +1,6 @@
 /**
  * The buttons at the headings of a page of a published site, each of which copies the link
- * to its section. A page may have thousands of headings: the body is looked through for
+ * to its section. A page may have thousands of headings: the body was looked through for
  * them once, the buttons are plain elements copied from one, and one listener hears them.
  */
 import { mount, unmount } from 'svelte';
@@ -8,7 +8,7 @@ import { mount, unmount } from 'svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
 
 import SectionButton from './SectionButton.svelte';
-import { headingElements, type OutlineHeading } from './site-outline.ts';
+import type { OutlineHeading } from './site-outline.ts';
 
 /** How long a button says that its link was copied, in milliseconds. */
 const COPIED_FOR = 2000;
@@ -57,16 +57,16 @@ async function write(link: string): Promise<void> {
 }
 
 /**
- * Puts a button at the end of each of `headings` as `body` draws it, in a place of its own:
- * a body keeps its spaces, and those around the button would take a line. Gives back what
- * takes the buttons away.
+ * Puts a button at the end of each of `headings` as `body` draws it among its headings
+ * (`drawn`), in a place of its own: a body keeps its spaces, and those around the button
+ * would take a line. Gives back what takes the buttons away.
  */
 export function linkSections(
   body: HTMLElement,
+  drawn: ArrayLike<HTMLElement>,
   headings: readonly OutlineHeading[],
   { linkTo, tell }: SectionLinks,
 ): () => void {
-  const drawn = headingElements(body);
   const pattern = patternButton();
   const headingOf = new Map<Element, OutlineHeading>();
   const placed: { heading: HTMLElement; place: HTMLElement }[] = [];

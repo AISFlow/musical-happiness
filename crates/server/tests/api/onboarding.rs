@@ -6,10 +6,28 @@ use serde_json::{Value, json};
 use crate::common::ROOT_WS;
 use crate::common::TEST_WS;
 use crate::common::{Client, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TestServer};
+use crate::templates::with_templates;
 
 /// The title of the built-in welcome board, in English and in Korean.
 const WELCOME_TITLE: &str = "Getting started with FVOCI";
 const WELCOME_TITLE_KO: &str = "FVOCI 시작하기";
+
+/// The client's user is onboarded in the workspace: the board that was made for them.
+async fn onboard(client: &Client, workspace: &str) -> String {
+    let value = client
+        .post_empty(&format!("{workspace}/onboard"))
+        .await
+        .ok_json::<Value>();
+    value["boardId"].as_str().expect("a board id").to_owned()
+}
+
+/// A board of the workspace, as the client reads it.
+async fn container(client: &Client, workspace: &str, board_id: &str) -> Container {
+    client
+        .get(&format!("{workspace}/containers/{board_id}"))
+        .await
+        .ok_json()
+}
 
 /// Makes an open template in the global workspace, as any signed-in user can, that looks as
 /// much like the built-in welcome board as a client can make it: the same title and the
@@ -79,13 +97,8 @@ async fn onboarding_without_the_built_in_templates_does_not_copy_a_user_template
         "a client does not choose who created its board"
     );
 
-    let value = ts
-        .client2
-        .post_empty(&format!("{ROOT_WS}/onboard"))
-        .await
-        .ok_json::<Value>();
-    let board_id = value["boardId"].as_str().expect("a board id");
-    let titles = card_titles(&ts, &ts.client2, board_id).await;
+    let board_id = onboard(&ts.client2, ROOT_WS).await;
+    let titles = card_titles(&ts, &ts.client2, &board_id).await;
     assert!(!titles.is_empty(), "the welcome board has cards");
     assert!(
         !titles.iter().any(|title| title == "hijacked"),
@@ -105,12 +118,7 @@ async fn onboarding_without_the_built_in_templates_does_not_copy_a_user_template
 /// the request.
 #[tokio::test]
 async fn onboarding_copies_the_built_in_board_whatever_users_made() {
-    let ts = Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = with_templates().await;
     for _ in 0..5 {
         impostor_template(&ts.client).await;
     }
@@ -119,21 +127,12 @@ async fn onboarding_copies_the_built_in_board_whatever_users_made() {
     expected.sort();
     assert!(!expected.is_empty(), "the built-in board has cards");
 
-    let value = ts
-        .client2
-        .post_empty(&format!("{ROOT_WS}/onboard"))
-        .await
-        .ok_json::<Value>();
-    let board_id = value["boardId"].as_str().expect("a board id").to_owned();
+    let board_id = onboard(&ts.client2, ROOT_WS).await;
 
     let mut copied = card_titles(&ts, &ts.client2, &board_id).await;
     copied.sort();
     assert_eq!(copied, expected, "the cards of the built-in board");
-    let copy: Container = ts
-        .client2
-        .get(&format!("{ROOT_WS}/containers/{board_id}"))
-        .await
-        .ok_json();
+    let copy = container(&ts.client2, ROOT_WS, &board_id).await;
     for mark in [
         "onboarding",
         "templateKey",
@@ -157,12 +156,7 @@ async fn onboarding_copies_the_built_in_board_whatever_users_made() {
 /// still found after its title changed.
 #[tokio::test]
 async fn onboarding_finds_the_built_in_board_by_its_mark_not_by_its_title() {
-    let ts = Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = with_templates().await;
     let built_in = marked_template(&ts.client).await;
     assert_eq!(built_in.title, WELCOME_TITLE, "as its file has it");
     let rename = fvoci_model::ContainerPatch {
@@ -174,18 +168,9 @@ async fn onboarding_finds_the_built_in_board_by_its_mark_not_by_its_title() {
         .await
         .expect("the built-in board is renamed");
 
-    let value = ts
-        .client
-        .post_empty(&format!("{ROOT_WS}/onboard"))
-        .await
-        .ok_json::<Value>();
-    let board_id = value["boardId"].as_str().expect("a board id").to_owned();
+    let board_id = onboard(&ts.client, ROOT_WS).await;
 
-    let copy: Container = ts
-        .client
-        .get(&format!("{ROOT_WS}/containers/{board_id}"))
-        .await
-        .ok_json();
+    let copy = container(&ts.client, ROOT_WS, &board_id).await;
     assert_eq!(
         copy.title, "Bienvenue",
         "a copy of the renamed built-in board"
@@ -197,12 +182,7 @@ async fn onboarding_finds_the_built_in_board_by_its_mark_not_by_its_title() {
 /// nothing into the client's state.
 #[tokio::test]
 async fn onboard_copies_the_welcome_board_as_a_private_board() {
-    let ts = Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = with_templates().await;
 
     let response = ts.client.post_empty(&format!("{ROOT_WS}/onboard")).await;
     let value = response.ok_json::<Value>();
@@ -242,23 +222,9 @@ async fn onboard_copies_the_welcome_board_as_a_private_board() {
 /// The welcome board is made in the workspace of the path.
 #[tokio::test]
 async fn onboard_makes_the_board_in_the_workspace_of_the_path() {
-    let ts = Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let value = ts
-        .client
-        .post_empty(&format!("{TEST_WS}/onboard"))
-        .await
-        .ok_json::<Value>();
-    let board_id = value["boardId"].as_str().expect("a board id");
-    let board: Container = ts
-        .client
-        .get(&format!("{TEST_WS}/containers/{board_id}"))
-        .await
-        .ok_json();
+    let ts = with_templates().await;
+    let board_id = onboard(&ts.client, TEST_WS).await;
+    let board = container(&ts.client, TEST_WS, &board_id).await;
     assert_eq!(board.workspace_id, TEST_WORKSPACE_ID, "the workspace");
     ts.teardown().await;
 }
@@ -272,11 +238,7 @@ async fn welcome_title(client: &Client, language: &str) -> String {
     }
     let value = Client::send(request).await.ok_json::<Value>();
     let board_id = value["boardId"].as_str().expect("a board id");
-    let board: Container = client
-        .get(&format!("{ROOT_WS}/containers/{board_id}"))
-        .await
-        .ok_json();
-    board.title
+    container(client, ROOT_WS, board_id).await.title
 }
 
 /// The welcome board is written in the language of the user's settings; where the
@@ -284,12 +246,7 @@ async fn welcome_title(client: &Client, language: &str) -> String {
 /// in the language the request accepts first; failing both, in English.
 #[tokio::test]
 async fn the_welcome_board_is_in_the_language_of_the_settings_or_else_of_the_request() {
-    let ts = Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = with_templates().await;
     let client = &ts.client;
     let set = async |language: Value| {
         client
@@ -350,12 +307,7 @@ async fn the_welcome_board_is_in_the_language_of_the_settings_or_else_of_the_req
 /// `POST /w/0/onboard` without a session is refused.
 #[tokio::test]
 async fn onboard_without_a_session_is_refused() {
-    let ts = Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = with_templates().await;
     ts.anonymous()
         .post_empty(&format!("{ROOT_WS}/onboard"))
         .await
@@ -367,29 +319,15 @@ async fn onboard_without_a_session_is_refused() {
 /// copies the board they hold, instead of failing.
 #[tokio::test]
 async fn onboard_stores_the_templates_again_when_the_welcome_board_is_gone() {
-    let ts = Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = with_templates().await;
     ts.app
         .store()
         .remove_builtin_templates()
         .await
         .expect("the built-in templates are removed");
 
-    let value = ts
-        .client
-        .post_empty(&format!("{ROOT_WS}/onboard"))
-        .await
-        .ok_json::<Value>();
-    let board_id = value["boardId"].as_str().expect("a board id");
-    let board: Container = ts
-        .client
-        .get(&format!("{ROOT_WS}/containers/{board_id}"))
-        .await
-        .ok_json();
+    let board_id = onboard(&ts.client, ROOT_WS).await;
+    let board = container(&ts.client, ROOT_WS, &board_id).await;
     assert_eq!(board.title, WELCOME_TITLE, "the welcome board is copied");
     marked_template(&ts.client).await;
     ts.teardown().await;
@@ -400,12 +338,7 @@ async fn onboard_stores_the_templates_again_when_the_welcome_board_is_gone() {
 /// transaction.
 #[tokio::test]
 async fn concurrent_onboarding_stores_the_templates_once() {
-    let ts = Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = with_templates().await;
     ts.app
         .store()
         .remove_builtin_templates()

@@ -16,11 +16,13 @@ import {
 } from './insights-attention.ts';
 import type { HorizonId, InsightsNames, Kpis } from './insights-math.ts';
 
-/** How the insights write a count, a share, any other number, a day and how far off it is. */
+/** How the insights write a count, a share, any other number, a span of days, a day and how far off it is. */
 export interface Formats {
   count: (value: number) => string;
   percent: (ratio: number) => string;
   number: (value: number) => string;
+  /** `4.5 days`, `1 day`. */
+  days: (value: number) => string;
   /** `Dec 13, 2026`: always with its year, so that it reads the same whenever it is read. */
   day: (date: CalendarDate) => string;
   /** `3 days ago`, `today`, `in 2 days`. */
@@ -34,12 +36,19 @@ export function formatsOf(locale: string): Formats {
   const count = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
   const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 });
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+  const days = new Intl.NumberFormat(locale, {
+    style: 'unit',
+    unit: 'day',
+    unitDisplay: 'long',
+    maximumFractionDigits: 1,
+  });
   const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
   const away = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
   return {
     count: (value) => (Number.isFinite(value) ? count.format(value) : DASH),
     percent: (ratio) => (Number.isFinite(ratio) ? percent.format(ratio) : DASH),
     number: (value) => (Number.isNaN(value) ? DASH : number.format(value)),
+    days: (value) => (Number.isFinite(value) ? days.format(value) : DASH),
     day: (date) => day.format(Date.parse(date)),
     daysAway: (days) => away.format(days, 'day'),
   };

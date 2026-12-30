@@ -46,6 +46,7 @@
 
   import { StudioDocument } from './studio-document.svelte.ts';
   import { keeps } from './studio-drafts.ts';
+  import { goToHeading } from './studio-jump.ts';
   import { studioKey } from './studio-keys.ts';
   import type { Heading } from './studio-outline.ts';
   import {
@@ -218,13 +219,13 @@
     });
   });
 
-  // The tabs kept for the browser tab: none of a diary or of the own space.
+  /** Keeps `list` as the browser tab's tabs: none of a diary or of the own space. */
+  function keepShown(list: readonly StudioTab[]): void {
+    const kept = list.filter((tab) => keepsOf(tab.containerId));
+    if (place) keepTabs(place, kept);
+  }
   $effect(() => {
-    if (place)
-      keepTabs(
-        place,
-        shown.filter((tab) => keepsOf(tab.containerId)),
-      );
+    keepShown(shown);
   });
 
   // The names of tabs whose documents are not open yet.
@@ -290,11 +291,7 @@
     const { tabs: rest, next } = withoutTab(shown, tab);
     tabs = rest;
     // Kept at once: closing the last tab, the studio goes before its effects would run again.
-    if (place)
-      keepTabs(
-        place,
-        rest.filter((each) => keepsOf(each.containerId)),
-      );
+    keepShown(rest);
     if (!sameTab(tab, active)) return;
     gone = tab;
     if (next) onOpenTab(next);
@@ -353,17 +350,7 @@
       inspectorOpen = false;
       await tick();
     }
-    if (doc?.kind === 'text') {
-      const field = document.querySelector<HTMLTextAreaElement>(
-        '[data-testid="studio-text-field"]',
-      );
-      field?.focus();
-      field?.setSelectionRange(heading.at, heading.at);
-      return;
-    }
-    const target = document.getElementById(`studio-block-${heading.at}`);
-    target?.scrollIntoView({ block: 'center' });
-    target?.focus({ preventScroll: true });
+    if (doc) goToHeading(heading, doc.kind === 'text' ? (doc.older?.text ?? doc.text) : undefined);
   }
 
   const containerTitle = $derived(containerOf(containerId)?.title);
@@ -452,9 +439,7 @@
           onTab={(tab: InspectorTab) => {
             inspectorTab = tab;
           }}
-          onJump={(heading: Heading) => {
-            void jump(heading);
-          }}
+          onJump={(heading: Heading) => void jump(heading)}
           onClose={() => {
             inspectorOpen = false;
           }}

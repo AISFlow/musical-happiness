@@ -7,7 +7,8 @@ use fvoci_model::{Block, BlockType, Container, ContainersAndBlocks, DuplicateAs}
 use fvoci_server::app::Device;
 use serde_json::{Value, json};
 
-use crate::common::{Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer};
+use crate::common::{Client, ROOT_WORKSPACE_ID, ROOT_WS, TestServer};
+use crate::templates::with_templates;
 
 /// 2026-12-31 20:00 UTC: the last evening of the year, and already the first morning
 /// of the next in Seoul.
@@ -84,12 +85,7 @@ async fn made_on_new_years_eve(
 /// time zone of their settings, or in UTC where the settings leave it to the device.
 #[tokio::test]
 async fn a_board_made_from_a_built_in_template_has_its_days_moved_to_the_makers_day() {
-    let ts = Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = with_templates().await;
     let schedule = template(&ts.client, "project-schedule").await;
     assert_eq!(
         schedule.properties["templateBaseDate"],
@@ -156,12 +152,7 @@ async fn a_board_made_from_a_built_in_template_has_its_days_moved_to_the_makers_
 /// template, keeps its days whenever it is made.
 #[tokio::test]
 async fn a_board_made_from_a_built_in_template_is_unmarked_and_its_copy_keeps_its_days() {
-    let ts = Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = with_templates().await;
     for key in ["welcome", "meeting-notes"] {
         let template = template(&ts.client, key).await;
         for mark in MARKS
@@ -229,12 +220,7 @@ async fn a_board_made_from_a_built_in_template_is_unmarked_and_its_copy_keeps_it
 /// of its days is thirty days after the day the template has.
 #[tokio::test]
 async fn a_welcome_board_has_its_days_moved_to_the_day_it_is_asked_for() {
-    let ts = Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = with_templates().await;
     let written = days_of(&ts.client, &template(&ts.client, "welcome").await.id).await;
     let user = ts.client.me().await;
     let board_id = ts
@@ -305,12 +291,7 @@ async fn schedule_days_made_at(
 /// name wins over the one the device says.
 #[tokio::test]
 async fn a_copy_has_the_day_in_the_zone_the_device_says_where_the_settings_leave_it() {
-    let ts = Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = with_templates().await;
     let schedule = template(&ts.client, "project-schedule").await;
     let made = async |client: &Client, zone: Option<&str>| {
         let device = Device::default().in_time_zone(zone);
@@ -355,12 +336,7 @@ async fn a_copy_has_the_day_in_the_zone_the_device_says_where_the_settings_leave
 /// the morning in Seoul, a day later than for a device that is in UTC or says nothing.
 #[tokio::test]
 async fn a_welcome_board_has_the_day_in_the_zone_the_device_says() {
-    let ts = Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = with_templates().await;
     let user = ts.client.me().await;
     let welcome_at = async |zone: Option<&str>| {
         let device = Device::default().in_time_zone(zone);
@@ -399,12 +375,7 @@ async fn a_welcome_board_has_the_day_in_the_zone_the_device_says() {
 async fn the_onboard_route_reads_the_time_zone_header_and_never_refuses_it() {
     use reqwest::header::HeaderValue;
 
-    let ts = Setup::native()
-        .with_templates()
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let ts = with_templates().await;
     let written = days_of(&ts.client, &template(&ts.client, "welcome").await.id).await;
     // The days the board is moved by: how far its first day is from the template's.
     let moved_by = async |header: Option<HeaderValue>| -> i64 {

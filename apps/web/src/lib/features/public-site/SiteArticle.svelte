@@ -4,9 +4,12 @@
   card open, the list of its cards. A reference in a body opens a page of the site; one
   to anything else was emptied by the server and is drawn as nothing to open.
 
-  Under a page are the steps to the ones read before and after it. Each heading has a
-  button that copies the link to its section, and an address that has one opens there.
-  On paper there is the site's title, the page's and its body, and nothing to press.
+  Under its title a page says how long it takes to read, and beside it are the buttons
+  that copy the page as Markdown and print it. Under the page are the steps to the ones
+  read before and after it. Each heading has a button that copies the link to its section,
+  and an address that has one opens there, as a page found by a search does at the section
+  it was found by. On paper there is the site's title, the page's and its body, and nothing
+  to press.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
@@ -22,10 +25,20 @@
   import { readingOrder, stepsFrom } from '$lib/logic/public-site-nav.ts';
   import type { SiteShell } from '$lib/state/site-reader.ts';
 
+  import SiteCopy from './SiteCopy.svelte';
   import SiteLinkRefused from './SiteLinkRefused.svelte';
   import SiteNeighbors from './SiteNeighbors.svelte';
+  import SiteOutline from './SiteOutline.svelte';
+  import SiteReading from './SiteReading.svelte';
   import { linkSections, type CopiedLink } from './section-links.ts';
-  import { headingsOf, revealHeading } from './site-outline.ts';
+  import {
+    headingElements,
+    headingsOf,
+    revealHeading,
+    sectionHolding,
+    type OutlineHeading,
+  } from './site-outline.ts';
+  import { pageMarkdown } from './site-reading.ts';
   import type { SiteEntry, SiteView } from './site-view.svelte.ts';
 
   interface Props {
@@ -86,6 +99,51 @@
     if (heading) revealHeading(body, heading);
   }
 
+  /**
+   * Scrolls to a section picked from the outline: at once for who asked for less motion, and
+   * for who enters the page from contents that covered it, with the focus.
+   */
+  function reveal(heading: OutlineHeading, entering = false): void {
+    const still = entering || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    revealHeading(body, heading, { behavior: still ? 'auto' : 'smooth', focused: entering });
+  }
+
+  /**
+   * Opens a page picked from the search at the section it was found by, once: at its top
+   * where the words are in its title or before its first heading.
+   */
+  function goToSought(drawn: HTMLElement): void {
+    const { page, sought } = view;
+    if (!page || sought?.id !== page.id) return;
+    view.sought = undefined;
+    const at = sectionHolding(page.body, sought.words);
+    if (at === undefined) window.scrollTo({ top: 0 });
+    else revealHeading(drawn, { at });
+  }
+
+  /** The page as Markdown, with the addresses that open its pages and its files elsewhere. */
+  function markdown(): string {
+    const { page } = view;
+    if (!page) return '';
+    const absolute = (address: string): string => new URL(address, location.origin).href;
+    return pageMarkdown(page.title || m.site_untitled(), page.body, {
+      person: () => m['centerPanel.unknown-user'](),
+      page: (id) => {
+        const entry = byId.get(id);
+        return entry && { title: entry.title || m.site_untitled(), href: absolute(hrefOf(id)) };
+      },
+      file: m.site_copy_file(),
+      image: m.site_copy_image(),
+      fileUrl: (id) => {
+        const url = view.fileUrl(slug, id);
+        return url === undefined ? undefined : absolute(url);
+      },
+    });
+  }
+
+  /** Whether the browser would not let the page open be copied. */
+  let refused = $state(false);
+
   /** The last link to a section that was asked for, while there is something to say of it. */
   let asked = $state.raw<CopiedLink | undefined>();
 
@@ -99,7 +157,9 @@
   function drawSections(drawn: HTMLElement): (() => void) | undefined {
     const id = view.page?.id;
     if (id === undefined) return undefined;
-    const unlink = linkSections(drawn, headings, {
+    const elements = headingElements(drawn);
+    const unfollow = view.sections.follow(drawn, headings, elements, reveal);
+    const unlink = linkSections(drawn, elements, headings, {
       // The address of the page itself: a site's own shows whichever page is its first.
       linkTo: (slug) => sectionLink(new URL(hrefOf(id), location.origin), slug),
       tell: (link) => {
@@ -107,7 +167,11 @@
       },
     });
     untrack(goToAddress);
-    return unlink;
+    return () => {
+      unfollow();
+      unlink();
+      refused = false;
+    };
   }
 </script>
 
@@ -151,6 +215,14 @@
           {#if view.page.icon}<span aria-hidden="true">{view.page.icon}</span>{/if}
           {view.page.title || m.site_untitled()}
         </h1>
+        <span data-print-hide>
+          <SiteCopy
+            {markdown}
+            onanswer={(copied: boolean) => {
+              refused = !copied;
+            }}
+          />
+        </span>
         <IconButton
           label={m.public_site_print()}
           data-testid="site-print"
@@ -162,7 +234,11 @@
           <PrinterIcon />
         </IconButton>
       </div>
-      <div class="body" bind:this={body} {@attach drawSections}>
+      <SiteReading body={view.page.body} sections={headings.length} />
+      {#if refused}
+        <p class="lead" role="alert" data-print-hide>{m.site_copy_refused()}</p>
+      {/if}
+      <div class="body" bind:this={body} {@attach drawSections} {@attach goToSought}>
         <BodyView doc={view.page.body} {references} {files}>
           {#snippet empty()}
             <p class="lead">{m.site_empty_page()}</p>
@@ -183,21 +259,7 @@
   </article>
   {#if headings.length > 1}
     <aside class="site-outline" aria-label={m.site_on_this_page()} data-print-hide>
-      <p class="site-outline-title">{m.site_on_this_page()}</p>
-      <ul role="list">
-        {#each headings as heading (heading.at)}
-          <li style:--indent={Math.max(0, heading.level - 1)}>
-            <button
-              type="button"
-              onclick={() => {
-                revealHeading(body, heading, 'smooth');
-              }}
-            >
-              {heading.text}
-            </button>
-          </li>
-        {/each}
-      </ul>
+      <SiteOutline {headings} reading={view.sections.reading} onpick={reveal} />
     </aside>
   {/if}
 </div>
@@ -247,6 +309,9 @@
   /* A heading scrolled to stays clear of the site's bar (3.5rem, sticky). */
   .body :global(:is(h1, h2, h3)) {
     scroll-margin-block-start: 4.5rem;
+  }
+  .body :global(:is(h1, h2, h3):focus) {
+    outline: none;
   }
   /* As tall as a finger where it has to be, and the line of the heading no taller for it. */
   .body :global(.section-link) {
@@ -350,31 +415,6 @@
       overflow-y: auto;
       padding: 2rem 1rem;
       border-inline-start: 1px solid var(--border);
-    }
-    .site-outline-title {
-      margin-block-end: 0.5rem;
-      color: var(--muted-foreground);
-      font-size: 0.75rem;
-      font-weight: 500;
-    }
-    .site-outline ul {
-      display: grid;
-      gap: 2px;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-    .site-outline button {
-      inline-size: 100%;
-      padding: 0.25rem 0.5rem;
-      padding-inline-start: calc(0.5rem + var(--indent) * 0.75rem);
-      border-radius: 6px;
-      color: var(--muted-foreground);
-      text-align: start;
-    }
-    .site-outline button:hover {
-      background: var(--muted);
-      color: var(--foreground);
     }
     .cards {
       grid-template-columns: repeat(3, minmax(0, 1fr));

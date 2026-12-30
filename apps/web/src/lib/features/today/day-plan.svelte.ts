@@ -60,15 +60,17 @@ export class DayPlan {
   /**
    * Changes the plan: the one the browser has, which another tab may have changed with the word
    * of it (`storage`) still to come, or this page's own where it is not kept. It is written over
-   * nothing but what this page has read or written. False where the edit changed nothing.
+   * nothing but what this page has read or written. False where the edit changed nothing: then
+   * nothing is written, and another tab's plan is shown all the same (one too full to add to).
    */
   change(edit: (blocks: readonly TimeBlock[]) => readonly TimeBlock[]): boolean {
     const look = lookStored(this.#key);
     const theirs = this.kept && look.ok && look.text !== this.#seen;
     const latest = theirs ? planOf(look.text) : this.blocks;
     const next = edit(latest);
+    // The plan the edit was made to is the one shown, though nothing came of the edit.
+    if (theirs) [this.#seen, this.blocks] = [look.text, latest];
     if (next === latest) return false;
-    if (theirs) this.#seen = look.text;
     this.blocks = next;
     const text = next.length > 0 ? JSON.stringify(keptPlan(next)) : null;
     this.kept = look.ok && look.text === this.#seen && writeStored(this.#key, text);

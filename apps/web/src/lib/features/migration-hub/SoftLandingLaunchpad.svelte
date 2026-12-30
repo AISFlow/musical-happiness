@@ -1,7 +1,9 @@
 <!--
   Step 3 of the Soft-Landing Migration Wizard ("첫 3분 정착 런치패드"):
   direct 1-click links into every newly created Wiki or Board, source-tailored
-  3-bullet workflow & shortcut tips, and clean expandable summary/warnings.
+  3-bullet workflow & shortcut tips, clean expandable summary/warnings, and a
+  checklist of what to verify, with the report of it all to download
+  (MigrationVerification.svelte).
 -->
 <script lang="ts">
   import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
@@ -15,13 +17,18 @@
   import { warningLine } from '$lib/state/spreadsheet-warning-words.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import { moduleLabelOf, summaryCountBadges, tipsForBridgeKey } from './concept-bridge.ts';
+  import { kindLabelOf, summaryCountBadges, tipsForBridgeKey } from './concept-bridge.ts';
+  import type { Inspected } from './migration-report.ts';
+  import MigrationVerification from './MigrationVerification.svelte';
 
   interface Props {
     workspaceId: string;
     /** The workspace's name, for whom an archive's members not in it were left out. */
     workspaceName: string;
     result: CommitMigrationResponse;
+    /** The dry run it was made from, and whether it went into the reader's own space. */
+    inspection: Inspected;
+    ownSpace: boolean;
     containerHref: (place: ContainerPlace) => string;
     onOpenContainer: (place: ContainerPlace) => void;
     onImportAnother: () => void;
@@ -31,6 +38,8 @@
     workspaceId,
     workspaceName,
     result,
+    inspection,
+    ownSpace,
     containerHref,
     onOpenContainer,
     onImportAnother,
@@ -80,14 +89,6 @@
       <ul class="divide-y border-y" data-testid="launchpad-containers">
         {#each result.createdContainers as item (item.id)}
           {@const place = { id: item.id, workspaceId, kind: item.kind }}
-          {@const kindTag =
-            item.kind === 'wiki'
-              ? moduleLabelOf('wiki')
-              : item.kind === 'diary'
-                ? moduleLabelOf('diary')
-                : item.kind === 'course'
-                  ? moduleLabelOf('course')
-                  : moduleLabelOf('board')}
           <li>
             <a
               href={containerHref(place)}
@@ -99,7 +100,7 @@
             >
               <span class="min-w-0 truncate">{item.title}</span>
               <span class="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-                <span class="rounded bg-muted px-1.5 py-0.5">{kindTag}</span>
+                <span class="rounded bg-muted px-1.5 py-0.5">{kindLabelOf(item.kind)}</span>
                 <ArrowRightIcon class="size-3.5 text-primary" aria-hidden="true" />
               </span>
             </a>
@@ -174,6 +175,15 @@
       })}
     </p>
   {/if}
+
+  <MigrationVerification
+    {result}
+    {inspection}
+    {ownSpace}
+    {workspaceId}
+    {workspaceName}
+    {containerHref}
+  />
 
   <div class="flex flex-wrap justify-between gap-2 border-t pt-4">
     <Button
