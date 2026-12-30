@@ -105,17 +105,20 @@ function leaveOutAnnotations(steps, papers) {
   for (const step of steps) step.annotations = step.annotations.filter((a) => !papers.has(a.itemKey));
 }
 
-// A batch is applied whole or not at all, and a 400 names each record it was refused for
-// (`/items/3/title`): those are left out and the rest is sent again. One that names no record
-// is about the request itself: null, and it fails the sync.
+// A batch is applied whole or not at all, and a 400 names each record it was refused for:
+// those are left out and the rest is sent again. One that names no record is about the request
+// itself: null, and it fails the sync. The server writes the whole path as one name of a JSON
+// pointer, its slashes escaped (`/items~13~1title`; `refuse` in `crates/model/src/refusal.rs`),
+// and `/items/3/title` is read as well.
 function withoutRefused(step, err, queue, skip) {
   const refused = new Set();
   for (const pointer of err.pointers ?? []) {
-    const [, field, at] = /^\/(items|annotations)\/(\d+)(?:\/|$)/.exec(pointer) ?? [];
+    const place = pointer.replaceAll("~1", "/");
+    const [, field, at] = /^\/(items|annotations)\/(\d+)(?:\/|$)/.exec(place) ?? [];
     const rec = field && step[field][Number(at)];
     if (!rec || refused.has(rec)) continue;
     refused.add(rec);
-    skip(field, rec, `was refused: ${err.message}`);
+    skip(field, rec, `was refused at ${place} (${err.message.slice(0, 200)})`);
   }
   if (!refused.size) return null;
   const papers = new Set(step.items.filter((rec) => refused.has(rec)).map((rec) => rec.itemKey));

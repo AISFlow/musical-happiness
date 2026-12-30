@@ -130,11 +130,12 @@ describe("sync batches stay under the request body limit", () => {
 describe("a batch the server refuses a record of", () => {
   beforeEach(() => syncMod.resetErrorNoticeState());
 
-  // As `check_bounds` refuses: the whole batch, naming every record it cannot take.
+  // As the server refuses (`check_bounds`): the whole batch, naming every field it cannot take,
+  // the path to each written as one escaped name.
   const refusing = (server, bad) => async (url, init) => {
     const sent = url.endsWith("/api/v1/library/sync") ? JSON.parse(init.body) : { items: [], annotations: [] };
     const errors = ["items", "annotations"].flatMap((field) =>
-      sent[field].flatMap((rec, i) => (bad.has(rec.annotationKey ?? rec.itemKey) ? [{ pointer: `/${field}/${i}/title` }, { pointer: `/${field}/${i}/tags` }] : [])));
+      sent[field].flatMap((rec, i) => (bad.has(rec.annotationKey ?? rec.itemKey) ? [{ pointer: `/${field}~1${i}~1title` }, { pointer: `/${field}/${i}/tags` }] : [])));
     if (!errors.length) return server.fetch(url, init);
     return new Response(JSON.stringify({ detail: "too long", errors }), { status: 400 });
   };
@@ -152,29 +153,27 @@ describe("a batch the server refuses a record of", () => {
     assert.equal(res.upsertedItems, 149, "every other paper got through");
     assert.deepEqual(sentAnnotations(server).sort(), ["ANN00000", "ANN00001", "ANN00003"]);
     assert.equal(server.batches.at(-1).cursorVersion, 9, "the last batch moves the cursor");
-    assert.equal(z.errors.filter((e) => /was refused: too long/.test(e.message)).length, 3, "each is logged once");
-    assert.equal(z.alerts.length, 1);
-    assert.equal(z.alerts[0].title, "FVOCI Sync: Left Out");
+    assert.equal(z.errors.filter((e) => /was refused at \/(items|annotations)\/\d+\/title \(too long\)/.test(e.message)).length, 3, "each is logged once");
+    assert.deepEqual(z.alerts.map((a) => a.title), ["FVOCI Sync: Left Out"]);
     assert.match(z.alerts[0].msg, /\nPaper 7\nPaper 120\nPaper \(annotations: 1\)$/);
 
     // Not recorded as sent, so they go again, and nothing else does.
     bad.clear();
-    const before = server.batches.length;
+    server.batches.length = 0;
     await syncMod.syncLibrary(z.env);
-    const again = server.batches.slice(before);
-    assert.deepEqual(again.flatMap((b) => b.items.map((i) => i.itemKey)).sort(), ["PAPER007", "PAPER120", "PARENT01"]);
-    assert.deepEqual(again.flatMap((b) => b.annotations.map((a) => a.annotationKey)).sort(), ["ANN00002", "ANNOFBAD"]);
+    assert.deepEqual(server.batches.flatMap((b) => b.items.map((i) => i.itemKey)).sort(), ["PAPER007", "PAPER120", "PARENT01"]);
+    assert.deepEqual(sentAnnotations(server).sort(), ["ANN00002", "ANNOFBAD"]);
     assert.equal(z.alerts.length, 1, "nothing left out is nothing said");
   });
 
-  it("names a dozen papers and counts the others, so that the notice fits a screen", async () => {
+  it("moves the cursor though it takes none, and the notice names a dozen papers to fit a screen", async () => {
     const papers = Array.from({ length: 30 }, (_, i) => regularItem({ id: 1000 + i, key: `PAPER${String(i).padStart(3, "0")}` }));
     const { z, server } = await longHighlights(0, { extra: papers });
-    z.env.fetch = refusing(server, new Set(papers.map((p) => p.key)));
-    const res = await syncMod.syncLibrary(z.env);
-    assert.equal(res.leftOut.length, 30);
+    z.env.fetch = refusing(server, new Set([...papers.map((p) => p.key), "PARENT01"]));
+    await syncMod.syncLibrary(z.env);
+    assert.deepEqual(server.batches.map((b) => [b.items.length, b.cursorVersion]), [[0, 9]]);
     assert.equal(z.alerts[0].msg.split("\n").length, 1 + 12 + 1);
-    assert.match(z.alerts[0].msg, /and 18 more$/);
+    assert.match(z.alerts[0].msg, /and 19 more$/);
   });
 
   it("fails the sync where the refusal names no record", async () => {
