@@ -10,22 +10,32 @@
 //! and size only the blocks touched by an update while keeping peak heap and per-doc
 //! memory small.
 
+mod element;
 mod totals;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use fvoci_model::{BODY_MAX_BYTES, BODY_MAX_NODES, Body, BodyError};
+#[cfg(test)]
+use fvoci_model::Body;
+use fvoci_model::{BODY_MAX_BYTES, BODY_MAX_NODES, BodyError};
+#[cfg(test)]
 use serde_json::json;
-use yrs::branch::Branch;
 use yrs::{
-    BranchID, ClientID, Doc, ID, IdSet, ReadTxn, Transact as _, Xml as _, XmlElementRef,
-    XmlFragment as _, XmlFragmentRef, XmlOut,
+    BranchID, ClientID, Doc, ID, IdSet, ReadTxn, Transact as _, XmlFragment as _, XmlFragmentRef,
+    XmlOut,
 };
+#[cfg(test)]
+use yrs::{Xml as _, XmlElementRef};
 
+use self::element::RootListCheck;
+pub(crate) use self::element::{element_id, project_and_validate_block};
 pub(crate) use self::totals::{BlockSummary, DocTotals, EmbedCounts, EmbedTotals, check_totals};
-use self::totals::{DOC_WRAPPER_BYTES, EMPTY_PARAGRAPH_BYTES, RunningTotals, document_json_bytes};
+#[cfg(test)]
+use self::totals::{DOC_WRAPPER_BYTES, EMPTY_PARAGRAPH_BYTES};
+use self::totals::{RunningTotals, document_json_bytes};
 use crate::FIELD;
-use crate::project::{json_size_of, project_element};
+#[cfg(test)]
+use crate::project::json_size_of;
 use crate::read::{self, Child};
 
 /// What a single in-place `apply_update` transaction changed in the document, captured
@@ -445,122 +455,6 @@ impl BlockCache {
             }
         }
         out.into_boxed_slice()
-    }
-}
-
-/// Projects and validates a single top-level `XmlElement` at depth 2 using
-/// [`fvoci_model::Body::parse`], returning its compact summary and file IDs while
-/// immediately dropping the temporary JSON tree.
-pub(crate) fn project_and_validate_block<T: ReadTxn>(
-    txn: &T,
-    element: &XmlElementRef,
-) -> Result<BlockEntry, BodyError> {
-    let (value, nodes, has_empty_row_text) = project_element(txn, element)?;
-    let wrapped = json!({"type": "doc", "content": [value]});
-    let parsed = Body::parse(wrapped)?;
-    match parsed {
-        None => Ok(BlockEntry {
-            summary: BlockSummary {
-                nodes: 1,
-                json_bytes: u32::try_from(EMPTY_PARAGRAPH_BYTES).unwrap_or(u32::MAX),
-                is_empty_paragraph: true,
-                has_empty_row_text,
-                embeds: EmbedCounts::default(),
-            },
-            file_ids: Box::new([]),
-        }),
-        Some(body) => {
-            let block_bytes = json_size_of(&body.document().0).saturating_sub(DOC_WRAPPER_BYTES);
-            let file_ids: Box<[String]> = body.file_ids().into_iter().map(str::to_owned).collect();
-            Ok(BlockEntry {
-                summary: BlockSummary {
-                    nodes: u32::try_from(nodes).unwrap_or(u32::MAX),
-                    json_bytes: u32::try_from(block_bytes).unwrap_or(u32::MAX),
-                    is_empty_paragraph: false,
-                    has_empty_row_text,
-                    embeds: EmbedCounts::from_body(&body),
-                },
-                file_ids,
-            })
-        }
-    }
-}
-
-/// Memoized classifier verifying that newly inserted `XmlElement`s belong to `root`'s
-/// sequence list (`parent_sub` is `None`) rather than a map entry (`parent_sub` is
-/// `Some(_)`), visiting each root-list item at most once across `apply_delta`.
-///
-/// In `yrs 0.28`, `Xml::parent()` returns `Some(XmlOut::Fragment(root))` for map entries
-/// attached to `root` as well as list children, whereas each `Branch` links sequence
-/// items (`parent_sub == None`) into `branch.start` and map entries into disjoint chains
-/// in `branch.map`. Walking `Siblings::next_back` until hitting either an already-cached
-/// (or already-confirmed) root-list element or the list's leftmost `XmlOut` and matching
-/// that head against `root.first_child()` distinguishes `branch.start` from every map
-/// chain (including multi-client concurrent map chains on the same key).
-#[derive(Default)]
-struct RootListCheck {
-    in_list: HashSet<ID>,
-    not_in_list: HashSet<ID>,
-}
-
-impl RootListCheck {
-    fn is_direct_list_child<T: ReadTxn>(
-        &mut self,
-        txn: &T,
-        cache: &BlockCache,
-        root: &XmlFragmentRef,
-        first_child_id: Option<&BranchID>,
-        id: ID,
-        element: &XmlElementRef,
-    ) -> bool {
-        if !matches!(element.parent(), Some(XmlOut::Fragment(parent)) if parent == *root) {
-            return false;
-        }
-        if cache.contains(&id) || self.in_list.contains(&id) {
-            return true;
-        }
-        if self.not_in_list.contains(&id) {
-            return false;
-        }
-        let mut visited = vec![id];
-        let mut leftmost = BranchID::Nested(id);
-        let mut siblings = element.siblings(txn);
-        while let Some(prev) = siblings.next_back() {
-            let prev_branch_id = prev.id();
-            if let BranchID::Nested(prev_id) = &prev_branch_id {
-                if matches!(prev, XmlOut::Element(_))
-                    && (cache.contains(prev_id) || self.in_list.contains(prev_id))
-                {
-                    self.in_list.extend(visited);
-                    return true;
-                }
-                if self.not_in_list.contains(prev_id) {
-                    self.not_in_list.extend(visited);
-                    return false;
-                }
-                if matches!(prev, XmlOut::Element(_)) {
-                    visited.push(*prev_id);
-                }
-            }
-            leftmost = prev_branch_id;
-        }
-        if first_child_id == Some(&leftmost) {
-            self.in_list.extend(visited);
-            true
-        } else {
-            self.not_in_list.extend(visited);
-            false
-        }
-    }
-}
-
-/// Returns the immutable nested [`ID`] of an XML element, or `None` for a root branch.
-#[must_use]
-pub(crate) fn element_id(element: &XmlElementRef) -> Option<ID> {
-    let branch: &Branch = element.as_ref();
-    match branch.id() {
-        BranchID::Nested(id) => Some(id),
-        BranchID::Root(_) => None,
     }
 }
 
