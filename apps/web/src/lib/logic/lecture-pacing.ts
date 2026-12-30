@@ -270,7 +270,10 @@ export interface PlannedUnit extends StudyUnit {
 export interface PlanSpan {
   readonly first: string;
   readonly last: string;
-  /** The most lectures, and the most minutes, that one of its days has. */
+  /**
+   * The most lectures, and the most minutes, that one of its days has: no minutes (0) where
+   * a lecture of a day with the most has no known length, as with a goal (`GoalTarget`).
+   */
   readonly peakLectures: number;
   readonly peakMinutes: number;
 }
@@ -300,12 +303,11 @@ function planSpan(
   const last = dates.at(-1);
   if (first === undefined || last === undefined) return undefined;
   const loads = [...days.values()].map((units) => studyLoad(units, pace));
-  return {
-    first,
-    last,
-    peakLectures: Math.max(...loads.map((load) => load.lectures)),
-    peakMinutes: Math.max(...loads.map((load) => load.minutes)),
-  };
+  const peakLectures = Math.max(...loads.map((load) => load.lectures));
+  const fullest = loads.filter((load) => load.lectures === peakLectures);
+  const isKnown = fullest.every(({ timed, lectures }) => timed === lectures);
+  const peakMinutes = isKnown ? Math.max(...loads.map((load) => load.minutes)) : 0;
+  return { first, last, peakLectures, peakMinutes };
 }
 
 /**
