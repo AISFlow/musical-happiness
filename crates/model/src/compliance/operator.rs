@@ -76,6 +76,7 @@ pub struct OperatorReasonRequest {
     /// Mandatory operator reason recorded in `operator_audit_log` (1-500 chars).
     pub reason: String,
 }
+
 /// Request to search data subject accounts via `POST /api/v1/operator/users/search`.
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]

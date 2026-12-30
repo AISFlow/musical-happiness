@@ -1,5 +1,6 @@
 //! The rollup itself: every expense into the sums of a trip, and the sums into the
-//! summary and the fewest transfers that settle it.
+//! summary and the transfers that settle it, at most one fewer than the people who owe
+//! or are owed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -299,10 +300,11 @@ fn exact_shares(
         .collect()
 }
 
-/// The fewest transfers that settle `nets` (by rank, as `balances`), largest debtor to
-/// largest creditor first. The nets are the unclamped `i128` ones and the amounts are held
-/// as magnitudes (`u128`), so no input negates or overflows; an amount is clamped into
-/// `i64` only where it is written out.
+/// The transfers that settle `nets` (by rank, as `balances`), largest debtor to largest
+/// creditor first: at most one fewer than the people who owe or are owed, which is not
+/// always the fewest there are. The nets are the unclamped `i128` ones and the amounts
+/// are held as magnitudes (`u128`), so no input negates or overflows; an amount is
+/// clamped into `i64` only where it is written out.
 fn minimize_transfers(
     balances: &[TripTravelerBalance],
     nets: &[i128],

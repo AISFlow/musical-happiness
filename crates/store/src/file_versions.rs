@@ -35,7 +35,7 @@ use crate::Store;
 use crate::containers;
 use crate::db::{Id, LockRank, Row, RowLock, Scope, SqlFragment};
 use crate::error::StoreError;
-use crate::loose_objects::{self};
+use crate::loose_objects;
 
 /// How many versions of a file the store keeps unless told otherwise.
 pub const DEFAULT_FILE_VERSIONS_KEPT: u32 = 50;

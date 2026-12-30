@@ -1,7 +1,7 @@
 //! What the operations of a [`BodyDoc`] give back: the document with an update taken,
 //! the document settled, a body made into one, and the counts of a state.
 
-// Named by the documentation of what the calls give back, as it was beside them.
+// Named only by the documentation of what the calls give back.
 #[cfg(doc)]
 use fvoci_model::Body;
 
