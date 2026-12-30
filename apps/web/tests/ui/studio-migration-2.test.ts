@@ -78,6 +78,15 @@ async function setGoal(target: string): Promise<void> {
 }
 
 describe("the studio's panel", () => {
+  it('says how long the document is with its thousands parted', async () => {
+    const [doc] = await opened({ 'a.md': 'word\n\n'.repeat(1234) });
+    drawer(doc);
+    const said = ['characters', 'words', 'paragraphs'].map(
+      (figure) => screen.getByTestId(`studio-stats-${figure}`).textContent,
+    );
+    expect(said).toEqual(['4,936', '1,234', '1,234']);
+  });
+
   it('finds headings by what is typed: Enter goes to the first, Escape empties the field first', async () => {
     const [doc] = await opened({ 'a.md': '# One\n\ntext\n\n## Two\n\n# Twofold\n' });
     const { onJump } = drawer(doc);

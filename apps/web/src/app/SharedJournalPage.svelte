@@ -57,6 +57,7 @@
   let knownTitles = $state.raw<Record<string, string | null>>({});
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- deduplication guard, not rendered
   const resolvingTitles = new Set<string>();
+  let timeline = $state<HTMLElement | null>(null);
   let listSeq = 0;
   let detailSeq = 0;
   let knownSeq = 0;
@@ -199,16 +200,27 @@
     }
   }
 
-  /** "Try again": once the rows are there it goes, and the focus it had is on the first of them. */
+  /**
+   * "Try again": once the rows are there it goes, and the focus it had is on the first of them;
+   * where none came, or the list was read anew meanwhile, on "Load more", or else on the timeline.
+   */
   async function retryMore(button: HTMLElement): Promise<void> {
     const focused = document.activeElement === button;
-    const loaded = entries.length;
+    const [seq, loaded] = [listSeq, entries.length];
     await loadMore();
     await tick();
-    const next = entries[loaded];
-    // On the page itself only where it went with the button: not where the reader took it since.
-    if (!focused || document.activeElement !== document.body || !next) return;
-    document.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(next.id)}"]`)?.focus();
+    if (!focused) return;
+    const row = seq === listSeq && entries[loaded]?.id;
+    const find = (selector: string) => timeline?.querySelector<HTMLElement>(selector);
+    for (const place of [
+      row && find(`[data-entry-id="${CSS.escape(row)}"]`),
+      find('[data-testid="journal-load-more"]:enabled'),
+      timeline,
+    ]) {
+      // On the page itself only where it went with the button: not where the reader took it since.
+      if (document.activeElement !== document.body) return;
+      if (place) place.focus();
+    }
   }
 
   $effect(() => {
@@ -293,6 +305,8 @@
   data-testid="shared-journal-page"
 >
   <aside
+    bind:this={timeline}
+    tabindex="-1"
     aria-label={m.journal_timeline_label()}
     class={narrow
       ? 'max-h-64 shrink-0 border-b bg-sidebar'

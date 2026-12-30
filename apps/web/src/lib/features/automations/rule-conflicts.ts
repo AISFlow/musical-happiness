@@ -168,6 +168,39 @@ class Reader {
     });
     return met?.[0];
   }
+
+  /** Whether one thing that happens to a card may set off both: what a trigger leaves open is any. */
+  mayFireBoth({ trigger: one }: ReadRule, { trigger: other }: ReadRule): boolean {
+    if (one.type === 'propertyChanged' && other.type === 'propertyChanged') {
+      return one.propertyId === other.propertyId && meet(one.to, other.to);
+    }
+    if (one.type === 'assigned' || one.type === 'unassigned') {
+      if (other.type === one.type) return meet(one.propertyId, other.propertyId);
+    }
+    // Of new cards, one trigger names those of a form, and the other names them or any.
+    if (one.type === other.type) return true;
+    return this.#setsOffToo(one, other) || this.#setsOffToo(other, one);
+  }
+
+  /** Whether what sets off `one` may put someone on the card or take them away, as `other` waits for. */
+  #setsOffToo(one: AutomationTrigger, other: AutomationTrigger): boolean {
+    if (other.type !== 'assigned' && other.type !== 'unassigned') return false;
+    switch (one.type) {
+      case 'cardCreated':
+        // A new card may have someone on it; it has nobody to lose.
+        return other.type === 'assigned';
+      case 'propertyChanged':
+        return this.#holdsPeople(one.propertyId) && meet(one.propertyId, other.propertyId);
+      case 'assigned':
+        // One person put in the place of another: only where the property holds one.
+        return [...this.#types].some(
+          ([id, type]) =>
+            type === 'person' && meet(one.propertyId, id) && meet(other.propertyId, id),
+        );
+      default:
+        return false;
+    }
+  }
 }
 
 /**
@@ -211,18 +244,6 @@ function askedOf(condition: AutomationCondition): string | undefined {
   return condition.type === 'assigneeIncludes' ? condition.userId : undefined;
 }
 
-/** Whether one thing that happens to a card may set off both: what a trigger leaves open is any. */
-function mayFireBoth({ trigger: one }: ReadRule, { trigger: other }: ReadRule): boolean {
-  if (one.type === 'propertyChanged' && other.type === 'propertyChanged') {
-    return one.propertyId === other.propertyId && meet(one.to, other.to);
-  }
-  if (one.type === 'assigned' || one.type === 'unassigned') {
-    return other.type === one.type && meet(one.propertyId, other.propertyId);
-  }
-  // Of new cards, one trigger names those of a form, and the other names them or any.
-  return one.type === other.type;
-}
-
 const meet = (one: string | null | undefined, other: string | null | undefined): boolean =>
   !one || !other || one === other;
 
@@ -237,7 +258,7 @@ function undo(one: Left, other: Left): boolean {
 function betweenTwo(reader: Reader, first: Reading, second: Reading): RuleNotice[] {
   const [one, other] = [first.rule, second.rule];
   const found: RuleNotice[] = [];
-  if (mayFireBoth(one, other) && !reader.neverBoth(one.conditions, other.conditions)) {
+  if (reader.mayFireBoth(one, other) && !reader.neverBoth(one.conditions, other.conditions)) {
     const propertyIds = [...second.left].flatMap(([propertyId, left]) => {
       const before = first.left.get(propertyId);
       return before && undo(before, left) ? [propertyId] : [];

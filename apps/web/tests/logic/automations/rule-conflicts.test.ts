@@ -192,7 +192,15 @@ describe('two rules set off alike', () => {
       [changed('status'), changed('due'), false],
       [anyone, owner, true],
       [{ ...owner, propertyId: 'team' }, owner, false],
-      [anyone, { type: 'unassigned' }, false],
+      // Another person in the place of the one of "owner" does both; "team" holds several.
+      [anyone, { type: 'unassigned' }, true],
+      [{ ...owner, propertyId: 'team' }, { type: 'unassigned' }, false],
+      [changed('owner'), owner, true],
+      [changed('team', 'u1'), { type: 'unassigned' }, true],
+      [changed('team'), owner, false],
+      [changed('status'), anyone, false],
+      [CREATED, anyone, true],
+      [CREATED, { type: 'unassigned' }, false],
       [CREATED, changed('due'), false],
     ] satisfies [AutomationTrigger, AutomationTrigger, boolean][]) {
       expect([one, other, both(one, other)]).toEqual([one, other, may]);

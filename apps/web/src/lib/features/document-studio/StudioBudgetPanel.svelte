@@ -120,15 +120,15 @@
   }}
 />
 
-{#snippet figure(name: string, value: string | number, testid: string)}
+{#snippet figure(name: string, value: string, testid: string)}
   <dt class="text-muted-foreground">{name}</dt>
   <dd class="text-right tabular-nums" data-testid="studio-stats-{testid}">{value}</dd>
 {/snippet}
 
 <dl class="stats grid gap-x-3 gap-y-1 text-sm" data-testid="studio-stats">
-  {@render figure(m.documentStudio_stats_characters(), stats.characters, 'characters')}
-  {@render figure(m.documentStudio_stats_words(), stats.words, 'words')}
-  {@render figure(m.documentStudio_stats_paragraphs(), stats.paragraphs, 'paragraphs')}
+  {@render figure(m.documentStudio_stats_characters(), count(stats.characters), 'characters')}
+  {@render figure(m.documentStudio_stats_words(), count(stats.words), 'words')}
+  {@render figure(m.documentStudio_stats_paragraphs(), count(stats.paragraphs), 'paragraphs')}
   {@render figure(
     m.viewer_studio_pages(),
     m.viewer_studio_pages_value({ count: count(length.pages) }),

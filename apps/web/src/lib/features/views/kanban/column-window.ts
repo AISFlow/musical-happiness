@@ -46,21 +46,6 @@ export function guessHeight(
   return 50 + rows * 34 + (rows > 0 ? 4 : 0) + (hasBadges ? 24 : 0);
 }
 
-/**
- * What `read` gives, or the list it gave before while that holds the very same cards: the board
- * groups its cards anew for a change to any of them, and what a column works out from its own
- * is then kept in every column but the one changed.
- */
-export function keptList<One>(read: () => readonly One[]): () => readonly One[] {
-  let kept: readonly One[] = [];
-  return () => {
-    const next = read();
-    const same = next.length === kept.length && next.every((one, at) => one === kept[at]);
-    if (!same) kept = next;
-    return kept;
-  };
-}
-
 /** How high each card is: as `measured`, or as its face is guessed to be. */
 export function heightsOf(
   cards: readonly Card[],

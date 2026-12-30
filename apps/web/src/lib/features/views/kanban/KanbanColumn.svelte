@@ -13,6 +13,7 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { BoardGroup } from '$lib/logic/group.ts';
+  import { keptList } from '$lib/logic/kept-list.ts';
   import type { Card, PropertyTemplate } from '$lib/logic/wire.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
 
@@ -27,7 +28,6 @@
     drawnRuns,
     guessHeight,
     heightsOf,
-    keptList,
     piecesOf,
     topsOf,
     watchColumnViewport,
@@ -136,6 +136,7 @@
 
   // ------------------------------------------------------------- window
 
+  /** The board groups its cards anew for a change to any: only a change to one of these counts here. */
   const cards = $derived.by(keptList(() => group.cards));
   const windowed = $derived(cards.length > WINDOW_FROM);
   let list = $state<HTMLElement | null>(null);

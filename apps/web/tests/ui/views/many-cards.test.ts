@@ -11,7 +11,6 @@ import { Whiteboard } from '$lib/features/canvas/whiteboard.svelte.ts';
 import {
   cardsBetween,
   drawnRuns,
-  keptList,
   piecesOf,
   topsOf,
 } from '$lib/features/views/kanban/column-window.ts';
@@ -23,6 +22,7 @@ import { ChartWindow, type WindowSource } from '$lib/features/views/gantt/chart-
 import { arrowsNear, BLOCK, chartPieces } from '$lib/features/views/gantt/chart-window.ts';
 import type { Bar } from '$lib/logic/gantt.ts';
 import { getVisibleAndHiddenGroups } from '$lib/logic/group.ts';
+import { keptList } from '$lib/logic/kept-list.ts';
 import { relationLink } from '$lib/logic/relations.ts';
 import { createCard, type Card } from '$lib/logic/wire.ts';
 
