@@ -16,7 +16,6 @@
 
   import PrinterIcon from '@lucide/svelte/icons/printer';
 
-  import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import BodyView from '$lib/editor/BodyView.svelte';
   import type { FileSource } from '$lib/editor/files.ts';
@@ -26,6 +25,7 @@
   import { readingOrder, stepsFrom } from '$lib/logic/public-site-nav.ts';
   import type { SiteShell } from '$lib/state/site-reader.ts';
 
+  import SiteCopy from './SiteCopy.svelte';
   import SiteLinkRefused from './SiteLinkRefused.svelte';
   import SiteNeighbors from './SiteNeighbors.svelte';
   import SiteOutline from './SiteOutline.svelte';
@@ -216,17 +216,10 @@
           {view.page.title || m.site_untitled()}
         </h1>
         <span data-print-hide>
-          <CopyButton
-            text={markdown()}
-            label={m.site_copy_markdown()}
-            iconOnly
-            variant="ghost"
-            testId="site-copy-markdown"
-            onCopied={() => {
-              refused = false;
-            }}
-            onFailed={() => {
-              refused = true;
+          <SiteCopy
+            {markdown}
+            onanswer={(copied: boolean) => {
+              refused = !copied;
             }}
           />
         </span>

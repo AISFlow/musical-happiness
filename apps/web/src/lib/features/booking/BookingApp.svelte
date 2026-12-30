@@ -20,15 +20,12 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
-  import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
-  import { bookingInvite } from '$lib/logic/booking-invite.ts';
   import type { CalendarDate } from '$lib/logic/dates.ts';
   import { displayDayLong, displayTime, type DisplayContext } from '$lib/logic/format.ts';
   import { regional } from '$lib/regional.ts';
-  import { fileName, saveBlob } from '$lib/save.ts';
   import { isBackendError } from '$lib/state/backend.ts';
   import type {
     BookingClaimed,
@@ -42,9 +39,10 @@
   import { Textarea } from '$lib/ui/textarea/index.js';
 
   import { slotText } from './booking-clock.ts';
-  import { BOOKING_LIMITS, guestProblem, isKnownZone } from './booking-slots.ts';
-  import { daysOnClocks, isSameZone, zonesToChoose } from './booking-zones.ts';
+  import { BOOKING_LIMITS, guestProblem } from './booking-slots.ts';
+  import { daysOnClocks, hostText, zonesToChoose } from './booking-zones.ts';
   import BookingDays from './BookingDays.svelte';
+  import BookingDone from './BookingDone.svelte';
 
   interface Props {
     /** The calls of a page's address, fetched with the page. */
@@ -76,8 +74,6 @@
   let problem = $state('');
   /** The slot booked, and the page as it was then. */
   let booked = $state.raw<{ claimed: BookingClaimed; email: string; of: PublicBookingPage }>();
-  /** The browser let the summary of the slot booked not be copied. */
-  let uncopied = $state(false);
   nameWindow(() => [page?.title || m.app_name()]);
 
   const days = $derived(page ? daysOnClocks(page.slots, context, page.timeZone) : []);
@@ -107,37 +103,6 @@
     heading.focus({ preventScroll: true });
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     heading.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' });
-  }
-
-  /**
-   * A slot on the clock of the host, whose hours are in `hostZone`; nothing where that is
-   * the clock shown, or one this browser cannot tell.
-   */
-  const hostText = (slot: OpenSlot, hostZone: string): string | undefined =>
-    isSameZone(hostZone, timeZone) || !isKnownZone(hostZone)
-      ? undefined
-      : m.book_host_time({ slot: slotText(slot, contextIn(hostZone)) });
-
-  /** The slot booked in words, on both clocks: nothing of who booked it, nor the page's address. */
-  function summaryOf({ claimed, of }: NonNullable<typeof booked>): string {
-    const slot = { start: claimed.slotStart, end: claimed.slotEnd };
-    return [of.title, slotText(slot, context), hostText(slot, claimed.timeZone)]
-      .filter(Boolean)
-      .join('\n');
-  }
-
-  /** Saves the invite of the slot booked. */
-  function saveInvite({ claimed, of }: NonNullable<typeof booked>): void {
-    const slot = { start: claimed.slotStart, end: claimed.slotEnd };
-    const said = [of.description, hostText(slot, claimed.timeZone)];
-    const invite = bookingInvite(
-      { id: claimed.id, title: of.title, description: said.filter(Boolean).join('\n\n'), ...slot },
-      Date.now(),
-    );
-    saveBlob(
-      new Blob([invite], { type: 'text/calendar;charset=utf-8' }),
-      fileName(of.title, '.ics', 'invite'),
-    );
   }
 
   let reading: AbortController | undefined;
@@ -189,7 +154,6 @@
         await bookings
       ).claim(token, { slotStart: slot.start, name: name.trim(), email: email.trim(), note });
       booked = { claimed, email: email.trim(), of };
-      uncopied = false;
       chosen = undefined;
       note = '';
     } catch (error) {
@@ -209,60 +173,18 @@
 {/snippet}
 
 <main
-  class="min-h-[calc(100dvh-var(--safe-top))] px-4 pt-8 pb-[calc(2rem+var(--safe-bottom))] sm:pt-12 sm:pb-[calc(3rem+var(--safe-bottom))]"
+  class="booking min-h-[calc(100dvh-var(--safe-top))] px-4 pt-8 pb-[calc(2rem+var(--safe-bottom))] sm:pt-12 sm:pb-[calc(3rem+var(--safe-bottom))]"
 >
   <div class="mx-auto grid w-full max-w-xl gap-6" data-testid="booking-page">
     {#if booked}
-      {@const done = booked}
-      {@const slot = { start: done.claimed.slotStart, end: done.claimed.slotEnd }}
-      {@const onHostClock = hostText(slot, done.claimed.timeZone)}
-      <div class="grid gap-3" role="status" data-testid="booking-booked">
-        <h1 class="text-2xl font-semibold tracking-tight">{m.book_booked_title()}</h1>
-        <p class="text-base break-words">
-          {m.book_booked({ slot: slotText(slot, context), email: done.email })}
-        </p>
-        {#if onHostClock}
-          <p class="text-sm text-muted-foreground" data-testid="booking-booked-host">
-            {onHostClock}
-          </p>
-        {/if}
-        <div class="flex flex-wrap gap-2">
-          <Button
-            class="min-h-touch"
-            data-testid="booking-invite"
-            onclick={() => {
-              saveInvite(done);
-            }}
-          >
-            {m.book_invite()}
-          </Button>
-          <CopyButton
-            text={summaryOf(done)}
-            label={m.book_copy()}
-            class="min-h-touch"
-            testId="booking-copy"
-            onCopied={() => {
-              uncopied = false;
-            }}
-            onFailed={() => {
-              uncopied = true;
-            }}
-          />
-          <Button
-            variant="outline"
-            class="min-h-touch"
-            onclick={() => {
-              booked = undefined;
-              void read();
-            }}
-          >
-            {m.book_another()}
-          </Button>
-        </div>
-        {#if uncopied}
-          <p class="text-sm text-destructive" role="alert">{m.book_copy_refused()}</p>
-        {/if}
-      </div>
+      <BookingDone
+        {...booked}
+        {context}
+        onanother={() => {
+          booked = undefined;
+          void read();
+        }}
+      />
     {:else if page}
       {@const shown = page}
       <header class="grid gap-2">
@@ -353,7 +275,7 @@
       {/if}
       {#if chosen}
         {@const slot = chosen}
-        {@const onHostClock = hostText(slot, shown.timeZone)}
+        {@const onHostClock = hostText(slot, context, shown.timeZone)}
         <form class="grid gap-3 rounded-lg border p-4" onsubmit={book} data-testid="booking-form">
           <div class="grid gap-1">
             <p class="font-medium">{slotText(slot, context)}</p>
@@ -432,7 +354,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
   /* A day jumped to, and a slot gone back to by keys, stay clear of that line. */
-  :global(:root:has([data-testid='booking-page'])) {
+  :global(:root:has(main.booking)) {
     scroll-padding-block-start: 5.5rem;
   }
   h3:focus {

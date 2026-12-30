@@ -8,7 +8,7 @@ import { dateOfInstant, type CalendarDate } from '$lib/logic/dates.ts';
 import { displayWeekday, type DisplayContext } from '$lib/logic/format.ts';
 import type { OpenSlot } from '$lib/state/booking-types.ts';
 
-import { startTexts, zoneText } from './booking-clock.ts';
+import { slotText, startTexts, zoneText } from './booking-clock.ts';
 import { isKnownZone, slotsByDay, zoneChoices } from './booking-slots.ts';
 
 /** A zone of each clock many people live by, from the west to the east. */
@@ -68,7 +68,7 @@ function resolvedName(timeZone: string): string {
  * that has `Temporal` may give each back as it is (Safari does), and compares them there;
  * one that has not gives one name for both.
  */
-export function isSameZone(one: string, other: string): boolean {
+function isSameZone(one: string, other: string): boolean {
   if (one === other) return true;
   try {
     return moment
@@ -110,6 +110,22 @@ export function zonesToChoose(
   };
 }
 
+/** The clock of the host, in `hostZone`; none where it is the guest's, or one not known here. */
+const hostClock = (guest: DisplayContext, hostZone: string): DisplayContext | undefined =>
+  isSameZone(hostZone, guest.timeZone) || !isKnownZone(hostZone)
+    ? undefined
+    : { ...guest, timeZone: hostZone };
+
+/** A slot on the clock of the host; nothing where that is the clock the `guest` reads. */
+export function hostText(
+  slot: OpenSlot,
+  guest: DisplayContext,
+  hostZone: string,
+): string | undefined {
+  const host = hostClock(guest, hostZone);
+  return host && m.book_host_time({ slot: slotText(slot, host) });
+}
+
 /** A free slot as its button tells it. */
 export interface SlotOnClocks {
   readonly slot: OpenSlot;
@@ -131,17 +147,14 @@ export function daysOnClocks(
   guest: DisplayContext,
   hostZone: string,
 ): DayOfSlots[] {
-  const host =
-    isSameZone(hostZone, guest.timeZone) || !isKnownZone(hostZone)
-      ? undefined
-      : { ...guest, timeZone: hostZone };
+  const host = hostClock(guest, hostZone);
   // By the host's own days: the hour that comes twice there may be on two days of the guest's.
   const hostStarts = new Map(
     host && slotsByDay(slots, hostZone).flatMap(({ slots: ofDay }) => [...startTexts(ofDay, host)]),
   );
   return slotsByDay(slots, guest.timeZone).map(({ day, slots: ofDay }) => {
     const guestStarts = startTexts(ofDay, guest);
-    const hostText = ({ start }: OpenSlot): string | undefined => {
+    const hostStart = ({ start }: OpenSlot): string | undefined => {
       const time = hostStarts.get(start);
       const on = dateOfInstant(start, hostZone);
       if (time === undefined || on === day) return time;
@@ -152,7 +165,7 @@ export function daysOnClocks(
       slots: ofDay.map((slot) => ({
         slot,
         guest: guestStarts.get(slot.start) ?? '',
-        host: host && hostText(slot),
+        host: host && hostStart(slot),
       })),
     };
   });

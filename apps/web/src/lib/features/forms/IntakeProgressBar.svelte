@@ -29,8 +29,8 @@
     data-testid="intake-progress"
   >
     <div
-      class="h-full rounded-full bg-primary transition-[width] duration-200 motion-reduce:transition-none"
-      style:width="{progress.percent}%"
+      class="given h-full rounded-full bg-primary transition-[width] duration-200 motion-reduce:transition-none"
+      style:--given="{progress.percent}%"
     ></div>
   </div>
   <!-- The bar says it to a screen reader. -->
@@ -47,5 +47,8 @@
     padding-block: 0.5rem;
     background: var(--background);
     font-variant-numeric: tabular-nums;
+  }
+  .given {
+    inline-size: var(--given);
   }
 </style>

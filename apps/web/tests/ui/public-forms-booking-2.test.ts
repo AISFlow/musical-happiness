@@ -27,7 +27,9 @@ import { drawn, openSite } from './public-site/site.support.ts';
 const HOUR = 3_600_000;
 const scrolled: string[] = [];
 const copied: string[] = [];
-let copies = true;
+/** What the browser answers a copy. */
+let copies = () => Promise.resolve();
+const refuses = () => Promise.reject(new DOMException('no', 'NotAllowedError'));
 const click = (testId: string) => fireEvent.click(screen.getByTestId(testId));
 const type = (testId: string, value: string) =>
   fireEvent.input(screen.getByTestId(testId), { target: { value } });
@@ -35,14 +37,13 @@ const type = (testId: string, value: string) =>
 beforeEach(() => {
   scrolled.length = 0;
   copied.length = 0;
-  copies = true;
+  copies = () => Promise.resolve();
   Element.prototype.scrollIntoView = function (this: Element) {
     scrolled.push(this.textContent.trim());
   };
   const writeText = (written: string) => {
-    if (!copies) return Promise.reject(new DOMException('no', 'NotAllowedError'));
     copied.push(written);
-    return Promise.resolve();
+    return copies();
   };
   vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
 });
@@ -68,13 +69,20 @@ describe('a page of a published site', () => {
     expect(screen.getByTestId('site-reading')).toHaveTextContent('1 min read 24 words 6 sections');
     await click('site-copy-markdown');
     expect(copied[0]).toMatch(/^# Welcome\n\n## Monday\n\nRead for Monday\.\n/);
-    copies = false;
+    copies = refuses;
     await click('site-copy-markdown');
     expect(await screen.findByRole('alert')).toHaveTextContent('did not let the page be copied');
+    // Neither what was said of a page nor an answer that comes late is of the next one.
+    const late = held<undefined>();
+    copies = () => late.promise;
     for (const other of ['Policies', 'Welcome']) {
       await fireEvent.click(screen.getByRole('link', { name: other, hidden: true }));
       await drawn(other);
+      expect(screen.queryByRole('alert')).toBeNull();
+      if (other === 'Policies') await click('site-copy-markdown');
     }
+    late.refuse(new Error('no'));
+    await new Promise(requestAnimationFrame);
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -373,11 +381,16 @@ describe('a booking page', () => {
 
     const slot = screen.getByRole('button', { name: '20:00' });
     expect(slot).toHaveAccessibleDescription('Host Mon, 10:00');
-    await fireEvent.click(slot);
-    await type('booking-name', 'Ada');
-    await type('booking-email', 'ada@example.com');
-    await fireEvent.submit(screen.getByTestId('booking-form'));
-    await fireEvent.click(await screen.findByTestId('booking-copy'));
+    const book = async (at: string) => {
+      await fireEvent.click(await screen.findByRole('button', { name: at }));
+      await type('booking-name', 'Ada');
+      await type('booking-email', 'ada@example.com');
+      await fireEvent.submit(screen.getByTestId('booking-form'));
+      await fireEvent.click(await screen.findByTestId('booking-copy'));
+    };
+    const late = held<undefined>();
+    copies = () => late.promise;
+    await book('20:00');
     expect(copied).toEqual([
       [
         'Office hours',
@@ -385,6 +398,14 @@ describe('a booking page', () => {
         'Host’s time: Monday, December 14, 10:00–10:30, Asia/Seoul (GMT+9)',
       ].join('\n'),
     ]);
+
+    // Refused once another slot is booked, whose copy was not.
+    await fireEvent.click(screen.getByRole('button', { name: 'Book another time' }));
+    copies = () => Promise.resolve();
+    await book('01:00');
+    late.refuse(new Error('no'));
+    await new Promise(requestAnimationFrame);
+    expect(screen.queryByText(/did not let/)).toBeNull();
   });
 
   it('gives its host the slots booked narrowed, and saves the ones left', async () => {
