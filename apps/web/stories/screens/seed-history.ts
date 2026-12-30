@@ -1,7 +1,7 @@
 /**
  * What the reader did on the days before the story's: twelve weeks of their routines, and
- * flashcards gone over so far apart that each comes back on a day of its own. Both are written
- * through the app's own calls, with the world's clock set back to the day of each.
+ * flashcards gone over well or badly, which come back spread over the next month. Both are
+ * written through the app's own calls, with the world's clock set back to the day of each.
  */
 import { addDays, dateOfInstant } from '$lib/logic/dates.ts';
 import type { FsrsRating } from '$lib/state/fsrs-types.ts';

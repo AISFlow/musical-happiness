@@ -91,8 +91,8 @@ function buildJournalEntries(locale: StoryLocaleCode): StoredBlock[] {
         paragraph(
           bi(
             locale,
-            'Verified 90rem two-column transition for Today Hub and pane header controls. #responsive [[System Architecture]]',
-            '90rem 기준 오늘 허브 2열 전환과 패널 헤더 컨트롤을 검증했습니다. #responsive [[시스템 아키텍처]]',
+            'Verified 90rem two-column transition for Today Hub and pane header controls. #responsive [[FVOCI Architecture Overview]]',
+            '90rem 기준 오늘 허브 2열 전환과 패널 헤더 컨트롤을 검증했습니다. #responsive [[FVOCI 아키텍처 개요]]',
           ),
         ),
       ),
@@ -112,8 +112,8 @@ function buildJournalEntries(locale: StoryLocaleCode): StoredBlock[] {
         paragraph(
           bi(
             locale,
-            'Disabled external geo tile lookups and cross-tab channels inside static preview worlds. #offline [[System Architecture]]',
-            '정적 프리뷰 월드에서 외부 지도 타일 요청과 탭 간 채널을 비활성화했습니다. #offline [[시스템 아키텍처]]',
+            'Disabled external geo tile lookups and cross-tab channels inside static preview worlds. #offline [[FVOCI Architecture Overview]]',
+            '정적 프리뷰 월드에서 외부 지도 타일 요청과 탭 간 채널을 비활성화했습니다. #offline [[FVOCI 아키텍처 개요]]',
           ),
         ),
       ),

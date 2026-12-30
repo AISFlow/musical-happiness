@@ -137,9 +137,9 @@ export const Gantt: Story = {
   args: {
     route: boardRoute(STORY_VIEW_IDS.gantt),
     workspaceId: STORY_TEAM_WS_ID,
+    keep: keepBaseline,
     onReady: showCriticalPath,
   },
-  beforeEach: keepBaseline,
   play: async ({ canvasElement }) => {
     await waitForScreenReady(canvasElement);
     await waitForTestId(canvasElement, 'board-page');

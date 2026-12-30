@@ -41,8 +41,8 @@ for (const prefix of REQUIRED_GROUPS) {
 }
 
 /**
- * What a story opens its screen for, by the end of its id: seen at every viewport, and not
- * only on the page, as a pane the app hides on a narrow screen still is.
+ * What a story opens its screen for, by the end of its id: seen at every viewport, or scrolled
+ * to there, and not only on the page, as a pane the app hides on a narrow screen still is.
  */
 const SEEN_EVERYWHERE: Readonly<Record<string, readonly string[]>> = {
   '--offline-cached-notice': ['offline-cached-notice', 'offline-refused'],
@@ -63,7 +63,7 @@ const SEEN_EVERYWHERE: Readonly<Record<string, readonly string[]>> = {
   '--catalog-recap': ['catalog-recap-total', 'catalog-recap-export'],
   '--board-automations-dry-run': ['automation-dry-run-said'],
   '--migration-readiness': ['migration-scorecard', 'migration-score-status'],
-  '--journal-filter-matrix': ['journal-entry-view'],
+  '--journal-filter-matrix': ['journal-tag-filters', 'journal-timeline-seal-count'],
   '--journal-templates': ['journal-template-dialog'],
   '--today-learning': ['learning-pace-amounts', 'learning-item-position'],
   '--today-reviews': ['fsrs-forecast-recall', 'fsrs-forecast-detail'],
@@ -78,6 +78,18 @@ const SEEN_EVERYWHERE: Readonly<Record<string, readonly string[]>> = {
   '--public-site': ['site-reading'],
 };
 /**
+ * What the browser keeps for a story, or its opener brings it to, by the end of its id: there
+ * again once the toolbar switches the language, which draws the screen anew and plays nothing.
+ */
+const KEPT_IN_EACH_LANGUAGE: Readonly<Record<string, string>> = {
+  '--today-all': '[data-testid="plan-block"]',
+  '--today-learning': '[data-testid="learning-pace-amounts"]:has-text("1.4x")',
+  '--gantt': '[data-baseline]',
+  '--document-studio': '[data-testid="studio-goal-progress"]',
+  '--booking-page': '[data-testid="booking-slot-host"]',
+  '--course-schedule-planner': '[data-testid="plan-runtime"]:has-text("1.4x")',
+};
+/**
  * Chromium's word on the script Playwright puts in every new document for its trace, where the
  * document runs none: the page of a trip's passport, drawn anew as the story turns the private
  * notes off and on. Without a trace nothing is said, and the story asserts that the page itself
@@ -88,7 +100,9 @@ const TRACE_KEPT_OUT: Readonly<Record<string, readonly string[]>> = {
     "Blocked script execution in 'about:srcdoc' because the document's frame is sandboxed and the 'allow-scripts' permission is not set.",
   ],
 };
-for (const ending of [...Object.keys(SEEN_EVERYWHERE), ...Object.keys(TRACE_KEPT_OUT)]) {
+for (const ending of [SEEN_EVERYWHERE, KEPT_IN_EACH_LANGUAGE, TRACE_KEPT_OUT].flatMap(
+  Object.keys,
+)) {
   if (!screenStories.some((story) => story.id.endsWith(ending))) {
     throw new Error(`No screen story ends in ${ending}`);
   }
@@ -96,6 +110,28 @@ for (const ending of [...Object.keys(SEEN_EVERYWHERE), ...Object.keys(TRACE_KEPT
 
 function expectedStageOf(viewport: StoryViewport): 'compact' | 'medium' | 'expanded' {
   return viewport.tier === 'wide' ? 'expanded' : viewport.tier;
+}
+
+/**
+ * Whether a reader gets to `part`, run in the page: nothing cuts it off, or what it is in can be
+ * scrolled. `toBeVisible` holds as well for what lies past the edge of a frame that only clips.
+ */
+function isReachable(part: Element): boolean {
+  const { top, bottom } = part.getBoundingClientRect();
+  const isWithin = (from: number, to: number): boolean => top >= from - 1 && bottom <= to + 1;
+  const { scrollHeight, clientHeight } = document.documentElement;
+  let at = part;
+  // What is fixed is cut off by the window, and not by what it stands in.
+  while (getComputedStyle(at).position !== 'fixed') {
+    const box = at.parentElement;
+    if (!box) return scrollHeight > clientHeight || isWithin(0, clientHeight);
+    const { overflowY } = getComputedStyle(box);
+    if (/auto|scroll/.test(overflowY) && box.scrollHeight > box.clientHeight) return true;
+    const edge = box.getBoundingClientRect();
+    if (overflowY !== 'visible' && !isWithin(edge.top, edge.bottom)) return false;
+    at = box;
+  }
+  return isWithin(0, clientHeight);
 }
 
 /** How long no request may begin or end before the network has settled, as long as `networkidle` asks. */
@@ -230,7 +266,12 @@ for (const story of screenStories) {
         );
       }
       for (const testId of seen) {
-        await expect(page.getByTestId(testId), `${story.id} @ ${vp.id}`).toBeVisible();
+        const part = page.getByTestId(testId);
+        const where = `${story.id} @ ${vp.id}: ${testId}`;
+        await expect(part, where).toBeVisible();
+        await expect
+          .poll(() => part.evaluate(isReachable), { message: `${where} can be reached` })
+          .toBe(true);
       }
       if ((await page.getByTestId('top-bar').count()) > 0) {
         await expect
@@ -259,5 +300,33 @@ for (const story of screenStories) {
     expect(failedRequests, `${story.id}: failed requests`).toEqual([]);
     expect(badResponses, `${story.id}: HTTP >= 400`).toEqual([]);
     await assertNoBrowserErrors(errors, story.id);
+  });
+}
+
+for (const [ending, kept] of Object.entries(KEPT_IN_EACH_LANGUAGE)) {
+  test(`language switched: ${ending}`, async ({ page }, info) => {
+    const id = screenStories.find((story) => story.id.endsWith(ending))?.id ?? '';
+    const errors = browserErrors(page);
+    const [first, second] = info.project.name === 'ko-dark-390' ? ['ko', 'en'] : ['en', 'ko'];
+    await page.goto(`iframe.html?id=${id}&viewMode=story&globals=locale:${first}`);
+    await expect(page.locator('html')).toHaveAttribute('data-story-result', 'success', {
+      timeout: 15_000,
+    });
+    await expect(page.locator(kept).first()).toBeVisible();
+
+    // What the toolbar tells the preview; the screen drawn before it is marked, to tell the new one.
+    await page.evaluate((locale) => {
+      document.querySelector('[data-screen-ready]')?.setAttribute('data-before', '');
+      const { __STORYBOOK_ADDONS_CHANNEL__: channel } = globalThis as unknown as {
+        __STORYBOOK_ADDONS_CHANNEL__: { emit: (event: string, told: object) => void };
+      };
+      channel.emit('updateGlobals', { globals: { locale } });
+    }, second);
+    await expect(page.locator('[data-screen-ready="true"]:not([data-before])')).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.locator('html')).toHaveAttribute('lang', second);
+    await expect(page.locator(kept).first()).toBeVisible();
+    await assertNoBrowserErrors(errors, id);
   });
 }

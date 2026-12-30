@@ -9,6 +9,8 @@ import {
   inspectExport,
   openRecap,
   readsRecap,
+  readsTriage,
+  readsTrials,
   openTemplates,
   openTimeline,
   tryRules,
@@ -50,8 +52,8 @@ const meta = {
     route: { kind: 'course', workspaceId, courseId: STORY_CSAT_COURSE_ID, courseTab: 'schedule' },
     workspaceId,
     extras: { csatCourse: true, workload: true },
+    keep: () => keepLecturePace(STORY_CSAT_COURSE_ID, CSAT_PACE),
   },
-  beforeEach: () => keepLecturePace(STORY_CSAT_COURSE_ID, CSAT_PACE),
 } satisfies Meta<typeof ScreenShell>;
 
 export default meta;
@@ -78,7 +80,7 @@ export const CourseBulkLectureDialog: Story = {
 /** The two weeks ahead day by day, and several cards chosen to be changed at once. */
 export const MyWorkTriage: Story = {
   args: { route: { kind: 'my-work', workspaceId }, onReady: chooseCards },
-  play: shows(['my-work-horizon', 'my-work-batch-count', 'my-work-list']),
+  play: readsTriage,
 };
 
 /** The year of the catalog unfolded, its shelf narrowed by a region of it. */
@@ -98,13 +100,7 @@ export const BoardAutomationsDryRun: Story = {
     },
     onReady: tryRules,
   },
-  play: showsOver([
-    'automation-dry-run-said',
-    '[data-effect="set"] [data-side="before"]',
-    '[data-effect="set"] [data-side="after"]',
-    '[data-effect="commented"]',
-    '[data-verdict="disabled"]',
-  ]),
+  play: readsTrials,
 };
 
 /** A board of another tool read before it is brought in: how ready it is, and whose cards are whose. */
@@ -124,8 +120,8 @@ export const JournalFilterMatrix: Story = {
   ]),
 };
 
-/** What a new entry may start from: the record of an experiment, among others. */
+/** The sections an entry may be given: those of the record of an experiment, among others. */
 export const JournalTemplates: Story = {
   args: { route: JOURNAL, onReady: openTemplates },
-  play: showsOver(['journal-template-dialog', 'journal-template']),
+  play: showsOver(['[data-testid="journal-template-dialog"] [data-template="experiment"]']),
 };

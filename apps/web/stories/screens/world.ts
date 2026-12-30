@@ -56,8 +56,8 @@ import { seedRevisionBoard } from './seed-rnr-board.ts';
 import { seedWorkload } from './seed-workload.ts';
 import { createStoryAccount, createStoryPeople } from './story-account.ts';
 import { createStoryAssistant } from './story-assistant.ts';
+import { createStoryBoardAutomations } from './story-automations.ts';
 import {
-  createStoryBoardAutomations,
   createStoryBoardForms,
   createStoryBookings,
   seedWorkspaceTemplates,
@@ -143,7 +143,7 @@ export class StoryBackend extends MemoryBackend {
     this.#catalogsApi = createStoryCatalogsApi(locale);
     this.#readerApi = createStoryReaderApi(locale);
     this.#libraryApi = createStoryLibraryApi(locale);
-    this.#automationsApi = createStoryBoardAutomations(locale);
+    this.#automationsApi = createStoryBoardAutomations(world, locale);
     this.#formsApi = createStoryBoardForms(locale);
     this.#bookingsApi = createStoryBookings(locale);
     this.goals = () => Promise.resolve(this.#goalsApi);

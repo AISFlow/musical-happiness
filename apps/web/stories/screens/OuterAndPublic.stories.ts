@@ -2,7 +2,13 @@ import type { Meta, StoryObj } from '@storybook/svelte';
 
 import { forgetDraft } from '$lib/features/forms/intake-draft.ts';
 
-import { fillForm, keepLengthGoal, openLength, takeSlotFromLondon } from './flow-steps.ts';
+import {
+  fillForm,
+  keepLengthGoal,
+  openLength,
+  readsSite,
+  takeSlotFromLondon,
+} from './flow-steps.ts';
 import {
   STORY_PERSONAL_WS_ID,
   STORY_STUDIO_FILE_ID,
@@ -11,7 +17,7 @@ import {
 } from './ids.ts';
 import OuterScreen from './OuterScreen.svelte';
 import { STORY_FORM_TOKEN } from './outer-stubs.ts';
-import { shows, waitForSelector } from './wait.ts';
+import { shows } from './wait.ts';
 
 const meta = {
   title: 'Screens/06 Account, Public & Admin',
@@ -114,35 +120,32 @@ export const DocumentStudio: Story = {
       containerId: STORY_WIKI_ID,
       fileId: STORY_STUDIO_FILE_ID,
     },
+    keep: keepLengthGoal,
     onReady: openLength,
   },
-  beforeEach: keepLengthGoal,
   play: shows(['document-studio', 'studio-text-field', 'studio-stats-pages', 'studio-goal-bar']),
 };
 
 export const PublicSite: Story = {
   args: { screen: 'public-site' },
-  play: shows(['public-site', 'site-title', 'site-article', 'site-page-title', 'site-reading']),
+  play: readsSite,
 };
 
 export const IntakeForm: Story = {
-  args: { screen: 'intake-form' },
-  beforeEach: () => () => {
-    forgetDraft(STORY_FORM_TOKEN);
+  args: {
+    screen: 'intake-form',
+    // What was typed is a draft, which the form in the other language is not to find.
+    keep: () => () => {
+      forgetDraft(STORY_FORM_TOKEN);
+    },
+    onReady: fillForm,
   },
-  play: async (played) => {
-    await shows(['intake-page', '[data-testid="intake-page"] form'])(played);
-    await fillForm(played.canvasElement);
-    await waitForSelector(played.canvasElement, '[role="progressbar"][aria-valuenow="2"]');
-  },
+  play: shows(['intake-page', '[role="progressbar"][aria-valuenow="2"]']),
 };
 
 export const BookingPage: Story = {
-  args: { screen: 'booking-page' },
-  play: async (played) => {
-    await shows(['booking-page', 'booking-slot'])(played);
-    await takeSlotFromLondon(played.canvasElement);
-  },
+  args: { screen: 'booking-page', onReady: takeSlotFromLondon },
+  play: shows(['booking-page', 'booking-slot', 'booking-slot-host']),
 };
 
 export const SharedWiki: Story = {

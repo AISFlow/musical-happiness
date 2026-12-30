@@ -6,7 +6,7 @@
 import type { Meta, StoryObj } from '@storybook/svelte';
 import { expect, waitFor } from 'storybook/test';
 
-import { openForecast } from './flow-steps.ts';
+import { openForecast, readsPacedDay } from './flow-steps.ts';
 import { STORY_TEAM_WS_ID } from './ids.ts';
 import ScreenShell from './ScreenShell.svelte';
 import { keepLecturePace } from './seed-csat-course.ts';
@@ -34,8 +34,8 @@ export const TodayAll: Story = {
   args: {
     route: { kind: 'todayHub' },
     diaryWrittenToday: false,
+    keep: keepTodayPlan,
   },
-  beforeEach: keepTodayPlan,
   play: async ({ canvasElement }) => {
     await waitForScreenReady(canvasElement);
     await waitForTestId(canvasElement, 'today-hub-page');
@@ -75,19 +75,9 @@ export const TodayLearning: Story = {
   args: {
     route: { kind: 'learningToday', workspaceId: STORY_TEAM_WS_ID },
     workspaceId: STORY_TEAM_WS_ID,
+    keep: () => keepLecturePace('today', { speed: 1.4, bufferMin: 0 }),
   },
-  beforeEach: () => keepLecturePace('today', { speed: 1.4, bufferMin: 0 }),
-  play: shows(
-    [
-      'today-hub-page',
-      'learning-today-view',
-      'learning-overdue-section',
-      'learning-today-section',
-      '[data-testid="learning-overdue-section"] [data-testid="learning-item-position"]',
-      'learning-pace-amounts',
-    ],
-    ['learning-today-skeleton'],
-  ),
+  play: readsPacedDay,
 };
 
 /**

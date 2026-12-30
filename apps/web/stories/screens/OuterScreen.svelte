@@ -81,7 +81,9 @@
     workspaceId?: string;
     personalLocked?: boolean;
     emptyWorkspace?: boolean;
-    /** Opens what a story of the shell shows; `signal` aborts once the story is left. */
+    /** Writes what the browser keeps, before the screen is drawn; gives back what takes it away. */
+    keep?: () => () => void;
+    /** Opens what the story shows; `signal` aborts once the story is left. */
     onReady?: (root: HTMLElement, signal: AbortSignal) => Promise<void> | void;
   }
 
@@ -91,6 +93,7 @@
     workspaceId,
     personalLocked = false,
     emptyWorkspace = false,
+    keep,
     onReady,
   }: Props = $props();
 
@@ -132,10 +135,12 @@
     memory: true,
   });
 
-  const needsWorkspace = untrack(() => screen === 'org-admin' || screen === 'operator-admin');
+  let rootEl = $state.raw<HTMLElement>();
   let bundle = $state.raw<StoryWorldBundle | undefined>(undefined);
   let workspace = $state.raw<Workspace | undefined>(undefined);
-  let ready = $state(untrack(() => !needsWorkspace));
+  /** What the browser keeps is written: the screen may read it. */
+  let kept = $state(false);
+  let ready = $state(false);
 
   const openWorkspaces = $derived(
     (workspace?.workspaces ?? [])
@@ -149,42 +154,51 @@
   const sharedLoader = createStorySharedLoader(locale);
   const operatorApiLoader = () => Promise.resolve(createStoryOperatorAdminApi(locale));
 
+  /** The workspace the screens of an administrator are of. */
+  async function loadWorkspace(signal: AbortSignal): Promise<void> {
+    const created = createStoryWorld({ locale });
+    const made = new Workspace({
+      backend: created.backend,
+      locale: getLocale,
+      goneUserName: () => m.people_deleted_user(),
+    });
+    signal.addEventListener('abort', () => {
+      made.close();
+    });
+    bundle = created;
+    await created.seedAsync();
+    await made.load(STORY_TEAM_WS_ID);
+    signal.throwIfAborted();
+    workspace = made;
+  }
+
+  async function open(signal: AbortSignal): Promise<void> {
+    if (screen === 'org-admin' || screen === 'operator-admin') await loadWorkspace(signal);
+    await tick();
+    signal.throwIfAborted();
+    if (rootEl) await onReady?.(rootEl, signal);
+    signal.throwIfAborted();
+    ready = true;
+  }
+
   onMount(() => {
     if (screen === 'shell') return undefined;
-    let alive = true;
-    const isAlive = (): boolean => alive;
-    let made: Workspace | undefined;
-
-    if (needsWorkspace) {
-      const created = createStoryWorld({ locale });
-      made = new Workspace({
-        backend: created.backend,
-        locale: getLocale,
-        goneUserName: () => m.people_deleted_user(),
-      });
-      bundle = created;
-      created
-        .seedAsync()
-        .then(() => made?.load(STORY_TEAM_WS_ID))
-        .then(async () => {
-          if (!isAlive()) return;
-          workspace = made;
-          await tick();
-          if (isAlive()) ready = true;
-        })
-        .catch((error: unknown) => {
-          console.error('OuterScreen load failed:', error);
-        });
-    }
+    const shown = new AbortController();
+    const forgetKept = keep?.();
+    kept = true;
+    open(shown.signal).catch((error: unknown) => {
+      // What stops because the story was left is no failure of the one shown now.
+      if (!shown.signal.aborted) console.error('OuterScreen load failed:', error);
+    });
 
     return () => {
-      alive = false;
+      shown.abort();
       releaseOverlayEntries();
       viewing.forget();
       setFileSource({ url: () => undefined });
       setHangulSource(() => Promise.resolve(true));
       setRegionalSettings(DEFAULT_REGIONAL_SETTINGS);
-      made?.close();
+      forgetKept?.();
       forgetUnscoped();
       forgetUser(STORY_READER_ID);
     };
@@ -192,13 +206,16 @@
 </script>
 
 {#if screen === 'shell' && route}
-  <ScreenShell {route} {workspaceId} {personalLocked} {emptyWorkspace} {onReady} />
+  <ScreenShell {route} {workspaceId} {personalLocked} {emptyWorkspace} {keep} {onReady} />
 {:else}
   <div
+    bind:this={rootEl}
     class="min-h-dvh w-full bg-background text-foreground"
     data-screen-ready={ready ? 'true' : undefined}
   >
-    {#if screen === 'sign-in'}
+    {#if !kept}
+      <!-- Drawn once it can read what is kept for it. -->
+    {:else if screen === 'sign-in'}
       <SignInPage
         onSignIn={() => Promise.resolve()}
         onPasskeySignIn={() => Promise.resolve()}

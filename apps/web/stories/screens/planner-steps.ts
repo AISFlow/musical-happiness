@@ -65,6 +65,10 @@ export async function readsRedistribution({ canvasElement }: Played): Promise<vo
   const dialog = await waitForTestId(document, 'course-schedule-dialog');
   const pacing = await waitForTestId(dialog, 'schedule-pacing-card');
   await expect(await waitForTestId(pacing, 'pace-runtime')).toHaveTextContent('1.4x');
+  const buffer = await waitForSelector<HTMLSelectElement>(pacing, byId('lecture-buffer'));
+  await expect(buffer.selectedOptions[0]?.textContent.trim()).toBe(
+    bi(storyLocale(), '15m', '15분'),
+  );
   await expect(pacing.querySelectorAll(byId('pace-exam')).length).toBe(2);
   const now = await waitForTestId(dialog, 'redistribute-now-mine');
   const after = await waitForTestId(dialog, 'redistribute-after-mine');
@@ -108,13 +112,34 @@ export async function pasteSyllabus(root: HTMLElement, signal: AbortSignal): Pro
   reveal(totals);
 }
 
-/** Two chapters and six lectures are listed as read, ready to be made with one press. */
+/**
+ * Two chapters and six lectures are listed as read, ready to be made with one press: a length in
+ * whole minutes, the seconds rounded up, and questions counted as questions and not as time.
+ */
 export async function readsSyllabus({ canvasElement }: Played): Promise<void> {
   await waitForScreenReady(canvasElement);
   const dialog = await waitForTestId(document, 'bulk-lecture-dialog');
   await expect(dialog.querySelectorAll(byId('bulk-item')).length).toBe(
     SYLLABUS[storyLocale()].length,
   );
-  await expect((await waitForTestId(dialog, 'bulk-totals')).textContent).toMatch(/2.*6/);
+  const amounts = [...dialog.querySelectorAll('[data-kind="unit"]')].map((lecture) => [
+    lecture.querySelector<HTMLInputElement>(byId('bulk-item-amount'))?.value,
+    lecture.querySelector<HTMLSelectElement>(byId('bulk-item-unit'))?.value,
+  ]);
+  await expect(amounts).toEqual([
+    ['59', 'minutes'],
+    ['73', 'minutes'],
+    ['45', 'minutes'],
+    ['33', 'minutes'],
+    ['25', 'problems'],
+    ['18', 'minutes'],
+  ]);
+  await expect((await waitForTestId(dialog, 'bulk-totals')).textContent.trim()).toBe(
+    bi(
+      storyLocale(),
+      'Chapters 2 · Lectures 6 · Total 3h 48m',
+      '장 2개 · 강의 6개 · 총 시간 3시간 48분',
+    ),
+  );
   await expect(await waitForTestId(dialog, 'bulk-submit')).toBeEnabled();
 }

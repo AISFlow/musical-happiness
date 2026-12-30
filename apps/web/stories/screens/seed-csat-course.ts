@@ -261,7 +261,7 @@ export const CSAT_PACE: LecturePace = { speed: 1.4, bufferMin: 15 };
 
 /**
  * Keeps `pace` for a course, or for `today`, as the browser of a learner who set it there has it:
- * for a story's `beforeEach`; what it gives back takes it away again.
+ * for the `keep` of a story's shell; what it gives back takes it away again.
  */
 export function keepLecturePace(courseId: string, pace: LecturePace): () => void {
   const key = lecturePaceKey(STORY_READER_ID, courseId);
