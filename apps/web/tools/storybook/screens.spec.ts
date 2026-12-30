@@ -20,6 +20,7 @@ const REQUIRED_GROUPS = [
   'screens-04-',
   'screens-05-',
   'screens-06-',
+  'screens-07-',
 ] as const;
 
 const index = JSON.parse(
@@ -55,6 +56,26 @@ const SEEN_EVERYWHERE: Readonly<Record<string, readonly string[]>> = {
   '--academic-rnr-studio': ['rnr-progress', 'rnr-matrix'],
   '--ai-copilot-briefing': ['ai-qa-answer', 'workspace-ai-sources'],
   '--ai-copilot-save-briefing': ['ai-page-form', 'ai-page-preview'],
+  '--course-schedule-planner': ['course-schedule-tab', 'plan-runtime', 'lecture-speed'],
+  '--course-schedule-redistribute': ['schedule-pacing-card', 'redistribute-preview-mine'],
+  '--course-bulk-lecture-dialog': ['bulk-totals', 'bulk-preview'],
+  '--my-work-triage': ['my-work-horizon', 'my-work-batch-count'],
+  '--catalog-recap': ['catalog-recap-total', 'catalog-recap-export'],
+  '--board-automations-dry-run': ['automation-dry-run-said'],
+  '--migration-readiness': ['migration-scorecard', 'migration-score-status'],
+  '--journal-filter-matrix': ['journal-entry-view'],
+  '--journal-templates': ['journal-template-dialog'],
+  '--today-learning': ['learning-pace-amounts', 'learning-item-position'],
+  '--today-reviews': ['fsrs-forecast-recall', 'fsrs-forecast-detail'],
+  '--gantt': ['gantt-plan'],
+  '--reader': ['reader-highlights', 'reader-send-open'],
+  '--goals': ['goal-forecast', 'goal-linked'],
+  '--board-insights': ['insights-bottleneck', 'insights-aging-groups'],
+  '--board-automations': ['automation-notices'],
+  '--document-studio': ['studio-stats-pages', 'studio-goal-bar'],
+  '--intake-form': ['intake-progress'],
+  '--booking-page': ['booking-zones', 'booking-slot-host'],
+  '--public-site': ['site-reading'],
 };
 /**
  * Chromium's word on the script Playwright puts in every new document for its trace, where the
@@ -215,6 +236,12 @@ for (const story of screenStories) {
         await expect
           .poll(() => topBarFaults(page), { message: `${story.id} @ ${vp.id}: the top bar` })
           .toEqual([]);
+        // The frame of the app only clips: a story that scrolls it takes the bar off the screen.
+        const box = await page.getByTestId('top-bar').first().boundingBox();
+        expect(
+          box?.y,
+          `${story.id} @ ${vp.id}: the top bar is on the screen`,
+        ).toBeGreaterThanOrEqual(0);
       }
 
       await expect

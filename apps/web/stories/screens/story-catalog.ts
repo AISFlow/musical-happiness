@@ -2,6 +2,7 @@
  * Deterministic zero-network `CatalogsApi` stub with curated catalogs, rated
  * and tagged collection entries, and annual recap (zero remote cover URLs).
  */
+import { matchesQuery } from '$lib/features/catalog/catalog.ts';
 import type { Catalog, CatalogEntry, CatalogRecap, CatalogsApi } from '$lib/state/catalog-types.ts';
 
 import { STORY_NOW } from '../fixtures.ts';
@@ -210,12 +211,11 @@ export function createStoryCatalogsApi(locale: StoryLocaleCode): CatalogsApi {
     createCatalog: () => Promise.resolve(cafes),
     updateCatalog: () => Promise.resolve(cafes),
     deleteCatalog: () => Promise.resolve(),
-    listEntries: (_ws, query) => {
-      const filtered = query.catalogId
-        ? entries.filter((one) => one.catalogId === query.catalogId)
-        : entries;
-      return Promise.resolve({ entries: filtered, nextCursor: null });
-    },
+    listEntries: (_ws, query) =>
+      Promise.resolve({
+        entries: entries.filter((one) => matchesQuery(one, query)),
+        nextCursor: null,
+      }),
     createEntry: () => Promise.resolve(firstEntry),
     updateEntry: () => Promise.resolve(firstEntry),
     deleteEntry: () => Promise.resolve(),

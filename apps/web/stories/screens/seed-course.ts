@@ -257,6 +257,16 @@ function seedCourseScheduleAndEvents(world: World, locale: StoryLocaleCode): voi
         },
       ],
       [
+        STORY_COURSE_NODE_IDS.unitLifetimes,
+        {
+          unitId: STORY_COURSE_NODE_IDS.unitLifetimes,
+          completedAt: null,
+          plannedDate: null,
+          lastPosition: '24:15',
+          updatedAt: STORY_NOW - 2 * DAY,
+        },
+      ],
+      [
         STORY_COURSE_NODE_IDS.unitSqlx,
         {
           unitId: STORY_COURSE_NODE_IDS.unitSqlx,

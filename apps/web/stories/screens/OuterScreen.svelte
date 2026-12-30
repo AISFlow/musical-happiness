@@ -81,6 +81,8 @@
     workspaceId?: string;
     personalLocked?: boolean;
     emptyWorkspace?: boolean;
+    /** Opens what a story of the shell shows; `signal` aborts once the story is left. */
+    onReady?: (root: HTMLElement, signal: AbortSignal) => Promise<void> | void;
   }
 
   let {
@@ -89,6 +91,7 @@
     workspaceId,
     personalLocked = false,
     emptyWorkspace = false,
+    onReady,
   }: Props = $props();
 
   const locale: StoryLocaleCode = getLocale() === 'ko' ? 'ko' : 'en';
@@ -189,7 +192,7 @@
 </script>
 
 {#if screen === 'shell' && route}
-  <ScreenShell {route} {workspaceId} {personalLocked} {emptyWorkspace} />
+  <ScreenShell {route} {workspaceId} {personalLocked} {emptyWorkspace} {onReady} />
 {:else}
   <div
     class="min-h-dvh w-full bg-background text-foreground"

@@ -136,7 +136,7 @@ function storyReaderItems(
       isStarred: true,
       isArchived: false,
       tags: ['layout', 'css'],
-      highlightCount: 1,
+      highlightCount: 3,
       createdAt: STORY_NOW - 5 * HOUR,
       updatedAt: STORY_NOW - 5 * HOUR,
     },
@@ -203,6 +203,63 @@ function storyReaderItems(
   ];
 }
 
+/** What is marked in the open article: where each passage begins in it, its marks left out. */
+function storyHighlights(
+  locale: StoryLocaleCode,
+  itemId: string,
+  markdown: string,
+): ReaderHighlight[] {
+  const words = markdown.replace(/^(?:#+|>|-) /gm, '').replace(/[`\n]/g, '');
+  const marked: readonly Pick<ReaderHighlight, 'quoteText' | 'note' | 'color'>[] = [
+    {
+      quoteText: bi(
+        locale,
+        'Calm layouts keep scroll position, caret focus, and open overlays intact whenever a pane crosses a width boundary.',
+        '차분한 레이아웃은 패널 너비가 경계를 넘나들어도 스크롤 위치와 캐럿 포커스, 열린 오버레이를 그대로 유지합니다.',
+      ),
+      note: bi(
+        locale,
+        'Core principle for FVOCI pane transitions.',
+        'FVOCI 패널 전환의 핵심 원칙.',
+      ),
+      color: 'yellow',
+    },
+    {
+      quoteText: bi(
+        locale,
+        'Reserve 44px minimum touch targets in comfortable density.',
+        '넉넉 밀도에서는 최소 44px 터치 영역을 보장합니다.',
+      ),
+      note: bi(locale, 'Add to the review checklist.', '리뷰 점검표에 넣기.'),
+      color: 'green',
+    },
+    {
+      quoteText: bi(
+        locale,
+        'Keep side outlines docked at 1440px and wider.',
+        '1440px 이상 화면에서는 우측 목차를 고정 배치합니다.',
+      ),
+      note: '',
+      color: 'blue',
+    },
+  ];
+  return marked.map((one, index) => {
+    const startOffset = words.indexOf(one.quoteText);
+    return {
+      ...one,
+      id: `hl-reader-${index + 1}`,
+      itemId,
+      createdBy: STORY_READER_ID,
+      mine: true,
+      startOffset,
+      endOffset: startOffset + one.quoteText.length,
+      fsrsCardId: null,
+      createdAt: STORY_NOW - 2 * HOUR,
+      updatedAt: STORY_NOW - 2 * HOUR,
+    };
+  });
+}
+
 export function createStoryReaderApi(locale: StoryLocaleCode): ReaderApi {
   const feeds = storyFeeds(locale);
   const items = storyReaderItems(locale, feeds);
@@ -210,32 +267,7 @@ export function createStoryReaderApi(locale: StoryLocaleCode): ReaderApi {
   const [firstItem] = items;
   const byId = new Map(items.map((one) => [one.id, one]));
   const markdown = articleMarkdown(locale);
-  const quote = bi(
-    locale,
-    'Calm layouts keep scroll position, caret focus, and open overlays intact whenever a pane crosses a width boundary.',
-    '차분한 레이아웃은 패널 너비가 경계를 넘나들어도 스크롤 위치와 캐럿 포커스, 열린 오버레이를 그대로 유지합니다.',
-  );
-  const startOffset = locale === 'ko' ? 147 : 249;
-  const highlights: ReaderHighlight[] = [
-    {
-      id: 'hl-reader-1',
-      itemId: firstItem.id,
-      createdBy: STORY_READER_ID,
-      mine: true,
-      quoteText: quote,
-      note: bi(
-        locale,
-        'Core principle for FVOCI pane transitions.',
-        'FVOCI 패널 전환의 핵심 원칙.',
-      ),
-      color: 'yellow',
-      startOffset,
-      endOffset: startOffset + quote.length,
-      fsrsCardId: null,
-      createdAt: STORY_NOW - 2 * HOUR,
-      updatedAt: STORY_NOW - 2 * HOUR,
-    },
-  ];
+  const highlights = storyHighlights(locale, firstItem.id, markdown);
 
   return {
     feeds: () =>

@@ -10,6 +10,7 @@ import type {
   AutomationRun,
   AutomationSettings,
   BoardAutomations,
+  DryRunRule,
 } from '$lib/state/board-automation-types.ts';
 import type {
   BoardForm,
@@ -105,7 +106,54 @@ export function seedStoryAutomations(locale: StoryLocaleCode): Automation[] {
       conditions: [{ type: 'propertyNotEmpty', propertyId: 'due' }],
       actions: [{ type: 'notifyUsers', userIds: [STORY_READER_ID] }],
     },
+    {
+      // Of the same change as the first rule, and with another column: the list says they overlap.
+      id: 'auto-rule-p0-review',
+      boardId: STORY_BOARD_ID,
+      name: bi(locale, 'Have P0 cards reviewed first', 'P0 카드는 먼저 검토받기'),
+      enabled: true,
+      ownerId: STORY_READER_ID,
+      createdBy: STORY_MEMBER_MINJUN_ID,
+      createdAt: STORY_NOW - 2 * DAY,
+      updatedAt: STORY_NOW - DAY,
+      timeZone: 'Asia/Seoul',
+      trigger: { type: 'propertyChanged', propertyId: 'priority', to: 'p0' },
+      conditions: [],
+      actions: [
+        { type: 'moveToColumn', propertyId: 'status', optionId: 'review' },
+        { type: 'addComment', text: reviewComment(locale) },
+      ],
+    },
   ];
+}
+
+const reviewComment = (locale: StoryLocaleCode): string =>
+  bi(locale, 'Please review this one first.', '이 카드를 먼저 검토해 주세요.');
+
+/**
+ * What the rules would do to a card in the column `status`, were what each waits for to happen to
+ * it: the two of an urgent card run one after the other, the second on what the first left.
+ */
+function tried(
+  rules: readonly Automation[],
+  status: string,
+  locale: StoryLocaleCode,
+): DryRunRule[] {
+  const fires: Readonly<Record<string, DryRunRule['effects']>> = {
+    'auto-rule-p0-escalate': [
+      { type: 'set', propertyId: 'status', before: status, after: 'progress' },
+      { type: 'notified', userIds: [STORY_MEMBER_MINJUN_ID] },
+    ],
+    'auto-rule-p0-review': [
+      { type: 'set', propertyId: 'status', before: 'progress', after: 'review' },
+      { type: 'commented', text: reviewComment(locale) },
+    ],
+  };
+  return rules.map(({ id, name, enabled }) => {
+    const effects = enabled ? fires[id] : undefined;
+    const verdict = effects ? 'fires' : enabled ? 'conditionsUnmet' : 'disabled';
+    return { automationId: id, name, verdict, effects: effects ?? [] };
+  });
 }
 
 export function createStoryBoardAutomations(locale: StoryLocaleCode): BoardAutomations {
@@ -157,15 +205,8 @@ export function createStoryBoardAutomations(locale: StoryLocaleCode): BoardAutom
     },
     runs: (_ws, _boardId, automationId) =>
       Promise.resolve(automationId === sampleRun.automationId ? [sampleRun] : []),
-    dryRun: () =>
-      Promise.resolve(
-        rules.map((rule) => ({
-          automationId: rule.id,
-          name: rule.name,
-          verdict: rule.enabled ? 'fires' : 'disabled',
-          effects: [],
-        })),
-      ),
+    // Of a card still in the backlog, as the story tries them on one.
+    dryRun: () => Promise.resolve(tried(rules, 'backlog', locale)),
   };
 }
 

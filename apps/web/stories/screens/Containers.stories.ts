@@ -7,7 +7,7 @@
 import type { Meta, StoryObj } from '@storybook/svelte';
 import { expect, waitFor } from 'storybook/test';
 
-import { clickTrigger, refuseFullScreen, storyLocale } from './actions.ts';
+import { clickTrigger, refuseFullScreen, reveal, storyLocale } from './actions.ts';
 import {
   bi,
   STORY_COURSE_ID,
@@ -24,7 +24,13 @@ import {
   STORY_WIKI_PAGE_IDS,
 } from './ids.ts';
 import ScreenShell from './ScreenShell.svelte';
-import { SCREEN_TIMEOUT, waitForScreenReady, waitForSelector, waitForTestId } from './wait.ts';
+import {
+  SCREEN_TIMEOUT,
+  shows,
+  waitForScreenReady,
+  waitForSelector,
+  waitForTestId,
+} from './wait.ts';
 
 async function openWikiMobileTree(root: HTMLElement, signal: AbortSignal): Promise<void> {
   const screen = await waitForTestId(root, 'wiki-screen', signal);
@@ -82,12 +88,7 @@ export const WikiReading: Story = {
     },
     workspaceId: STORY_TEAM_WS_ID,
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'wiki-screen');
-    await waitForTestId(canvasElement, 'page-tree-panel');
-    await waitForSelector(canvasElement, '.ProseMirror h2');
-  },
+  play: shows(['wiki-screen', 'page-tree-panel', '.ProseMirror h2']),
 };
 
 /**
@@ -173,12 +174,7 @@ export const Course: Story = {
     },
     workspaceId: STORY_TEAM_WS_ID,
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'course-screen');
-    await waitForTestId(canvasElement, 'unit-tree-panel');
-    await waitForSelector(canvasElement, '.ProseMirror h2');
-  },
+  play: shows(['course-screen', 'unit-tree-panel', '.ProseMirror h2']),
 };
 
 /** Chronological journal with multi-day tagged timeline rail and rich open entry body. */
@@ -192,12 +188,7 @@ export const Journal: Story = {
     },
     workspaceId: STORY_TEAM_WS_ID,
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'journal-page');
-    await waitForTestId(canvasElement, 'journal-screen');
-    await waitForSelector(canvasElement, '.ProseMirror h2');
-  },
+  play: shows(['journal-page', 'journal-screen', '.ProseMirror h2']),
 };
 
 /**
@@ -273,7 +264,7 @@ export const TripExpensesBudget: Story = {
     onReady: async (root: HTMLElement, signal: AbortSignal) => {
       await clickTrigger(root, '[data-testid="trip-tab-money"]', signal);
       const meter = await waitForSelector(root, '[data-testid="trip-budget-meter"]', signal);
-      meter.scrollIntoView({ block: 'center' });
+      reveal(meter);
     },
   },
   play: async ({ canvasElement }) => {
@@ -357,15 +348,16 @@ export const TripEmpty: Story = {
     },
     workspaceId: STORY_TEAM_WS_ID,
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'trip-screen');
-    await waitForTestId(canvasElement, 'trip-stage');
-    await waitForTestId(canvasElement, 'trip-workbook-bar');
-    await waitForTestId(canvasElement, 'trip-template-xlsx');
-    await waitForTestId(canvasElement, 'trip-import-xlsx');
-    await waitForTestId(canvasElement, 'trip-workbook-bar-dismiss');
-    await waitForSelector(canvasElement, '.ProseMirror');
-    await expect(canvasElement.querySelector('[data-testid="trip-skeleton"]')).toBeNull();
-  },
+  play: shows(
+    [
+      'trip-screen',
+      'trip-stage',
+      'trip-workbook-bar',
+      'trip-template-xlsx',
+      'trip-import-xlsx',
+      'trip-workbook-bar-dismiss',
+      '.ProseMirror',
+    ],
+    ['trip-skeleton'],
+  ),
 };
