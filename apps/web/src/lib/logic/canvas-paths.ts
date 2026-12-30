@@ -10,6 +10,8 @@ import type { Point } from './viewport.ts';
 export interface Curve {
   readonly path: string;
   readonly middle: Point;
+  /** Where it starts, the two points it is bent by, and where it ends. */
+  readonly points: readonly [Point, Point, Point, Point];
 }
 
 /** The curve between the points `s` and `t`, bent by the handles `a` and `b`. */
@@ -18,7 +20,45 @@ function bezier(s: Point, a: Point, b: Point, t: Point): Curve {
   return {
     path: `M${s.x} ${s.y} C${a.x} ${a.y} ${b.x} ${b.y} ${t.x} ${t.y}`,
     middle: { x: mid('x'), y: mid('y') },
+    points: [s, a, b, t],
   };
+}
+
+/** In how many straight pieces a curve is gone along that leave it nowhere by more than `most`. */
+function piecesOf([s, a, b, t]: Curve['points'], most: number): number {
+  const bend = (one: Point, two: Point, three: Point): number =>
+    Math.hypot(one.x - 2 * two.x + three.x, one.y - 2 * two.y + three.y);
+  // A straight piece leaves a curve by an eighth of how fast it turns there, at most.
+  return Math.max(1, Math.ceil(Math.sqrt((6 * Math.max(bend(s, a, b), bend(a, b, t))) / 8 / most)));
+}
+
+/** Whether `at` is no farther than `reach` from the curve. */
+export function isNearCurve({ points }: Curve, at: Point, reach: number): boolean {
+  const [xs, ys] = [points.map(({ x }) => x), points.map(({ y }) => y)];
+  // The whole curve lies among its four points.
+  if (
+    at.x < Math.min(...xs) - reach ||
+    at.x > Math.max(...xs) + reach ||
+    at.y < Math.min(...ys) - reach ||
+    at.y > Math.max(...ys) + reach
+  ) {
+    return false;
+  }
+  const along = ([s = 0, a = 0, b = 0, t = 0]: number[], part: number): number => {
+    const left = 1 - part;
+    return left ** 3 * s + 3 * left ** 2 * part * a + 3 * left * part ** 2 * b + part ** 3 * t;
+  };
+  let [x, y] = [points[0].x, points[0].y];
+  const pieces = piecesOf(points, reach / 12);
+  for (let piece = 1; piece <= pieces; piece += 1) {
+    const [toX, toY] = [along(xs, piece / pieces), along(ys, piece / pieces)];
+    const [dx, dy] = [toX - x, toY - y];
+    const part = ((at.x - x) * dx + (at.y - y) * dy) / (dx * dx + dy * dy || 1);
+    const on = Math.min(1, Math.max(0, part));
+    if (Math.hypot(at.x - x - on * dx, at.y - y - on * dy) <= reach) return true;
+    [x, y] = [toX, toY];
+  }
+  return false;
 }
 
 /** The curve from `from` to `to`, sideways where one is beside the other, else down or up. */

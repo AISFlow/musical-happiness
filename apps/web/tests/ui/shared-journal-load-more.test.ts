@@ -102,6 +102,30 @@ it('keeps the rows loaded where more of them fail to come, and asks for the same
   expect(asked()).toEqual([undefined, 'a', 'a', 'a']);
 });
 
+it.each([
+  ['Load more', pageOf('A', 'b'), 'journal-load-more'],
+  ['the timeline', pageOf('A'), 'timeline'],
+  // Its rows are of the list before: a tag was pressed meanwhile.
+  ['the timeline, the list being read anew', undefined, 'timeline'],
+])('puts the focus on %s where asking again brings no row', async (_, page, place) => {
+  const { listEntries, more } = await opened();
+  listEntries.mockRejectedValueOnce(new Error('offline'));
+  await fireEvent.click(more);
+  const again = await screen.findByRole('button', { name: 'Try again' });
+  again.focus();
+  const reading = holdNext(listEntries);
+  await fireEvent.click(again);
+  if (!page) {
+    holdNext(listEntries);
+    await fireEvent.click(screen.getByTestId('journal-tag-filter'));
+  }
+  reading.answer(page ?? pageOf('B'));
+  await waitFor(() => {
+    expect(again).not.toBeInTheDocument();
+    expect(place === 'timeline' ? screen.getByRole('complementary') : more).toHaveFocus();
+  });
+});
+
 it('leaves the focus where the reader took it while the rows were asked for again', async () => {
   const { listEntries, more } = await opened();
   listEntries.mockRejectedValueOnce(new Error('offline'));

@@ -16,7 +16,7 @@
  * A row is counted for a drag (`at`) as the drag counts it: among the rows
  * of its group that are not being dragged.
  */
-import { drawnRuns, type Run } from '../kanban/column-window.ts';
+import { CARD_GAP, cardsBetween, drawnRuns, type Run } from '../kanban/column-window.ts';
 
 /** A table of more rows than this is drawn in part. */
 export const WINDOW_FROM = 80;
@@ -66,8 +66,16 @@ export interface TableLayout {
   rowCount: number;
 }
 
-export interface WindowInput {
+/** What says where every row is. */
+export interface PlaceInput {
   lists: readonly WindowList[];
+  /** How high a row is: a card's by its id, a heading `group:<list>`, an adding row `add:<list>`. */
+  height: (key: string) => number;
+  /** Where the first group starts, down the content: under the heading row. */
+  top: number;
+}
+
+export interface WindowInput extends PlaceInput {
   /** A row that adds a card to no group follows the groups. */
   looseAdd: boolean;
   /**
@@ -75,10 +83,6 @@ export interface WindowInput {
    * blanks: a short table stays as it always was.
    */
   windowed: boolean;
-  /** How high a row is: a card's by its id, a heading `group:<list>`, an adding row `add:<list>`. */
-  height: (key: string) => number;
-  /** Where the first group starts, down the content: under the heading row. */
-  top: number;
   /** The rows within this band of the content (in pixels, from its top) are drawn. */
   from: number;
   to: number;
@@ -88,103 +92,104 @@ export interface WindowInput {
   dragged: readonly string[];
 }
 
-/** The rows a band reaches, of rows starting at `y` with heights `heights`. */
-function reached(heights: readonly number[], y: number, from: number, to: number): Run {
-  let first = heights.length;
-  let end = heights.length;
-  let top = y;
-  for (const [index, height] of heights.entries()) {
-    const bottom = top + height;
-    if (first === heights.length && bottom > from) first = index;
-    if (top >= to) {
-      end = index;
-      break;
+/**
+ * Where each row of a group starts, down the content, and after them where the last ends. A
+ * scroll changes none of it: it is worked out anew only when a row or a height is another.
+ */
+export type RowTops = readonly number[];
+
+export function rowTops({ lists, height, top }: PlaceInput): RowTops[] {
+  let y = top;
+  return lists.map((list) => {
+    if (list.header) y += height(`group:${list.id}`);
+    const tops = [y];
+    for (const cardId of list.rows) {
+      y += height(cardId);
+      tops.push(y);
     }
-    top = bottom;
-  }
-  return { first, end: Math.max(first, end) };
+    if (list.add) y += height(`add:${list.id}`);
+    return tops;
+  });
 }
 
-/** The pieces of one group: its rows drawn, and blanks for the runs of the others. */
+const placesFound = new WeakMap<readonly string[], ReadonlyMap<string, number>>();
+
+/** Where each card stands in `rows`, found once for as long as they are the same array. */
+function placesIn(rows: readonly string[]): ReadonlyMap<string, number> {
+  const known = placesFound.get(rows);
+  if (known) return known;
+  const places = new Map(rows.map((cardId, index) => [cardId, index]));
+  placesFound.set(rows, places);
+  return places;
+}
+
+/** The runs of a group's rows that are drawn: those between `from` and `to`, and those near `pins`. */
+function runsOf(tops: RowTops, from: number, to: number, pins: readonly number[]): Run[] {
+  // Rows touch: the room a column leaves under each card is given back.
+  return drawnRuns(tops.length - 1, cardsBetween(tops, from - CARD_GAP, to), pins);
+}
+
+/**
+ * The pieces of one group: its rows drawn, and blanks for the runs of the others. `dragged`: the
+ * places of the rows being dragged, from the top.
+ */
 function piecesOf(
-  rows: readonly string[],
-  heights: readonly number[],
+  tops: RowTops,
   runs: readonly Run[] | undefined,
-  dragged: ReadonlySet<string>,
+  dragged: readonly number[],
   firstIndex: number,
 ): TablePiece[] {
+  const count = tops.length - 1;
   const pieces: TablePiece[] = [];
-  let at = 0;
-  let run = 0;
-  let blank: { index: number; height: number; rows: number } | undefined;
-  const close = (): void => {
-    if (!blank) return;
-    pieces.push({
-      kind: 'blank',
-      key: String(blank.index),
-      height: blank.height,
-      rows: blank.rows,
-    });
-    blank = undefined;
+  const blank = (key: string, first: number, end: number): void => {
+    const height = (tops[end] ?? 0) - (tops[first] ?? 0);
+    pieces.push({ kind: 'blank', key, height, rows: end - first });
   };
-  for (const [index, cardId] of rows.entries()) {
-    while (runs && (runs[run]?.end ?? Infinity) <= index) run += 1;
-    const current = runs?.[run];
-    const away = dragged.has(cardId);
-    if (!runs || (current && current.first <= index && index < current.end)) {
-      close();
-      pieces.push({ kind: 'row', index, at: away ? -1 : at, rowIndex: firstIndex + index });
-    } else {
-      blank ??= { index, height: 0, rows: 0 };
-      blank.height += heights[index] ?? 0;
-      blank.rows += 1;
+  let next = 0;
+  let above = 0;
+  for (const { first, end } of runs ?? [{ first: 0, end: count }]) {
+    if (runs && pieces.length === 0) blank('start', 0, first);
+    else if (first > next) blank(String(next), next, first);
+    for (let index = first; index < end; index += 1) {
+      while ((dragged[above] ?? count) < index) above += 1;
+      const at = dragged[above] === index ? -1 : index - above;
+      pieces.push({ kind: 'row', index, at, rowIndex: firstIndex + index });
     }
-    if (!away) at += 1;
+    next = end;
   }
-  close();
   if (!runs) return pieces;
-  const first = pieces[0]?.kind === 'blank' ? pieces.shift() : undefined;
-  const last = pieces.at(-1)?.kind === 'blank' ? pieces.pop() : undefined;
-  return [edge(first, 'start'), ...pieces, edge(last, 'end')];
+  if (pieces.length === 0) {
+    blank('start', 0, count);
+    next = count;
+  }
+  blank('end', next, count);
+  return pieces;
 }
 
-function edge(piece: TablePiece | undefined, key: 'start' | 'end'): TablePiece {
-  return piece?.kind === 'blank' ? { ...piece, key } : { kind: 'blank', key, height: 0, rows: 0 };
-}
-
-/** What the table draws: for each group its pieces, and where each row stands among all of them. */
-export function tableLayout(input: WindowInput): TableLayout {
-  const dragged = new Set(input.dragged);
-  const lists: ListLayout[] = [];
+/**
+ * What the table draws: for each group its pieces, and where each row stands among all of them.
+ * `tops`: where the rows are, where that is known from before.
+ */
+export function tableLayout(input: WindowInput, tops = rowTops(input)): TableLayout {
   // The heading row is the first row of the grid.
   let rowIndex = 2;
-  let y = input.top;
-  for (const list of input.lists) {
-    let headerIndex = 0;
-    if (list.header) {
-      headerIndex = rowIndex;
-      rowIndex += 1;
-      y += input.height(`group:${list.id}`);
-    }
-    const heights = list.rows.map((cardId) => input.height(cardId));
-    let runs: Run[] | undefined;
-    if (input.windowed) {
-      const inSight = reached(heights, y, input.from, input.to);
-      const at = new Map(list.rows.map((cardId, index) => [cardId, index]));
-      const pins = [...input.pins, ...input.dragged].map((cardId) =>
-        cardId === undefined ? -1 : (at.get(cardId) ?? -1),
-      );
-      runs = drawnRuns(list.rows.length, inSight, pins);
-    }
-    lists.push({
-      headerIndex,
-      pieces: piecesOf(list.rows, heights, runs, dragged, rowIndex),
-      addIndex: list.add ? rowIndex + list.rows.length : 0,
-    });
-    rowIndex += list.rows.length + (list.add ? 1 : 0);
-    for (const height of heights) y += height;
-    if (list.add) y += input.height(`add:${list.id}`);
-  }
+  const lists = input.lists.map((list, at): ListLayout => {
+    const headerIndex = list.header ? rowIndex : 0;
+    if (list.header) rowIndex += 1;
+    const places = placesIn(list.rows);
+    const placesOf = (cardIds: readonly (string | undefined)[]): number[] =>
+      cardIds.flatMap((cardId) => (cardId === undefined ? [] : (places.get(cardId) ?? [])));
+    const dragged = placesOf(input.dragged).sort((one, other) => one - other);
+    const rows = tops[at] ?? [0];
+    const runs = input.windowed
+      ? runsOf(rows, input.from, input.to, [...placesOf(input.pins), ...dragged])
+      : undefined;
+    const pieces = piecesOf(rows, runs, dragged, rowIndex);
+    rowIndex += list.rows.length;
+    const addIndex = list.add ? rowIndex : 0;
+    if (list.add) rowIndex += 1;
+    return { headerIndex, pieces, addIndex };
+  });
   const looseAddIndex = input.looseAdd ? rowIndex : 0;
   if (input.looseAdd) rowIndex += 1;
   return { lists, looseAddIndex, totalsIndex: rowIndex, rowCount: rowIndex };

@@ -24,6 +24,7 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import type { FileVersion } from '$lib/file-viewer/versions.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { keptList } from '$lib/logic/kept-list.ts';
   import type { Regional } from '$lib/logic/regional.ts';
   import { saveBlob } from '$lib/save.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -68,10 +69,13 @@
   // What is shown: an older version in the edited one's place, to be read, or what is edited.
   const blocks = $derived((doc.older ? doc.older.document : doc.document)?.blocks ?? []);
   const isText = $derived(doc.kind === 'text');
-  const texts = $derived(
-    isText
-      ? [doc.older?.text ?? doc.text]
-      : blocks.map((block, index) => (doc.older ? block.text : doc.blockText(index))),
+  /** The same list while it reads the same (saved, say): its sections and figures then stand. */
+  const texts = $derived.by(
+    keptList(() =>
+      isText
+        ? [doc.older?.text ?? doc.text]
+        : blocks.map((block, index) => (doc.older ? block.text : doc.blockText(index))),
+    ),
   );
   const sections = $derived(sectionsOf(isText, headingsOf(isText, blocks, texts), texts));
   const stats = $derived(statsOf(isText, texts));

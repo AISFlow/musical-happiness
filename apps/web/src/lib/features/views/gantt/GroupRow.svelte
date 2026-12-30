@@ -9,11 +9,19 @@
 
   import type { GroupLine } from './chart.svelte.ts';
 
-  let { line }: { line: GroupLine } = $props();
+  interface Props {
+    line: GroupLine;
+    /** Where the row stands among all of the list, while not all of them are drawn. */
+    place?: { at: number; of: number };
+  }
+
+  let { line, place }: Props = $props();
 </script>
 
 <li
   data-group={line.id}
+  aria-posinset={place?.at}
+  aria-setsize={place?.of}
   class="relative z-1 flex h-(--gantt-row) border-b border-border/60 bg-muted/50"
 >
   <div

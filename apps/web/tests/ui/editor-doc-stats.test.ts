@@ -45,6 +45,8 @@ describe('the numbers of a body', () => {
     ['Japanese and Chinese, by the letter', '計画を書く。中文', 8, 8, 7],
     ['a letter of two code units', 'ok 👍', 4, 3, 1],
     ['Hangul typed in parts', '한글'.normalize('NFD'), 2, 2, 1],
+    ['Latin with Hangul after it, by its spaces', 'Svelte5를 C++로 배포(CI)한다', 22, 20, 3],
+    ['Hangul beside an ideograph', '第3장 (끝)', 7, 6, 3],
   ])('counts %s', (_kind, value, characters, charactersWithoutSpaces, words) => {
     expect(read(paragraph(text(value)))).toMatchObject({
       characters,
@@ -69,6 +71,8 @@ describe('the numbers of a body', () => {
     expect(read(paragraph(text('가'.repeat(1240)))).minutes).toBe(3);
     expect(read(paragraph(text('word '.repeat(240)))).minutes).toBe(2);
     expect(read(paragraph(text('one'))).minutes).toBe(1);
+    // 220 words spelled out and 220 letters.
+    expect(read(paragraph(text('Svelte5를 '.repeat(220)))).minutes).toBe(2);
   });
 
   it('counts the tasks as the badge of a card does', () => {

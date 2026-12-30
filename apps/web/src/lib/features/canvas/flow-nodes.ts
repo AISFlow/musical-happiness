@@ -1,8 +1,9 @@
 /**
  * The elements of a canvas as Svelte Flow draws them: a node for each card
  * and item, an edge for each relation between two cards and each drawn
- * arrow. A node that did not change stays the same object, so that dragging
- * one element draws that one again and no other.
+ * arrow. A node or an edge that did not change stays the same object, so that
+ * dragging one element draws that one and its arrows again and no other, and
+ * selecting one draws that one: Svelte Flow asks whether it is the same object.
  */
 import type { Edge, Node, NodeHandle } from '@xyflow/svelte';
 import { Position } from '@xyflow/svelte';
@@ -106,23 +107,46 @@ export interface Use {
   readonly reached: boolean;
 }
 
-/** What a node is made of: the same parts make the same node. */
-type Parts = readonly [
-  content: Card | CanvasItem,
-  box: Box,
-  selected: boolean,
-  slide: number,
-  use: Use,
-];
-type Made = Map<string, { parts: Parts; node: CanvasFlowNode }>;
-
-function isSameParts(one: Parts, other: Parts): boolean {
-  return one.every((part, index) => {
-    if (index !== 1) return part === other[index];
-    const [a, b] = [one[1], other[1]];
-    return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
-  });
+/**
+ * What an element is made of: where it lies, or the two places a line goes between, and the
+ * rest. The same parts make the same element. The boxes are made anew each time, and are the
+ * same where they lie the same.
+ */
+interface Parts<Places extends readonly Box[], Rest extends readonly unknown[]> {
+  readonly boxes: Places;
+  readonly rest: Rest;
 }
+type NodeParts = Parts<
+  readonly [Box],
+  readonly [content: Card | CanvasItem, selected: boolean, slide: number, use: Use]
+>;
+type LineParts = Parts<
+  readonly [from: Box, to: Box],
+  readonly [edge: DrawnEdge | undefined, selected: boolean, use: Use, from: string, to: string]
+>;
+
+function isSameBox(one: Box, other: Box | undefined): boolean {
+  return (
+    one.x === other?.x &&
+    one.y === other.y &&
+    one.width === other.width &&
+    one.height === other.height
+  );
+}
+
+function isSame(
+  one: Parts<readonly Box[], readonly unknown[]>,
+  other: Parts<readonly Box[], readonly unknown[]>,
+): boolean {
+  return (
+    one.rest.every((part, index) => part === other.rest[index]) &&
+    one.boxes.every((box, index) => isSameBox(box, other.boxes[index]))
+  );
+}
+
+/** The elements made last, and the parts of each. */
+type MadeNodes = Map<string, { readonly parts: NodeParts; readonly element: CanvasFlowNode }>;
+type MadeLines = Map<string, { readonly parts: LineParts; readonly element: CanvasFlowEdge }>;
 
 /** The rectangle of every element drawn: a card's where it is laid, an item's own. */
 export function boxesOf(laid: ReadonlyMap<string, Point>, items: Items): Boxes {
@@ -132,7 +156,8 @@ export function boxesOf(laid: ReadonlyMap<string, Point>, items: Items): Boxes {
 }
 
 export class FlowNodes {
-  #made: Made = new Map();
+  #made: MadeNodes = new Map();
+  #lines: MadeLines = new Map();
   /** What the names of the hints begin with (CanvasView.svelte). */
   readonly #uid: string;
 
@@ -149,22 +174,25 @@ export class FlowNodes {
     isSelected: (id: string) => boolean,
     use: Use,
   ): CanvasFlowNode[] {
-    const made: Made = new Map();
+    const made: MadeNodes = new Map();
+    const order = new Map(slides.map((id, index) => [id, index + 1]));
     const make = (id: string, content: Card | CanvasItem, box: Box, slide: number) => {
-      const parts: Parts = [content, box, isSelected(id), slide, use];
+      const parts: NodeParts = { boxes: [box], rest: [content, isSelected(id), slide, use] };
       const was = this.#made.get(id);
-      const isSame = was && isSameParts(was.parts, parts);
-      made.set(id, isSame ? was : { parts, node: this.#node(id, parts) });
+      made.set(
+        id,
+        was && isSame(was.parts, parts) ? was : { parts, element: this.#node(id, box, parts.rest) },
+      );
     };
     for (const card of cards) {
       const point = laid.get(card.id);
       if (point) make(card.id, card, cardBox(point), 0);
     }
     for (const [id, item] of Object.entries(items)) {
-      if (!laid.has(id)) make(id, item, item, slides.indexOf(id) + 1);
+      if (!laid.has(id)) make(id, item, item, order.get(id) ?? 0);
     }
     this.#made = made;
-    return [...made.values()].map(({ node }) => node);
+    return [...made.values()].map(({ element }) => element);
   }
 
   /** An edge for each relation, and over them one for each drawn arrow, `boxes` between them. */
@@ -175,35 +203,48 @@ export class FlowNodes {
     isSelected: (id: string) => boolean,
     use: Use,
   ): CanvasFlowEdge[] {
-    const nameOf = (id: string) => this.#made.get(id)?.node.ariaLabel ?? '';
-    const line = (id: string, source: string, target: string, edge?: DrawnEdge) => {
+    const lines: MadeLines = new Map();
+    const nameOf = (id: string) => this.#made.get(id)?.element.ariaLabel ?? '';
+    const make = (id: string, source: string, target: string, edge?: DrawnEdge) => {
       const [from, to] = [boxes.get(source), boxes.get(target)];
-      if (!from || !to) return [];
-      const flowing: CanvasFlowEdge = {
-        id,
-        type: 'line',
-        source,
-        target,
-        data: { curve: curveBetween(from, to), edge },
-        selected: isSelected(id),
-        selectable: edge !== undefined && use.writes,
-        focusable: edge !== undefined,
-        deletable: false,
-        domAttributes: {
-          'data-canvas-arrow': id,
-          ...saidOfEdge(edge, nameOf(source), nameOf(target), this.#uid),
-          ...(edge && { tabindex: use.reached && use.writes ? 0 : -1 }),
-        },
+      if (!from || !to) return;
+      const parts: LineParts = {
+        boxes: [from, to],
+        // The line of a relation is told to nobody, and so has no use for the names.
+        rest: [edge, isSelected(id), use, edge ? nameOf(source) : '', edge ? nameOf(target) : ''],
       };
-      return [flowing];
+      const was = this.#lines.get(id);
+      const isKept = was && isSame(was.parts, parts);
+      lines.set(id, isKept ? was : { parts, element: this.#line(id, source, target, parts) });
     };
-    return [
-      ...arrows.flatMap(({ key, from, to }) => line(key, from, to)),
-      ...drawn.flatMap(([id, edge]) => line(id, edge.from, edge.to, edge)),
-    ];
+    for (const { key, from, to } of arrows) make(key, from, to);
+    for (const [id, edge] of drawn) make(id, edge.from, edge.to, edge);
+    this.#lines = lines;
+    return [...lines.values()].map(({ element }) => element);
   }
 
-  #node(id: string, [content, box, selected, slide, use]: Parts): CanvasFlowNode {
+  #line(id: string, source: string, target: string, { boxes, rest }: LineParts): CanvasFlowEdge {
+    const [from, to] = boxes;
+    const [edge, selected, use, fromName, toName] = rest;
+    return {
+      id,
+      type: 'line',
+      source,
+      target,
+      data: { curve: curveBetween(from, to), edge },
+      selected,
+      selectable: edge !== undefined && use.writes,
+      focusable: edge !== undefined,
+      deletable: false,
+      domAttributes: {
+        'data-canvas-arrow': id,
+        ...saidOfEdge(edge, fromName, toName, this.#uid),
+        ...(edge && { tabindex: use.reached && use.writes ? 0 : -1 }),
+      },
+    };
+  }
+
+  #node(id: string, box: Box, [content, selected, slide, use]: NodeParts['rest']): CanvasFlowNode {
     const { x, y, width, height } = box;
     const tabindex = use.reached ? 0 : -1;
     const shared = {

@@ -21,7 +21,15 @@ import type { Attachment } from 'svelte/attachments';
 import { WindowHeights } from '../window-heights.ts';
 
 import type { RowList } from './row-lists.ts';
-import { bandFor, tableLayout, WINDOW_FROM, type TableLayout } from './table-window.ts';
+import {
+  bandFor,
+  rowTops,
+  tableLayout,
+  WINDOW_FROM,
+  type PlaceInput,
+  type TableLayout,
+  type WindowList,
+} from './table-window.ts';
 
 export interface WindowSource {
   /** The groups of rows as drawn. */
@@ -49,9 +57,10 @@ export class TableWindow {
   /**
    * How high a row not drawn yet is taken to be: as the lowest row of a card
    * drawn so far. Most rows are as low as a row can be; one whose values
-   * wrap is higher, and is measured once it is drawn.
+   * wrap is higher, and is measured once it is drawn. An object, replaced: rows measured
+   * again are laid out at once then, though the lowest of them is as low as before.
    */
-  #typical = $state(FIRST_GUESS);
+  #typical = $state.raw({ height: FIRST_GUESS });
   #sized = false;
   /** The card of the row that had the focus last. */
   #focusId = $state<string | undefined>(undefined);
@@ -67,7 +76,7 @@ export class TableWindow {
   #atEnd = false;
   // The scroll it makes for a row is followed by the scroll event that comes of it.
   readonly #heights = new WindowHeights(
-    () => this.#typical,
+    () => this.#typical.height,
     () => {
       this.#keepEnd();
     },
@@ -102,28 +111,45 @@ export class TableWindow {
     return ids;
   });
 
-  readonly layout: TableLayout = $derived.by(() => {
-    const windowed = this.windowed;
-    const band = this.#band ?? bandFor(undefined, 0, 0);
-    const opened = this.#source.opened();
-    const measured = windowed ? this.#heights.reader() : undefined;
-    const typical = this.#typical;
-    return tableLayout({
-      lists: this.#source.lists().map((list) => ({
-        id: list.id,
-        header: list.group !== undefined,
-        rows: list.rows.map((row) => row.card.id),
-        add: !list.collapsed && this.#source.canAddTo(list),
-      })),
-      looseAdd: this.#source.looseAdd(),
-      windowed,
+  /** The groups as the window knows them: another only when the rows are, not as they scroll. */
+  readonly #lists: readonly WindowList[] = $derived.by(() =>
+    this.#source.lists().map((list) => ({
+      id: list.id,
+      header: list.group !== undefined,
+      rows: list.rows.map((row) => row.card.id),
+      add: !list.collapsed && this.#source.canAddTo(list),
+    })),
+  );
+
+  /** Where every row is: worked out again as the rows change and as one is measured anew. */
+  readonly #places = $derived.by(() => {
+    const measured = this.windowed ? this.#heights.reader() : undefined;
+    const typical = this.#typical.height;
+    const input: PlaceInput = {
+      lists: this.#lists,
       height: measured ? (key) => measured(key) ?? typical : () => 0,
       top: typical,
-      from: band.from,
-      to: band.to,
-      pins: windowed ? [this.#focusId, opened ?? this.#openedLast, ...this.#source.pins()] : [],
-      dragged: this.#source.dragged(),
-    });
+    };
+    return { input, tops: rowTops(input) };
+  });
+
+  readonly layout: TableLayout = $derived.by(() => {
+    const windowed = this.windowed;
+    const { from, to } = this.#band ?? bandFor(undefined, 0, 0);
+    const opened = this.#source.opened();
+    const { input, tops } = this.#places;
+    return tableLayout(
+      {
+        ...input,
+        looseAdd: this.#source.looseAdd(),
+        windowed,
+        from,
+        to,
+        pins: windowed ? [this.#focusId, opened ?? this.#openedLast, ...this.#source.pins()] : [],
+        dragged: this.#source.dragged(),
+      },
+      tops,
+    );
   });
 
   /**
@@ -140,7 +166,7 @@ export class TableWindow {
   /** Every card, and how far its row starts below the headings. */
   #starts(): { cardId: string; at: number }[] {
     const measured = this.#heights.reader();
-    const height = (key: string): number => measured(key) ?? this.#typical;
+    const height = (key: string): number => measured(key) ?? this.#typical.height;
     const starts: { cardId: string; at: number }[] = [];
     let at = 0;
     for (const list of this.#source.lists()) {
@@ -245,9 +271,9 @@ export class TableWindow {
       // Exactly, fractions too: as the rows drawn are measured.
       const height = element.getBoundingClientRect().height;
       untrack(() => {
-        if (card && height > 0 && (!this.#sized || height < this.#typical)) {
+        if (card && height > 0 && (!this.#sized || height < this.#typical.height)) {
           this.#sized = true;
-          this.#typical = height;
+          this.#typical = { height };
         }
       });
       return this.#heights.measure(element, key);
@@ -280,7 +306,7 @@ export class TableWindow {
     this.#heights.remeasure();
     const measured = this.#heights.reader();
     const drawn = before.flatMap((row) => measured(row.cardId) ?? []);
-    if (drawn.length > 0) this.#typical = Math.min(...drawn);
+    this.#typical = { height: drawn.length > 0 ? Math.min(...drawn) : this.#typical.height };
     this.#band = undefined;
     this.#follow(place());
     await tick();

@@ -29,6 +29,7 @@ import {
   newItemName,
   nextOrder,
   slidesOf,
+  type Box,
   type CanvasColor,
   type CanvasItem,
   type DrawnEdge,
@@ -41,6 +42,7 @@ import type { Card } from '$lib/logic/wire.ts';
 
 import type { Direction } from './auto-layout.ts';
 import type { CanvasState } from './canvas-state.svelte.ts';
+import { foundWithin } from './canvas-window.ts';
 import type { CanvasEdit } from './canvas-writes.ts';
 import {
   boxesOf,
@@ -142,13 +144,14 @@ export class Whiteboard {
     this.#carried = undefined;
   };
 
-  nodesChanged(changes: NodeChangeset): void {
+  /** What Svelte Flow did to the elements; what it selects is none of it where `selects` is not. */
+  nodesChanged(changes: NodeChangeset, selects = true): void {
     const places: Places = {};
     const items: ItemEdit = {};
     let settled = false;
     for (const change of changes.toArray()) {
       if (change.type === 'select') {
-        this.#select(change.id, change.selected);
+        if (selects) this.#select(change.id, change.selected);
       } else if (change.type === 'position' && change.position) {
         places[change.id] = change.position;
         settled ||= change.dragging === false;
@@ -188,6 +191,13 @@ export class Whiteboard {
 
   selectOnly(ids: Iterable<string>): void {
     this.selected.clear();
+    for (const id of ids) this.selected.add(id);
+  }
+
+  /** Selects what `area` touches, and the arrows drawn from it and to it. */
+  selectWithin(area: Box): void {
+    const ids = foundWithin(area, this.boxes, this.canvas.edges);
+    for (const id of [...this.selected]) if (!ids.has(id)) this.selected.delete(id);
     for (const id of ids) this.selected.add(id);
   }
 

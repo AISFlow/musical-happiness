@@ -35,7 +35,7 @@ interface Counts {
   words: number;
   /** Letters read one by one: Hangul syllables, kana and ideographs. */
   letters: number;
-  /** Words with no such letter in them. */
+  /** Words spelled out, those with such a letter after them too (`Svelte5` of `Svelte5를`). */
   spelled: number;
 }
 
@@ -49,7 +49,15 @@ const UNSPACED = String.raw`\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}
 const SPACED = String.raw`(?:(?![${UNSPACED}])[\p{L}\p{N}\p{M}])+`;
 /** A word: one of those, or letters and digits together with what joins them (`don't`, `3.14`). */
 const WORD = new RegExp(`[${UNSPACED}]|${SPACED}(?:['’.,_-]${SPACED})*`, 'gu');
-const LETTER = new RegExp(String.raw`[${UNSPACED}\p{Script=Hangul}]`, 'gu');
+/** One with Hangul in it goes on to the next space, whatever signs are in it (`C++를`, `배포(CI)는`). */
+const KOREAN = new RegExp(String.raw`[${UNSPACED}]|[\p{L}\p{N}][^${UNSPACED}]*`, 'gu');
+const HANGUL = /\p{Script=Hangul}/u;
+const READ = String.raw`${UNSPACED}\p{Script=Hangul}`;
+const LETTER = new RegExp(`[${READ}]`, 'gu');
+const SPELLED = new RegExp(
+  String.raw`(?![${READ}])[\p{L}\p{N}](?:['’.,_-]?(?![${READ}])[\p{L}\p{N}\p{M}])*`,
+  'gu',
+);
 const SPACE = /\s/g;
 /** A letter written as two code units. */
 const PAIR = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
@@ -64,13 +72,15 @@ function countsOf(block: DocumentNode): Counts {
   if (!counts) {
     const parted = block.textBetween(0, block.content.size, undefined, '\n').normalize('NFC');
     const text = parted.replaceAll('\n', '');
-    const words = parted.match(WORD) ?? [];
+    const words = parted
+      .split(SPACE)
+      .reduce((sum, part) => sum + times(part, HANGUL.test(part) ? KOREAN : WORD), 0);
     counts = {
       characters: text.length - times(text, PAIR),
       spaces: times(text, SPACE),
-      words: words.length,
+      words,
       letters: times(text, LETTER),
-      spelled: words.filter((word) => times(word, LETTER) === 0).length,
+      spelled: times(parted, SPELLED),
     };
     counted.set(block, counts);
   }

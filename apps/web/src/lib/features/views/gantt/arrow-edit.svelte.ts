@@ -42,12 +42,47 @@ export class ArrowEdit {
 
   readonly activeKey = $derived(this.editing?.key ?? this.focused ?? this.hovered);
 
+  /** The arrow whose button had the focus last. */
+  #last = $state<string | undefined>(undefined);
+  /** The arrow the Tab key stops on: the one last focused, the first until then. */
+  readonly stop = $derived.by(() => {
+    const arrows = this.#source.arrows();
+    const last = this.#last;
+    return arrows.some((arrow) => arrow.key === last) ? last : arrows[0]?.key;
+  });
+
   readonly setHovered = (key: string | undefined): void => {
     this.hovered = key;
   };
 
   readonly setFocused = (key: string | undefined): void => {
     this.focused = key;
+    if (key !== undefined) this.#last = key;
+  };
+
+  /** The arrow keys walk the arrows, those not drawn too: the stop is on one, and it is drawn. */
+  readonly arrowKeys = (event: KeyboardEvent, key: string): void => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const arrows = this.#source.arrows();
+    const at = arrows.findIndex((arrow) => arrow.key === key);
+    const last = arrows.length - 1;
+    const to = {
+      ArrowDown: at + 1,
+      ArrowRight: at + 1,
+      ArrowUp: at - 1,
+      ArrowLeft: at - 1,
+      Home: 0,
+      End: last,
+    }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    this.#last = arrows[Math.min(last, Math.max(0, to))]?.key;
+    void tick().then(() => {
+      this.#source
+        .scroller()
+        ?.querySelector<HTMLElement>('[data-arrow-trigger][tabindex="0"]')
+        ?.focus();
+    });
   };
 
   /** Closes any open or pending editor and restores focus to a visible bar when needed. */

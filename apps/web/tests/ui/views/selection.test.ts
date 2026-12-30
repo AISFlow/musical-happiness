@@ -87,12 +87,11 @@ describe('the selection of a board', () => {
   });
 
   it('does not count a card the board no longer shows', () => {
-    let shown = ORDER;
-    const selection = new Selection(() => shown);
+    const shown = new SvelteSet(ORDER);
+    const selection = new Selection(() => [...shown]);
     selection.toggle('a');
     selection.toggle('c');
-    shown = ['a', 'b', 'd'];
-    // Read anew: outside a component nothing tells the selection that the board changed.
+    shown.delete('c');
     selection.toggle('d');
     expect(selection.ids).toEqual(['a', 'd']);
   });

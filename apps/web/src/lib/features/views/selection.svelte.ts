@@ -102,11 +102,11 @@ export class Selection {
     this.#shown = shown;
   }
 
+  /** The cards of the view to look one up in: made for the view, not for each press on a card. */
+  readonly #inView = $derived.by(() => setOf(this.#shown()));
+
   /** The selected cards the view shows. One that left the view (deleted, filtered out) is not counted. */
-  readonly ids = $derived.by(() => {
-    const shown = setOf(this.#shown());
-    return this.#selected.filter((id) => shown.has(id));
-  });
+  readonly ids = $derived.by(() => this.#selected.filter((id) => this.#inView.has(id)));
 
   /** `ids` to look a card up in: every row and card of the view asks `has` as it is drawn. */
   readonly #taken = $derived(setOf(this.ids));
@@ -190,16 +190,15 @@ export class Selection {
    */
   readonly attach = (root: HTMLElement): (() => void) => {
     $effect(() => {
-      this.#keep(this.#shown());
+      this.#keep(this.#inView);
     });
     return this.attachEscape(root);
   };
 
   /** Drops the selected cards that `shown` has not. */
-  #keep(shown: readonly string[]): void {
+  #keep(shown: ReadonlySet<string>): void {
     untrack(() => {
-      const visible = setOf(shown);
-      const kept = this.#selected.filter((id) => visible.has(id));
+      const kept = this.#selected.filter((id) => shown.has(id));
       if (kept.length < this.#selected.length) this.#set(kept);
     });
   }

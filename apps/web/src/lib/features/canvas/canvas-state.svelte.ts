@@ -155,32 +155,46 @@ export class CanvasState {
     [...this.#source().board.realCards].sort(manualComparator).map((card) => card.id),
   );
 
-  /** Where each card shown is drawn. */
-  readonly laid = $derived.by(() => {
+  /**
+   * Where each card shown lies but for the moves not written yet. Those change with every step
+   * of a drag: what only asks which cards are shown is worked out from this.
+   */
+  readonly #settled = $derived.by(() => {
     const { view, cards } = this.#source();
-    const places = { ...storedPositions(view.fields.canvasPositions), ...this.moves };
     return layoutCards(
       cards.map((card) => card.id),
-      places,
+      storedPositions(view.fields.canvasPositions),
       this.#order,
     );
   });
 
+  /** Where each card shown is drawn: the same point for one that did not move. */
+  readonly laid: ReadonlyMap<string, Point> = $derived.by(() => {
+    const moves = Object.entries(this.moves);
+    if (moves.length === 0) return this.#settled;
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- made anew, never mutated later
+    const laid = new Map(this.#settled);
+    for (const [id, point] of moves) if (laid.has(id)) laid.set(id, point);
+    return laid;
+  });
+
   readonly arrows: Arrow[] = $derived.by(() => {
     const { board, cards } = this.#source();
-    return relationArrows(cards, board.board?.cardProperties ?? [], this.laid);
+    return relationArrows(cards, board.board?.cardProperties ?? [], this.#settled);
   });
 
   /** The notes, frames, shapes and references as they are drawn. */
   readonly #stored = $derived.by(() => storedItems(this.#source().view.fields.canvasItems));
   readonly items: Items = $derived(changedItems(this.#stored, this.itemChanges));
+  /** Read once for the view, so that an edge nobody changed stays the same object in a drag. */
+  readonly #storedEdges = $derived.by(() => storedEdges(this.#source().view.fields.canvasEdges));
 
   /** The drawn edges between what is drawn: one to a card the view hides is not. */
   readonly edges: [string, DrawnEdge][] = $derived.by(() => {
-    const { laid, items } = this;
-    const stored = storedEdges(this.#source().view.fields.canvasEdges);
-    return edgesBetween(changedEdges(stored, this.edgeChanges), {
-      has: (id) => laid.has(id) || id in items,
+    const { items } = this;
+    const settled = this.#settled;
+    return edgesBetween(changedEdges(this.#storedEdges, this.edgeChanges), {
+      has: (id) => settled.has(id) || id in items,
     });
   });
 

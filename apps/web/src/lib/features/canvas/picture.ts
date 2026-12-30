@@ -2,64 +2,20 @@
  * A canvas saved as a picture: what its reader sees of it, drawn anew
  * (logic/canvas-svg.ts) in the colors the theme has now, as an SVG or, at
  * twice its size where that is not too large, a PNG. All of it is made in the
- * browser, of the papers its reader may see at that moment.
+ * browser, of the pages and papers its reader may see at that moment.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
-import { CANVAS_COLORS, type CanvasColor } from '$lib/logic/canvas-items.ts';
-import type { Paint, Picture } from '$lib/logic/canvas-svg.ts';
-import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
+import type { Picture } from '$lib/logic/canvas-svg.ts';
 
 import type { CanvasContext } from './canvas-context.ts';
 import { cardParts } from './card-parts.ts';
 import { cardBox } from './canvas.ts';
-import { colorOfItem, tintToken } from './tints.ts';
-
-function ofEach(give: (color: CanvasColor) => string): Record<CanvasColor, string> {
-  return Object.fromEntries(CANVAS_COLORS.map((color) => [color, give(color)])) as Record<
-    CanvasColor,
-    string
-  >;
-}
-
-/**
- * The colors of the theme as `#rrggbb`: a token may be of any color space, which a picture
- * opened elsewhere may not know, so each is painted once and read back.
- */
-function paintOf(root: Element): Paint {
-  const surface = document.createElement('canvas');
-  [surface.width, surface.height] = [1, 1];
-  const context = surface.getContext('2d', { willReadFrequently: true });
-  const style = getComputedStyle(root);
-  const paint = (token: string, alpha = 1): void => {
-    if (!context) return;
-    context.globalAlpha = alpha;
-    context.fillStyle = style.getPropertyValue(token);
-    context.fillRect(0, 0, 1, 1);
-  };
-  /** The color of `token`, with so much of the text's color over it as `ink`. */
-  const read = (token: string, ink = 0): string => {
-    if (!context) return 'currentColor';
-    paint('--background');
-    paint(token);
-    paint('--foreground', ink);
-    const [r = 0, g = 0, b = 0] = context.getImageData(0, 0, 1, 1).data;
-    return `#${[r, g, b].map((part) => part.toString(16).padStart(2, '0')).join('')}`;
-  };
-  return {
-    background: read('--background'),
-    foreground: read('--foreground'),
-    muted: read('--muted-foreground'),
-    card: read('--card'),
-    border: read('--border'),
-    tints: ofEach((color) => read(tintToken(color))),
-    inks: ofEach((color) => read(tintToken(color), 0.3)),
-  };
-}
+import { titleOfReference, titlesKnown } from './cited-papers.svelte.ts';
+import { colorOfItem, paintOf } from './tints.ts';
 
 /** The canvas as its reader sees it: a reference by the title they may read. */
 function pictureOf({ board, view, whiteboard, papers }: CanvasContext): Picture {
   const { canvas, slides, edges } = whiteboard;
-  const titles = referenceTitles(board.workspace);
   const slide = new Map(slides.map(([id], index) => [id, index + 1]));
   return {
     title: view.title,
@@ -81,12 +37,8 @@ function pictureOf({ board, view, whiteboard, papers }: CanvasContext): Picture 
         case 'shape':
           return { item, color, words: item.label };
         case 'reference': {
-          const page = item.targetKind === 'wiki' ? titles.of(item.targetId) : undefined;
-          const seen =
-            item.targetKind === 'paper'
-              ? papers.of(item.targetId)?.title
-              : page?.kind === 'page' && page.title;
-          return { item, color, words: seen || m.canvas_reference_unseen() };
+          const title = titleOfReference(item, papers, board.workspace);
+          return { item, color, words: title ?? m.canvas_reference_unseen() };
         }
       }
     }),
@@ -98,7 +50,8 @@ const svgBlob = (svg: string) => new Blob([svg], { type: 'image/svg+xml' });
 
 async function drawing(context: CanvasContext, isRaster: boolean) {
   const { canvasSvg, rasterOf } = await import('$lib/logic/canvas-svg.ts');
-  await context.papers.refresh();
+  const { papers, board, whiteboard } = context;
+  await titlesKnown(Object.values(whiteboard.canvas.items), papers, board.workspace);
   const paint = paintOf(document.documentElement);
   return canvasSvg(pictureOf(context), paint, isRaster ? rasterOf : undefined);
 }
