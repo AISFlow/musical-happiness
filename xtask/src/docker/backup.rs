@@ -50,6 +50,7 @@ pub(super) fn round_trip(trial: &Trial, directory: &Path) -> Result<()> {
         "operator_audit_log has no row before backup"
     );
     let pipa_before = integrity::pipa_register_snapshots(trial)?;
+    let functions_before = integrity::public_functions(trial)?;
     for table in KEPT_TABLES {
         ensure!(
             rows_in(&rows, table).is_some_and(|count| count > 0),
@@ -99,7 +100,7 @@ pub(super) fn round_trip(trial: &Trial, directory: &Path) -> Result<()> {
         &pipa_before,
         &integrity::pipa_register_snapshots(trial)?,
     )?;
-    integrity::verify_post_restore_security(trial)?;
+    integrity::verify_post_restore_security(trial, &functions_before)?;
     let files_now = listed_files(trial)?;
     ensure!(
         files_now == files,
