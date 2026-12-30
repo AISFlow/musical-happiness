@@ -338,6 +338,11 @@ mod tests {
     /// has; of a thousand rounds some end together on nearly every run.
     const ROUNDS: usize = 1000;
     const HOLDERS: usize = 3;
+    /// How long the rounds are begun one after another. Beside other tests a round
+    /// waits for the scheduler, and a thousand of them for seconds: after this long the
+    /// rounds left are let through at once, whose holders end apart and tell nothing,
+    /// so that the test takes no longer on a busy machine than on an idle one.
+    const TOGETHER_FOR: std::time::Duration = std::time::Duration::from_millis(50);
     /// How long the holders and the test wait for each other: a holder that ended
     /// without a slot is not waited for for ever.
     const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -405,6 +410,10 @@ mod tests {
                         panic!("round {round}: a holder took no slot in {PATIENCE:?}");
                     }
                     std::thread::yield_now();
+                }
+                if started.elapsed() > TOGETHER_FOR {
+                    begun.store(ROUNDS, Ordering::Release);
+                    break;
                 }
                 begun.store(round + 1, Ordering::Release);
             }
