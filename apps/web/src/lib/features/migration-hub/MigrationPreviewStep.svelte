@@ -1,10 +1,12 @@
 <!--
-  Step 2 of the Soft-Landing Migration Wizard: read-only dry-run preview (detected format,
-  destination modules, estimated item & attachment counts, warnings, duplicate toggle)
-  and 2-column external author -> workspace member dropdown mapper (skipped cleanly in
-  personal spaces and 1-member workspaces).
+  Step 2 of the Soft-Landing Migration Wizard: read-only dry-run preview (its scorecard,
+  MigrationScorecard.svelte, the warnings, the duplicate toggle) and 2-column external
+  author -> workspace member dropdown mapper (skipped cleanly in personal spaces and
+  1-member workspaces), of every author or only of those not matched yet.
 -->
 <script lang="ts">
+  import { tick } from 'svelte';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type {
     MigrationWorkspaceMember,
@@ -13,7 +15,8 @@
   import { warningLine } from '$lib/state/spreadsheet-warning-words.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import { moduleLabelOf } from './concept-bridge.ts';
+  import { countOf, mappedKeys, scorecardOf } from './migration-scorecard.ts';
+  import MigrationScorecard from './MigrationScorecard.svelte';
 
   interface Props {
     prepared: PreparedMigrationUpload;
@@ -51,10 +54,33 @@
   const uid = $props.id();
   const inspection = $derived(prepared.inspection);
   let authorRows = $state(AUTHOR_ROWS);
-  const shownAuthors = $derived(inspection.detectedAuthors.slice(0, authorRows));
-  const showAuthorMapper = $derived(
-    !ownSpace && members.length > 1 && inspection.detectedAuthors.length > 0,
+  const mapping = $derived({ ownSpace, members, authorMap });
+  const card = $derived(scorecardOf(inspection, mapping));
+  /**
+   * The authors not matched as the list was narrowed to them, none while it shows every one: a
+   * row matched since stays where it is, under the select that has the focus, to be corrected.
+   */
+  let narrowed = $state.raw<ReadonlySet<string>>();
+  const listedAuthors = $derived(
+    inspection.detectedAuthors.filter((author) => narrowed?.has(author.externalKey) ?? true),
   );
+  const shownAuthors = $derived(listedAuthors.slice(0, authorRows));
+
+  let authorsHeading = $state<HTMLElement>();
+
+  /**
+   * Narrows the list to the authors not matched, or shows every one again. With none left to
+   * match the button goes then, and the focus it had is on the list's heading.
+   */
+  async function toggleNarrowed(): Promise<void> {
+    const mapped = mappedKeys(mapping);
+    const keys = inspection.detectedAuthors.map((author) => author.externalKey);
+    narrowed = narrowed ? undefined : new Set(keys.filter((key) => !mapped.has(key)));
+    authorRows = AUTHOR_ROWS;
+    if (narrowed || card.unmappedAuthors > 0) return;
+    await tick();
+    authorsHeading?.focus();
+  }
 
   function memberOptionLabel(member: MigrationWorkspaceMember): string {
     const base = member.displayName.trim() || member.username.trim();
@@ -69,55 +95,16 @@
   aria-labelledby="{uid}-preview-heading"
   data-testid="migration-preview-step"
 >
-  <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-    <div class="grid min-w-0 gap-0.5">
-      <h2 id="{uid}-preview-heading" class="text-base font-semibold text-foreground">
-        {m.migrate_preview_heading()}
-      </h2>
-      <p class="truncate text-xs text-muted-foreground" data-testid="migration-file-name">
-        {prepared.fileName}
-      </p>
-    </div>
-    <span
-      class="rounded-md bg-muted px-2.5 py-1 text-xs font-medium text-foreground"
-      data-testid="migration-detected-product"
-    >
-      {m.migrate_detected_badge({ product: inspection.sourceProduct })}
-    </span>
+  <div class="grid min-w-0 gap-0.5 border-b pb-3">
+    <h2 id="{uid}-preview-heading" class="text-base font-semibold text-foreground">
+      {m.migrate_preview_heading()}
+    </h2>
+    <p class="truncate text-xs text-muted-foreground" data-testid="migration-file-name">
+      {prepared.fileName}
+    </p>
   </div>
 
-  <div class="grid gap-2.5 rounded-md bg-muted/30 p-3.5 text-xs">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <span class="text-muted-foreground">{m.migrate_target_modules()}</span>
-      <ul class="flex flex-wrap gap-1.5" data-testid="migration-target-modules">
-        {#each inspection.targetModules as mod (mod)}
-          <li class="rounded bg-background px-2 py-0.5 font-medium text-foreground">
-            {moduleLabelOf(mod)}
-          </li>
-        {/each}
-      </ul>
-    </div>
-
-    <div class="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
-      <span class="text-muted-foreground">{m.migrate_stat_items()}</span>
-      <span
-        class="font-semibold text-foreground tabular-nums"
-        data-testid="migration-estimated-items"
-      >
-        {m.migrate_stat_items_value({ count: inspection.estimatedItems })}
-      </span>
-    </div>
-
-    <div class="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
-      <span class="text-muted-foreground">{m.migrate_stat_attachments()}</span>
-      <span
-        class="font-semibold text-foreground tabular-nums"
-        data-testid="migration-attachment-count"
-      >
-        {m.migrate_stat_attachments_value({ count: inspection.attachmentCount })}
-      </span>
-    </div>
-  </div>
+  <MigrationScorecard {inspection} {card} />
 
   <div class="grid gap-2 border-t pt-3">
     <label
@@ -164,7 +151,9 @@
       <summary
         class="flex min-h-9 cursor-pointer items-center font-medium text-foreground roomy:min-h-touch"
       >
-        {m.migrate_warnings_heading({ count: inspection.warnings.length })}
+        {m.migrate_warnings_heading({
+          count: countOf(inspection.warnings.length, card.noticesCapped),
+        })}
       </summary>
       <ul class="mt-1.5 grid max-h-40 gap-1 overflow-y-auto text-muted-foreground">
         {#each inspection.warnings as entry, idx (`${idx}:${entry.code}:${entry.item}`)}
@@ -180,12 +169,35 @@
     </details>
   {/if}
 
-  {#if showAuthorMapper}
+  {#if card.matchesAuthors}
     <div class="grid gap-3 border-t pt-4 text-xs" data-testid="migration-author-mapper">
       <div class="grid gap-0.5">
-        <h3 class="font-semibold text-foreground">{m.migrate_authors_heading()}</h3>
+        <h3
+          bind:this={authorsHeading}
+          class="font-semibold text-foreground outline-none"
+          tabindex="-1"
+        >
+          {m.migrate_authors_heading()}
+        </h3>
         <p class="text-muted-foreground">{m.migrate_authors_hint()}</p>
       </div>
+
+      {#if card.unmappedAuthors > 0 || narrowed}
+        <div class="flex">
+          <Button
+            variant={narrowed ? 'default' : 'outline'}
+            size="sm"
+            class="roomy:min-h-touch"
+            aria-pressed={narrowed !== undefined}
+            data-testid="migration-unmapped-only"
+            onclick={toggleNarrowed}
+          >
+            {m.migrate_authors_unmapped_only({
+              count: countOf(card.unmappedAuthors, card.authorsCapped),
+            })}
+          </Button>
+        </div>
+      {/if}
 
       <div
         class="hidden items-center gap-2 border-b pb-1.5 font-medium text-muted-foreground sm:flex"
@@ -225,7 +237,7 @@
           </div>
         {/each}
       </div>
-      {#if inspection.detectedAuthors.length > shownAuthors.length}
+      {#if listedAuthors.length > shownAuthors.length}
         <div class="flex">
           <Button
             variant="outline"
@@ -236,7 +248,7 @@
             }}
           >
             {m.migrate_authors_more({
-              count: inspection.detectedAuthors.length - shownAuthors.length,
+              count: listedAuthors.length - shownAuthors.length,
             })}
           </Button>
         </div>

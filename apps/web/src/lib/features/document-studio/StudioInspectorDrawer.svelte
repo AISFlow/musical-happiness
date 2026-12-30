@@ -2,11 +2,12 @@
   The studio's panel beside the document (over it on a narrow screen): its
   outline and figures ("개요"), and its versions ("버전 이력").
 
-  The outline lists the document's headings; a heading pressed takes the
-  focus to it in the document. The figures count its characters, words and
-  paragraphs, in figures of one width. Under them, the container the file is
-  in (a link back to it, which asks first as the header's Back does) and a
-  button that copies the document's text.
+  The outline lists the document's headings (StudioOutline.svelte); under it,
+  how long the document is and is meant to be (StudioBudgetPanel.svelte), the
+  container the file is in (a link back to it, which asks first as the
+  header's Back does), and buttons that copy the document's text or save it
+  as a file of text or Markdown (studio-snapshot.ts): what is shown, with the
+  changes not saved, or the older version looked at.
 
   The versions are the viewer's list (FileVersions.svelte): a version is
   shown in the edited one's place, to be read, downloaded, or gone back to.
@@ -16,6 +17,7 @@
 -->
 <script lang="ts">
   import CopyIcon from '@lucide/svelte/icons/copy';
+  import DownloadIcon from '@lucide/svelte/icons/download';
   import XIcon from '@lucide/svelte/icons/x';
 
   import FileVersions from '$lib/components/file-viewer/FileVersions.svelte';
@@ -26,9 +28,13 @@
   import { saveBlob } from '$lib/save.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import { sectionsOf } from './studio-budget.ts';
   import type { StudioDocument } from './studio-document.svelte.ts';
   import { headingsOf, statsOf, type Heading } from './studio-outline.ts';
+  import { snapshotFormats, snapshotOf, type SnapshotFormat } from './studio-snapshot.ts';
   import type { InspectorTab } from './studio-view.ts';
+  import StudioBudgetPanel from './StudioBudgetPanel.svelte';
+  import StudioOutline from './StudioOutline.svelte';
 
   interface Props {
     doc: StudioDocument;
@@ -61,15 +67,17 @@
   const uid = $props.id();
   // What is shown: an older version in the edited one's place, to be read, or what is edited.
   const blocks = $derived((doc.older ? doc.older.document : doc.document)?.blocks ?? []);
+  const isText = $derived(doc.kind === 'text');
   const texts = $derived(
-    doc.kind === 'text'
+    isText
       ? [doc.older?.text ?? doc.text]
       : blocks.map((block, index) => (doc.older ? block.text : doc.blockText(index))),
   );
-  const headings = $derived(headingsOf(doc.kind === 'text', blocks, texts));
-  const stats = $derived(statsOf(doc.kind === 'text', texts));
+  const sections = $derived(sectionsOf(isText, headingsOf(isText, blocks, texts), texts));
+  const stats = $derived(statsOf(isText, texts));
   const extension = $derived(/\.[^./\\]+$/.exec(doc.name)?.[0] ?? '');
-  let copied = $state(false);
+  /** What a button did, said of the document it did it to. */
+  let said = $state.raw<{ doc: StudioDocument; text: string }>();
   /** Tells the document shown now of a version written to it: the callback is bound to it. */
   const written = $derived.by(() => {
     const shown = doc;
@@ -78,11 +86,19 @@
 
   async function copyText(): Promise<void> {
     try {
+      const from = doc;
       await navigator.clipboard.writeText(texts.join('\n'));
-      copied = true;
+      said = { doc: from, text: m.documentStudio_copied() };
     } catch {
-      copied = false;
+      said = undefined;
     }
+  }
+
+  function saveAs(format: SnapshotFormat): void {
+    const version = doc.older?.version;
+    const { blob, name } = snapshotOf({ name: doc.name, isText, blocks, texts, version }, format);
+    saveBlob(blob, name);
+    said = { doc, text: m.viewer_studio_saved({ name }) };
   }
 
   const TABS: readonly { id: InspectorTab; label: () => string }[] = [
@@ -171,40 +187,11 @@
       {/key}
     {:else}
       <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
-        <nav aria-label={m.documentStudio_outline()} data-testid="studio-outline">
-          {#if headings.length === 0}
-            <p class="text-sm text-muted-foreground">{m.documentStudio_outline_empty()}</p>
-          {:else}
-            <ol class="flex flex-col gap-0.5">
-              {#each headings as heading (heading.at)}
-                <li style:padding-inline-start="{(heading.level - 1) * 0.75}rem">
-                  <button
-                    type="button"
-                    class="min-h-8 w-full truncate rounded-sm px-1.5 text-start text-sm hover:bg-accent roomy:min-h-touch"
-                    data-testid="studio-outline-item"
-                    onclick={() => {
-                      onJump(heading);
-                    }}
-                  >
-                    {heading.text || '—'}
-                  </button>
-                </li>
-              {/each}
-            </ol>
-          {/if}
-        </nav>
-        <dl class="stats grid gap-x-3 gap-y-1 text-sm" data-testid="studio-stats">
-          <dt class="text-muted-foreground">{m.documentStudio_stats_characters()}</dt>
-          <dd class="text-right tabular-nums" data-testid="studio-stats-characters">
-            {stats.characters}
-          </dd>
-          <dt class="text-muted-foreground">{m.documentStudio_stats_words()}</dt>
-          <dd class="text-right tabular-nums">{stats.words}</dd>
-          <dt class="text-muted-foreground">{m.documentStudio_stats_paragraphs()}</dt>
-          <dd class="text-right tabular-nums" data-testid="studio-stats-paragraphs">
-            {stats.paragraphs}
-          </dd>
-        </dl>
+        <!-- What is typed in either (a filter, a goal being set) is of the document it is typed at. -->
+        {#key doc}
+          <StudioOutline {sections} {onJump} />
+          <StudioBudgetPanel goal={doc.goal} {stats} {texts} />
+        {/key}
         {#if containerTitle !== undefined}
           <p class="text-sm">
             {#if containerHref}
@@ -232,7 +219,7 @@
             {/if}
           </p>
         {/if}
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -243,18 +230,25 @@
             <CopyIcon data-icon="inline-start" aria-hidden="true" />
             {m.documentStudio_copy_text()}
           </Button>
-          <span class="text-sm text-muted-foreground" role="status">
-            {copied ? m.documentStudio_copied() : ''}
+          {#each snapshotFormats(isText, doc.name) as format (format)}
+            <Button
+              variant="outline"
+              size="sm"
+              class="roomy:min-h-touch"
+              data-testid="studio-save-{format}"
+              onclick={() => {
+                saveAs(format);
+              }}
+            >
+              <DownloadIcon data-icon="inline-start" aria-hidden="true" />
+              {m.viewer_studio_save_as({ format })}
+            </Button>
+          {/each}
+          <span class="min-w-0 text-sm break-words text-muted-foreground" role="status">
+            {said?.doc === doc ? said.text : ''}
           </span>
         </div>
       </div>
     {/if}
   </div>
 </div>
-
-<style>
-  /* Each figure's name, and its number at the end of the line. */
-  .stats {
-    grid-template-columns: 1fr auto;
-  }
-</style>

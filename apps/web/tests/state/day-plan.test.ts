@@ -115,8 +115,15 @@ describe('a thing added at the next free time', () => {
         blocks,
       ),
     );
+    const written = vi.spyOn(Storage.prototype, 'setItem');
     expect(addNext(here, 'email')).toBeUndefined();
+    // The day that refused it is the one shown, and showing it writes nothing.
+    expect(planned(here)).toEqual(planned(there));
+    expect(written).not.toHaveBeenCalled();
     expect(kept()).toHaveLength(MAX_BLOCKS);
+    // What was refused was learned too: the next change is made to that plan, and kept.
+    here.change((blocks) => removeBlock(blocks, blockKey(block('card-0', 360))));
+    expect([here.kept, kept().length]).toEqual([true, MAX_BLOCKS - 1]);
   });
 });
 

@@ -32,6 +32,7 @@ import {
   type DraftPlace,
   type StudioDraft,
 } from './studio-drafts.ts';
+import { StudioGoal } from './studio-goal.svelte.ts';
 import { openPackage, savePackage, type StudioPackage } from './studio-package.ts';
 import { studioVersions, writesOnJoin, type StudioFile } from './studio-source.ts';
 import type { OpenFailure, OpenStatus, ReadVersion, SaveStatus } from './studio-status.ts';
@@ -74,6 +75,8 @@ export class StudioDocument {
   readonly file: StudioFile;
   readonly source: VersionsSource | undefined;
   readonly list: VersionsList | undefined;
+  /** How long the reader means it to be. */
+  readonly goal: StudioGoal;
   readonly #workspace: Workspace;
   readonly #place: DraftPlace | undefined;
   /** This open document, as its drafts name it: what it saves forgets its own draft alone. */
@@ -106,6 +109,7 @@ export class StudioDocument {
     this.list = this.source ? new VersionsList(this.source) : undefined;
     const userId = workspace.me?.id;
     this.#place = keepsDrafts && userId ? { userId, ...file } : undefined;
+    this.goal = new StudioGoal(this.#place);
   }
 
   get kind(): StudioKind | undefined {
@@ -181,11 +185,8 @@ export class StudioDocument {
   }
 
   async #open(turn: number): Promise<OpenFailure | undefined> {
-    [this.status, this.hwpPlanLimited, this.hwpPlanCheckFailed] = [
-      { name: 'loading' },
-      false,
-      false,
-    ];
+    this.status = { name: 'loading' };
+    [this.hwpPlanLimited, this.hwpPlanCheckFailed] = [false, false];
     // The list's own first read serves the first open only; any later one (retry, reload) re-reads.
     const listed = this.#listed;
     this.#listed = true;
@@ -287,13 +288,8 @@ export class StudioDocument {
   }
 
   #take(read: ReadVersion): void {
-    [this.base, this.original, this.text, this.document, this.restored] = [
-      read.version,
-      read.text,
-      read.text,
-      read.document,
-      false,
-    ];
+    [this.base, this.original, this.text] = [read.version, read.text, read.text];
+    [this.document, this.restored] = [read.document, false];
     this.edits.clear();
   }
 

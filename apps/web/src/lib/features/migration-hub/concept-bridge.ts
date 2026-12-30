@@ -3,6 +3,7 @@
  * 3-minute soft-landing tips (`Wave 29W`).
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
+import type { ContainerKind } from '$lib/logic/wire.ts';
 import type { ImportCounts } from '$lib/state/import-types.ts';
 import type {
   BridgeSourcePillKey,
@@ -129,6 +130,10 @@ export function pillForBridgeKey(
   return detected === 'fvoci' ? current : detected;
 }
 
+/** What a new space is called; no import makes a trip. */
+export const kindLabelOf = (kind: ContainerKind): string =>
+  moduleLabelOf(kind === 'trip' ? 'board' : kind);
+
 export function moduleLabelOf(mod: MigrationTargetModule): string {
   switch (mod) {
     case 'board':
@@ -157,52 +162,41 @@ export function tipsForBridgeKey(key: ConceptBridgeKey, hasBoards: boolean): rea
   return [m.migrate_tip_search(), m.migrate_tip_links(), m.migrate_tip_slash()];
 }
 
-export function summaryCountBadges(
-  counts: ImportCounts | undefined,
-): readonly { key: string; label: string }[] {
-  if (!counts) return [];
-  const items: { key: string; label: string }[] = [];
-  if (counts.boards > 0) {
-    items.push({ key: 'boards', label: m.shell_import_count_boards({ count: counts.boards }) });
-  }
-  if (counts.wikis > 0) {
-    items.push({ key: 'wikis', label: m.shell_import_count_wikis({ count: counts.wikis }) });
-  }
-  if ((counts.courses ?? 0) > 0) {
-    items.push({
-      key: 'courses',
-      label: m.shell_import_count_courses({ count: counts.courses ?? 0 }),
-    });
-  }
-  if (counts.cards > 0) {
-    items.push({ key: 'cards', label: m.shell_import_count_cards({ count: counts.cards }) });
-  }
-  if (counts.pages > 0) {
-    items.push({ key: 'pages', label: m.shell_import_count_pages({ count: counts.pages }) });
-  }
-  if ((counts.units ?? 0) > 0) {
-    items.push({ key: 'units', label: m.shell_import_count_units({ count: counts.units ?? 0 }) });
-  }
-  if (counts.comments > 0) {
-    items.push({
-      key: 'comments',
-      label: m.shell_import_count_comments({ count: counts.comments }),
-    });
-  }
-  if (counts.files > 0) {
-    items.push({ key: 'files', label: m.shell_import_count_files({ count: counts.files }) });
-  }
-  if ((counts.flashcards ?? 0) > 0) {
-    items.push({
-      key: 'flashcards',
-      label: m.shell_import_count_flashcards({ count: counts.flashcards ?? 0 }),
-    });
-  }
-  if ((counts.references ?? 0) > 0) {
-    items.push({
-      key: 'references',
-      label: m.shell_import_count_references({ count: counts.references ?? 0 }),
-    });
-  }
-  return items;
+/** What an import counts, in the order it is said: with its count, and by its name alone. */
+const COUNTED: readonly {
+  key: keyof ImportCounts;
+  line: (values: { count: number }) => string;
+  name: () => string;
+}[] = [
+  { key: 'boards', line: m.shell_import_count_boards, name: m.migrate_count_boards },
+  { key: 'wikis', line: m.shell_import_count_wikis, name: m.migrate_count_wikis },
+  { key: 'courses', line: m.shell_import_count_courses, name: m.migrate_count_courses },
+  { key: 'cards', line: m.shell_import_count_cards, name: m.migrate_count_cards },
+  { key: 'pages', line: m.shell_import_count_pages, name: m.migrate_count_pages },
+  { key: 'units', line: m.shell_import_count_units, name: m.migrate_count_units },
+  { key: 'entries', line: m.shell_import_count_entries, name: m.migrate_count_entries },
+  { key: 'journals', line: m.shell_import_count_journals, name: m.migrate_count_journals },
+  {
+    key: 'journalEntries',
+    line: m.shell_import_count_journal_entries,
+    name: m.migrate_count_journal_entries,
+  },
+  { key: 'comments', line: m.shell_import_count_comments, name: m.migrate_count_comments },
+  { key: 'files', line: m.shell_import_count_files, name: m.migrate_count_files },
+  { key: 'flashcards', line: m.shell_import_count_flashcards, name: m.migrate_count_flashcards },
+  { key: 'references', line: m.shell_import_count_references, name: m.migrate_count_references },
+];
+
+export interface CountBadge {
+  readonly key: string;
+  readonly name: string;
+  readonly count: number;
+  readonly label: string;
+}
+
+export function summaryCountBadges(counts: ImportCounts | undefined): readonly CountBadge[] {
+  return COUNTED.map(({ key, line, name }) => {
+    const count = counts?.[key] ?? 0;
+    return { key, name: name(), count, label: line({ count }) };
+  }).filter(({ count }) => count > 0);
 }
