@@ -1,5 +1,7 @@
 export const MAX_RETRIES = 3;
 export const BASE_BACKOFF_MS = 300;
+// The server counts requests by the minute, so it asks for a minute's wait at most.
+export const LONGEST_WAIT_MS = 60_000;
 export const PEER_ROUTES = Object.freeze({
   visibility: (wsId) => `/api/v1/w/${encodeURIComponent(wsId)}/library/visibility`,
   cardCitation: (wsId, cardId) =>
@@ -7,39 +9,49 @@ export const PEER_ROUTES = Object.freeze({
 });
 
 export class FvociApiError extends Error {
-  constructor(message, { status = 0, reason = null, retryable = false } = {}) {
+  constructor(message, { status = 0, reason = null, retryable = false, pointers = [] } = {}) {
     super(message);
     this.name = "FvociApiError";
     this.status = status;
     this.reason = reason;
     this.retryable = retryable;
+    // Which parts of the request the server refused, as JSON pointers (`/items/3/title`).
+    this.pointers = pointers;
   }
 }
 
-const isRetryable = (s) => s === 429 || s === 502 || s === 503 || s === 504;
+// What the server may answer otherwise in a moment. One that does not know the method or the
+// HTTP version (501, 505) never will.
+const isRetryable = (s) => s === 429 || (s >= 500 && s !== 501 && s !== 505);
+// Refused before anything was done of it.
+const isUntouched = (s) => s === 429 || s === 503;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// `Retry-After` in seconds or as a date (RFC 9110, 10.2.3); null where it says neither.
 function retryAfterMs(hdr) {
-  if (!hdr) return null;
-  const secs = Number(hdr.trim());
-  return Number.isFinite(secs) && secs >= 0 ? Math.min(secs * 1000, 30_000) : null;
+  const text = hdr?.trim();
+  if (!text) return null;
+  if (/^\d+$/.test(text)) return Number(text) * 1000;
+  const at = text.endsWith(" GMT") ? Date.parse(text) : NaN;
+  return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
 }
 
 async function readError(resp) {
   const text = await resp.text();
-  if (!text) return { detail: `HTTP ${resp.status}`, reason: null };
+  if (!text) return { detail: `HTTP ${resp.status}` };
   try {
     const p = JSON.parse(text);
     if (p && typeof p === "object") {
       return {
         detail: typeof p.detail === "string" && p.detail ? p.detail : `HTTP ${resp.status}`,
         reason: typeof p.reason === "string" ? p.reason : null,
+        pointers: Array.isArray(p.errors) ? p.errors.map((e) => e?.pointer).filter((at) => typeof at === "string") : [],
       };
     }
   } catch {
-    return { detail: text.slice(0, 200), reason: null };
+    return { detail: text.slice(0, 200) };
   }
-  return { detail: `HTTP ${resp.status}`, reason: null };
+  return { detail: `HTTP ${resp.status}` };
 }
 
 // Reads `GET /library/sync/workspaces` once into the shape the plugin relies on. A
@@ -56,7 +68,9 @@ function parseWorkspaces(data) {
 export function createApiClient({ serverUrl, token, fetchImpl = fetch, sleepImpl = sleep }) {
   const base = serverUrl.replace(/\/+$/, "");
 
-  async function requestJson(method, path, body) {
+  // `once`: done twice it leaves two, so it is sent again only where nothing was done of it:
+  // not where the answer was lost, as the server may have done it.
+  async function requestJson(method, path, body, { once = false } = {}) {
     const headers = {
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
@@ -72,7 +86,7 @@ export function createApiClient({ serverUrl, token, fetchImpl = fetch, sleepImpl
       try {
         resp = await fetchImpl(`${base}${path}`, init);
       } catch (err) {
-        if (attempt < MAX_RETRIES) { await sleepImpl(BASE_BACKOFF_MS * (2 ** attempt)); continue; }
+        if (!once && attempt < MAX_RETRIES) { await sleepImpl(BASE_BACKOFF_MS * (2 ** attempt)); continue; }
         throw new FvociApiError(`Network error calling ${path}: ${err.message}`, { retryable: true });
       }
       if (resp.ok) {
@@ -92,13 +106,15 @@ export function createApiClient({ serverUrl, token, fetchImpl = fetch, sleepImpl
         return data;
       }
       const retryable = isRetryable(resp.status);
-      const { detail, reason } = await readError(resp);
-      if (retryable && attempt < MAX_RETRIES) {
-        const delay = retryAfterMs(resp.headers?.get?.("retry-after")) ?? (BASE_BACKOFF_MS * (2 ** attempt));
+      const { detail, reason, pointers } = await readError(resp);
+      const delay = retryAfterMs(resp.headers?.get?.("retry-after")) ?? (BASE_BACKOFF_MS * (2 ** attempt));
+      // Asked to wait longer than that, it is given up now rather than sent before its time.
+      const again = once ? isUntouched(resp.status) : retryable;
+      if (again && attempt < MAX_RETRIES && delay <= LONGEST_WAIT_MS) {
         await sleepImpl(delay);
         continue;
       }
-      throw new FvociApiError(detail, { status: resp.status, reason, retryable });
+      throw new FvociApiError(detail, { status: resp.status, reason, retryable, pointers });
     }
   }
 
@@ -112,6 +128,6 @@ export function createApiClient({ serverUrl, token, fetchImpl = fetch, sleepImpl
         `/api/v1/w/${encodeURIComponent(wsId)}/library/sync/cards?${new URLSearchParams({ q, limit: String(Math.min(limit, 25)) })}`,
       ),
     setVisibility: (wsId, payload) => requestJson("POST", PEER_ROUTES.visibility(wsId), payload),
-    citeOnCard: (wsId, cardId, payload) => requestJson("POST", PEER_ROUTES.cardCitation(wsId, cardId), payload),
+    citeOnCard: (wsId, cardId, payload) => requestJson("POST", PEER_ROUTES.cardCitation(wsId, cardId), payload, { once: true }),
   };
 }

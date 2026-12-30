@@ -1,7 +1,7 @@
 import { PREF_SHARED_COLLECTIONS, PREF_WORKSPACE_ID, getSavedWorkspaceId } from "./credentials.mjs";
 import { formatMessage, formatMessageSync } from "./l10n.mjs";
 import { clampCodePoints } from "./serialize.mjs";
-import { buildClientFromStored, reportSyncErrorOnce, resolveLibraryId, syncLibrary } from "./sync.mjs";
+import { buildClientFromStored, previewSync, reportSyncErrorOnce, resolveLibraryId, syncLibrary } from "./sync.mjs";
 
 const MAX_VISIBILITY_BATCH = 500;
 const MAX_QUOTE_CHARS = 2000;
@@ -108,7 +108,10 @@ export function registerMenus({ id, env }) {
   return [
     mm.registerMenu({
       menuID: "fvoci-tools-sync", pluginID: id, target: "main/menubar/tools",
-      menus: [{ menuType: "menuitem", l10nID: "fvoci-menu-sync-now", onCommand: () => { void syncLibrary(env).catch((e) => env.Zotero.logError(e)); } }],
+      menus: [
+        { menuType: "menuitem", l10nID: "fvoci-menu-sync-now", onCommand: () => { void syncLibrary(env).catch((e) => env.Zotero.logError(e)); } },
+        { menuType: "menuitem", l10nID: "fvoci-menu-sync-preview", onCommand: () => { void previewSync(env).catch((e) => env.Zotero.logError(e)); } },
+      ],
     }),
     mm.registerMenu({
       menuID: "fvoci-collection-share", pluginID: id, target: "main/library/collection",

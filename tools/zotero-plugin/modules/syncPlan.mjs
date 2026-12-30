@@ -46,7 +46,7 @@ function packUpserts(items, annotations, skip) {
       if (field === "annotations" && leftOut.has(rec.itemKey)) continue;
       const size = utf8Length(JSON.stringify(rec)) + 1;
       if (size > MAX_BATCH_BYTES) {
-        skip(field, rec, size);
+        skip(field, rec, `is too large for one sync request (${size} bytes)`);
         if (field === "items") leftOut.add(rec.itemKey);
         continue;
       }
@@ -95,11 +95,33 @@ function splitRefused(step, queue, skip) {
   }
   if (!records.length) return null;
   const [field, rec] = records[0];
-  skip(field, rec, null);
-  if (field === "items") {
-    for (const later of queue) later.annotations = later.annotations.filter((a) => a.itemKey !== rec.itemKey);
-  }
+  skip(field, rec, "is too large for one sync request");
+  if (field === "items") leaveOutAnnotations(queue, new Set([rec.itemKey]));
   return [];
+}
+
+// The annotations of a paper left out go with it: the server takes none without its paper.
+function leaveOutAnnotations(steps, papers) {
+  for (const step of steps) step.annotations = step.annotations.filter((a) => !papers.has(a.itemKey));
+}
+
+// A batch is applied whole or not at all, and a 400 names each record it was refused for
+// (`/items/3/title`): those are left out and the rest is sent again. One that names no record
+// is about the request itself: null, and it fails the sync.
+function withoutRefused(step, err, queue, skip) {
+  const refused = new Set();
+  for (const pointer of err.pointers ?? []) {
+    const [, field, at] = /^\/(items|annotations)\/(\d+)(?:\/|$)/.exec(pointer) ?? [];
+    const rec = field && step[field][Number(at)];
+    if (!rec || refused.has(rec)) continue;
+    refused.add(rec);
+    skip(field, rec, `was refused: ${err.message}`);
+  }
+  if (!refused.size) return null;
+  const papers = new Set(step.items.filter((rec) => refused.has(rec)).map((rec) => rec.itemKey));
+  const rest = { ...step, items: step.items.filter((r) => !refused.has(r)), annotations: step.annotations.filter((r) => !refused.has(r)) };
+  leaveOutAnnotations([rest, ...queue], papers);
+  return recordCount(rest) + deletionCount(rest) ? [rest] : [];
 }
 
 const recordCount = (step) => step.items.length + step.annotations.length;
@@ -176,7 +198,9 @@ export async function sendSyncPlan(client, { libraryId, plan, cursor, finalCurso
         queue.unshift(step);
         continue;
       }
-      const pieces = err?.status === 413 ? splitRefused(step, queue, skip) : null;
+      let pieces = null;
+      if (err?.status === 413) pieces = splitRefused(step, queue, skip);
+      else if (err?.status === 400) pieces = withoutRefused(step, err, queue, skip);
       if (!pieces) throw err;
       queue.unshift(...pieces);
       if (!queue.length && finalCursor > cursor) queue.push(emptyStep());
