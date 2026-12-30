@@ -92,10 +92,10 @@ export const stacked = <Node extends CanvasFlowNode>(nodes: readonly Node[]): No
  * `held` with the elements that lie over one of them, and over those in turn: they are made as
  * well, as what is painted is painted under all that is made. A frame lies under both.
  */
-export function withOver(
-  held: ReadonlySet<string | undefined>,
+export function withOver<Id extends string | undefined>(
+  held: ReadonlySet<Id | string>,
   nodes: readonly CanvasFlowNode[],
-): ReadonlySet<string | undefined> {
+): ReadonlySet<Id | string> {
   const under: Box[] = [];
   const over: string[] = [];
   for (const node of stacked(nodes.filter(({ type }) => type !== 'frame'))) {
@@ -106,6 +106,22 @@ export function withOver(
     if (!isHeld && over.push(node.id) === MOST_OVER) break;
   }
   return new Set([...held, ...over]);
+}
+
+/** The first of `near`, and what of it lies over one of them: `most` at most. */
+export function nearestOf(
+  near: readonly string[],
+  most: number,
+  nodes: readonly CanvasFlowNode[],
+): readonly string[] {
+  const all = new Set(near);
+  const first = new Set(near.slice(0, most - MOST_OVER));
+  return [
+    ...withOver(
+      first,
+      nodes.filter(({ id }) => all.has(id)),
+    ),
+  ];
 }
 
 /** What is made after `made` on the way to `wanted`, `most` at most; the same where it is there. */

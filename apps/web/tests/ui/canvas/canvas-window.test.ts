@@ -9,7 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CanvasState, type CanvasSource } from '$lib/features/canvas/canvas-state.svelte.ts';
 import { CanvasWindow, WINDOW_FROM } from '$lib/features/canvas/canvas-window.svelte.ts';
-import { foundAt, foundOver, foundWithin, withOver } from '$lib/features/canvas/canvas-window.ts';
+import {
+  foundAt,
+  foundOver,
+  foundWithin,
+  nearestOf,
+  withOver,
+} from '$lib/features/canvas/canvas-window.ts';
 import { cardFeet } from '$lib/features/canvas/card-foot.ts';
 import type { CanvasFlowEdge, CanvasFlowNode } from '$lib/features/canvas/flow-nodes.ts';
 import { mapView, paintPlane } from '$lib/features/canvas/plane-painting.ts';
@@ -260,7 +266,7 @@ describe('a canvas of 5,000 cards', () => {
     stop();
   });
 
-  it('finds what is at a point, and what lies whole in a rectangle with its lines', () => {
+  it('finds what is at a point, and what a rectangle touches with its lines', () => {
     const { whiteboard, stop } = windowOf(MANY);
     const { nodes, edges, boxes, canvas } = whiteboard;
     const at = (x: number, y: number, zoom = 1) => foundAt({ x, y }, nodes, edges, zoom);
@@ -310,6 +316,8 @@ describe('a canvas of 5,000 cards', () => {
     expect(made('one')).toEqual(['one', 'note']);
     expect(made('two', 'far')).toEqual(['two', 'far', 'note']);
     expect(made('note', 'frame')).toEqual(['note', 'frame']);
+    // The note is made with the last card of those that are, though others are nearer than it.
+    expect(nearestOf(['one', 'two', 'far', 'note'], 9, nodes)).toEqual(['one', 'note']);
     const over = (made: string, x: number) =>
       foundOver(made, { x, y: 9 }, foundAt({ x, y: 9 }, nodes, [], 1), nodes);
     expect(over('one', 210)).toEqual(['note']);

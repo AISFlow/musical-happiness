@@ -23,6 +23,7 @@ import {
   heldOn,
   madeNext,
   nearIn,
+  nearestOf,
   reaches,
   sightOf,
   withOver,
@@ -96,7 +97,9 @@ export class CanvasWindow {
       // Taken away only once they are well more, so that a move at that very number does not make
       // and take away all of them again and again.
       this.#isTooMuch = near.length > this.#few * (this.#isTooMuch ? 1 : 1.25);
-      return this.#isTooMuch ? [] : near.slice(0, MOST_MADE);
+      if (this.#isTooMuch) return [];
+      if (near.length <= MOST_MADE) return near;
+      return nearestOf(near, MOST_MADE, this.#source.whiteboard.nodes);
     }),
   );
 
