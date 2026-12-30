@@ -81,7 +81,7 @@ test('a heading is found and gone to, and the document is saved as text and as M
   await expect(fields(page).and(page.locator(':focus'))).toHaveValue('Second part');
 });
 
-/** The line of a text file the focus or the caret is at, and whether it shows. */
+/** The line of a text file the focus or the caret is at; whether it shows with some under it. */
 const placeOf = (page: Page) =>
   page.evaluate(() => {
     const at = document.activeElement ?? document.body;
@@ -101,7 +101,9 @@ const placeOf = (page: Page) =>
     }
     const pane = at.closest('textarea, [data-testid="studio-text-preview"]');
     const box = pane?.getBoundingClientRect() ?? new DOMRect();
-    return { line, seen: top >= Math.max(0, box.top) && top < Math.min(innerHeight, box.bottom) };
+    // The room over a line's letters may be cut (Safari); a quarter of the pane is under it.
+    const foot = Math.min(innerHeight, box.bottom);
+    return { line, seen: top > box.top - 5 && top < foot - (foot - box.top) / 4 };
   });
 
 for (const [mode, name] of [

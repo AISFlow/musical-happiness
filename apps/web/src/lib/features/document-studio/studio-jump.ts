@@ -31,9 +31,12 @@ function show(target: HTMLElement): void {
 function showInField(field: HTMLTextAreaElement, before: string): void {
   // The field has a line end as one character, whatever the file has.
   const at = before.replaceAll('\r\n', '\n').length;
-  // The focus last: Safari brings a selection into view only as its field takes the focus.
   field.blur();
   field.setSelectionRange(at, at);
+  // From its end, so that the browser scrolls up to the heading: going down, Safari stops as soon
+  // as the line shows, at the foot of the field with nothing of what is under the heading.
+  field.scrollTop = field.scrollHeight;
+  // The focus last: Safari brings a selection into view only as its field takes the focus.
   field.focus();
 }
 

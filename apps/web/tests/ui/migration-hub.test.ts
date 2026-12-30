@@ -409,8 +409,7 @@ describe('Soft-Landing Migration Wizard Hub (/w/{workspaceId}/migrate)', () => {
       props: {
         workspace,
         workspaceId: wsId,
-        containerHref: (place: ContainerPlace) =>
-          `/w/${place.workspaceId}/${place.kind}s/${place.id}`,
+        containerHref: () => '/',
         onOpenContainer: vi.fn(),
       },
     });
@@ -507,8 +506,7 @@ describe('Soft-Landing Migration Wizard Hub (/w/{workspaceId}/migrate)', () => {
         onImportAnother: vi.fn(),
       },
     });
-    expect(screen.getByTestId('launchpad-left-out')).toHaveTextContent('Studio');
-    expect(screen.getByTestId('launchpad-left-out')).toHaveTextContent('2');
+    expect(screen.getByTestId('launchpad-left-out')).toHaveTextContent('not in Studio: 2.');
     expect(screen.getByTestId('launchpad-warnings-omitted')).toHaveTextContent('3');
   });
 });
