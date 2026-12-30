@@ -27,14 +27,14 @@ use super::{
 ///
 /// Refused, whatever the lengths: `rustfmt::skip`, under which a line holds as much as
 /// one likes; code that is in a file the measure does not open (`include!`, as far as
-/// [`include`] sees it called, imported under another name or written among the tokens
+/// [`mod@include`] sees it called, imported under another name or written among the tokens
 /// of another macro; a module kept by `#[path]` in a file that is no `.rs`, or outside
 /// the directories that are measured, be it one of tests; a `#[path]` among the tokens
 /// of a macro, where it is not read; the step refuses as well a file that is not where
 /// its `#[path]` is read, [`Kept`]); and, outside the test directory of a crate, what
 /// would take the limit of tests without being tests: a module named `tests` that is
 /// not `#[cfg(test)]`, another module kept in a file `tests.rs`, code kept by `#[path]`
-/// among the tests or the examples (see [`kept::problem_of`]), and a function, a type
+/// among the tests or the examples (see [`kept::problems_of`]), and a function, a type
 /// or a trait named `tests`. A `#[path]` is read inside `#[cfg_attr(…)]` as well, from
 /// the directory the compiler reads it from ([`Directory`]), and a module is
 /// `#[cfg(test)]` only if its condition cannot hold without `test`
