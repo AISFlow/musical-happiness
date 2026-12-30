@@ -346,9 +346,11 @@ test('a note is written, joined to a card, framed and presented', async ({ page 
   page.on('pageerror', (error) => errors.push(error.message));
   await openCanvas(page, info);
   await page.getByTestId('canvas-add-sticky').click();
+  const note = page.getByTestId('canvas-sticky');
+  // The field takes the focus a frame after it is drawn: keys before that are the canvas's.
+  await expect(note.getByRole('textbox')).toBeFocused();
   await page.keyboard.type('First <b>idea</b>');
   await page.keyboard.press('Escape');
-  const note = page.getByTestId('canvas-sticky');
   await expect(note).toContainText('First <b>idea</b>');
   await expect(note).toHaveClass(/selected/);
   await cards(page).first().focus();
@@ -365,13 +367,15 @@ test('a note is written, joined to a card, framed and presented', async ({ page 
     .toEqual([{ from, to, toEnd: 'arrow' }]);
 
   await page.getByTestId('canvas-add-frame').click();
+  const frame = page.getByTestId('canvas-frame');
+  await expect(frame.getByRole('textbox')).toBeFocused();
   await page.keyboard.type('Plan');
   await page.keyboard.press('Enter');
   await page.getByTestId('canvas-present').click();
   await expect(page.getByTestId('canvas-slide')).toContainText('Plan');
   await expect(page.getByTestId('canvas-toolbar')).toBeHidden();
   // The whole frame is shown, above the bar.
-  const [bar, frame] = [page.getByTestId('canvas-presentation'), page.getByTestId('canvas-frame')];
+  const bar = page.getByTestId('canvas-presentation');
   await expect(frame).toBeInViewport({ ratio: 0.99 });
   await expect(bar).toBeVisible();
   await page.getByTestId('canvas-present-end').click();
