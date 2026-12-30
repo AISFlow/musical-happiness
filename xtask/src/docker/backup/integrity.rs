@@ -7,8 +7,9 @@
 //! identically, re-runs `checks::database_role` on the restored volume, verifies all four
 //! PIPA immutability triggers block live `UPDATE`/`DELETE` as role `fvoci`, verifies
 //! `_sqlx_migrations` stays read-only, `pg_stat_statements` stays confined to database
-//! `postgres`, and all `public` trigger functions keep their pinned `search_path` and
-//! owner-only `EXECUTE` privileges.
+//! `postgres`, and the public schema functions (those no extension brought) keep their
+//! pinned `search_path`, run as their caller and are their owner's alone to `EXECUTE`,
+//! but for the search helpers, which run as their owner for the role `fvoci` alone.
 
 mod security;
 
