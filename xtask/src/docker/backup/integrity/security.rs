@@ -20,10 +20,12 @@ const PIPA_TRIGGERS: [(&str, &str); 4] = [
     ("user_consent_log", "user_consent_log_is_kept"),
 ];
 
-/// Lower bound on the functions of `public` after a restore, those of the extensions
-/// left out: the ones the schema makes itself (`CREATE FUNCTION` in `0001_baseline.sql`),
-/// and a smaller count says that public schema functions were dropped or skipped. A unit
-/// test holds it close below what the baseline makes.
+/// Lower bound on the functions of `public` that the listing reads, those of the
+/// extensions left out: the ones the schema makes itself (`CREATE FUNCTION` in
+/// `0001_baseline.sql`). A restore is held to the names that were there before the
+/// backup, one by one; the floor holds the listing itself, which would be equal before
+/// and after if it read next to nothing. A unit test holds it close below what the
+/// baseline makes.
 const MIN_PUBLIC_FUNCTIONS: usize = 50;
 
 /// The functions of `public` that run as their owner (`SECURITY DEFINER`) on purpose: the
@@ -69,20 +71,38 @@ const PUBLIC_FUNCTIONS: &str = "SELECT p.proname, \
                          AND d.deptype = 'e') \
      ORDER BY 1";
 
+/// The functions of `public` that no extension brought, as the catalog lists them now
+/// ([`PUBLIC_FUNCTIONS`]): read before the backup, they are what a restore has to bring
+/// back, name by name.
+///
+/// # Errors
+///
+/// Fails if `psql` fails or a line is not one of the listing.
+pub(in crate::docker::backup) fn public_functions(trial: &Trial) -> Result<Vec<PublicFunction>> {
+    psql_as_postgres(trial, "fvoci", PUBLIC_FUNCTIONS)?
+        .lines()
+        .map(str::parse)
+        .collect()
+}
+
 /// Re-verifies the `fvoci` role and forced `org_wall` RLS, PIPA immutability triggers on
 /// all four ledgers, `_sqlx_migrations` read-only lock, `pg_stat_statements` isolation,
-/// and the path and the privileges of the public schema functions on the restored volume.
+/// and, on the restored volume, the public schema functions: the names that
+/// `functions_before` had before the backup, their path and their privileges.
 ///
 /// # Errors
 ///
 /// Fails if any post-restore database role, RLS, trigger, privilege, extension, or
 /// function check fails.
-pub(in crate::docker::backup) fn verify_post_restore_security(trial: &Trial) -> Result<()> {
+pub(in crate::docker::backup) fn verify_post_restore_security(
+    trial: &Trial,
+    functions_before: &[PublicFunction],
+) -> Result<()> {
     database_role(trial)?;
     verify_pipa_triggers(trial)?;
     verify_migrations_lock(trial)?;
     verify_pg_stat_statements(trial)?;
-    check_public_functions(&psql_as_postgres(trial, "fvoci", PUBLIC_FUNCTIONS)?)?;
+    check_public_functions(functions_before, &public_functions(trial)?)?;
     say(
         "    fvoci role/RLS, all 4 PIPA triggers, _sqlx_migrations lock, pg_stat_statements and public schema function ACLs survived restore",
     );
@@ -195,7 +215,7 @@ fn verify_pg_stat_statements(trial: &Trial) -> Result<()> {
 /// A function of `public` that no extension brought, as the catalog of the restored
 /// database has it: a line of [`PUBLIC_FUNCTIONS`].
 #[derive(Debug, PartialEq, Eq)]
-struct PublicFunction {
+pub(in crate::docker::backup) struct PublicFunction {
     name: String,
     /// Whether it runs on `public, pg_temp`, whatever path its caller has.
     pinned: bool,
@@ -277,15 +297,51 @@ impl PublicFunction {
     }
 }
 
-/// Holds the functions that `listed` has ([`PUBLIC_FUNCTIONS`]) to what the schema made
-/// them: at least [`MIN_PUBLIC_FUNCTIONS`] of them, every one of the [`SEARCH_HELPERS`]
-/// among them, and none with a fault ([`PublicFunction::faults`]).
+/// Holds the functions listed after the restore to the names listed before the backup:
+/// none missing and none more, a name as many times as it was listed.
 ///
 /// # Errors
 ///
-/// Fails if a line is not one of the listing, or the functions are not what they were.
-fn check_public_functions(listed: &str) -> Result<()> {
-    let functions: Vec<PublicFunction> = listed.lines().map(str::parse).collect::<Result<_>>()?;
+/// Fails if the two listings do not have the same names.
+fn check_same_names(before: &[PublicFunction], restored: &[PublicFunction]) -> Result<()> {
+    fn names_of(functions: &[PublicFunction]) -> Vec<&str> {
+        let mut names: Vec<&str> = (functions.iter())
+            .map(|function| function.name.as_str())
+            .collect();
+        names.sort_unstable();
+        names
+    }
+    /// The names of `one` that `other` has not, each once.
+    fn only_in(one: &[&str], other: &[&str]) -> String {
+        let mut names: Vec<&str> = (one.iter().copied())
+            .filter(|name| !other.contains(name))
+            .collect();
+        names.dedup();
+        names.join(", ")
+    }
+    let (before, restored) = (names_of(before), names_of(restored));
+    ensure!(
+        before == restored,
+        "the public schema functions are not the same after restore ({} before the backup, \
+         {} after): missing [{}], not there before [{}]",
+        before.len(),
+        restored.len(),
+        only_in(&before, &restored),
+        only_in(&restored, &before)
+    );
+    Ok(())
+}
+
+/// Holds the functions that the catalog lists after the restore ([`PUBLIC_FUNCTIONS`])
+/// to what they were: the names of `before`, listed before the backup
+/// ([`check_same_names`]), at least [`MIN_PUBLIC_FUNCTIONS`] of them, every one of the
+/// [`SEARCH_HELPERS`] among them, and none with a fault ([`PublicFunction::faults`]).
+///
+/// # Errors
+///
+/// Fails if the functions are not what they were.
+fn check_public_functions(before: &[PublicFunction], functions: &[PublicFunction]) -> Result<()> {
+    check_same_names(before, functions)?;
     ensure!(
         functions.len() >= MIN_PUBLIC_FUNCTIONS,
         "expected at least {MIN_PUBLIC_FUNCTIONS} public schema functions after restore, found {}",

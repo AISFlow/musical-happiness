@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
-use super::{MIN_PUBLIC_FUNCTIONS, SEARCH_HELPERS, SERVER_ROLE, check_public_functions};
+use super::{
+    MIN_PUBLIC_FUNCTIONS, PublicFunction, SEARCH_HELPERS, SERVER_ROLE, check_public_functions,
+};
 
 /// The migrations a restored database was made from: one file.
 const MIGRATIONS: &str = "crates/store/schema/postgres";
@@ -48,6 +50,22 @@ fn listing(plain: usize) -> Vec<String> {
     triggers.chain(helpers).collect()
 }
 
+/// The functions that the lines `listed` are, as the catalog would list them.
+fn functions(listed: &[String]) -> Vec<PublicFunction> {
+    (listed.iter())
+        .map(|line| line.parse().expect("a line of the listing"))
+        .collect()
+}
+
+/// What refuses a restore that lists `restored` where `before` was listed before the
+/// backup.
+#[track_caller]
+fn refusal(before: &[String], restored: &[String]) -> String {
+    check_public_functions(&functions(before), &functions(restored))
+        .expect_err("the restore is refused")
+        .to_string()
+}
+
 #[test]
 fn the_floor_of_public_functions_stays_close_below_the_baseline() {
     let (made, _) = functions_of_the_baseline();
@@ -73,8 +91,8 @@ fn the_search_helpers_are_the_functions_the_baseline_runs_as_their_owner() {
 #[test]
 fn a_restore_that_kept_its_functions_passes() {
     let (made, _) = functions_of_the_baseline();
-    let kept = listing(made.len() - SEARCH_HELPERS.len());
-    check_public_functions(&kept.join("\n")).expect("what the baseline makes");
+    let kept = functions(&listing(made.len() - SEARCH_HELPERS.len()));
+    check_public_functions(&kept, &kept).expect("what the baseline makes");
 }
 
 #[test]
@@ -127,34 +145,82 @@ fn a_function_that_lost_its_path_its_owner_or_its_callers_is_refused() {
                 _ => kept.clone(),
             })
             .collect();
-        let refusal = check_public_functions(&changed.join("\n"))
-            .expect_err(line)
-            .to_string();
+        let refusal = refusal(&kept, &changed);
         assert!(refusal.contains(why), "{line}: {refusal}");
     }
 }
 
 #[test]
-fn a_restore_that_lost_functions_is_refused() {
-    let few = listing(MIN_PUBLIC_FUNCTIONS - SEARCH_HELPERS.len() - 1).join("\n");
-    let refusal = check_public_functions(&few).expect_err("one below the floor");
+fn a_restore_that_lost_or_gained_a_function_is_refused() {
+    let (made, _) = functions_of_the_baseline();
+    let before = listing(made.len() - SEARCH_HELPERS.len());
+    let without = |name: &str| -> Vec<String> {
+        let gone = format!("{name}|");
+        (before.iter())
+            .filter(|line| !line.starts_with(&gone))
+            .cloned()
+            .collect()
+    };
+    let count = before.len();
+    let one = |line: &str| vec![line.to_owned()];
+    // One function fewer is still above the floor: the names are what refuses it.
+    assert!(count > MIN_PUBLIC_FUNCTIONS, "{count}");
+    let lost = refusal(&before, &without("trigger_0_is_kept"));
+    let counted = format!("({count} before the backup, {} after)", count - 1);
     assert!(
-        refusal.to_string().contains("found 49"),
-        "the floor counts the functions listed: {refusal}"
+        lost.contains(&format!(
+            "{counted}: missing [trigger_0_is_kept], not there before []"
+        )),
+        "{lost}"
     );
-    let refusal = check_public_functions("").expect_err("no function at all");
-    assert!(refusal.to_string().contains("found 0"), "{refusal}");
+    let lost = refusal(&before, &without("workspace_search_nearest"));
+    assert!(
+        lost.contains("missing [workspace_search_nearest]"),
+        "{lost}"
+    );
+
+    let counted = format!("({count} before the backup, {} after)", count + 1);
+    let gained = refusal(&before, &[before.clone(), one("an_intruder|t|f|")].concat());
+    assert!(
+        gained.contains(&format!(
+            "{counted}: missing [], not there before [an_intruder]"
+        )),
+        "{gained}"
+    );
+    let renamed = [without("trigger_0_is_kept"), one("trigger_renamed|t|f|")].concat();
+    let swapped = refusal(&before, &renamed);
+    assert!(
+        swapped.contains("missing [trigger_0_is_kept], not there before [trigger_renamed]"),
+        "the count alone would not tell: {swapped}"
+    );
+    // A second function of a name that was there once.
+    let twice = [before.clone(), one("trigger_0_is_kept|t|f|")].concat();
+    let doubled = refusal(&before, &twice);
+    assert!(
+        doubled.contains(&format!("{counted}: missing [], not there before []")),
+        "{doubled}"
+    );
+}
+
+#[test]
+fn a_listing_that_reads_too_little_is_refused_though_it_is_the_same_as_before() {
+    let few = listing(MIN_PUBLIC_FUNCTIONS - SEARCH_HELPERS.len() - 1);
+    let refused = refusal(&few, &few);
+    assert!(
+        refused.contains("found 49"),
+        "the floor counts the functions listed: {refused}"
+    );
+    let refused = refusal(&[], &[]);
+    assert!(refused.contains("found 0"), "{refused}");
 
     let without: Vec<String> = listing(MIN_PUBLIC_FUNCTIONS)
         .into_iter()
         .filter(|line| !line.starts_with("workspace_search_nearest|"))
         .collect();
-    let refusal = check_public_functions(&without.join("\n")).expect_err("a helper is gone");
+    let refused = refusal(&without, &without);
     assert!(
-        refusal
-            .to_string()
-            .ends_with("missing after restore: workspace_search_nearest"),
-        "{refusal}"
+        refused.ends_with("missing after restore: workspace_search_nearest"),
+        "{refused}"
     );
 }
 
@@ -167,9 +233,8 @@ fn a_line_that_is_no_function_of_the_listing_is_refused() {
         "name|true|f|",
         "name|t|0|",
     ] {
-        let listed = [listing(MIN_PUBLIC_FUNCTIONS), vec![line.to_owned()]].concat();
         assert!(
-            check_public_functions(&listed.join("\n")).is_err(),
+            line.parse::<PublicFunction>().is_err(),
             "{line:?} is read as a function"
         );
     }
