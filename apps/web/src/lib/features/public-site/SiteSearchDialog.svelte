@@ -15,7 +15,7 @@
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
 
-  import { excerpt, markWords, searchWords } from './site-snippet.ts';
+  import { excerpt, markWords } from './site-snippet.ts';
   import type { SiteView } from './site-view.svelte.ts';
 
   interface Props {
@@ -32,7 +32,6 @@
   /** Typed and not asked yet, for the wait between keys: nothing is found until it is. */
   let pending = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const words = $derived(searchWords(query));
 
   /** What was asked and found is forgotten, however the dialog closes. */
   function forget(): void {
@@ -61,7 +60,7 @@
 
   async function pick(id: string): Promise<void> {
     // Before the dialog forgets the words.
-    const sought = { id, words };
+    const words = view.foundBy;
     close();
     onpick(id);
     // Closing takes the dialog's entry out of the history, and the browser then scrolls to
@@ -69,7 +68,7 @@
     await tick();
     afterOwnSteps(() => {
       requestAnimationFrame(() => {
-        view.sought = sought;
+        view.seek(id, words);
       });
     });
   }
@@ -140,12 +139,12 @@
                 }}
               >
                 <span class="hit-title">
-                  {#if hit.title}{@render marked(markWords(hit.title, words))}
+                  {#if hit.title}{@render marked(markWords(hit.title, view.foundBy))}
                   {:else}{m.site_untitled()}{/if}
                 </span>
                 {#if hit.snippet}
                   <span class="snippet" data-testid="site-search-snippet">
-                    {@render marked(excerpt(hit.snippet, words))}
+                    {@render marked(excerpt(hit.snippet, view.foundBy))}
                   </span>
                 {/if}
               </a>

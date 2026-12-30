@@ -42,10 +42,49 @@ export interface ZoneChoices {
   readonly others: readonly string[];
 }
 
+/** What of `Temporal` tells zones apart: the compiler's library has no types of it. */
+interface Moment {
+  toZonedDateTimeISO: (timeZone: string) => { equals: (other: unknown) => boolean };
+}
+const moment = (
+  globalThis as { Temporal?: { Instant: { fromEpochMilliseconds: (at: number) => Moment } } }
+).Temporal?.Instant.fromEpochMilliseconds(0);
+
+const resolved = new Map<string, string>();
+/**
+ * The name this browser has for the zone given; each asked for once, as asking is slow. The
+ * device's own zone, which lib/regional.ts alone reads, is not asked for.
+ */
+function resolvedName(timeZone: string): string {
+  const known = resolved.get(timeZone);
+  if (known !== undefined) return known;
+  const { timeZone: name } = new Intl.DateTimeFormat('en', { timeZone }).resolvedOptions();
+  resolved.set(timeZone, name);
+  return name;
+}
+
+/**
+ * Whether two names are of one zone, as `Asia/Calcutta` and `Asia/Kolkata` are. A browser
+ * that has `Temporal` may give each back as it is (Safari does), and compares them there;
+ * one that has not gives one name for both.
+ */
+export function isSameZone(one: string, other: string): boolean {
+  if (one === other) return true;
+  try {
+    return moment
+      ? moment.toZonedDateTimeISO(one).equals(moment.toZonedDateTimeISO(other))
+      : resolvedName(one) === resolvedName(other);
+  } catch {
+    // One that this browser does not know is not known to be another.
+    return false;
+  }
+}
+
 /**
  * The zones to choose from: `own` (the guest's and the host's) and the common ones, told as
  * they are at `instant`, then the rest, `picked` with them whatever it is. One this browser
- * cannot tell the time in is none.
+ * cannot tell the time in is none, and one of two names is there once: as it was picked, or
+ * else by the first of them.
  */
 export function zonesToChoose(
   own: readonly string[],
@@ -53,10 +92,21 @@ export function zonesToChoose(
   instant: number,
   locale: string,
 ): ZoneChoices {
-  const common = [...new Set([...own, ...COMMON_ZONES])].filter(isKnownZone);
+  const common: string[] = [];
+  for (const name of [...own, ...COMMON_ZONES]) {
+    const zone = isSameZone(name, picked) ? picked : name;
+    if (isKnownZone(zone) && !common.some((one) => isSameZone(one, zone))) common.push(zone);
+  }
+  // The browser lists a zone once, so only a name that it does not list can be another's.
+  const listed = zoneChoices();
+  const unlisted = [...common, picked].filter((zone) => !listed.includes(zone));
   return {
     common: common.map((zone) => ({ zone, text: zoneText(zone, instant, locale) })),
-    others: zoneChoices(picked).filter((zone) => !common.includes(zone)),
+    others: zoneChoices(picked).filter(
+      (zone) =>
+        !common.includes(zone) &&
+        (zone === picked || !unlisted.some((one) => isSameZone(one, zone))),
+    ),
   };
 }
 
@@ -82,14 +132,17 @@ export function daysOnClocks(
   hostZone: string,
 ): DayOfSlots[] {
   const host =
-    hostZone !== guest.timeZone && isKnownZone(hostZone)
-      ? { ...guest, timeZone: hostZone }
-      : undefined;
+    isSameZone(hostZone, guest.timeZone) || !isKnownZone(hostZone)
+      ? undefined
+      : { ...guest, timeZone: hostZone };
+  // By the host's own days: the hour that comes twice there may be on two days of the guest's.
+  const hostStarts = new Map(
+    host && slotsByDay(slots, hostZone).flatMap(({ slots: ofDay }) => [...startTexts(ofDay, host)]),
+  );
   return slotsByDay(slots, guest.timeZone).map(({ day, slots: ofDay }) => {
     const guestStarts = startTexts(ofDay, guest);
-    const hostStarts = host && startTexts(ofDay, host);
     const hostText = ({ start }: OpenSlot): string | undefined => {
-      const time = hostStarts?.get(start);
+      const time = hostStarts.get(start);
       const on = dateOfInstant(start, hostZone);
       if (time === undefined || on === day) return time;
       return m.book_day_time({ day: displayWeekday(on, guest.locale), time });

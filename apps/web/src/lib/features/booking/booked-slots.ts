@@ -11,8 +11,6 @@ import { toDateTimeInput } from '$lib/logic/time.ts';
 import { hasText } from '$lib/logic/wiki-text-match.ts';
 import type { BookedSlot } from '$lib/state/booking-types.ts';
 
-import { zoneText } from './booking-clock.ts';
-
 export const SLOT_FILTERS = ['upcoming', 'past', 'cancelled', 'all'] as const;
 export type SlotFilter = (typeof SLOT_FILTERS)[number];
 
@@ -36,15 +34,24 @@ export const slotsWith = (slots: readonly BookedSlot[], query: string): BookedSl
     hasText([guestName, guestEmail, note].join('\n'), query),
   );
 
-/** The slots as a CSV file: when each is on the clock of `context`, who booked it, and how it stands. */
-export function bookedCsv(slots: readonly BookedSlot[], context: DisplayContext): string {
-  const { timeZone, locale } = context;
+/**
+ * The slots as a CSV file: when each is on the clock of `context`, who booked it, and how it
+ * stands. When it is in UTC too: where the clocks go back within a slot, it ends on the
+ * clock before it starts.
+ */
+export function bookedCsv(
+  slots: readonly BookedSlot[],
+  { timeZone }: Pick<DisplayContext, 'timeZone'>,
+): string {
   const moment = (instant: number): string => toDateTimeInput(instant, timeZone).replace('T', ' ');
+  const utc = (instant: number): string => new Date(instant).toISOString().replace('.000Z', 'Z');
   return csvText([
     [
       m.booking_csv_start(),
       m.booking_csv_end(),
       m.booking_csv_zone(),
+      m.booking_csv_start_utc(),
+      m.booking_csv_end_utc(),
       m.booking_csv_name(),
       m.booking_csv_email(),
       m.booking_csv_note(),
@@ -53,7 +60,9 @@ export function bookedCsv(slots: readonly BookedSlot[], context: DisplayContext)
     ...slots.map((slot) => [
       moment(slot.slotStart),
       moment(slot.slotEnd),
-      zoneText(timeZone, slot.slotStart, locale),
+      timeZone,
+      utc(slot.slotStart),
+      utc(slot.slotEnd),
       slot.guestName,
       slot.guestEmail,
       slot.note,

@@ -21,8 +21,10 @@
   const form = $derived(formShown(settings, properties));
 </script>
 
+<!-- What scrolls here is this, and not the page (IntakeForm.svelte). -->
 <div
   class="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto bg-background px-4 py-4"
+  style="scroll-padding-block-start: 4rem"
   data-testid="form-preview"
 >
   <p class="rounded-lg border p-3 text-sm text-muted-foreground">{m.intake_preview_note()}</p>

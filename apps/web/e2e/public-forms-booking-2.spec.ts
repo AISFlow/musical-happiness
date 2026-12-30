@@ -21,7 +21,10 @@ const section = (title: string, lines: number) => [
   ...Array.from({ length: lines }, (_, at) => paragraph(`${title} line ${at + 1} of the plan.`)),
 ];
 const BODIES: Record<string, unknown> = {
-  [HOME]: { type: 'doc', content: [paragraph('Start here.')] },
+  [HOME]: {
+    type: 'doc',
+    content: [paragraph('Start here.'), ...section('First', 12), ...section('Second', 40)],
+  },
   [PLAN]: {
     type: 'doc',
     content: [
@@ -93,14 +96,8 @@ async function serve(page: Page): Promise<{ sent: unknown[]; errors: string[] }>
   await page.addInitScript(() => {
     const copied: string[] = [];
     Object.assign(window, { copied });
-    Object.defineProperty(navigator, 'clipboard', {
-      value: {
-        writeText: (text: string) => {
-          copied.push(text);
-          return Promise.resolve();
-        },
-      },
-    });
+    const writeText = (text: string) => Promise.resolve(void copied.push(text));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText } });
   });
   const site = '**/api/v1/public/sites/handbook';
   await page.route(site, (route) =>
@@ -174,6 +171,18 @@ test('a published page says how long it is, and is copied and gone through by it
     window.scrollTo({ top: document.documentElement.scrollHeight });
   });
   await expect(place).toHaveText('Section 6 of 6');
+
+  // At the address of the site, whose first page is shown, a section is gone to there.
+  await page.goto('/s/handbook');
+  if (covers) await toggle.click();
+  const entries = await page.evaluate(() => history.length);
+  await contents.getByRole('button', { name: 'Second' }).click();
+  const second = page.getByRole('heading', { name: 'Second' });
+  await expect.poll(() => topOf(second)).toBeLessThan(90);
+  expect(await topOf(second)).toBeGreaterThanOrEqual(56);
+  if (covers) await expect(second).toBeFocused();
+  expect(new URL(page.url()).pathname).toBe('/s/handbook');
+  expect(await page.evaluate(() => history.length)).toBe(entries);
   expect(errors).toEqual([]);
 });
 
@@ -196,6 +205,12 @@ test('a page found by a search opens at the section that has the words', async (
     await expect(page.getByTestId('site-page-title')).toHaveText('Plan');
     await expect(page.getByRole('heading', { name: 'Weekend' })).toBeInViewport();
   }
+  // Words that no section has, as the title may: the page opens at its top.
+  await page.keyboard.press('Control+k');
+  await page.getByTestId('site-search-input').fill('syllabus');
+  await page.getByTestId('site-search-hit').click();
+  await expect(page.getByTestId('site-page-title')).toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
 
 test('an intake form counts what it needs, and has what was typed after a reload', async ({
@@ -224,14 +239,25 @@ test('an intake form counts what it needs, and has what was typed after a reload
   await expect(page.getByLabel('Steps')).toHaveValue('Pressed export');
   await expect(page.getByTestId('intake-consent')).not.toBeChecked();
   expect(await page.evaluate(() => Object.keys(localStorage).join())).not.toContain('intake');
+  // Gone back to by keys, a question above stays clear of the bar as well.
+  await missing.focus();
+  for (let at = 0; at < 7; at += 1) await page.keyboard.press('Shift+Tab');
+  const first = page.getByLabel('Detail 1');
+  await expect(first).toBeFocused();
+  await expect.poll(() => topOf(first)).toBeGreaterThanOrEqual(barEnd ?? Infinity);
+
   await missing.fill('Always');
   await page.getByTestId('intake-consent').check();
+  await page.route('**/api/v1/forms/secret/*', (route) => route.abort(), { times: 1 });
+  await missing.press('Enter');
+  await expect(page.getByTestId('intake-failure')).not.toBeEmpty();
+  await expect(missing).toBeFocused();
   await page.getByTestId('intake-submit').click();
   await expect(page.getByTestId('intake-thanks')).toContainText('We read every one.');
   expect(sent).toHaveLength(1);
   await page.reload();
   await expect(page.getByTestId('intake-title')).toHaveValue('');
-  await expect(page.getByTestId('intake-draft')).toHaveCount(0);
+  await expect(page.getByTestId('intake-draft')).toHaveText('');
   expect(errors).toEqual([]);
 });
 
@@ -254,6 +280,13 @@ test('a slot is found by its day, booked by keys on two clocks, and saved', asyn
   await expect(slot).toBeFocused();
   await expect(slot).toHaveText('8:00 PM');
   await expect(slot).toHaveAccessibleDescription('Host Fri, 10:00 AM');
+  // Gone back to by keys, a slot stays clear of the line of the days.
+  await page.locator('[data-start]').last().focus();
+  for (let at = 0; at < 9; at += 1) await page.keyboard.press('Shift+Tab');
+  const above = page.locator(`[data-start="${FIRST + 4 * 24 * 60 * 60_000}"]`);
+  await expect(above).toBeFocused();
+  const line = await days.first().evaluate((day) => day.getBoundingClientRect().bottom);
+  await expect.poll(() => topOf(above)).toBeGreaterThanOrEqual(line);
   await page.keyboard.press('Enter');
   await page.getByTestId('booking-name').fill('Ada');
   await page.getByTestId('booking-email').fill('ada@example.com');
@@ -271,6 +304,22 @@ test('a slot is found by its day, booked by keys on two clocks, and saved', asyn
   expect(errors).toEqual([]);
 });
 
+test.describe('where the browser and the host have two names for one zone', () => {
+  test.use({ timezoneId: 'Asia/Kolkata' });
+
+  test('a booking page has one clock', async ({ page }) => {
+    await serve(page);
+    const booking = { ...BOOKING, timeZone: 'Asia/Calcutta' };
+    await page.route('**/api/v1/book/secret', (route) => route.fulfill({ json: booking }));
+    await page.goto('/book/secret');
+    await expect(page.locator(`[data-start="${FIRST}"]`)).toHaveAccessibleDescription('');
+    const zones = page
+      .getByTestId('booking-zone')
+      .getByRole('option', { name: /Kolkata|Calcutta/ });
+    await expect(zones).toHaveCount(1);
+  });
+});
+
 test('on a phone nothing is wider than the page, and what is pressed is a finger tall', async ({
   page,
   hasTouch,
@@ -284,10 +333,12 @@ test('on a phone nothing is wider than the page, and what is pressed is a finger
   ];
   for (const { path, pressed } of pages) {
     await page.goto(path);
-    // A mouse in a window this narrow needs no more room than in a wide one.
-    for (const testId of hasTouch ? pressed : []) {
-      const box = await page.getByTestId(testId).first().boundingBox();
-      expect(box?.height ?? 0, testId).toBeGreaterThanOrEqual(44);
+    for (const testId of pressed) {
+      const button = page.getByTestId(testId).first();
+      await expect(button).toBeVisible();
+      const box = await button.boundingBox();
+      // A mouse in a window this narrow needs no more room than in a wide one.
+      if (hasTouch) expect(box?.height ?? 0, testId).toBeGreaterThanOrEqual(44);
     }
     const over = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,

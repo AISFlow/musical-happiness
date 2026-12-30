@@ -15,17 +15,27 @@ export interface Reading {
   readonly minutes: number;
 }
 
-/** The pace of the line under the editor (doc-stats.ts), so that a page's two readers agree. */
+/**
+ * The pace of the line under the editor (doc-stats.ts), which has a page of words that Korean
+ * endings stand on shorter: it counts the endings alone.
+ */
 const LETTERS_A_MINUTE = 500;
 const SPELLED_A_MINUTE = 220;
 
 /** Ideographs and kana: no space tells where a word of them ends, so each counts as one. */
 const UNSPACED = String.raw`\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}`;
-const SPACED = String.raw`(?:(?![${UNSPACED}])[\p{L}\p{N}\p{M}])+`;
-/** A word: one of those, or letters and digits together with what joins them (`don't`, `3.14`). */
-const WORD = new RegExp(`[${UNSPACED}]|${SPACED}(?:['’.,_-]${SPACED})*`, 'gu');
+const HANGUL = String.raw`\p{Script=Hangul}`;
+/** Letters and digits with none of `apart` in them, together with what joins them (`don't`, `3.14`). */
+function joined(apart: string): string {
+  const run = String.raw`(?:(?![${apart}])[\p{L}\p{N}\p{M}])+`;
+  return `${run}(?:['’.,_-]${run})*`;
+}
+/** A word: one of those letters, or what stands together between spaces. */
+const WORD = new RegExp(`[${UNSPACED}]|${joined(UNSPACED)}`, 'gu');
 /** A letter read by itself, as Korean, Japanese and Chinese are. */
-const LETTER = new RegExp(String.raw`[${UNSPACED}\p{Script=Hangul}]`, 'gu');
+const LETTER = new RegExp(`[${UNSPACED}${HANGUL}]`, 'gu');
+/** A word read as one, also where a Korean ending stands on it (`Svelte5를`). */
+const SPELLED = new RegExp(joined(UNSPACED + HANGUL), 'gu');
 
 /** The text of each line of `node`; what stands in a line and is no text parts its words. */
 function linesOf(node: unknown): string[] {
@@ -44,11 +54,10 @@ export function readingOf(doc: unknown): Reading {
   let [characters, words, letters, spelled] = [0, 0, 0, 0];
   for (const line of linesOf(doc)) {
     const text = line.normalize('NFC');
-    const found = text.match(WORD) ?? [];
     characters += Array.from(text.replaceAll('\n', '')).length;
-    words += found.length;
+    words += text.match(WORD)?.length ?? 0;
     letters += text.match(LETTER)?.length ?? 0;
-    spelled += found.filter((word) => word.search(LETTER) === -1).length;
+    spelled += text.match(SPELLED)?.length ?? 0;
   }
   const minutes = Math.ceil(letters / LETTERS_A_MINUTE + spelled / SPELLED_A_MINUTE);
   return { characters, words, minutes };

@@ -55,6 +55,9 @@
     };
   });
 
+  /** The most of a page's bookings the server reads, the latest first (`SLOTS_READ_MAX`). */
+  const READ_MAX = 500;
+
   let filter = $state<SlotFilter>('all');
   let query = $state('');
   const found = $derived(slotsWith(slots ?? [], query));
@@ -176,6 +179,11 @@
         {m.booking_export_ics()}
       </Button>
     </div>
+    {#if slots.length >= READ_MAX}
+      <p class="text-sm text-muted-foreground" data-testid="booked-latest">
+        {m.booking_slots_latest({ count: READ_MAX })}
+      </p>
+    {/if}
     {#if listed.length === 0}
       <p class="text-sm text-muted-foreground" role="status" data-testid="booked-no-match">
         {m.booking_slots_no_match()}

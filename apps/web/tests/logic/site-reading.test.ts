@@ -21,9 +21,11 @@ import {
   item,
   lineBreak,
   math,
+  mathBlock,
   mention,
   paragraph,
   reference,
+  suggestedInsert,
   text,
   toggle,
 } from '../support/body-docs.ts';
@@ -50,6 +52,11 @@ describe('how long a page takes to read', () => {
   ])('is counted as the editor counts it: %s', (_, body) => {
     const { characters, words, minutes } = docStats(schema.nodeFromJSON(body));
     expect(readingOf(body)).toEqual({ characters, words, minutes });
+  });
+
+  it('has a word that a Korean ending stands on, and the ending', () => {
+    const body = doc(paragraph(text('Svelte5를 '.repeat(220))));
+    expect(readingOf(body)).toMatchObject({ words: 220, minutes: 2 });
   });
 
   it('is nothing for a body that is no document', () => {
@@ -103,8 +110,7 @@ describe('the section being read', () => {
     sectionRead(
       { scrolled, shown: 800, whole },
       80,
-      tops.length,
-      (at) => (tops[at] ?? Infinity) - scrolled,
+      tops.map((top) => top - scrolled),
     );
   const TOPS = [200, 900, 2100, 2500, 2700];
 
@@ -127,6 +133,14 @@ describe('the section being read', () => {
     expect(read([300, 500], 100, 900)).toBe(2);
   });
 
+  it('is the lowest heading come up, whichever of two columns has it', () => {
+    // The fourth is the first of the second column, beside the first three.
+    expect([20, 419, 420, 819, 820].map((at) => read([100, 900, 1300, 500, 1600], at))).toEqual([
+      1, 1, 4, 4, 2,
+    ]);
+    expect(read([300, 300, 900], 400)).toBe(2);
+  });
+
   it('is none where the page does not scroll', () => {
     expect(read([200, 400], 0, 800)).toBe(0);
   });
@@ -142,6 +156,8 @@ describe('a page found by a search', () => {
     expect(marked('온보딩 안내', ' 안내  온보딩 안내 ')).toBe('[온보딩] [안내]');
     expect(marked('A <b>word</b>', '<b>')).toBe('A [<b>]word</b>');
     expect(marked('Nothing', 'else')).toBe('Nothing');
+    // The server looks for the first eight.
+    expect(marked('eight nine', '1 2 3 4 5 6 7 eight nine')).toBe('[eight] nine');
   });
 
   it('shows the text from shortly before the first word', () => {
@@ -167,5 +183,23 @@ describe('a page found by a search', () => {
     expect(sectionHolding(body, ['of', 'tools'])).toBe(2);
     expect(sectionHolding(body, ['guide'])).toBeUndefined();
     expect(sectionHolding(body, ['absent'])).toBeUndefined();
+  });
+
+  it('is found by what the server searches: its formulas, and no suggested insertion', () => {
+    const body = doc(
+      heading(2, text('Derivation')),
+      mathBlock(String.raw`\lambda + 1`),
+      heading(2, text('Terms')),
+      paragraph(text('With '), math(String.raw`\mu`), text(' set'), lineBreak(), text('up')),
+      heading(2, text('Later')),
+      paragraph(text('maybe', suggestedInsert)),
+    );
+    expect(sectionHolding(body, ['lambda'])).toBe(0);
+    expect(sectionHolding(body, ['mu'])).toBe(1);
+    expect(sectionHolding(body, ['setup'])).toBeUndefined();
+    expect(sectionHolding(body, ['maybe'])).toBeUndefined();
+    expect(sectionHolding({ type: 'doc', content: [null, ...(body.content ?? [])] }, ['mu'])).toBe(
+      1,
+    );
   });
 });

@@ -8,9 +8,17 @@ import { matchParts, type TextPart } from '$lib/logic/wiki-text-match.ts';
 /** How many letters are shown before the first word found. */
 const LEAD = 32;
 
+/** The most words of a query the server looks for (`SEARCH_MAX_WORDS`, app/public_sites.rs). */
+const WORDS_MAX = 8;
+
 /** The words of a query, as the search takes them: a page found holds each. */
 export const searchWords = (query: string): string[] => [
-  ...new Set(query.split(/\s+/).filter(Boolean)),
+  ...new Set(
+    query
+      .split(/\p{White_Space}+/u)
+      .filter(Boolean)
+      .slice(0, WORDS_MAX),
+  ),
 ];
 
 /** `text` in pieces, each place that is one of `words` a piece of its own. */

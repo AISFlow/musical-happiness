@@ -43,7 +43,7 @@
 
   import { slotText } from './booking-clock.ts';
   import { BOOKING_LIMITS, guestProblem, isKnownZone } from './booking-slots.ts';
-  import { daysOnClocks, zonesToChoose } from './booking-zones.ts';
+  import { daysOnClocks, isSameZone, zonesToChoose } from './booking-zones.ts';
   import BookingDays from './BookingDays.svelte';
 
   interface Props {
@@ -114,7 +114,7 @@
    * the clock shown, or one this browser cannot tell.
    */
   const hostText = (slot: OpenSlot, hostZone: string): string | undefined =>
-    hostZone === timeZone || !isKnownZone(hostZone)
+    isSameZone(hostZone, timeZone) || !isKnownZone(hostZone)
       ? undefined
       : m.book_host_time({ slot: slotText(slot, contextIn(hostZone)) });
 
@@ -431,9 +431,9 @@
   .slots {
     grid-template-columns: minmax(0, 1fr);
   }
-  /* A day jumped to stays clear of that line. */
-  h3 {
-    scroll-margin-block-start: 5.5rem;
+  /* A day jumped to, and a slot gone back to by keys, stay clear of that line. */
+  :global(:root:has([data-testid='booking-page'])) {
+    scroll-padding-block-start: 5.5rem;
   }
   h3:focus {
     outline: none;

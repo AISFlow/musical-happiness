@@ -79,7 +79,9 @@
       ...(draft.randomAssignment ? [draft.randomAssignment.propertyId] : []),
     ]),
   );
-  let previewing = $state(false);
+  /** No preview of `_form` yet: a form is first the one to edit. */
+  const unseen = (_form: BoardForm | undefined): boolean => false;
+  let previewing = $derived(unseen(form));
   let saving = $state(false);
   let failure = $state('');
   /** Whether this sheet is still there: `open` is the editor's, whichever sheet is in it. */
@@ -139,6 +141,8 @@
       if (alive) open = false;
     } catch (error) {
       failure = formProblem(error, (pointer) => placeOf(settings, pointer));
+      // It is said among the settings, which a preview opened meanwhile hides.
+      previewing = false;
     } finally {
       saving = false;
     }

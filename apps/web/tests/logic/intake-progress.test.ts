@@ -80,6 +80,7 @@ describe('the form a preview shows', () => {
   });
   const PROPERTIES = [property('kind', 'select', ['bug']), property('steps', 'text', ['stray'])];
   const asked = { label: ' ', helpText: '', required: true };
+  const BUG = { propertyId: 'kind', equalsOptionId: 'bug' };
   const SETTINGS: BoardFormSettings = {
     title: ' Report ',
     description: '',
@@ -89,7 +90,7 @@ describe('the form a preview shows', () => {
     titleFieldLabel: '',
     fields: [
       { ...asked, propertyId: 'kind' },
-      { ...asked, propertyId: 'steps', label: 'Steps' },
+      { ...asked, propertyId: 'steps', label: 'Steps', showWhen: BUG },
       { ...asked, propertyId: 'gone' },
     ],
     defaultProperties: {},
@@ -108,7 +109,7 @@ describe('the form a preview shows', () => {
         type: 'select',
         options: PROPERTIES[0]?.options,
       },
-      { ...asked, propertyId: 'steps', label: 'Steps', type: 'text', options: [] },
+      { ...asked, propertyId: 'steps', label: 'Steps', type: 'text', options: [], showWhen: BUG },
     ]);
   });
 });

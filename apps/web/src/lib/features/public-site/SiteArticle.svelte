@@ -30,7 +30,6 @@
   import SiteNeighbors from './SiteNeighbors.svelte';
   import SiteOutline from './SiteOutline.svelte';
   import SiteReading from './SiteReading.svelte';
-  import { pageSections } from './page-sections.svelte.ts';
   import { linkSections, type CopiedLink } from './section-links.ts';
   import {
     headingElements,
@@ -100,18 +99,26 @@
     if (heading) revealHeading(body, heading);
   }
 
-  /** Scrolls to a section picked from the outline, at once for who asked for less motion. */
-  function reveal(heading: OutlineHeading, behavior: ScrollBehavior = 'smooth'): void {
-    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    revealHeading(body, heading, still ? 'auto' : behavior);
+  /**
+   * Scrolls to a section picked from the outline: at once for who asked for less motion, and
+   * for who enters the page from contents that covered it, with the focus.
+   */
+  function reveal(heading: OutlineHeading, entering = false): void {
+    const still = entering || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    revealHeading(body, heading, { behavior: still ? 'auto' : 'smooth', focused: entering });
   }
 
-  /** Opens a page picked from the search at the section it was found by. */
+  /**
+   * Opens a page picked from the search at the section it was found by, once: at its top
+   * where the words are in its title or before its first heading.
+   */
   function goToSought(drawn: HTMLElement): void {
     const { page, sought } = view;
     if (!page || sought?.id !== page.id) return;
+    view.sought = undefined;
     const at = sectionHolding(page.body, sought.words);
-    if (at !== undefined) revealHeading(drawn, { at });
+    if (at === undefined) window.scrollTo({ top: 0 });
+    else revealHeading(drawn, { at });
   }
 
   /** The page as Markdown, with the addresses that open its pages and its files elsewhere. */
@@ -134,8 +141,8 @@
     });
   }
 
-  /** The page whose Markdown the browser would not let be copied, while it is the one open. */
-  let refused = $state<string>();
+  /** Whether the browser would not let the page open be copied. */
+  let refused = $state(false);
 
   /** The last link to a section that was asked for, while there is something to say of it. */
   let asked = $state.raw<CopiedLink | undefined>();
@@ -151,7 +158,7 @@
     const id = view.page?.id;
     if (id === undefined) return undefined;
     const elements = headingElements(drawn);
-    const unfollow = pageSections.follow(headings, elements, reveal);
+    const unfollow = view.sections.follow(drawn, headings, elements, reveal);
     const unlink = linkSections(drawn, elements, headings, {
       // The address of the page itself: a site's own shows whichever page is its first.
       linkTo: (slug) => sectionLink(new URL(hrefOf(id), location.origin), slug),
@@ -163,6 +170,7 @@
     return () => {
       unfollow();
       unlink();
+      refused = false;
     };
   }
 </script>
@@ -215,10 +223,10 @@
             variant="ghost"
             testId="site-copy-markdown"
             onCopied={() => {
-              refused = undefined;
+              refused = false;
             }}
             onFailed={() => {
-              refused = view.page?.id;
+              refused = true;
             }}
           />
         </span>
@@ -234,7 +242,7 @@
         </IconButton>
       </div>
       <SiteReading body={view.page.body} sections={headings.length} />
-      {#if refused === view.page.id}
+      {#if refused}
         <p class="lead" role="alert" data-print-hide>{m.site_copy_refused()}</p>
       {/if}
       <div class="body" bind:this={body} {@attach drawSections} {@attach goToSought}>
@@ -258,7 +266,7 @@
   </article>
   {#if headings.length > 1}
     <aside class="site-outline" aria-label={m.site_on_this_page()} data-print-hide>
-      <SiteOutline {headings} reading={pageSections.reading} onpick={reveal} />
+      <SiteOutline {headings} reading={view.sections.reading} onpick={reveal} />
     </aside>
   {/if}
 </div>
@@ -308,6 +316,9 @@
   /* A heading scrolled to stays clear of the site's bar (3.5rem, sticky). */
   .body :global(:is(h1, h2, h3)) {
     scroll-margin-block-start: 4.5rem;
+  }
+  .body :global(:is(h1, h2, h3):focus) {
+    outline: none;
   }
   /* As tall as a finger where it has to be, and the line of the heading no taller for it. */
   .body :global(.section-link) {

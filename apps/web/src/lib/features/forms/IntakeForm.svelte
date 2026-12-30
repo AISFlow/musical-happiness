@@ -24,7 +24,7 @@
   clear it.
 -->
 <script lang="ts">
-  import { tick, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
 
   import { FORMS } from '$lib/api/contract-bounds.ts';
   import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
@@ -42,7 +42,7 @@
   import { Input } from '$lib/ui/input/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
-  import { forgetDraft, keepDraft, readDraft } from './intake-draft.ts';
+  import { forgetDraft, forgetSent, keepDraft, readDraft } from './intake-draft.ts';
   import { CONSENT_POINTER, intakeProgress, pointerOf, TITLE_POINTER } from './intake-progress.ts';
   import IntakeField from './IntakeField.svelte';
   import IntakeProgressBar from './IntakeProgressBar.svelte';
@@ -84,7 +84,19 @@
 
   /** What was typed here before the page was loaded again. */
   const draft = untrack(() => (token === undefined ? undefined : readDraft(token, form.fields)));
-  let restored = $state(draft !== undefined);
+  /**
+   * Whether to say that the draft is back, which waits for the region it is said in: one
+   * that comes into the page with its words is often not read out.
+   */
+  let restored = $state(false);
+  onMount(() => {
+    const frame = requestAnimationFrame(() => {
+      restored = draft !== undefined;
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  });
   let title = $state(draft?.title ?? '');
   let note = $state(draft?.note ?? '');
   /** The consent words the form shows: their digest, where it tells one, and their text. */
@@ -114,7 +126,7 @@
   $effect(() => {
     // Once sent it is no draft: the values are still here, for the thanks to stand over.
     if (token === undefined || thanks !== undefined) return;
-    keepDraft(token, { title, note, answers: $state.snapshot(answers) });
+    keepDraft(token, form.fields, { title, note, answers: $state.snapshot(answers) });
   });
 
   /** What is said of an answer that is missing. */
@@ -233,10 +245,15 @@
     failure = notice === undefined ? changed : `${notice} ${changed}`;
   }
 
-  /** Moves to the first answer said wrong, once it is drawn as such. */
-  async function focusFirstError(root: HTMLFormElement): Promise<void> {
+  /**
+   * Moves to the first answer said wrong, once it is drawn as such; where none is, back to
+   * `held`, which lost the focus while the form was locked, unless it went on elsewhere.
+   */
+  async function focusFirstError(root: HTMLFormElement, held?: Element | null): Promise<void> {
     await tick();
-    root.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    const wrong = root.querySelector<HTMLElement>('[aria-invalid="true"]');
+    if (wrong) wrong.focus();
+    else if (held instanceof HTMLElement && document.activeElement === document.body) held.focus();
   }
 
   async function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }): Promise<void> {
@@ -250,8 +267,10 @@
       await focusFirstError(root);
       return;
     }
+    const held = document.activeElement;
     sending = true;
-    const sent = $state.snapshot(answers);
+    const sent = { title, note, answers: $state.snapshot(answers) };
+    const { fields } = form;
     let refusal: { error: unknown } | undefined;
     try {
       const received = await send({
@@ -266,7 +285,7 @@
           : {}),
       });
       thanks = received.thankYouMessage.trim() || m.intake_thanks();
-      if (token !== undefined) forgetDraft(token);
+      if (token !== undefined) forgetSent(token, fields, sent);
     } catch (error) {
       refusal = { error };
     } finally {
@@ -275,8 +294,8 @@
       sending = false;
     }
     if (refusal === undefined) return;
-    await refused(refusal.error, sent);
-    await focusFirstError(root);
+    await refused(refusal.error, sent.answers);
+    await focusFirstError(root, held);
   }
 
   /** Takes away everything filled in, and the draft kept of it with it. */
@@ -326,127 +345,137 @@
     </Button>
   </div>
 {:else}
-  <form class="grid gap-5" novalidate onsubmit={submit} data-testid="intake-form">
-    {#if restored}
-      <p
-        class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"
-        role="status"
-        data-testid="intake-draft"
+  <form class="intake" novalidate onsubmit={submit} data-testid="intake-form">
+    <!-- Nothing changes under the answers being sent: what was changed would not be in them. -->
+    <fieldset class="grid min-w-0 gap-5" disabled={sending}>
+      <div
+        class={restored
+          ? 'flex flex-wrap items-center gap-2 text-sm text-muted-foreground'
+          : 'sr-only'}
       >
-        {m.intake_draft_restored()}
-        <Button
-          variant="ghost"
-          size="sm"
-          class="roomy:min-h-touch"
-          data-testid="intake-draft-clear"
-          onclick={() => void clearDraft()}
-        >
-          {m.intake_draft_clear()}
-        </Button>
-      </p>
-    {/if}
-    <IntakeProgressBar {progress} />
-    <div class="grid gap-1.5">
-      <label for={`${uid}-title`} class="text-sm font-medium">
-        {form.titleFieldLabel || m.intake_title_default()}
-        <span class="font-normal text-muted-foreground">· {m.intake_required()}</span>
-      </label>
-      <Input
-        id={`${uid}-title`}
-        class="h-auto min-h-touch text-base"
-        bind:value={title}
-        oninput={() => {
-          clear(TITLE_POINTER);
-        }}
-        maxlength={FORMS.submissionTitleMaxChars}
-        required
-        aria-invalid={errors[TITLE_POINTER] ? 'true' : undefined}
-        aria-describedby={errors[TITLE_POINTER] ? `${uid}-title-error` : undefined}
-        data-testid="intake-title"
-      />
-      {#if errors[TITLE_POINTER]}
-        <p id={`${uid}-title-error`} class="text-sm text-destructive">{errors[TITLE_POINTER]}</p>
-      {/if}
-    </div>
-
-    {#each form.fields as field, index (field.propertyId)}
-      {#if shown.has(field.propertyId)}
-        <IntakeField
-          {field}
-          id={`${uid}-f${index}`}
-          value={answers[field.propertyId]}
-          error={errors[pointerOf(field.propertyId)]}
-          onChange={(value: Answer) => {
-            answer(field.propertyId, value);
-          }}
-        />
-      {/if}
-    {/each}
-
-    <div class="grid gap-1.5">
-      <label for={`${uid}-note`} class="text-sm font-medium">{m.intake_note_label()}</label>
-      <Textarea
-        id={`${uid}-note`}
-        class="min-h-24 text-base"
-        bind:value={note}
-        oninput={() => {
-          clear('/note');
-        }}
-        maxlength={FORMS.submissionNoteMaxChars}
-        aria-invalid={errors['/note'] ? 'true' : undefined}
-        aria-describedby={errors['/note'] ? `${uid}-note-error` : undefined}
-        data-testid="intake-note"
-      />
-      {#if errors['/note']}
-        <p id={`${uid}-note-error`} class="text-sm text-destructive">{errors['/note']}</p>
-      {/if}
-    </div>
-
-    {#if form.consentRequired}
-      <div class="grid gap-1.5">
-        <label class="flex min-h-touch items-center gap-3 text-base">
-          <input
-            type="checkbox"
-            class="size-5 shrink-0 accent-primary"
-            bind:checked={
-              () => consent,
-              (checked) => {
-                agreedTo = checked ? { digest: form.consentDigest } : undefined;
-              }
-            }
-            disabled={rereading !== undefined}
-            required
-            aria-invalid={errors[CONSENT_POINTER] ? 'true' : undefined}
-            aria-describedby={errors[CONSENT_POINTER] ? `${uid}-consent-error` : undefined}
-            onchange={() => {
-              clear(CONSENT_POINTER);
-            }}
-            data-testid="intake-consent"
-          />
-          <span class="min-w-0 break-words whitespace-pre-line">
-            {form.consentText || m.intake_consent_default()}
-          </span>
-        </label>
-        {#if errors[CONSENT_POINTER]}
-          <p id={`${uid}-consent-error`} class="text-sm text-destructive">
-            {errors[CONSENT_POINTER]}
-          </p>
+        <p role="status" data-testid="intake-draft">{restored ? m.intake_draft_restored() : ''}</p>
+        {#if restored}
+          <Button
+            variant="ghost"
+            size="sm"
+            class="roomy:min-h-touch"
+            data-testid="intake-draft-clear"
+            onclick={() => void clearDraft()}
+          >
+            {m.intake_draft_clear()}
+          </Button>
         {/if}
       </div>
-    {/if}
+      <IntakeProgressBar {progress} />
+      <div class="grid gap-1.5">
+        <label for={`${uid}-title`} class="text-sm font-medium">
+          {form.titleFieldLabel || m.intake_title_default()}
+          <span class="font-normal text-muted-foreground">· {m.intake_required()}</span>
+        </label>
+        <Input
+          id={`${uid}-title`}
+          class="h-auto min-h-touch text-base"
+          bind:value={title}
+          oninput={() => {
+            clear(TITLE_POINTER);
+          }}
+          maxlength={FORMS.submissionTitleMaxChars}
+          required
+          aria-invalid={errors[TITLE_POINTER] ? 'true' : undefined}
+          aria-describedby={errors[TITLE_POINTER] ? `${uid}-title-error` : undefined}
+          data-testid="intake-title"
+        />
+        {#if errors[TITLE_POINTER]}
+          <p id={`${uid}-title-error`} class="text-sm text-destructive">{errors[TITLE_POINTER]}</p>
+        {/if}
+      </div>
 
-    <p class="text-sm text-destructive empty:hidden" role="alert" data-testid="intake-failure">
-      {failure}
-    </p>
-    <SubmitButton working={sending} class="min-h-touch w-full sm:w-auto" testId="intake-submit">
-      {form.submitLabel || m.intake_submit()}
-    </SubmitButton>
+      {#each form.fields as field, index (field.propertyId)}
+        {#if shown.has(field.propertyId)}
+          <IntakeField
+            {field}
+            id={`${uid}-f${index}`}
+            value={answers[field.propertyId]}
+            error={errors[pointerOf(field.propertyId)]}
+            onChange={(value: Answer) => {
+              answer(field.propertyId, value);
+            }}
+          />
+        {/if}
+      {/each}
+
+      <div class="grid gap-1.5">
+        <label for={`${uid}-note`} class="text-sm font-medium">{m.intake_note_label()}</label>
+        <Textarea
+          id={`${uid}-note`}
+          class="min-h-24 text-base"
+          bind:value={note}
+          oninput={() => {
+            clear('/note');
+          }}
+          maxlength={FORMS.submissionNoteMaxChars}
+          aria-invalid={errors['/note'] ? 'true' : undefined}
+          aria-describedby={errors['/note'] ? `${uid}-note-error` : undefined}
+          data-testid="intake-note"
+        />
+        {#if errors['/note']}
+          <p id={`${uid}-note-error`} class="text-sm text-destructive">{errors['/note']}</p>
+        {/if}
+      </div>
+
+      {#if form.consentRequired}
+        <div class="grid gap-1.5">
+          <label class="flex min-h-touch items-center gap-3 text-base">
+            <input
+              type="checkbox"
+              class="size-5 shrink-0 accent-primary"
+              bind:checked={
+                () => consent,
+                (checked) => {
+                  agreedTo = checked ? { digest: form.consentDigest } : undefined;
+                }
+              }
+              disabled={rereading !== undefined}
+              required
+              aria-invalid={errors[CONSENT_POINTER] ? 'true' : undefined}
+              aria-describedby={errors[CONSENT_POINTER] ? `${uid}-consent-error` : undefined}
+              onchange={() => {
+                clear(CONSENT_POINTER);
+              }}
+              data-testid="intake-consent"
+            />
+            <span class="min-w-0 break-words whitespace-pre-line">
+              {form.consentText || m.intake_consent_default()}
+            </span>
+          </label>
+          {#if errors[CONSENT_POINTER]}
+            <p id={`${uid}-consent-error`} class="text-sm text-destructive">
+              {errors[CONSENT_POINTER]}
+            </p>
+          {/if}
+        </div>
+      {/if}
+
+      <p class="text-sm text-destructive empty:hidden" role="alert" data-testid="intake-failure">
+        {failure}
+      </p>
+      <SubmitButton working={sending} class="min-h-touch w-full sm:w-auto" testId="intake-submit">
+        {form.submitLabel || m.intake_submit()}
+      </SubmitButton>
+    </fieldset>
   </form>
 {/if}
 
 <style>
-  /* What the focus is moved to stays clear of the progress, with its label in sight. */
+  /*
+   * What the focus goes to stays clear of the progress, and what is wrong has its label in
+   * sight. On what scrolls and not on the fields: Safari shows the caret of a field gone to
+   * by keys, and passes over the margin of the field.
+   */
+  :global(:root:has(form.intake)) {
+    scroll-padding-block-start: 4rem;
+  }
   form :global([aria-invalid='true']) {
-    scroll-margin-block: 7rem;
+    scroll-margin-block: 3rem 7rem;
   }
 </style>

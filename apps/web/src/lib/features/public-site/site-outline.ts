@@ -63,23 +63,31 @@ interface Section {
   text: string;
 }
 
+/** Whether a text with `marks` is a suggested insertion, which nobody accepted yet. */
+const isSuggested = (marks: unknown): boolean =>
+  Array.isArray(marks) &&
+  marks.some((mark) => (mark as { type?: unknown } | null)?.type === 'suggestionInsert');
+
+/**
+ * The sections of a body, each with the words the server searches in it (`plain_text` in
+ * crates/model/src/allowlist/text.rs): its formulas too, and no suggested insertion.
+ */
 function sectionsOf(doc: unknown): Section[] {
-  const sections: Section[] = [{ at: undefined, text: '' }];
+  let last: Section = { at: undefined, text: '' };
+  const sections = [last];
   let drawn = 0;
   const walk = (node: unknown): void => {
     if (typeof node !== 'object' || node === null) return;
-    const { type, attrs, content } = node as { type?: unknown; attrs?: unknown; content?: unknown };
-    if (type === 'heading') {
-      const level = (attrs as { level?: unknown } | undefined)?.level;
-      if (typeof level === 'number' && HEADING_TAGS[level] !== undefined) {
-        sections.push({ at: drawn++, text: '' });
-      }
+    const { type, text, marks, attrs, content } = node as Record<string, unknown>;
+    const { level, latex } = (attrs ?? {}) as { level?: unknown; latex?: unknown };
+    if (type === 'heading' && typeof level === 'number' && HEADING_TAGS[level] !== undefined) {
+      last = { at: drawn++, text: '' };
+      sections.push(last);
     }
-    const last = sections.at(-1);
-    if (!last || !Array.isArray(content)) return;
-    const own = content.some((child) => typeof (child as { text?: unknown }).text === 'string');
-    if (own) last.text += `${textOf(node)}\n`;
-    else content.forEach(walk);
+    if (typeof text === 'string' && !isSuggested(marks)) last.text += text;
+    if (typeof latex === 'string') last.text += latex;
+    if (Array.isArray(content)) content.forEach(walk);
+    if (type === 'hardBreak' || type === 'blockMath' || content !== undefined) last.text += '\n';
   };
   walk(doc);
   return sections;
@@ -107,12 +115,13 @@ export function headingElements(body: ParentNode): NodeListOf<HTMLElement> {
 
 /**
  * Scrolls to what `heading` is drawn as in `body`, and opens the toggles it is in: a body
- * is drawn with each of them closed, and nothing in a closed one can be scrolled to.
+ * is drawn with each of them closed, and nothing in a closed one can be scrolled to. The
+ * focus goes there too where it is `focused`, so that what is tabbed to next is the section.
  */
 export function revealHeading(
   body: ParentNode | undefined,
   heading: Pick<OutlineHeading, 'at'>,
-  behavior: ScrollBehavior = 'auto',
+  { behavior = 'auto', focused = false }: { behavior?: ScrollBehavior; focused?: boolean } = {},
 ): void {
   const element = body && headingElements(body)[heading.at];
   if (!element) return;
@@ -120,6 +129,10 @@ export function revealHeading(
   while (toggle) {
     toggle.open = true;
     toggle = toggle.parentElement?.closest('details') ?? null;
+  }
+  if (focused) {
+    element.tabIndex = -1;
+    element.focus({ preventScroll: true });
   }
   element.scrollIntoView({ block: 'start', behavior });
 }

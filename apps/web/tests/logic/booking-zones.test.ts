@@ -34,6 +34,16 @@ describe('the zones to choose from', () => {
     expect(all).toEqual(expect.arrayContaining(['UTC', 'Asia/Seoul', 'Africa/Lagos']));
     expect(all).not.toContain('Mars/Olympus');
   });
+
+  it.each([
+    ['Asia/Calcutta', 'Asia/Kolkata'],
+    ['Asia/Kolkata', 'Asia/Calcutta'],
+    ['Asia/Kathmandu', 'Asia/Katmandu'],
+  ])('have one of two names once, as it was picked: %s', (picked, other) => {
+    const { common, others } = zonesToChoose(['Asia/Seoul'], picked, FIRST, 'en');
+    const all = [...common.map(({ zone }) => zone), ...others];
+    expect(all.filter((zone) => zone === picked || zone === other)).toEqual([picked]);
+  });
 });
 
 describe('the free slots on two clocks', () => {
@@ -54,6 +64,9 @@ describe('the free slots on two clocks', () => {
     expect(told('Asia/Seoul', 'Asia/Seoul', [FIRST])).toEqual([
       ['2026-12-14', ['10:00', undefined]],
     ]);
+    expect(told('Asia/Kolkata', 'Asia/Calcutta', [FIRST])).toEqual([
+      ['2026-12-14', ['06:30', undefined]],
+    ]);
     expect(told('UTC', 'Mars/Olympus', [FIRST])).toEqual([['2026-12-14', ['01:00', undefined]]]);
   });
 
@@ -62,6 +75,11 @@ describe('the free slots on two clocks', () => {
     const back = Date.UTC(2027, 10, 7, 6);
     expect(told('UTC', 'America/New_York', [back - HOUR, back])).toEqual([
       ['2027-11-07', ['05:00', '01:00 (GMT-4)'], ['06:00', '01:00 (GMT-5)']],
+    ]);
+    // In Guatemala the one is before midnight and the other after.
+    expect(told('America/Guatemala', 'America/New_York', [back - HOUR, back])).toEqual([
+      ['2027-11-06', ['23:00', 'Sun, 01:00 (GMT-4)']],
+      ['2027-11-07', ['00:00', '01:00 (GMT-5)']],
     ]);
   });
 });
@@ -103,14 +121,25 @@ describe('the slots booked', () => {
   });
 
   it('are a table on the host’s clock, in which no text runs as a formula', () => {
+    const when =
+      '"2026-12-14 10:00","2026-12-14 10:30","Asia/Seoul",' +
+      '"2026-12-14T01:00:00Z","2026-12-14T01:30:00Z"';
     expect(bookedCsv([ADA, GONE], on('Asia/Seoul'))).toBe(
       [
-        '\uFEFF"Start","End","Time zone","Name","Email","Note","Status"',
-        '"2026-12-14 10:00","2026-12-14 10:30","Asia/Seoul (GMT+9)","Ada","ada@example.com",' +
-          '"\'=1+1, ""please""\nThesis","Booked"',
-        '"2026-12-14 10:00","2026-12-14 10:30","Asia/Seoul (GMT+9)","Ada","ada@example.com",,"Cancelled"',
+        '\uFEFF"Start","End","Time zone","Start (UTC)","End (UTC)","Name","Email","Note","Status"',
+        `${when},"Ada","ada@example.com","'=1+1, ""please""\nThesis","Booked"`,
+        `${when},"Ada","ada@example.com",,"Cancelled"`,
         '',
       ].join('\r\n'),
+    );
+  });
+
+  it('end after they start in the table, also where the clocks go back within one', () => {
+    const slotStart = Date.UTC(2027, 10, 7, 5, 30);
+    const back = booked('s4', { slotStart, slotEnd: slotStart + HOUR / 2 });
+    expect(bookedCsv([back], on('America/New_York'))).toContain(
+      '"2027-11-07 01:30","2027-11-07 01:00","America/New_York",' +
+        '"2027-11-07T05:30:00Z","2027-11-07T06:00:00Z"',
     );
   });
 

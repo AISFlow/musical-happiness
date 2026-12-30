@@ -13,7 +13,7 @@
   import { pageRows, type PageTreeNode } from '$lib/logic/page-tree.ts';
 
   import SiteOutline from './SiteOutline.svelte';
-  import { pageSections } from './page-sections.svelte.ts';
+  import type { PageSections } from './page-sections.svelte.ts';
   import type { OutlineHeading } from './site-outline.ts';
   import type { SiteEntry } from './site-view.svelte.ts';
 
@@ -22,10 +22,16 @@
     /** The page or the card open, if any. */
     current: string | undefined;
     hrefOf: (id: string) => string;
+    /** The sections of the page open. */
+    sections: PageSections;
+    /** Whether the contents cover the page, as a drawer does. */
+    covers: boolean;
     onopen: (id: string) => void;
+    /** Closes contents that cover the page, which then takes the focus. */
+    onclose: () => void;
   }
 
-  let { tree, current, hrefOf, onopen }: Props = $props();
+  let { tree, current, hrefOf, sections, covers, onopen, onclose }: Props = $props();
 
   const folded = new SvelteSet<string>();
   const rows = $derived(pageRows(tree, (id) => !folded.has(id)));
@@ -40,19 +46,21 @@
 
   /** Goes to a section of the page open; contents that cover the page are closed for it. */
   async function goTo(heading: OutlineHeading): Promise<void> {
-    if (current !== undefined && document.querySelector('main')?.inert) {
-      onopen(current);
+    const covered = covers;
+    if (covered) {
+      onclose();
+      // The page takes the focus once nothing covers it.
       await tick();
-      pageSections.reveal(heading, 'auto');
-    } else pageSections.reveal(heading, 'smooth');
+    }
+    sections.reveal(heading, covered);
   }
 </script>
 
-{#if pageSections.headings.length > 1 && !beside.current}
+{#if sections.headings.length > 1 && !beside.current}
   <section class="sections" aria-label={m.site_on_this_page()} data-testid="site-contents-outline">
     <SiteOutline
-      headings={pageSections.headings}
-      reading={pageSections.reading}
+      headings={sections.headings}
+      reading={sections.reading}
       onpick={(heading: OutlineHeading) => void goTo(heading)}
     />
   </section>

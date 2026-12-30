@@ -14,6 +14,9 @@ import type {
   SiteTarget,
 } from '$lib/state/site-reader.ts';
 
+import { PageSections } from './page-sections.svelte.ts';
+import { searchWords } from './site-snippet.ts';
+
 /** A page of a wiki's site, or a card of a board's, as its table of contents lists it. */
 export interface SiteEntry extends PlacedPage {
   title: string;
@@ -59,11 +62,15 @@ export class SiteView {
   status = $state<SiteStatus>('loading');
   page = $state.raw<SitePage | undefined>(undefined);
   pageStatus = $state<SiteStatus>('loading');
+  /** The sections of the page open, once it is drawn. */
+  readonly sections = new PageSections();
   hits = $state.raw<SiteHit[]>([]);
+  /** The words that `hits` were found by, whatever is typed since. */
+  foundBy = $state.raw<readonly string[]>([]);
   searching = $state(false);
   /** Whether the last search failed (busy, too often, or no connection), not found nothing. */
   searchFailed = $state(false);
-  /** The page picked from a search and the words it was found by, while it is the one open. */
+  /** The page picked from a search and the words it was found by, until it is opened at them. */
   sought = $state.raw<{ readonly id: string; readonly words: readonly string[] }>();
 
   /** Loads the reader's code; called again after a load that failed. */
@@ -73,6 +80,8 @@ export class SiteView {
   #ready: SiteReader | undefined;
   #shellReads = 0;
   #pageReads = 0;
+  /** The page last asked for: the one open, or on its way. */
+  #asked: string | undefined;
   /** Stops the page read under way, once another page is asked or none is. */
   #pageRead: AbortController | undefined;
   #searches = 0;
@@ -113,6 +122,7 @@ export class SiteView {
   /** Reads the page or the card `pageId` of the site at `slug`. */
   async openPage(slug: string, pageId: string): Promise<void> {
     const reading = ++this.#pageReads;
+    this.#asked = pageId;
     this.#pageRead?.abort();
     const read = (this.#pageRead = new AbortController());
     this.pageStatus = 'loading';
@@ -135,10 +145,16 @@ export class SiteView {
   /** Forgets the page that was open: the site's first is shown, or none. */
   closePage(): void {
     this.#pageReads += 1;
+    this.#asked = undefined;
     this.#pageRead?.abort();
     this.page = undefined;
     this.sought = undefined;
     this.pageStatus = 'ready';
+  }
+
+  /** Has the page `id` opened at the `words` it was found by, unless another was asked for since. */
+  seek(id: string, words: readonly string[]): void {
+    if (this.#asked === id) this.sought = { id, words };
   }
 
   /** Searches the site for `q`; an empty `q` finds nothing and asks nothing. */
@@ -153,7 +169,9 @@ export class SiteView {
     this.searching = true;
     try {
       const hits = await (await this.#reader()).search(slug, q);
-      if (searching === this.#searches) this.hits = hits;
+      if (searching !== this.#searches) return;
+      this.hits = hits;
+      this.foundBy = searchWords(q);
     } catch {
       if (searching === this.#searches) {
         this.hits = [];
