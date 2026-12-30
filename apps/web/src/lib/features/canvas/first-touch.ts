@@ -11,13 +11,14 @@ import { on } from 'svelte/events';
 
 import { idOf } from './focus-sight.svelte.ts';
 
-/** Tells `made` of what happens to the touches `changed`. */
-function tell(made: Element, type: string, event: TouchEvent, changed: Iterable<Touch>): void {
+/** Tells `made` of what happens to the touches `changed`, and heeds what it says to the browser's own answer. */
+function tell(made: Element, type: string, event: TouchEvent, changed: TouchList): void {
   const { ctrlKey, shiftKey, altKey, metaKey } = event;
-  const [touches, changedTouches] = [Array.from(event.touches), Array.from(changed)];
+  // The very lists of the browser: WebKit takes no array for them, and the others take either.
+  const [touches, changedTouches] = [event.touches, changed] as unknown as [Touch[], Touch[]];
   const keys = { ctrlKey, shiftKey, altKey, metaKey };
   const init = { bubbles: true, cancelable: true, touches, changedTouches, ...keys };
-  made.dispatchEvent(new TouchEvent(type, init));
+  if (!made.dispatchEvent(new TouchEvent(type, init))) event.preventDefault();
 }
 
 export class FirstTouch {
@@ -53,12 +54,12 @@ export class FirstTouch {
     if (!made || (event.target instanceof Node && made.contains(event.target))) return;
     if (event.touches.length > 1) {
       this.#made = undefined;
-      const [first] = event.touches;
-      if (first) tell(made, 'touchcancel', event, [first]);
+      tell(made, 'touchcancel', event, event.touches);
       return;
     }
     if (event.type === 'touchend' || event.type === 'touchcancel') this.#made = undefined;
-    event.stopPropagation();
+    // Kept from the plane only once the element has it.
     tell(made, event.type, event, event.changedTouches);
+    event.stopPropagation();
   };
 }

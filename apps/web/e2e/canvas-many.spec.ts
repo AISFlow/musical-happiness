@@ -196,6 +196,35 @@ test('a finger drags a painted card with its first touch, and a rectangle cut sh
     .toEqual([205, 206, 207, 212, 225, 226, 227, 245, 246, 247]);
 });
 
+test('a finger that comes down on a painted card is told to the card it makes there', async ({
+  page,
+}, info) => {
+  test.skip(!info.project.use.hasTouch, 'this screen has no touch');
+  const ids = await openMany(page, info);
+  const card = page.locator(`[data-canvas-card="${ids[230]}"]`);
+  await expect(card).toHaveCount(0);
+  const told = page.evaluate(
+    (id) =>
+      new Promise<string[]>((resolve) => {
+        const types: string[] = [];
+        const tell = (event: Event): void => {
+          if (
+            !(event.target instanceof Element) ||
+            !event.target.closest(`[data-canvas-card="${id}"]`)
+          )
+            return;
+          if (types.push(event.type) === 3) resolve(types);
+        };
+        for (const type of ['touchstart', 'touchend', 'click']) addEventListener(type, tell, true);
+      }),
+    ids[230],
+  );
+  const at = await spotOf(page, 230, { x: -60, y: -20 });
+  await page.touchscreen.tap(at.x, at.y);
+  expect(await told).toEqual(['touchstart', 'touchend', 'click']);
+  await expect(dialog(page)).toContainText('Card 230');
+});
+
 test('Tab goes from card to card in their order, each made as it comes, in sight', async ({
   page,
 }, info) => {
