@@ -2,10 +2,12 @@
 //! whatever a statement binds, within the meeting's organization, and left their newest.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use fvoci_model::ContainerRole;
 use fvoci_store::Store;
 use fvoci_store::testing::time_sql;
+use sqlx::Connection as _;
 
 use super::{create_course, enroll, new_meeting};
 use crate::account_erasure::T0;
@@ -62,6 +64,15 @@ async fn told(store: &Store) -> Vec<String> {
          WHERE kind = 'meeting_upcoming' ORDER BY id",
     );
     lines.await.expect("the notifications are read")
+}
+
+/// How many statements made the notifications there are: the rows a statement makes
+/// carry its number in its transaction (`cmin`), and those of another carry another.
+async fn statements_that_told(store: &Store) -> String {
+    let counted = store.texts_unchecked(
+        "SELECT count(DISTINCT xmin::text || '/' || cmin::text)::text FROM notifications",
+    );
+    counted.await.expect("counted").remove(0)
 }
 
 /// `meeting|recipient` for each member of each meeting of `due`.
@@ -129,13 +140,16 @@ async fn a_sweep_in_small_batches_tells_each_member_of_each_meeting_once_in_thei
 }
 
 /// The sweep a server runs, whose statements bind three hundred rows, tells whom a sweep
-/// of one row a statement told.
+/// of one row a statement told: in one statement that makes the nineteen notifications,
+/// where the other takes nineteen.
 #[tokio::test]
 async fn a_sweep_tells_the_same_in_one_batch_as_in_many() {
     let Scene { test, due } = scene().await;
     let system = test.system();
     let sent = system.notify_upcoming_meetings_in_batches_of(1, T0, DAY);
     assert_eq!(sent.await.expect("a sweep").len(), 19);
+    let in_rows = statements_that_told(&system).await;
+    assert_eq!(in_rows, "19", "a statement a row");
     let mut in_many = told(&system).await;
     in_many.sort();
     for undo in [
@@ -147,10 +161,78 @@ async fn a_sweep_tells_the_same_in_one_batch_as_in_many() {
 
     let sent = system.notify_upcoming_meetings(T0, DAY).await;
     assert_eq!(sent.expect("a sweep").len(), 19);
+    let in_a_batch = statements_that_told(&system).await;
+    assert_eq!(in_a_batch, "1", "a statement for all");
     let mut in_one = told(&system).await;
     in_one.sort();
     assert_eq!(in_one, in_many);
     assert_eq!(in_one.len(), every_member_of(&due).len());
+    test.teardown().await;
+}
+
+/// A member who leaves the course while a sweep runs is told nothing by the statements
+/// that begin after: each asks, as it writes, who is a member then. The first statement
+/// that tells, of the two members of a meeting, waits for the row of the organization
+/// its notifications name, which the test holds; Bob leaves, and it goes on as it
+/// began. The next, of the other meeting, tells the admin alone, though the sweep read
+/// Bob as a member, and the sweep answers with the three it told.
+#[tokio::test]
+async fn a_member_who_leaves_while_a_sweep_runs_is_told_nothing_after() {
+    let test = common::setup().await;
+    let admin = common::user(&test, "admin").await;
+    let bob = common::user(&test, "bob").await;
+    for user_id in [&admin, &bob] {
+        common::works_in(&test, &test.workspace_id, user_id).await;
+    }
+    let course = create_course(&test, &test.workspace_id, &admin).await;
+    enroll(&test, &course, &bob, ContainerRole::Viewer).await;
+    for nth in 0..2 {
+        let soon = new_meeting("Soon", T0 + 1000 + nth);
+        let made = test.create_course_meeting(&course, &soon).await;
+        made.expect("a meeting");
+    }
+    let mut gate = common::connect_past_the_store(&test.database_connection()).await;
+    let hold = format!(
+        "BEGIN; SELECT 1 FROM organizations WHERE id = '{}' FOR UPDATE",
+        test.org_id
+    );
+    let closed = sqlx::raw_sql(sqlx::AssertSqlSafe(hold)).execute(&mut gate);
+    closed.await.expect("the organization is held");
+
+    let system = test.system();
+    let sweep = system.notify_upcoming_meetings_in_batches_of(2, T0, DAY);
+    let leaves = async {
+        let waiting = "SELECT count(*) FROM pg_stat_activity \
+                       WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        let waits = async {
+            while sqlx::query_scalar::<_, i64>(waiting)
+                .fetch_one(&mut gate)
+                .await
+                .expect("asked")
+                == 0
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let waited = tokio::time::timeout(Duration::from_secs(10), waits).await;
+        waited.expect("the sweep waits for the organization");
+        let leave = format!(
+            "DELETE FROM container_members WHERE container_id = '{course}' \
+             AND user_id = '{bob}'; COMMIT"
+        );
+        let left = sqlx::raw_sql(sqlx::AssertSqlSafe(leave)).execute(&mut gate);
+        left.await.expect("Bob leaves");
+    };
+    let (sent, ()) = tokio::join!(sweep, leaves);
+    let sent = sent.expect("a sweep");
+    gate.close().await.expect("the connection closes");
+
+    let lines = told(&system).await;
+    let of = |user_id: &str| lines.iter().filter(|line| line.ends_with(user_id)).count();
+    assert_eq!((of(&admin), of(&bob)), (2, 1), "{lines:?}");
+    let answered: Vec<&str> = sent.iter().map(|told| told.recipient_id.as_str()).collect();
+    let to = |user_id: &str| answered.iter().filter(|told| **told == user_id).count();
+    assert_eq!((to(&admin), to(&bob)), (2, 1), "{sent:?}");
     test.teardown().await;
 }
 
@@ -278,26 +360,37 @@ async fn a_sweep_leaves_each_person_it_tells_their_newest_ten_thousand() {
     assert_eq!(oldest.expect("read"), ["0"], "the oldest went");
     assert_eq!(inbox(&test, &admin).await, "0|0|4|4");
 
-    // Five more than the person may have, and the statements of a sweep that read by
-    // the rows there are, asked how they read: neither reads a table whole, and the
-    // second took the five oldest.
+    // Four more than the person may have, and the statements of a sweep that read by
+    // the rows there are, asked how they read: none reads a table whole, the second
+    // told the two of one more meeting, and the third took the five oldest.
     let at = time_sql(T0);
     let more = format!(
         "INSERT INTO notifications (id, org_id, recipient_id, kind, source_id, block_id, \
          container_id, created_at, updated_at) SELECT gen_random_uuid(), '{}', '{full}', \
          'mention', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), {at}, {at} \
-         FROM generate_series(1, 5)",
+         FROM generate_series(1, 4)",
         test.org_id
     );
     let seeded = test.execute_unchecked(&more).await;
-    assert_eq!(seeded.expect("seeded"), 5);
+    assert_eq!(seeded.expect("seeded"), 4);
     let courses = [(test.org_id.clone(), course.clone())];
     let (system, people) = (test.system(), [full.as_str(), admin.as_str()]);
-    let plan = system.plan_of_a_meeting_sweep(&courses, &people, 10_000);
+    let plan = system.plan_of_a_meeting_sweep(&courses, &people, 10_000, T0);
     let plan = plan.await.expect("explained").join("\n");
     assert!(!plan.contains("Seq Scan"), "no table read whole:\n{plan}");
     let statements = plan.matches("Planning Time").count();
-    assert_eq!(statements, 2, "two statements:\n{plan}");
-    assert_eq!(inbox(&test, &full).await, "0|9996|4|10000", "five went");
+    assert_eq!(statements, 3, "three statements:\n{plan}");
+    assert_eq!(inbox(&test, &full).await, "0|9995|5|10000", "five went");
+    assert_eq!(inbox(&test, &admin).await, "0|0|5|5");
+    // The five that went are the five oldest: no mention is left as old as the fifth
+    // of them, and the one after it is.
+    for (seconds, left) in [(9995, "0"), (9994, "1")] {
+        let as_old = format!(
+            "SELECT count(*)::text FROM notifications WHERE recipient_id = '{full}' \
+             AND kind = 'mention' AND updated_at <= {at} - {seconds} * INTERVAL '1 second'"
+        );
+        let as_old = test.texts_unchecked(&as_old).await;
+        assert_eq!(as_old.expect("read"), [left], "{seconds} seconds before");
+    }
     test.teardown().await;
 }

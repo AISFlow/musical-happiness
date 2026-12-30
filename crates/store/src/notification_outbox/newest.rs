@@ -31,7 +31,8 @@ pub(crate) async fn keep_newest_of_each(
 /// The statement that takes from each of `recipients` what they have over `most`
 /// notifications, the oldest. The rows that go are found first, as one list of
 /// identifiers, and then taken by the index of the identifier: the table is not read
-/// whole for them.
+/// whole for them. An identifier is of one notification, whoever it is to (`new_id`
+/// makes each), so the one list tells the rows of all the people apart.
 pub(crate) fn oldest_over_sql(scope: &Scope<'_>, recipients: &[&str], most: i64) -> Sql {
     // Notifications are read by no check of access: taking some away changes none.
     let mut sql = scope.sql("DELETE FROM notifications WHERE recipient_id = ANY(");

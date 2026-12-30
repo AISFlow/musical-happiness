@@ -13,9 +13,9 @@ pub(crate) use members::members_of_courses_sql;
 pub(crate) use members::{
     push_active_course_members_subquery, require_active_course_member, require_live_course,
 };
-#[cfg(feature = "test-util")]
-pub(crate) use notifications::notify_upcoming;
 pub use notifications::{MeetingNotificationPlace, MeetingNotified};
+#[cfg(feature = "test-util")]
+pub(crate) use notifications::{notify_upcoming, telling_each_sql};
 
 use std::collections::BTreeMap;
 

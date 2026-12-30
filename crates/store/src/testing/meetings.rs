@@ -3,7 +3,9 @@
 //! reads.
 
 use crate::Store;
-use crate::course_meetings::{MeetingNotified, members_of_courses_sql, notify_upcoming};
+use crate::course_meetings::{
+    MeetingNotified, members_of_courses_sql, notify_upcoming, telling_each_sql,
+};
 use crate::error::StoreError;
 use crate::notification_outbox::oldest_over_sql;
 
@@ -25,12 +27,14 @@ impl Store {
             .await
     }
 
-    /// The plans of the two statements of a sweep that read by the rows there are, as
-    /// they ran (`EXPLAIN (ANALYZE, BUFFERS)`) where PostgreSQL is not to scan a table
+    /// The plans of the three statements of a sweep that read by the rows there are,
+    /// as they ran (`EXPLAIN (ANALYZE, BUFFERS)`) where PostgreSQL is not to scan a table
     /// whole (`enable_seqscan` off), the lines of their plans: that of the members of
-    /// `courses`, pairs of an organization and a course of it, and that which leaves
-    /// each of `recipients` their `most` newest notifications, which does so. A table
-    /// read whole all the same has no index for what a statement asks of it.
+    /// `courses`, pairs of an organization and a course of it; that which tells each
+    /// of `recipients` of a meeting of each of them at `now`, which does so, of a
+    /// meeting that is not; and that which leaves each of `recipients` their `most`
+    /// newest notifications, which does so. A table read whole all the same has no
+    /// index for what a statement asks of it.
     ///
     /// # Errors
     ///
@@ -40,6 +44,7 @@ impl Store {
         courses: &[(String, String)],
         recipients: &[&str],
         most: i64,
+        now: i64,
     ) -> Result<Vec<String>, StoreError> {
         self.transaction(async |scope| {
             let off = scope.sql_unchecked("SET LOCAL enable_seqscan = off");
@@ -47,6 +52,7 @@ impl Store {
             let mut lines: Vec<String> = Vec::new();
             for sql in [
                 members_of_courses_sql(scope, courses),
+                telling_each_sql(scope, courses, recipients, now),
                 oldest_over_sql(scope, recipients, most),
             ] {
                 let plan: Vec<String> = scope.all(sql.explained()).await?;

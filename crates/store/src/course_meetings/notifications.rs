@@ -6,12 +6,12 @@ use std::collections::{BTreeSet, HashSet};
 use fvoci_model::{ContainerKind, NotificationKind, OrgKind, new_id};
 
 use crate::Store;
-use crate::db::{Id, Ids, Scope, Time};
+use crate::db::{Id, Ids, Scope, Sql, Time};
 use crate::error::StoreError;
 use crate::notification_outbox::keep_newest_of_each;
 
 use super::BATCH;
-use super::members::active_members_of_courses;
+use super::members::{active_members_of_courses, push_members_of_each_claimed};
 
 /// Maximum notifications kept per recipient, matching `app::notifications::LIMITS`.
 const MOST_NOTIFICATIONS_OF_A_PERSON: i64 = 10_000;
@@ -46,8 +46,11 @@ impl Store {
     /// enrolled course member.
     ///
     /// Operates within the handle's tenant scope (called via `App::housekeeping()` to sweep
-    /// every organization). The statements are as many as the batches of courses, of
-    /// notifications and of people told, whatever the number of meetings and members.
+    /// every organization). It takes one statement a batch of meetings (the members of
+    /// their courses), of notifications and of people told, not one a member: a course of
+    /// many members takes no more statements than its notifications fill batches.
+    /// A member is asked for again by the statement that writes their notification: who
+    /// left the course since the members were read is told nothing, and is not answered.
     ///
     /// # Errors
     ///
@@ -127,9 +130,11 @@ struct Notice<'a> {
 }
 
 /// What [`Store::notify_upcoming_meetings`] does in its transaction, binding at most
-/// `batch` rows to a statement: the meetings are claimed in one, their courses' members
-/// are read in one a batch of courses, the notifications are made in one a batch of
-/// them, and the people told are left their newest in one a batch of people.
+/// `batch` rows to a statement. The meetings are claimed in one. Then, a batch of
+/// meetings at a time, the members of their courses are read in one and the
+/// notifications are made in one a batch of them, so that no more than a batch of them
+/// is held before it is written. The people told are left their newest in one a batch
+/// of people.
 ///
 /// # Errors
 ///
@@ -142,41 +147,62 @@ pub(crate) async fn notify_upcoming(
 ) -> Result<Vec<MeetingNotified>, StoreError> {
     let batch = batch.max(1);
     let claimed = claim_upcoming(scope, now, now.saturating_add(window_millis.max(0))).await?;
-    let mut seen = HashSet::new();
-    let courses: Vec<(String, String)> = claimed
-        .iter()
-        .map(|meeting| (meeting.org.clone(), meeting.course.clone()))
-        .filter(|course| seen.insert(course.clone()))
-        .collect();
-    let members = active_members_of_courses(scope, &courses, batch).await?;
-    // A meeting after another as they were claimed, and its members by their
-    // identifiers: the identifiers of the notifications are made in that order.
-    let mut notices = Vec::new();
-    for meeting in &claimed {
-        let course = (meeting.org.clone(), meeting.course.clone());
-        for user_id in members.get(&course).into_iter().flatten() {
-            notices.push(Notice {
-                recipient_id: user_id,
-                id: new_id(),
-                meeting,
-            });
+    let mut sent = Vec::new();
+    for meetings in claimed.chunks(batch) {
+        let mut seen = HashSet::new();
+        let courses: Vec<(String, String)> = meetings
+            .iter()
+            .map(|meeting| (meeting.org.clone(), meeting.course.clone()))
+            .filter(|course| seen.insert(course.clone()))
+            .collect();
+        let members = active_members_of_courses(scope, &courses).await?;
+        // A meeting after another as they were claimed, and its members by their
+        // identifiers: the identifiers of the notifications are made in that order.
+        let mut notices = Vec::with_capacity(batch);
+        for meeting in meetings {
+            let course = (meeting.org.clone(), meeting.course.clone());
+            for user_id in members.get(&course).into_iter().flatten() {
+                notices.push(Notice {
+                    recipient_id: user_id,
+                    id: new_id(),
+                    meeting,
+                });
+                if notices.len() == batch {
+                    tell(scope, &mut notices, now, &mut sent).await?;
+                }
+            }
         }
+        tell(scope, &mut notices, now, &mut sent).await?;
     }
-    for some in notices.chunks(batch) {
-        insert_meeting_notifications(scope, some, now).await?;
-    }
-    let told: BTreeSet<&str> = notices.iter().map(|notice| notice.recipient_id).collect();
+    let told: BTreeSet<&str> = sent.iter().map(|one| one.recipient_id.as_str()).collect();
     let told: Vec<&str> = told.into_iter().collect();
     for some in told.chunks(batch) {
         keep_newest_of_each(scope, some, MOST_NOTIFICATIONS_OF_A_PERSON).await?;
     }
-    Ok(notices
-        .iter()
-        .map(|notice| MeetingNotified {
-            recipient_id: notice.recipient_id.to_owned(),
-            org_id: notice.meeting.org.clone(),
-        })
-        .collect())
+    Ok(sent)
+}
+
+/// Makes the notifications `notices`, if any, and empties the list: those that were
+/// made are added to `sent`, in their order.
+async fn tell(
+    scope: &mut Scope<'_>,
+    notices: &mut Vec<Notice<'_>>,
+    now: i64,
+    sent: &mut Vec<MeetingNotified>,
+) -> Result<(), StoreError> {
+    if notices.is_empty() {
+        return Ok(());
+    }
+    let made = insert_meeting_notifications(scope, notices, now).await?;
+    for notice in notices.drain(..) {
+        if made.contains(&notice.id) {
+            sent.push(MeetingNotified {
+                recipient_id: notice.recipient_id.to_owned(),
+                org_id: notice.meeting.org.clone(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Marks the unnotified meetings that start within `[now, until]` in live non-template
@@ -220,14 +246,28 @@ async fn claim_upcoming(
         .collect()
 }
 
-/// Makes the notifications `notices` in one statement: each of a recipient, by the
-/// identifier made for it, of the meeting it tells of, unread and made at `now` by
-/// nobody.
+/// Makes the notifications `notices` in one statement, and answers with the
+/// identifiers of those it made.
 async fn insert_meeting_notifications(
     scope: &mut Scope<'_>,
     notices: &[Notice<'_>],
     now: i64,
-) -> Result<(), StoreError> {
+) -> Result<HashSet<String>, StoreError> {
+    let sql = telling_sql(scope, notices, now);
+    scope
+        .fetch_all(sql)
+        .await?
+        .iter()
+        .map(|row| row.id(0))
+        .collect()
+}
+
+/// The statement that makes the notifications `notices`: each of a recipient, by the
+/// identifier made for it, of the meeting it tells of, unread and made at `now` by
+/// nobody. It asks again of each recipient whether they are an active member of the
+/// meeting's course, by the indexes of the members: who left it since the members
+/// were read is told nothing. Its rows are the identifiers of the notifications made.
+fn telling_sql(scope: &Scope<'_>, notices: &[Notice<'_>], now: i64) -> Sql {
     let recipients: Vec<&str> = notices.iter().map(|notice| notice.recipient_id).collect();
     let ids: Vec<&str> = notices.iter().map(|notice| notice.id.as_str()).collect();
     let of_meeting = |part: fn(&Claimed) -> &str| -> Vec<&str> {
@@ -237,11 +277,11 @@ async fn insert_meeting_notifications(
         "INSERT INTO notifications (recipient_id, id, org_id, kind, source_id, \
          block_id, container_id, actor_id, made_by, created_at, updated_at, times, \
          doers, counted, read_at) \
-         SELECT told.recipient_id, told.id, told.org_id, ",
+         SELECT claimed.recipient_id, claimed.id, claimed.org_id, ",
     );
     sql.changing_no_access()
         .bind(NotificationKind::MeetingUpcoming.as_str())
-        .push(", told.meeting_id, told.meeting_id, told.course_id, ")
+        .push(", claimed.meeting_id, claimed.meeting_id, claimed.course_id, ")
         .push("CAST(NULL AS uuid), CAST(NULL AS uuid), ")
         .bind(Time(now))
         .push_bind("::timestamptz, ", Time(now))
@@ -251,7 +291,42 @@ async fn insert_meeting_notifications(
         .push_bind("::uuid[], ", Ids(&of_meeting(|meeting| &meeting.org)))
         .push_bind("::uuid[], ", Ids(&of_meeting(|meeting| &meeting.id)))
         .push_bind("::uuid[], ", Ids(&of_meeting(|meeting| &meeting.course)))
-        .push("::uuid[]) AS told (recipient_id, id, org_id, meeting_id, course_id)");
-    scope.execute(sql).await?;
-    Ok(())
+        .push(
+            "::uuid[]) AS claimed (recipient_id, id, org_id, meeting_id, course_id) \
+             WHERE EXISTS (SELECT 1 FROM ",
+        );
+    push_members_of_each_claimed(scope, &mut sql);
+    sql.push(" AS am WHERE am.user_id = claimed.recipient_id) RETURNING id");
+    sql
+}
+
+/// The statement of a sweep that tells each of `recipients` of a meeting of each of
+/// `courses`, pairs of an organization and a course of it, at `now`: of a meeting
+/// that is not, by an identifier made here, for the tests that ask how it reads.
+#[cfg(feature = "test-util")]
+pub(crate) fn telling_each_sql(
+    scope: &Scope<'_>,
+    courses: &[(String, String)],
+    recipients: &[&str],
+    now: i64,
+) -> Sql {
+    let meetings: Vec<Claimed> = courses
+        .iter()
+        .map(|(org, course)| Claimed {
+            id: new_id(),
+            org: org.clone(),
+            course: course.clone(),
+        })
+        .collect();
+    let notices: Vec<Notice<'_>> = meetings
+        .iter()
+        .flat_map(|meeting| {
+            recipients.iter().map(move |recipient_id| Notice {
+                recipient_id,
+                id: new_id(),
+                meeting,
+            })
+        })
+        .collect();
+    telling_sql(scope, &notices, now)
 }

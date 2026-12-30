@@ -130,27 +130,33 @@ pub(crate) async fn require_active_course_member(
     Ok(())
 }
 
+/// Appends the subquery of the active enrolled members of the course of each row of
+/// the relation the statement calls `claimed`, by its columns `course_id` and `org_id`.
+pub(super) fn push_members_of_each_claimed(scope: &Scope<'_>, sql: &mut Sql) {
+    push_members_of(scope, sql, &Course::OfEachClaimed);
+}
+
 /// The active enrolled members of each of `courses`, pairs of an organization and a
-/// course of it, by the pair and in the order of their identifiers: asked in one query
-/// for every `batch` of them, not one a course. A pair of no member is left out.
+/// course of it, by the pair and in the order of their identifiers, asked in one query
+/// and not one a course. A pair of no member is left out.
 ///
 /// # Errors
 ///
-/// Returns [`StoreError::Database`] if a query fails.
+/// Returns [`StoreError::Database`] if the query fails.
 pub(super) async fn active_members_of_courses(
     scope: &mut Scope<'_>,
     courses: &[(String, String)],
-    batch: usize,
 ) -> Result<HashMap<(String, String), Vec<String>>, StoreError> {
     let mut members: HashMap<(String, String), Vec<String>> = HashMap::new();
-    for some in courses.chunks(batch.max(1)) {
-        let sql = members_of_courses_sql(scope, some);
-        for row in scope.fetch_all(sql).await? {
-            members
-                .entry((row.id(0)?, row.id(1)?))
-                .or_default()
-                .push(row.id(2)?);
-        }
+    if courses.is_empty() {
+        return Ok(members);
+    }
+    let sql = members_of_courses_sql(scope, courses);
+    for row in scope.fetch_all(sql).await? {
+        members
+            .entry((row.id(0)?, row.id(1)?))
+            .or_default()
+            .push(row.id(2)?);
     }
     Ok(members)
 }
@@ -167,7 +173,7 @@ pub(crate) fn members_of_courses_sql(scope: &Scope<'_>, courses: &[(String, Stri
     sql.bind(Ids(&orgs))
         .push_bind("::uuid[], ", Ids(&ids))
         .push("::uuid[]) AS claimed (org_id, course_id) CROSS JOIN LATERAL ");
-    push_members_of(scope, &mut sql, &Course::OfEachClaimed);
+    push_members_of_each_claimed(scope, &mut sql);
     sql.push(" AS am ORDER BY am.user_id");
     sql
 }
