@@ -15,7 +15,8 @@ export interface NetworkWatchers {
 
 /**
  * Watches what `page` asks for from here on, so before it is sent anywhere. Without `quietMs`
- * the network has settled as soon as nothing is on its way.
+ * the network has settled as soon as nothing is on its way, which may be between a part that
+ * has come and the next it goes on to ask for: the smoke run looks on for two seconds after it.
  */
 export function attachNetworkWatchers(page: Page, quietMs = 0): NetworkWatchers {
   const failedRequests: string[] = [];

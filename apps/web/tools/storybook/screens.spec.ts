@@ -154,13 +154,15 @@ function isReachable(part: Element): boolean {
     const style = getComputedStyle(box);
     const edge = box.getBoundingClientRect();
     if (/auto|scroll/.test(style.overflowY) && box.scrollHeight > box.clientHeight) {
-      // It brings by what it holds in the room its padding leaves, and is from here on what has
-      // to show: a scroller with no height, or past the edge of a frame, brings nothing to see.
+      // It brings by what it holds in the room its padding leaves: a scroller with no height
+      // brings nothing to see. From here on what has to show is where in it the part can be
+      // brought, as far as it scrolls: its last row never comes to its top.
       const room =
         box.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
       needed = Math.min(needed, ENOUGH);
       if (room < needed) return false;
-      [top, bottom] = [edge.top, edge.bottom];
+      const [up, down] = [box.scrollHeight - box.clientHeight - box.scrollTop, box.scrollTop];
+      [top, bottom] = [Math.max(edge.top, top - up), Math.min(edge.bottom, bottom + down)];
     } else if (style.overflowY !== 'visible' && !showsWithin(edge.top, edge.bottom)) {
       return false;
     }
@@ -203,7 +205,9 @@ test('the reach check tells a part a reader gets to from one that is cut off', a
       false,
     ],
     ['in a list past the edge of a frame', frame(tall + scroller(tall + part)), false],
-    ['in a list a frame cuts short', frame(scroller(tall + part)), true],
+    ['in the middle of a list a frame cuts short', frame(scroller(tall + part + tall)), true],
+    ['last in a list a frame cuts short', frame(scroller(tall + part)), false],
+    ['first in a list a frame cuts short', frame(scroller(part + tall)), true],
     ['in a list far down a pane that scrolls', scroller(tall + scroller(tall + part)), true],
     [
       'fixed below the window',
