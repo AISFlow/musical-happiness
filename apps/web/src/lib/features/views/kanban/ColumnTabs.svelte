@@ -10,19 +10,15 @@
 <script lang="ts">
   import { arrowChoice } from '$lib/components/arrow-choice.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
-
-  /** One tab: a column, or what stands after the columns. */
-  interface Tab {
-    key: string;
-    name: string;
-    /** Shown after the name. Undefined for none. */
-    count: number | undefined;
-    /** The id of the panel the tab brings into view. */
-    panelId: string;
-  }
+  import type { BoardGroup } from '$lib/logic/group.ts';
 
   interface Props {
-    tabs: readonly Tab[];
+    columns: readonly BoardGroup[];
+    nameOf: (column: BoardGroup) => string;
+    /** How many columns are hidden, where a panel stands after the columns to show or add one. */
+    hidden: number | undefined;
+    /** What the ids of the board's panels begin with. */
+    panelId: string;
     /** The place of the tab whose panel is in view. */
     current: number;
     /** Whether the strip is shown; a hidden strip must not force layout with `offsetLeft`. */
@@ -30,7 +26,26 @@
     onShow: (at: number) => void;
   }
 
-  let { tabs, current, visible = true, onShow }: Props = $props();
+  let { columns, nameOf, hidden, panelId, current, visible = true, onShow }: Props = $props();
+
+  const tabs = $derived([
+    ...columns.map((column, at) => ({
+      key: column.option.id,
+      name: nameOf(column),
+      count: column.cards.length,
+      panelId: `${panelId}-panel-${at}`,
+    })),
+    ...(hidden === undefined
+      ? []
+      : [
+          {
+            key: ' more',
+            name: hidden > 0 ? m['BoardComponent.hidden-columns']() : m.shared_more(),
+            count: hidden || undefined,
+            panelId: `${panelId}-more`,
+          },
+        ]),
+  ]);
 
   let strip = $state<HTMLElement | null>(null);
 
