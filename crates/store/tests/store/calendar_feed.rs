@@ -502,7 +502,7 @@ async fn due_board(
     store
         .insert_container(&mut board, owner)
         .await
-        .expect("a board with due dates");
+        .unwrap_or_else(|error| panic!("the board {title} with due dates: {error:?}"));
     board.id
 }
 
