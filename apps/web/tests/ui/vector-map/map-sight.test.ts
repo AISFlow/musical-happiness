@@ -6,6 +6,24 @@ import type VectorMap from '$lib/components/vector-map/VectorMap.svelte';
 
 import { createFakeEngine, layOut, mountMap, samplePins } from './fake-map.ts';
 
+/** What tells the observers of a box that its size changed. */
+function boxObservers(): Map<Element, () => void> {
+  const observers = new Map<Element, () => void>();
+  class Observer {
+    readonly #told: () => void;
+    constructor(told: () => void) {
+      this.#told = told;
+    }
+    observe(target: Element): void {
+      observers.set(target, this.#told);
+    }
+    unobserve = vi.fn();
+    disconnect = vi.fn();
+  }
+  vi.stubGlobal('ResizeObserver', Observer);
+  return observers;
+}
+
 /** The map drawn 400 px wide over `samplePins`, what lays it out, and what selects its pins. */
 async function laidOut(props: Partial<ComponentProps<typeof VectorMap>> = {}) {
   const { rendered, rec, emit } = await mountMap(createFakeEngine(), props);
@@ -35,6 +53,7 @@ async function laidOut(props: Partial<ComponentProps<typeof VectorMap>> = {}) {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -93,20 +112,8 @@ describe('a pin of the vector map in clear view', () => {
   });
 
   it('is fitted again, at once, where it was fitted in a pane that was not shown', async () => {
-    // What each element's observer is told with: the map's is told as its pane is shown and put away.
-    const observers = new Map<Element, () => void>();
-    class Observer {
-      readonly #told: () => void;
-      constructor(told: () => void) {
-        this.#told = told;
-      }
-      observe(target: Element): void {
-        observers.set(target, this.#told);
-      }
-      unobserve = vi.fn();
-      disconnect = vi.fn();
-    }
-    vi.stubGlobal('ResizeObserver', Observer);
+    // The map's is told as its pane is shown and put away.
+    const observers = boxObservers();
     // Made and loaded with no size, as in a pane not shown: fitted, to the size the engine takes then.
     const { rendered, rec, lay } = await laidOut({ fitKey: 'day 1' });
     const resized = observers.get(rendered.getByTestId('vector-map-canvas'));
@@ -162,6 +169,26 @@ describe('a pin of the vector map in clear view', () => {
     ]);
   });
 
+  it('has no size in a box without a width, whatever its height: fitted again once it has one', async () => {
+    const observers = boxObservers();
+    const { rendered, rec } = await laidOut();
+    const canvas = rendered.getByTestId('vector-map-canvas');
+    const wide = (clientWidth: number): void => {
+      layOut(canvas, { clientWidth, clientHeight: 200 });
+      observers.get(canvas)?.();
+    };
+    wide(0);
+    await fireEvent.click(rendered.getByTestId('vector-map-fit'));
+    rec.fitBounds.mockClear();
+    wide(0);
+    expect(rec.fitBounds).not.toHaveBeenCalled();
+    wide(400);
+    expect(rec.fitBounds).toHaveBeenCalledTimes(1);
+    expect(rec.fitBounds.mock.lastCall?.[1]).toMatchObject({ duration: 0 });
+    wide(500);
+    expect(rec.fitBounds, 'no longer owed').toHaveBeenCalledTimes(1);
+  });
+
   it('fits alone when what it shows and the pin selected change together', async () => {
     const { rendered, rec, lay } = await laidOut({ fitKey: 'day 1' });
     lay(400, 320);
@@ -174,5 +201,24 @@ describe('a pin of the vector map in clear view', () => {
     await rendered.rerender({ pins: pins.map((pin) => ({ ...pin, selected: pin.id === 's1' })) });
     expect(rec.easeTo).toHaveBeenCalledTimes(1);
     expect(rec.fitBounds).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a vector map that fails before it loaded', () => {
+  it('is given up once, for the basemap and not for what else is drawn', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const onUnavailable = vi.fn();
+    const { rendered, emit } = await mountMap(createFakeEngine(), { onUnavailable });
+    emit('error', { sourceId: 'fvoci-routes', error: new Error('routes') });
+    expect(onUnavailable).not.toHaveBeenCalled();
+    emit('error', { sourceId: 'basemap', error: new Error('tile') });
+    emit('error', { sourceId: 'basemap', error: new Error('another tile') });
+    emit('load');
+    expect(onUnavailable).toHaveBeenCalledOnce();
+    expect(logged.mock.calls.map(([error]) => (error as Error).message)).toEqual([
+      'routes',
+      'tile',
+    ]);
+    expect(rendered.getByTestId('vector-map').dataset.ready).toBe('false');
   });
 });

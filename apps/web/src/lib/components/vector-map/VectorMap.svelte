@@ -19,10 +19,12 @@
   import {
     computeBounds,
     createMapInstance,
+    followMapEvents,
     initialView,
     loadMapEngine,
     resetArchiveSource,
     routesToGeoJson,
+    shareAuthOf,
     supportsWebGL,
     type LoadedMapEngine,
   } from './map-engine.ts';
@@ -89,6 +91,12 @@
     console.error(error);
   }
 
+  /** The map cannot be shown: whoever draws it falls back. */
+  function giveUp(): void {
+    failed = true;
+    onUnavailable?.();
+  }
+
   const boxes = (): MapBoxes => ({ host: canvasHost, tools: toolsHost });
   /** Of the map made last: a fit made where it had no size (a pane not shown) is made again. */
   let owed = new FitOwed(boxes());
@@ -122,19 +130,10 @@
   );
 
   function mountVectorMap(host: HTMLDivElement): (() => void) | undefined {
-    const basePath = basemap.basePath;
-    const available = basemap.available;
-    const shareAuth =
-      basemap.shareAuth?.containerId && basemap.shareAuth.readToken
-        ? {
-            containerId: basemap.shareAuth.containerId,
-            readToken: basemap.shareAuth.readToken,
-          }
-        : undefined;
-
+    const { basePath, available } = basemap;
+    const shareAuth = shareAuthOf(basemap);
     if (!checkWebGL()) {
-      failed = true;
-      onUnavailable?.();
+      giveUp();
       return undefined;
     }
 
@@ -159,38 +158,27 @@
         mapInstance = instance;
         mountSignal = signal;
         owed = new FitOwed(boxes());
-        let mountFailed = false;
 
-        instance.on('load', () => {
-          if (signal.aborted || mountFailed) return;
-          ready = true;
-          applyRoutes(instance, routes, signal);
-          syncMapMarkers(activeMarkers, instance, engine, pins, pinTestIdPrefix, onSelectPin);
-          fitToContent(instance, true);
+        followMapEvents(instance, signal, {
+          load: () => {
+            ready = true;
+            applyRoutes(instance, routes, signal);
+            syncMapMarkers(activeMarkers, instance, engine, pins, pinTestIdPrefix, onSelectPin);
+            fitToContent(instance, true);
+          },
+          styleLoad: () => {
+            applyRoutes(instance, routes, signal);
+          },
+          basemapFailed: (error) => {
+            const { archiveHttpUrl } = buildBasemapUrls({ origin, basePath, theme, shareAuth });
+            resetArchiveSource(engine, archiveHttpUrl, origin);
+            reportMapError(error, signal);
+            giveUp();
+          },
+          error: (error) => {
+            reportMapError(error, signal);
+          },
         });
-        instance.on('style.load', () => {
-          if (signal.aborted || mountFailed) return;
-          applyRoutes(instance, routes, signal);
-        });
-        instance.on('error', (event: maplibregl.ErrorEvent & { sourceId?: string }) => {
-          if (signal.aborted) return;
-          const isBasemapOrGlobal = event.sourceId === 'basemap' || event.sourceId === undefined;
-          if (!ready && isBasemapOrGlobal) {
-            if (mountFailed) return;
-            mountFailed = true;
-            failed = true;
-            resetArchiveSource(
-              engine,
-              buildBasemapUrls({ origin, basePath, theme, shareAuth }).archiveHttpUrl,
-              origin,
-            );
-            reportMapError(event.error, signal);
-            onUnavailable?.();
-            return;
-          }
-          reportMapError(event.error, signal);
-        });
-
         const disconnectObservers = attachMapObservers(
           host,
           instance,
@@ -215,8 +203,7 @@
       },
       onError: (error) => {
         reportMapError(error);
-        failed = true;
-        onUnavailable?.();
+        giveUp();
       },
     });
   }
