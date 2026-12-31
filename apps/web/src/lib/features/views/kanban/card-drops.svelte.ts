@@ -11,7 +11,7 @@ import type { BoardStore } from '$lib/state/board.svelte.ts';
 
 import type { Selection } from '../selection.svelte.ts';
 
-import { columnIdOf, listsAfterDrop, sortedIndex } from './kanban.ts';
+import { cardLists, columnIdOf, listsAfterDrop, sortedIndex } from './kanban.ts';
 
 interface Context {
   board: BoardStore;
@@ -23,29 +23,52 @@ interface Context {
   lists: readonly ListOrder[];
 }
 
+/** A drop the store has yet to answer. */
+interface Waiting {
+  cardIds: readonly string[];
+  listId: string;
+  /** The cards of the column above the place it was dropped at, top to bottom. */
+  above: readonly string[];
+}
+
+/** The place of a drop in its column as it is now: below the nearest of those it was dropped below. */
+function placeNow(column: readonly string[], { cardIds, above }: Waiting): number {
+  const carried = new Set(cardIds);
+  const staying = column.filter((id) => !carried.has(id));
+  const there = new Set(staying);
+  const nearest = above.findLast((id) => there.has(id));
+  return nearest === undefined ? 0 : staying.indexOf(nearest) + 1;
+}
+
 export class CardDrops {
   readonly #context: () => Context;
-  /** The columns as the last drop left them; none once the store has answered every one. */
-  #left = $state.raw<readonly ListOrder[] | undefined>(undefined);
-  /** How many drops the store has yet to answer. */
-  #under = 0;
+  /**
+   * The drops and not the columns they left: what the store does meanwhile, taking a refused
+   * one back or bringing a card in, shows at once.
+   */
+  #waiting = $state.raw<readonly Waiting[]>([]);
 
   constructor(context: () => Context) {
     this.#context = context;
   }
 
   get settling(): boolean {
-    return this.#left !== undefined;
+    return this.#waiting.length > 0;
   }
 
-  /** The columns with the cards the drops under way gave them. */
+  /** The columns as the store has them, with every drop it has yet to answer. */
   shown(groups: BoardGroup[], cardById: ReadonlyMap<string, Card>): BoardGroup[] {
-    if (!this.#left) return groups;
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read here, never changed
-    const left = new Map(this.#left.map(({ id, items }) => [id, items]));
-    return groups.map((group) => {
-      const items = left.get(columnIdOf(group.option.id));
-      return items ? { ...group, cards: items.flatMap((id) => cardById.get(id) ?? []) } : group;
+    if (!this.settling) return groups;
+    const stored = cardLists(groups);
+    let lists = stored;
+    for (const drop of this.#waiting) {
+      const column = lists.find((list) => list.id === drop.listId)?.items ?? [];
+      lists = listsAfterDrop(lists, drop.cardIds, drop.listId, placeNow(column, drop));
+    }
+    return groups.map((group, at) => {
+      const list = lists[at];
+      if (!list || list === stored[at]) return group;
+      return { ...group, cards: list.items.flatMap((id) => cardById.get(id) ?? []) };
     });
   }
 
@@ -61,8 +84,9 @@ export class CardDrops {
     const shown = lists.find((list) => list.id === listId)?.items ?? [];
     if (cardIds.some((id) => selection.has(id))) selection.clear();
     const place = index ?? sortedIndex(order, shown, cardIds[0] ?? '', cardIds);
-    this.#left = listsAfterDrop(lists, cardIds, listId, place);
-    this.#under += 1;
+    const staying = shown.filter((id) => !cardIds.includes(id));
+    const waiting: Waiting = { cardIds, listId, above: staying.slice(0, place) };
+    this.#waiting = [...this.#waiting, waiting];
     try {
       await board.dropCards({
         viewId: view.id,
@@ -72,8 +96,7 @@ export class CardDrops {
         ...(index === undefined ? {} : { index, shown }),
       });
     } finally {
-      // An earlier drop may wait on still, whose cards the last one's columns have as well.
-      if (--this.#under === 0) this.#left = undefined;
+      this.#waiting = this.#waiting.filter((one) => one !== waiting);
     }
   }
 }
