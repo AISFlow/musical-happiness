@@ -109,7 +109,9 @@
   let limit = $state(PAGE);
   /** The day the list begins with, where one gone to was past the rows drawn. */
   let first = $state<string | null>();
-  const days = $derived(roadmapDays(units, exams, { filter, completed, today }));
+  /** With no lecture there is no filter to be seen: it leaves out no exam. */
+  const shownBy = $derived(units.length > 0 ? filter : 'all');
+  const days = $derived(roadmapDays(units, exams, { filter: shownBy, completed, today }));
   const before = $derived(
     Math.max(
       0,
@@ -376,7 +378,7 @@
     {#if dayPlan?.date === today && leftToday.length > 0}
       <PlanLecturesButton lectures={leftToday} {pace} planner={dayPlan} busy={isChanging} />
     {/if}
-    {@render tools()}
+    {#if units.length > 0}{@render tools()}{/if}
     {#if failed !== ''}<p class="text-xs text-destructive" role="alert">{failed}</p>{/if}
     {#if before > 0}
       <Button

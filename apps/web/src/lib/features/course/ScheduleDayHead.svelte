@@ -40,7 +40,12 @@
   {#if load.lectures > 0}
     <span class="text-xs text-muted-foreground tabular-nums" data-testid="plan-day-load">
       {m.course_plan_day_load({ count: load.lectures })}
-      {#if load.rawMinutes > 0}· {runtimeText(load, pace)}{/if}
+      <!-- The time of some of them is told as theirs, not as the day's. -->
+      {#if load.timed === load.lectures}
+        · {runtimeText(load, pace)}
+      {:else if load.timed > 0}
+        · {m.course_plan_day_timed({ count: load.timed, time: runtimeText(load, pace) })}
+      {/if}
     </span>
   {/if}
   {#each exams as exam (exam.id)}
