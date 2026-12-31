@@ -58,8 +58,10 @@ function retryAfterMs(hdr) {
   return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
 }
 
+// What a refusal says of itself. One that broke off in its body says its status alone: that
+// stands, and what the server did is told by it as by a bare answer of a proxy.
 async function readError(resp) {
-  const text = await resp.text();
+  const text = await resp.text().catch(() => "");
   if (!text) return { detail: `HTTP ${resp.status}` };
   try {
     const p = JSON.parse(text);

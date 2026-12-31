@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::dav_client::issue_dav_token;
 use crate::dav_vault_helpers::{
-    check, enc, parse_propfind_entries, propfind, send, upload_via_rest_multipart,
+    check, enc, parse_propfind_entries, private, propfind, send, upload_via_rest_multipart,
 };
 
 #[tokio::test]
@@ -331,14 +331,7 @@ async fn verify_wiki_nested_and_links(ts: &TestServer, base: &str, tok: &str) {
 }
 
 async fn verify_journal_roundtrip(ts: &TestServer, base: &str, tok: &str) {
-    let journal: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/journals"),
-            &json!({"title": "Trip Log", "visibility": "private"}),
-        )
-        .await
-        .created_json();
+    let journal = private(ts, "journals", "Trip Log").await;
     let path = format!("{base}/{}/2026-12-18-0930-Coffee.md", enc("Trip Log"));
     let md = b"---\ntitle: \"Morning Coffee\"\nrecordedAt: 2026-12-18T09:30:00Z\ntags:\n  - kyoto\n---\nGreat drip coffee.\n";
     check(ts, "PUT", &path, tok, md, StatusCode::CREATED).await;
@@ -433,14 +426,7 @@ async fn verify_board_preserves_custom_properties(ts: &TestServer, base: &str, t
 }
 
 async fn verify_course_chapters_and_units(ts: &TestServer, base: &str, tok: &str) {
-    let course: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/courses"),
-            &json!({"title": "Japanese 101", "visibility": "private"}),
-        )
-        .await
-        .created_json();
+    let course = private(ts, "courses", "Japanese 101").await;
     let ch_path = format!("{base}/{}/{}", enc("Japanese 101"), enc("Chapter 1"));
     check(ts, "MKCOL", &ch_path, tok, &[], StatusCode::CREATED).await;
     let unit_path = format!("{ch_path}/{}", enc("Lesson 1.md"));

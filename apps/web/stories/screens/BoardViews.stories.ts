@@ -7,6 +7,7 @@ import type { Meta, StoryObj } from '@storybook/svelte';
 import { expect, waitFor } from 'storybook/test';
 
 import { clickTrigger, refuseFullScreen, storyLocale } from './actions.ts';
+import { keepBaseline, showCriticalPath } from './flow-steps.ts';
 import {
   bi,
   STORY_BOARD_ID,
@@ -17,7 +18,13 @@ import {
 } from './ids.ts';
 import ScreenShell from './ScreenShell.svelte';
 import { STORY_CANVAS_FRAMES } from './seed-canvas.ts';
-import { SCREEN_TIMEOUT, waitForScreenReady, waitForSelector, waitForTestId } from './wait.ts';
+import {
+  SCREEN_TIMEOUT,
+  shows,
+  waitForScreenReady,
+  waitForSelector,
+  waitForTestId,
+} from './wait.ts';
 
 function boardRoute(viewId: string, cardId?: string) {
   return {
@@ -45,13 +52,12 @@ export const Kanban: Story = {
     route: boardRoute(STORY_VIEW_IDS.kanban),
     workspaceId: STORY_TEAM_WS_ID,
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'board-page');
-    await waitForTestId(canvasElement, 'kanban');
-    await waitForTestId(canvasElement, 'kanban-board');
-    await waitForSelector(canvasElement, `[data-card="${STORY_CARD_IDS.releaseChecklist}"]`);
-  },
+  play: shows([
+    'board-page',
+    'kanban',
+    'kanban-board',
+    `[data-card="${STORY_CARD_IDS.releaseChecklist}"]`,
+  ]),
 };
 
 /**
@@ -115,20 +121,24 @@ export const Gallery: Story = {
     route: boardRoute(STORY_VIEW_IDS.gallery),
     workspaceId: STORY_TEAM_WS_ID,
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'board-page');
-    await waitForTestId(canvasElement, 'gallery');
-    await waitForTestId(canvasElement, 'gallery-grid');
-    await waitForSelector(canvasElement, `[data-card="${STORY_CARD_IDS.releaseChecklist}"]`);
-  },
+  play: shows([
+    'board-page',
+    'gallery',
+    'gallery-grid',
+    `[data-card="${STORY_CARD_IDS.releaseChecklist}"]`,
+  ]),
 };
 
-/** Gantt timeline view with grouped bars, dependency arrows, milestone diamond, and undated count. */
+/**
+ * Gantt timeline view with grouped bars, dependency arrows, milestone diamond, and undated count:
+ * its critical path marked, and beside each card that slipped the days it had a week before.
+ */
 export const Gantt: Story = {
   args: {
     route: boardRoute(STORY_VIEW_IDS.gantt),
     workspaceId: STORY_TEAM_WS_ID,
+    keep: keepBaseline,
+    onReady: showCriticalPath,
   },
   play: async ({ canvasElement }) => {
     await waitForScreenReady(canvasElement);
@@ -137,6 +147,8 @@ export const Gantt: Story = {
     await expect(Number(gantt.dataset.edges ?? '0')).toBeGreaterThan(0);
     await waitForSelector(canvasElement, `[data-bar="${STORY_CARD_IDS.releaseChecklist}"]`);
     await waitForSelector(canvasElement, `[data-bar="${STORY_CARD_IDS.fieldAudit}"]`);
+    await waitForSelector(canvasElement, '[data-testid="gantt-critical"][aria-pressed="true"]');
+    await waitForSelector(canvasElement, '[data-baseline]');
   },
 };
 
@@ -196,14 +208,13 @@ export const Map: Story = {
     route: boardRoute(STORY_VIEW_IDS.map),
     workspaceId: STORY_TEAM_WS_ID,
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'board-page');
-    await waitForTestId(canvasElement, 'board-map-view');
-    await waitForTestId(canvasElement, 'board-map-fallback');
-    await waitForTestId(canvasElement, 'board-map-summary');
-    await waitForTestId(canvasElement, 'board-map-card');
-  },
+  play: shows([
+    'board-page',
+    'board-map-view',
+    'board-map-fallback',
+    'board-map-summary',
+    'board-map-card',
+  ]),
 };
 
 /**

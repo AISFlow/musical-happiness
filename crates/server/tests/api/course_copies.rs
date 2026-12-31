@@ -2,7 +2,10 @@
 //! templates and courses from templates (including the built-in course template with day
 //! shifting), authorization/guest/SSO/cross-org isolation, and course Prometheus metrics.
 
-use fvoci_model::{DuplicateAs, STUDY_DAYS_WEEKDAYS, StudyDays};
+use fvoci_model::{
+    CopyContainerToWorkspaceRequest, CourseScheduleView, DiaryDate, DuplicateAs,
+    STUDY_DAYS_WEEKDAYS, Session, StudyDays,
+};
 use fvoci_server::app::Device;
 use serde_json::{Value, json};
 
@@ -21,6 +24,20 @@ use crate::steps::Steps;
 
 /// 2026-12-31 20:00 UTC: the last evening of 2026 in UTC, and 2027-01-01 in Seoul.
 const NEW_YEARS_EVE: i64 = 1_798_747_200_000;
+
+/// How many days after the day of its copy each unit of the built-in course is, copied on a
+/// Thursday and on each of the six days after it. The template's units are 0, 2, 6, 9 and 13
+/// days after its start, and one that would be on a weekend goes on to the next weekday
+/// that no unit before it has.
+const DAYS_AFTER_A_COPY: [[i32; 5]; 7] = [
+    [0, 4, 6, 11, 13],
+    [0, 3, 6, 10, 13],
+    [2, 3, 6, 9, 13],
+    [1, 2, 8, 9, 15],
+    [0, 2, 7, 9, 14],
+    [0, 2, 6, 9, 13],
+    [0, 2, 6, 9, 13],
+];
 
 /// A course that is no template, and has no mark of one.
 const NO_TEMPLATE: &str = r#"/kind is "course" | /isTemplate not true | /isBuiltin not true
@@ -418,5 +435,50 @@ POST {ws}/containers/{builtin}/copy-to-workspace {"targetWorkspaceId": "{own}"} 
     let asked =
         r#"GET /w/{own}/courses/{copy}/schedule => 200 | /units/0/scheduledDate is "{first}""#;
     steps.run(asked).await;
+
+    // Copied on each day of a week, every unit is on a weekday, each on the day of its
+    // own that `DAYS_AFTER_A_COPY` tells. Moved by the days between alone, the plan of
+    // Monday to Friday has units on a weekend on five of the seven.
+    let session = Session {
+        user_id: ts.client.me().await.id,
+        ..Session::default()
+    };
+    let request = CopyContainerToWorkspaceRequest {
+        target_workspace_id: steps.named("own").to_owned(),
+        title: None,
+    };
+    let device = Device::default();
+    for (day, after) in (0..).zip(DAYS_AFTER_A_COPY) {
+        let now = NEW_YEARS_EVE + day * 86_400_000;
+        let builtin = steps.named("builtin");
+        let copied = ts
+            .app
+            .copy_container_to_workspace_at(
+                &session,
+                TEST_WORKSPACE_ID,
+                builtin,
+                &request,
+                &device,
+                now,
+            )
+            .await
+            .expect("copied");
+        steps.name("copy", copied.container.id);
+        let asked = "GET /w/{own}/courses/{copy}/schedule => 200";
+        let view: CourseScheduleView = steps.run(asked).await.ok_json();
+        let copied_on = DiaryDate::of_utc_millis(now).expect("a day");
+        let started = view.schedule.expect("a schedule").start_date;
+        assert_eq!(started, copied_on.to_string(), "day {day}");
+        let days: Vec<DiaryDate> = view
+            .units
+            .iter()
+            .map(|unit| unit.scheduled_date.as_deref().expect("a date"))
+            .map(|date| date.parse().expect("a day"))
+            .collect();
+        let off = days.iter().find(|date| !weekdays.includes_date(**date));
+        assert_eq!(off, None, "copied on {copied_on}: {days:?}");
+        let expected = after.map(|days| copied_on.plus_days(days).expect("a day"));
+        assert_eq!(days, expected, "copied on {copied_on}");
+    }
     ts.teardown().await;
 }

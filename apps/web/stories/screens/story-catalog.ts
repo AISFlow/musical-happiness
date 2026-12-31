@@ -2,6 +2,7 @@
  * Deterministic zero-network `CatalogsApi` stub with curated catalogs, rated
  * and tagged collection entries, and annual recap (zero remote cover URLs).
  */
+import { matchesQuery, placed, talliesOf } from '$lib/features/catalog/catalog.ts';
 import type { Catalog, CatalogEntry, CatalogRecap, CatalogsApi } from '$lib/state/catalog-types.ts';
 
 import { STORY_NOW } from '../fixtures.ts';
@@ -182,47 +183,67 @@ function storyCatalogEntries(
   return [firstCafe, ...restCafes, bookEntry(locale, bookId)];
 }
 
+/** The recap of `entries`, those of `year` or of all time, counted as the server counts them. */
+function recapOf(entries: readonly CatalogEntry[], year: number | undefined): CatalogRecap {
+  const ratings = entries.flatMap(({ ratingHalf }) => ratingHalf ?? []);
+  const days = entries.flatMap(({ experiencedOn }) => experiencedOn || []).sort();
+  const months = days.map((day) => Number(day.slice(5, 7)));
+  /** How many of `values` are 1, 2 and so on up to `most`. */
+  const countsTo = (most: number, values: readonly number[]): number[] =>
+    Array.from({ length: most }, (_, index) => values.filter((one) => one === index + 1).length);
+  return {
+    year: year ?? null,
+    totalCount: entries.length,
+    placedCount: entries.filter(placed).length,
+    ratedCount: ratings.length,
+    photoCount: entries.filter(({ cover }) => cover !== null).length,
+    averageRatingHalf:
+      ratings.length > 0 ? ratings.reduce((sum, one) => sum + one, 0) / ratings.length : null,
+    ratingHistogram: countsTo(10, ratings),
+    monthlyCounts: countsTo(12, months),
+    topEntries: entries
+      .filter(({ ratingHalf }) => ratingHalf !== null)
+      .sort(
+        (a, b) =>
+          (b.ratingHalf ?? 0) - (a.ratingHalf ?? 0) ||
+          b.experiencedOn.localeCompare(a.experiencedOn),
+      )
+      .slice(0, 5),
+    topCountries: talliesOf(entries.map(({ countryCode }) => countryCode ?? '')),
+    topRegions: talliesOf(entries.map(({ region }) => region)),
+    firstDay: days[0] ?? '',
+    lastDay: days.at(-1) ?? '',
+  };
+}
+
 export function createStoryCatalogsApi(locale: StoryLocaleCode): CatalogsApi {
   const catalogs = storyCatalogs(locale);
   const [cafes, books] = catalogs;
   const entries = storyCatalogEntries(locale, cafes.id, books.id);
   const [firstEntry] = entries;
-  const recap: CatalogRecap = {
-    year: 2026,
-    totalCount: entries.length,
-    placedCount: 3,
-    ratedCount: entries.length,
-    photoCount: 0,
-    averageRatingHalf: 9,
-    ratingHistogram: [0, 0, 0, 0, 0, 0, 0, 1, 2, 1],
-    monthlyCounts: [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0],
-    topEntries: entries.slice(0, 3),
-    topCountries: [{ name: 'KR', count: 3 }],
-    topRegions: [
-      { name: bi(locale, 'Seoul', '서울'), count: 2 },
-      { name: bi(locale, 'Jeju', '제주'), count: 1 },
-    ],
-    firstDay: '2026-10-14',
-    lastDay: '2026-11-08',
-  };
   return {
     listCatalogs: () => Promise.resolve(catalogs),
     createCatalog: () => Promise.resolve(cafes),
     updateCatalog: () => Promise.resolve(cafes),
     deleteCatalog: () => Promise.resolve(),
-    listEntries: (_ws, query) => {
-      const filtered = query.catalogId
-        ? entries.filter((one) => one.catalogId === query.catalogId)
-        : entries;
-      return Promise.resolve({ entries: filtered, nextCursor: null });
-    },
+    listEntries: (_ws, query) =>
+      Promise.resolve({
+        entries: entries.filter((one) => matchesQuery(one, query)),
+        nextCursor: null,
+      }),
     createEntry: () => Promise.resolve(firstEntry),
     updateEntry: () => Promise.resolve(firstEntry),
     deleteEntry: () => Promise.resolve(),
     putCover: () => Promise.resolve(firstEntry),
     removeCover: () => Promise.resolve(firstEntry),
     coverUrl: () => undefined,
-    recap: () => Promise.resolve(recap),
+    recap: (_ws, catalogId, year) =>
+      Promise.resolve(
+        recapOf(
+          entries.filter((one) => matchesQuery(one, { catalogId, year })),
+          year,
+        ),
+      ),
     importPlaces: () =>
       Promise.resolve({
         catalog: cafes,

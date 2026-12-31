@@ -77,6 +77,15 @@ const SCREEN_STORY_OPTIONS = [
   'screens-06-account-public-admin--shared-wiki',
   'screens-06-account-public-admin--shared-journal',
   'screens-06-account-public-admin--shared-trip',
+  'screens-07-study-planner-2-0-flows--course-schedule-planner',
+  'screens-07-study-planner-2-0-flows--course-schedule-redistribute',
+  'screens-07-study-planner-2-0-flows--course-bulk-lecture-dialog',
+  'screens-07-study-planner-2-0-flows--my-work-triage',
+  'screens-07-study-planner-2-0-flows--catalog-recap',
+  'screens-07-study-planner-2-0-flows--board-automations-dry-run',
+  'screens-07-study-planner-2-0-flows--migration-readiness',
+  'screens-07-study-planner-2-0-flows--journal-filter-matrix',
+  'screens-07-study-planner-2-0-flows--journal-templates',
 ] as const;
 
 const meta = {

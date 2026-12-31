@@ -50,6 +50,12 @@
     sidebarState?: SidebarStoryState;
     settingsOpen?: boolean;
     shortcutsOpen?: boolean;
+    /**
+     * Writes what the browser keeps for the story, and gives back what takes it away. The shell
+     * calls it once the one before it, of another language, has forgotten its own: a story's
+     * `beforeEach` runs too early for that.
+     */
+    keep?: () => () => void;
     /** Opens what the story shows; `signal` aborts once the story is left. */
     onReady?: (root: HTMLElement, signal: AbortSignal) => Promise<void> | void;
   }
@@ -64,6 +70,7 @@
     sidebarState = 'default',
     settingsOpen: initialSettingsOpen = false,
     shortcutsOpen = false,
+    keep,
     onReady,
   }: Props = $props();
 
@@ -138,6 +145,7 @@
     const shown = new AbortController();
     const isAlive = (): boolean => !shown.signal.aborted;
     resetShellStorage(sidebarState);
+    const forgetKept = keep?.();
 
     const created = createStoryWorld({
       locale: getLocale() === 'ko' ? 'ko' : 'en',
@@ -204,6 +212,7 @@
       made.close();
       writeStored(SIDEBAR_STORAGE_KEY, null);
       paneWidths.resetAll();
+      forgetKept?.();
       forgetRecentPlaces();
       forgetUnscoped();
       forgetUser(STORY_READER_ID);

@@ -4,6 +4,7 @@
 
 use fvoci_model::AuditAction;
 use fvoci_model::{Container, ContainerVisibility, WorkspaceRole};
+use fvoci_store::AuditEntry;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -99,6 +100,15 @@ fn content(board_id: &str, card_id: &str) -> Vec<(Method, String, String)> {
     ]
 }
 
+/// What the audit log of the test workspace has recorded.
+async fn recorded(th: &TestServer) -> Vec<AuditEntry> {
+    th.app
+        .store()
+        .get_audit_log(TEST_WORKSPACE_ID)
+        .await
+        .expect("the log is read")
+}
+
 async fn send(client: &Client, method: &Method, path: &str) -> ApiResponse {
     Client::send(client.request(method.clone(), path).json(&json!({}))).await
 }
@@ -151,12 +161,7 @@ async fn a_workspace_admin_lists_and_manages_a_private_board_and_reads_none_of_i
             &json!({}),
         )
         .await;
-    let recorded = th
-        .app
-        .store()
-        .get_audit_log(TEST_WORKSPACE_ID)
-        .await
-        .expect("the log is read");
+    let recorded = recorded(&th).await;
     th.teardown().await;
 
     let listed = listed
@@ -221,12 +226,7 @@ async fn a_workspace_admin_who_makes_themselves_a_member_reads_the_board_and_is_
     let card = th.client2.get(&format!("{TEST_WS}/cards/{card_id}")).await;
     // Adding themselves again changes nothing, and records nothing.
     th.client2.add_member(&as_viewer).await.check_ok();
-    let recorded = th
-        .app
-        .store()
-        .get_audit_log(TEST_WORKSPACE_ID)
-        .await
-        .expect("the log is read");
+    let recorded = recorded(&th).await;
     th.teardown().await;
 
     card.check_ok();
@@ -315,12 +315,7 @@ async fn a_workspace_admin_who_asks_without_a_role_reads_nothing_until_giving_on
         )
         .await;
     let after = th.client2.get(&format!("{TEST_WS}/cards/{card_id}")).await;
-    let recorded = th
-        .app
-        .store()
-        .get_audit_log(TEST_WORKSPACE_ID)
-        .await
-        .expect("the log is read");
+    let recorded = recorded(&th).await;
     th.teardown().await;
 
     before.check_not_found();
@@ -372,12 +367,7 @@ async fn a_workspace_admin_who_joins_an_open_board_is_not_recorded() {
             fvoci_model::ContainerRole::Viewer,
         ))
         .await;
-    let recorded = th
-        .app
-        .store()
-        .get_audit_log(TEST_WORKSPACE_ID)
-        .await
-        .expect("the log is read");
+    let recorded = recorded(&th).await;
     th.teardown().await;
 
     added.check_ok();
@@ -415,12 +405,7 @@ async fn a_workspace_admin_lists_a_template_they_only_manage_by_name_and_adding_
         .get(&format!("{TEST_WS}/templates"))
         .await
         .ok_json();
-    let recorded = th
-        .app
-        .store()
-        .get_audit_log(TEST_WORKSPACE_ID)
-        .await
-        .expect("the log is read");
+    let recorded = recorded(&th).await;
     th.teardown().await;
 
     // Listed to be managed, with its name only (as_managed).

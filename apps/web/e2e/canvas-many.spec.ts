@@ -70,10 +70,14 @@ async function spotOf(page: Page, at: number, aside = { x: 0, y: 0 }) {
   };
 }
 
-async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+type Spot = { x: number; y: number };
+
+/** Presses at `from` and lets go at `to`, after what is `held` there is done. */
+async function drag(page: Page, from: Spot, to: Spot, held?: () => Promise<void>) {
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(to.x, to.y, { steps: 8 });
+  await held?.();
   await page.mouse.up();
 }
 
@@ -135,20 +139,52 @@ test('an arrow let go over a painted card leads to it, and over a control to not
   const middle = await spotOf(page, 210);
   await page.mouse.move(middle.x, middle.y);
   for (let step = 0; step < 5; step += 1) await page.getByTestId('canvas-zoom-in').click();
-  const from = await spotOf(page, 189, { x: 110, y: 0 });
-  const draw = async (to: { x: number; y: number }) => {
+  const draw = async (to: Spot, held?: () => Promise<void>) => {
+    const from = await spotOf(page, 189, { x: 110, y: 0 });
     await page.mouse.move(from.x - 8, from.y);
-    await drag(page, from, to);
+    await drag(page, from, to, held);
   };
   // Cards lie under the buttons too, where nobody sees them.
   const control = await page.getByTestId('canvas-zoom-in').boundingBox();
-  await draw({ x: (control?.x ?? 0) + 8, y: (control?.y ?? 0) + 8 });
+  const button = { x: (control?.x ?? 0) + 8, y: (control?.y ?? 0) + 8 };
+  await draw(button);
   await draw(await spotOf(page, 231));
   const edges = async () => {
     const { canvasEdges = {} } = await storedFields(page);
     return Object.values(canvasEdges as Record<string, unknown>);
   };
-  await expect.poll(edges).toEqual([{ from: ids[189], to: ids[231], toEnd: 'arrow' }]);
+  const first = { from: ids[189], to: ids[231], toEnd: 'arrow' };
+  await expect.poll(edges).toEqual([first]);
+
+  // Nearer, the cards in sight are made, and Svelte Flow leads an arrow to a handle within
+  // its reach of the pointer: one is brought under the button, a handle of it beside that.
+  // The plane is taken where two gaps cross by the card the arrows leave: in sight at any width.
+  while (Number(await surface(page).getAttribute('data-zoom')) < 1) {
+    await page.getByTestId('canvas-zoom-in').click();
+  }
+  const [beside, bare] = [
+    await spotOf(page, 229, { x: 0, y: -18 }),
+    await spotOf(page, 189, { x: 126, y: 54 }),
+  ];
+  const onPlane = ({ x, y }: Spot) =>
+    document.elementFromPoint(x, y)?.matches('.svelte-flow__pane');
+  expect(await page.evaluate(onPlane, bare)).toBe(true);
+  await drag(page, bare, { x: bare.x + button.x - beside.x, y: bare.y + button.y - beside.y });
+  const handle = (at: number, of: string) =>
+    page.locator(`.svelte-flow__node[data-id="${ids[at] ?? ''}"] .svelte-flow__handle.${of}`);
+  await draw(button, () =>
+    expect(async () => {
+      await page.mouse.move(button.x + 1, button.y);
+      await page.mouse.move(button.x, button.y);
+      expect(await handle(229, 'valid').count()).toBe(1);
+    }).toPass({ timeout: 5_000 }),
+  );
+  await draw(await spotOf(page, 209));
+  await expect.poll(edges).toEqual([first, { ...first, to: ids[209] }]);
+  // Two handles clicked one after the other are joined as well: no arrow is let go there.
+  await handle(189, 'right').click();
+  await handle(190, 'left').click();
+  await expect.poll(edges).toEqual([first, { ...first, to: ids[209] }, { ...first, to: ids[190] }]);
 });
 
 test('a painted card is dragged where the plane came to lie under a pointer at rest', async ({
@@ -181,7 +217,13 @@ test('a finger drags a painted card with its first touch, and a rectangle cut sh
 
   await page.getByTestId('canvas-marquee').click();
   const away = { x: WIDTH / 2, y: HEIGHT / 2 };
-  await finger.down(await spotOf(page, 205, { x: -away.x, y: -away.y }));
+  const bare = await spotOf(page, 205, { x: -away.x, y: -away.y });
+  // Cut short before it is drawn, it is over as well: a pointer not pressed draws none.
+  await finger.down(bare);
+  await finger.cancel();
+  await page.mouse.move(bare.x + 40, bare.y + 40, { steps: 4 });
+  await expect(page.locator('.svelte-flow__selection')).toBeHidden();
+  await finger.down(bare);
   await finger.move(await spotOf(page, 247, away));
   await expect(page.locator('.svelte-flow__selection')).toBeVisible();
   await finger.cancel();

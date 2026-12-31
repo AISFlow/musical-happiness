@@ -1,5 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/svelte';
 
+import { forgetDraft } from '$lib/features/forms/intake-draft.ts';
+
+import {
+  fillForm,
+  keepLengthGoal,
+  openLength,
+  readsSite,
+  takeSlotFromLondon,
+} from './flow-steps.ts';
 import {
   STORY_PERSONAL_WS_ID,
   STORY_STUDIO_FILE_ID,
@@ -7,7 +16,8 @@ import {
   STORY_WIKI_ID,
 } from './ids.ts';
 import OuterScreen from './OuterScreen.svelte';
-import { waitForScreenReady, waitForSelector, waitForTestId } from './wait.ts';
+import { STORY_FORM_TOKEN } from './outer-stubs.ts';
+import { shows } from './wait.ts';
 
 const meta = {
   title: 'Screens/06 Account, Public & Admin',
@@ -24,52 +34,32 @@ type Story = StoryObj<typeof meta>;
 
 export const SignIn: Story = {
   args: { screen: 'sign-in' },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'sign-in-form');
-  },
+  play: shows(['sign-in-form']),
 };
 
 export const VerifyEmail: Story = {
   args: { screen: 'verify-email' },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'verify-request-form');
-  },
+  play: shows(['verify-request-form']),
 };
 
 export const ConfirmEmail: Story = {
   args: { screen: 'confirm-email' },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'confirm-email');
-    await waitForTestId(canvasElement, 'confirm-email-submit');
-  },
+  play: shows(['confirm-email', 'confirm-email-submit']),
 };
 
 export const PasswordForgot: Story = {
   args: { screen: 'password-forgot' },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'request-password-form');
-  },
+  play: shows(['request-password-form']),
 };
 
 export const PasswordReset: Story = {
   args: { screen: 'password-reset' },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'reset-password-form');
-  },
+  play: shows(['reset-password-form']),
 };
 
 export const RevertEmail: Story = {
   args: { screen: 'revert-email' },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'revert-email');
-    await waitForTestId(canvasElement, 'revert-email-submit');
-  },
+  play: shows(['revert-email', 'revert-email-submit']),
 };
 
 export const OwnSpaceLocked: Story = {
@@ -79,10 +69,7 @@ export const OwnSpaceLocked: Story = {
     personalLocked: true,
     route: { kind: 'workspace', workspaceId: STORY_PERSONAL_WS_ID },
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'own-space-locked');
-  },
+  play: shows(['own-space-locked']),
 };
 
 export const EmptyWorkspace: Story = {
@@ -92,10 +79,7 @@ export const EmptyWorkspace: Story = {
     emptyWorkspace: true,
     route: { kind: 'workspace', workspaceId: STORY_TEAM_WS_ID },
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'workspace-start');
-  },
+  play: shows(['workspace-start']),
 };
 
 export const NotFound404: Story = {
@@ -104,29 +88,17 @@ export const NotFound404: Story = {
     workspaceId: STORY_TEAM_WS_ID,
     route: { kind: 'unknown' },
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'not-found');
-  },
+  play: shows(['not-found']),
 };
 
 export const OrganizationAdmin: Story = {
   args: { screen: 'org-admin' },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'org-page');
-    await waitForSelector(canvasElement, '#org-sec-workspaces');
-    await waitForTestId(canvasElement, 'org-records');
-  },
+  play: shows(['org-page', '#org-sec-workspaces', 'org-records']),
 };
 
 export const OperatorAdmin: Story = {
   args: { screen: 'operator-admin' },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'operator-admin-page');
-    await waitForTestId(canvasElement, 'operator-overview-tab');
-  },
+  play: shows(['operator-admin-page', 'operator-overview-tab']),
 };
 
 export const MigrationHub: Story = {
@@ -135,11 +107,7 @@ export const MigrationHub: Story = {
     workspaceId: STORY_TEAM_WS_ID,
     route: { kind: 'migrate', workspaceId: STORY_TEAM_WS_ID },
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'migration-hub-page');
-    await waitForTestId(canvasElement, 'migration-dropzone');
-  },
+  play: shows(['migration-hub-page', 'migration-dropzone']),
 };
 
 export const DocumentStudio: Story = {
@@ -152,72 +120,45 @@ export const DocumentStudio: Story = {
       containerId: STORY_WIKI_ID,
       fileId: STORY_STUDIO_FILE_ID,
     },
+    keep: keepLengthGoal,
+    onReady: openLength,
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'document-studio');
-    await waitForTestId(canvasElement, 'studio-text-field');
-  },
+  play: shows(['document-studio', 'studio-text-field', 'studio-stats-pages', 'studio-goal-bar']),
 };
 
 export const PublicSite: Story = {
   args: { screen: 'public-site' },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'public-site');
-    await waitForTestId(canvasElement, 'site-title');
-    await waitForTestId(canvasElement, 'site-article');
-    await waitForTestId(canvasElement, 'site-page-title');
-  },
+  play: readsSite,
 };
 
 export const IntakeForm: Story = {
-  args: { screen: 'intake-form' },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'intake-page');
-    await waitForSelector(canvasElement, 'form');
+  args: {
+    screen: 'intake-form',
+    // What was typed is a draft, which the form in the other language is not to find.
+    keep: () => () => {
+      forgetDraft(STORY_FORM_TOKEN);
+    },
+    onReady: fillForm,
   },
+  play: shows(['intake-page', '[role="progressbar"][aria-valuenow="2"]']),
 };
 
 export const BookingPage: Story = {
-  args: { screen: 'booking-page' },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'booking-page');
-    await waitForTestId(canvasElement, 'booking-slot');
-  },
+  args: { screen: 'booking-page', onReady: takeSlotFromLondon },
+  play: shows(['booking-page', 'booking-slot', 'booking-slot-host']),
 };
 
 export const SharedWiki: Story = {
   args: { screen: 'shared-wiki' },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'shared-board');
-    await waitForTestId(canvasElement, 'shared-title');
-    await waitForTestId(canvasElement, 'shared-wiki');
-    await waitForTestId(canvasElement, 'page-body');
-  },
+  play: shows(['shared-board', 'shared-title', 'shared-wiki', 'page-body']),
 };
 
 export const SharedJournal: Story = {
   args: { screen: 'shared-journal' },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'shared-board');
-    await waitForTestId(canvasElement, 'shared-title');
-    await waitForTestId(canvasElement, 'shared-journal-page');
-    await waitForTestId(canvasElement, 'shared-journal-entry');
-  },
+  play: shows(['shared-board', 'shared-title', 'shared-journal-page', 'shared-journal-entry']),
 };
 
 export const SharedTrip: Story = {
   args: { screen: 'shared-trip' },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'shared-board');
-    await waitForTestId(canvasElement, 'shared-title');
-    await waitForTestId(canvasElement, 'shared-trip');
-    await waitForTestId(canvasElement, 'trip-screen');
-  },
+  play: shows(['shared-board', 'shared-title', 'shared-trip', 'trip-screen']),
 };

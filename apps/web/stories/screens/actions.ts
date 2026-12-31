@@ -36,6 +36,36 @@ export async function typeInto(
   field.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
+/** Whether a reader could scroll what is in `box`; one that only clips is moved by script alone. */
+const scrolls = (box: HTMLElement): boolean =>
+  box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY);
+
+/**
+ * Scrolls to `part` as its reader would, where it is not all in sight: in the pane it is in, to the
+ * middle or, of one higher than the pane, to its start. `scrollIntoView` moves the frame of the app
+ * as well, which only clips, and takes its bar off the screen.
+ */
+export function reveal(part: HTMLElement): void {
+  let pane = part.parentElement;
+  while (pane && !scrolls(pane)) pane = pane.parentElement;
+  const box = pane ?? document.documentElement;
+  const start = part.getBoundingClientRect().top - (pane?.getBoundingClientRect().top ?? 0);
+  const room = box.clientHeight - part.offsetHeight;
+  if (start < 0 || start > room) box.scrollTop += start - Math.max(0, room / 2);
+}
+
+/** Takes the choice `value` of a native select, as its reader does. */
+export async function choose(
+  root: ParentNode,
+  selector: string,
+  value: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const select = await waitForSelector<HTMLSelectElement>(root, selector, signal);
+  select.value = value;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
 /** Presses a line of the menu at the end of a board's view header. */
 export async function openViewMoreAction(
   root: HTMLElement,

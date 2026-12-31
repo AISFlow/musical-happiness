@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use fvoci_model::{Invitation, new_id};
+use fvoci_model::{Invitation, User, new_id};
 use fvoci_server::Server;
 use fvoci_store::Store;
 use fvoci_store::testing::time_sql;
@@ -19,6 +19,25 @@ use crate::email_verification::registration;
 use crate::fake_smtp::{FakeSmtp, Received};
 use crate::metrics::{sample, scrape};
 use crate::oidc::secret_key;
+
+/// A server that sends its mail to `smtp`, with the basic accounts.
+async fn mailing(smtp: &FakeSmtp) -> TestServer {
+    Setup::native()
+        .smtp(smtp.settings())
+        .start()
+        .await
+        .init_basic()
+        .await
+}
+
+/// The account `user1` of the basic ones, as the store has it.
+async fn user1(th: &TestServer) -> User {
+    th.app
+        .store()
+        .get_user_by_username("user1")
+        .await
+        .expect("user1")
+}
 
 /// The outbox as `kind recipient outcome last_error attempts`, oldest first.
 async fn outbox(th: &TestServer) -> Vec<String> {
@@ -99,18 +118,8 @@ async fn kept_sealed(th: &TestServer, secret: &str) {
 #[tokio::test]
 async fn what_a_killed_server_was_sending_is_sent_when_the_next_starts() {
     let smtp = FakeSmtp::start_on(0).await;
-    let th = Setup::native()
-        .smtp(smtp.settings())
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let user = th
-        .app
-        .store()
-        .get_user_by_username("user1")
-        .await
-        .expect("user1");
+    let th = mailing(&smtp).await;
+    let user = user1(&th).await;
     let now = fvoci_server::auth::now_millis();
     th.app
         .store()
@@ -183,12 +192,7 @@ async fn a_deferred_message_is_tried_until_its_attempts_and_a_refused_one_once()
 #[tokio::test]
 async fn the_outbox_keeps_no_secret_in_the_clear() {
     let smtp = FakeSmtp::start_on(0).await;
-    let th = Setup::native()
-        .smtp(smtp.settings())
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = mailing(&smtp).await;
     reset(&th, "user2@sample.com").await;
     let mailed = smtp.received(1).await;
     let reset_secrets = secrets(&mailed[0]);
@@ -234,18 +238,8 @@ async fn the_outbox_keeps_no_secret_in_the_clear() {
 #[tokio::test]
 async fn a_recovery_message_past_its_quarter_of_an_hour_is_given_up_unsent() {
     let smtp = FakeSmtp::start_on(0).await;
-    let th = Setup::native()
-        .smtp(smtp.settings())
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let user = th
-        .app
-        .store()
-        .get_user_by_username("user1")
-        .await
-        .expect("user1");
+    let th = mailing(&smtp).await;
+    let user = user1(&th).await;
     let queued = fvoci_server::auth::now_millis() - 20 * 60_000;
     th.app
         .store()
@@ -383,21 +377,11 @@ async fn a_server_that_lost_its_lock_sends_nothing_and_the_next_sends_each_once(
 #[tokio::test]
 async fn a_reset_waiting_to_be_tried_again_is_withdrawn_once_the_password_is_set() {
     let smtp = FakeSmtp::start_on(0).await;
-    let th = Setup::native()
-        .smtp(smtp.settings())
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = mailing(&smtp).await;
     reset(&th, "user1@sample.com").await;
     let first = smtp.received(1).await;
     let link = secrets(&first[0]).pop().expect("the first's link");
-    let user = th
-        .app
-        .store()
-        .get_user_by_username("user1")
-        .await
-        .expect("user1");
+    let user = user1(&th).await;
     let now = fvoci_server::auth::now_millis();
     th.app
         .store()
@@ -549,12 +533,7 @@ async fn a_recovery_message_timing_out_on_an_open_pace_preserves_last_error() {
     reset(&th, "user2@sample.com").await;
     smtp.received(1).await;
 
-    let user1 = th
-        .app
-        .store()
-        .get_user_by_username("user1")
-        .await
-        .expect("user1");
+    let user1 = user1(&th).await;
     let now = fvoci_server::auth::now_millis();
     let created = now - 15 * 60_000 + 350;
     let due = now - 5_000;

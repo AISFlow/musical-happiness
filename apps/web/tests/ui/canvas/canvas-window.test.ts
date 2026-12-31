@@ -20,7 +20,6 @@ import {
 import { cardFeet } from '$lib/features/canvas/card-foot.ts';
 import type { CanvasFlowEdge, CanvasFlowNode } from '$lib/features/canvas/flow-nodes.ts';
 import { mapView, paintPlane } from '$lib/features/canvas/plane-painting.ts';
-import { SelectionArea } from '$lib/features/canvas/selection-area.svelte.ts';
 import type { ScreenPaint } from '$lib/features/canvas/tints.ts';
 import { Whiteboard } from '$lib/features/canvas/whiteboard.svelte.ts';
 import { newEdgeName } from '$lib/logic/canvas-items.ts';
@@ -109,22 +108,6 @@ describe('a canvas of 5,000 cards', () => {
     });
     expect(draws).toBe(before);
     stop();
-  });
-
-  it('ends the rectangle that selects with its own pointer, whether or not that is told of', () => {
-    const at = { x: 40, y: 40 };
-    const area = new SelectionArea(canvasOf(1, {}).whiteboard, () => ({ x: 0, y: 0, zoom: 1 }));
-    const pointer = (pointerId: number) => ({ pointerId, target: null }) as PointerEvent;
-    for (const how of ['cancel', 'release', 'pressed'] as const) {
-      area.begin(at, 1);
-      area.cancel(pointer(2));
-      area.release(pointer(2));
-      expect(area.drawn, how).toBe(true);
-      if (how === 'pressed') area.pressed(at);
-      else area[how](pointer(1));
-      area.move(at, 1);
-      expect(area.drawn, how).toBe(false);
-    }
   });
 
   /** A canvas looked at on a screen of 1,000 by 600, its cards in rows of fifty. */

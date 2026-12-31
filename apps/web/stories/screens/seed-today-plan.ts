@@ -44,7 +44,7 @@ const FOCUS: FocusState = {
   },
 };
 
-/** Keeps both, for a story's `beforeEach`; what it gives back takes them away again. */
+/** Keeps both, for the `keep` of a story's shell; what it gives back takes them away again. */
 export function keepTodayPlan(): () => void {
   writeStored(PLAN_KEY, JSON.stringify(keptPlan(STORY_PLAN)));
   writeStored(FOCUS_KEY, JSON.stringify(FOCUS));

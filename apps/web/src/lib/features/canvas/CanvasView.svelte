@@ -32,15 +32,12 @@
   import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { propertiesThatMeetFilterGroup } from '$lib/logic/filter.ts';
   import { panBy, toPlane, zoomAt, type Point, type Viewport } from '$lib/logic/viewport.ts';
   import type { BoardView, Card } from '$lib/logic/wire.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
-  import { newCardDraft } from '$lib/state/card-drafts.ts';
-  import { whileHere } from '$lib/state/here.ts';
 
   import ArrowHeads from './ArrowHeads.svelte';
-  import { allInSight, CANVAS_ZOOM, CARD_HEIGHT, CARD_WIDTH } from './canvas.ts';
+  import { allInSight, CANVAS_ZOOM } from './canvas.ts';
   import { setCanvas, type CanvasContext } from './canvas-context.ts';
   import { CanvasState } from './canvas-state.svelte.ts';
   import { CanvasWindow } from './canvas-window.svelte.ts';
@@ -179,28 +176,10 @@
     return toPlane(shown, { x: width / 2, y: height / 2 });
   }
 
-  /**
-   * A card made around `point` of the plane: it gets what the view's filter asks for, is put
-   * there, and opens, for a reader still on this board once both are answered. One who
-   * left meanwhile finds it placed all the same, and stays where they went.
-   */
+  /** A card made around `point` of the plane opens, for a reader still on this board. */
   async function addCard(point: Point): Promise<void> {
-    // Kept, as the canvas keeps them: the props may name another board once the reader left.
-    const on = board;
-    const into = view;
-    if (!on.board || !on.canEdit) return;
-    const properties = propertiesThatMeetFilterGroup(
-      into.fields.filter,
-      on.board.cardProperties,
-      on.workspace.me?.id,
-    );
-    const card = await whileHere(on, async () => {
-      const made = await on.createCard(await newCardDraft(on, into, properties));
-      const corner = { x: point.x - CARD_WIDTH / 2, y: point.y - CARD_HEIGHT / 2 };
-      if (made) await canvas.place(made.id, corner);
-      return made;
-    });
-    if (card) onOpenCard(card.id);
+    const made = await canvas.addCard(point);
+    if (made) onOpenCard(made);
   }
 
   /** Where a pointer is on the screen the plane is shown on. */
@@ -218,16 +197,22 @@
     void addCard(toPlane(shown, onScreen(event)));
   }
 
-  /** An arrow let go over an element, and on none of its handles, leads to that element. */
-  const onconnectend: OnConnectEnd = (event, { isValid, fromNode }) => {
-    if (isValid || !fromNode) return;
+  /** An arrow is being dragged: where it is let go draws it, not the `onconnect` before. */
+  let dragged = false;
+
+  /**
+   * An arrow let go leads to the handle Svelte Flow brought it to, one within 32 pixels, or
+   * else to the element it is let go over: never under a button or beside the canvas, where
+   * nobody sees what lies there. One made by two clicks is not let go: `onconnect` draws it.
+   */
+  const onconnectend: OnConnectEnd = (event, { isValid, fromNode, toNode }) => {
+    dragged = false;
     const { clientX, clientY } =
       'changedTouches' in event ? (event.changedTouches[0] ?? {}) : event;
-    if (clientX === undefined || clientY === undefined) return;
-    // Under a button or beside the canvas nobody sees what lies there.
+    if (!fromNode || clientX === undefined || clientY === undefined) return;
     const hit = document.elementFromPoint(clientX, clientY);
     if (!root?.querySelector('.svelte-flow__pane')?.contains(hit)) return;
-    const [to] = elements.at(onScreen({ clientX, clientY }), idOf(hit));
+    const to = (isValid && toNode?.id) || elements.at(onScreen({ clientX, clientY }), idOf(hit))[0];
     if (to && whiteboard.boxes.has(to)) void whiteboard.connect(fromNode.id, to);
   };
 
@@ -238,8 +223,12 @@
   }
 
   function onpointerdowncapture(event: PointerEvent): void {
+    const { target, pointerId } = event;
     if (!event.isPrimary) return;
-    area.pressed(toPlane(shown, onScreen(event)));
+    // Svelte Flow may begin a rectangle with this press: with Shift anywhere, else on the plane.
+    const onPlane = marquee && target instanceof Element && target.matches('.svelte-flow__pane');
+    const selects = writes && event.button === 0 && (event.shiftKey || onPlane);
+    area.pressed(toPlane(shown, onScreen(event)), selects ? pointerId : undefined);
     elements.press(onScreen(event), idOf(event.target));
     touch.down(event);
   }
@@ -331,7 +320,10 @@
     onedgeschange={(changes) => {
       if (!area.drawn) whiteboard.edgesChanged(changes);
     }}
-    onconnect={({ source, target }) => void whiteboard.connect(source, target)}
+    onconnectstart={() => (dragged = true)}
+    onconnect={({ source, target }) => {
+      if (!dragged) void whiteboard.connect(source, target);
+    }}
     {onconnectend}
     {nodeTypes}
     {edgeTypes}

@@ -19,7 +19,7 @@ import type { LibraryApi } from '$lib/state/library-types.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { MemoryOrganizations } from '$lib/state/memory/organizations.ts';
 import { seedUsers } from '$lib/state/memory/users.ts';
-import { World } from '$lib/state/memory/world.ts';
+import type { World } from '$lib/state/memory/world.ts';
 import type { Offline } from '$lib/state/offline.svelte.ts';
 import type { Organizations } from '$lib/state/organization.ts';
 import type { People } from '$lib/state/people-types.ts';
@@ -30,6 +30,7 @@ import {
   bi,
   STORY_BOARD_ID,
   STORY_COURSE_ID,
+  STORY_CSAT_COURSE_ID,
   STORY_DIARY_ID,
   STORY_GOAL_ID,
   STORY_JOURNAL_ID,
@@ -48,12 +49,15 @@ import {
 } from './ids.ts';
 import { seedRoadmapBoard } from './seed-board.ts';
 import { seedTeamContainers } from './seed-containers.ts';
+import { seedCsatCourse } from './seed-csat-course.ts';
+import { StoryWorld } from './seed-history.ts';
 import { seedPersonalAndActivity, seedStoryAsyncDomains } from './seed-personal.ts';
 import { seedRevisionBoard } from './seed-rnr-board.ts';
+import { seedWorkload } from './seed-workload.ts';
 import { createStoryAccount, createStoryPeople } from './story-account.ts';
 import { createStoryAssistant } from './story-assistant.ts';
+import { createStoryBoardAutomations } from './story-automations.ts';
 import {
-  createStoryBoardAutomations,
   createStoryBoardForms,
   createStoryBookings,
   seedWorkspaceTemplates,
@@ -78,6 +82,10 @@ export interface StoryExtras {
   readonly offline?: boolean;
   /** The board of a journal revision. */
   readonly revisionBoard?: boolean;
+  /** The course of online lectures a learner finishes before the CSAT. */
+  readonly csatCourse?: boolean;
+  /** Two more weeks of cards on the roadmap, and some nobody has touched for as long. */
+  readonly workload?: boolean;
 }
 
 export interface StoryWorldOptions {
@@ -135,7 +143,7 @@ export class StoryBackend extends MemoryBackend {
     this.#catalogsApi = createStoryCatalogsApi(locale);
     this.#readerApi = createStoryReaderApi(locale);
     this.#libraryApi = createStoryLibraryApi(locale);
-    this.#automationsApi = createStoryBoardAutomations(locale);
+    this.#automationsApi = createStoryBoardAutomations(world, locale);
     this.#formsApi = createStoryBoardForms(locale);
     this.#bookingsApi = createStoryBookings(locale);
     this.goals = () => Promise.resolve(this.#goalsApi);
@@ -225,7 +233,7 @@ function seedStoryMembers(world: World, locale: StoryLocaleCode): void {
 function buildStoryCategories(
   locale: StoryLocaleCode,
   emptyWorkspace: boolean,
-  revisionBoard: boolean,
+  { revisionBoard, csatCourse }: StoryExtras,
 ): Category[] {
   const teamCategories: Category[] = emptyWorkspace
     ? [
@@ -267,6 +275,7 @@ function buildStoryCategories(
             STORY_TRIP_ID,
             STORY_TRIP_EMPTY_ID,
             ...(revisionBoard ? [STORY_RNR_BOARD_ID] : []),
+            ...(csatCourse ? [STORY_CSAT_COURSE_ID] : []),
           ],
           hiddenContainerIds: [],
           createdAt: STORY_NOW - 30 * DAY,
@@ -305,7 +314,7 @@ function buildStoryCategories(
 export function createStoryWorld(options: StoryWorldOptions = {}): StoryWorldBundle {
   const locale: StoryLocaleCode = options.locale ?? (getLocale() === 'ko' ? 'ko' : 'en');
   const emptyWorkspace = options.emptyWorkspace === true;
-  const world = new World(() => STORY_NOW);
+  const world = new StoryWorld();
   world.shareRooms = undefined;
   world.searchEnabled = true;
   world.aiEnabled = false;
@@ -339,6 +348,8 @@ export function createStoryWorld(options: StoryWorldOptions = {}): StoryWorldBun
     seedTeamContainers(world, locale);
     seedWorkspaceTemplates(world, locale);
     if (options.extras?.revisionBoard) seedRevisionBoard(world, locale);
+    if (options.extras?.csatCourse) seedCsatCourse(world, locale);
+    if (options.extras?.workload) seedWorkload(world, locale);
     world.publicLinks.set(STORY_BOARD_ID, { enabled: true, token: 'story-board-read-token' });
     world.publicLinks.set(STORY_WIKI_ID, { enabled: true, token: 'story-wiki-read-token' });
     world.publicLinks.set(STORY_JOURNAL_ID, { enabled: true, token: 'story-journal-read-token' });
@@ -352,7 +363,7 @@ export function createStoryWorld(options: StoryWorldOptions = {}): StoryWorldBun
   });
   world.categories.set(
     STORY_READER_ID,
-    buildStoryCategories(locale, emptyWorkspace, options.extras?.revisionBoard === true),
+    buildStoryCategories(locale, emptyWorkspace, options.extras ?? {}),
   );
 
   const backend = new StoryBackend(world, STORY_READER_ID, locale, options);
@@ -366,6 +377,7 @@ export function createStoryWorld(options: StoryWorldOptions = {}): StoryWorldBun
     account,
     people,
     organizations,
-    seedAsync: () => (emptyWorkspace ? Promise.resolve() : seedStoryAsyncDomains(backend, locale)),
+    seedAsync: () =>
+      emptyWorkspace ? Promise.resolve() : seedStoryAsyncDomains(world, backend, locale),
   };
 }

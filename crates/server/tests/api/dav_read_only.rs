@@ -19,6 +19,11 @@ struct RefusedCase<'a> {
     body: Vec<u8>,
 }
 
+/// What `method` of `path` answers to the token `secret`, sent no header and no body.
+async fn bare(base_url: &str, method: &str, path: &str, secret: &str) -> DavResp {
+    dav_send(base_url, method, path, Some(secret), &[], vec![]).await
+}
+
 fn assert_read_only_forbidden(resp: &DavResp, method: &str, path: &str) {
     let label = format!("{method} {path}");
     assert_eq!(
@@ -110,15 +115,7 @@ async fn seed_file_and_tus_upload(ts: &TestServer, writer_secret: &str) -> (Stri
 }
 
 async fn verify_allowed_read_methods(base_url: &str, reader_secret: &str) {
-    let opts = dav_send(
-        base_url,
-        "OPTIONS",
-        "/dav/personal/",
-        Some(reader_secret),
-        &[],
-        vec![],
-    )
-    .await;
+    let opts = bare(base_url, "OPTIONS", "/dav/personal/", reader_secret).await;
     assert_eq!(opts.status, StatusCode::OK, "OPTIONS");
     assert_eq!(
         opts.header("allow"),
@@ -131,25 +128,15 @@ async fn verify_allowed_read_methods(base_url: &str, reader_secret: &str) {
         "read-only OPTIONS omits TUS upload headers"
     );
 
-    let get = dav_send(
-        base_url,
-        "GET",
-        "/dav/personal/existing.txt",
-        Some(reader_secret),
-        &[],
-        vec![],
-    )
-    .await;
+    let get = bare(base_url, "GET", "/dav/personal/existing.txt", reader_secret).await;
     assert_eq!(get.status, StatusCode::OK, "GET");
     assert_eq!(get.body, b"original bytes", "GET returns seeded bytes");
 
-    let head = dav_send(
+    let head = bare(
         base_url,
         "HEAD",
         "/dav/personal/existing.txt",
-        Some(reader_secret),
-        &[],
-        vec![],
+        reader_secret,
     )
     .await;
     assert_eq!(head.status, StatusCode::OK, "HEAD");
@@ -297,15 +284,7 @@ async fn verify_refused_tus_and_unknown_methods(
 
     // OPTIONS on an upload URL with a read-only token must only advertise OPTIONS
     // (never GET, HEAD, or PROPFIND, which this upload route refuses with 403).
-    let ro_tus_opts = dav_send(
-        base_url,
-        "OPTIONS",
-        tus_path,
-        Some(reader_secret),
-        &[],
-        vec![],
-    )
-    .await;
+    let ro_tus_opts = bare(base_url, "OPTIONS", tus_path, reader_secret).await;
     assert_eq!(ro_tus_opts.status, StatusCode::OK, "OPTIONS {tus_path}");
     assert_eq!(
         ro_tus_opts.header("allow"),
@@ -325,15 +304,7 @@ async fn verify_read_write_unchanged(
     reader_secret: &str,
     tus_path: &str,
 ) {
-    let still_there = dav_send(
-        base_url,
-        "GET",
-        "/dav/personal/existing.txt",
-        Some(reader_secret),
-        &[],
-        vec![],
-    )
-    .await;
+    let still_there = bare(base_url, "GET", "/dav/personal/existing.txt", reader_secret).await;
     assert_eq!(still_there.status, StatusCode::OK, "seeded file remains");
     assert_eq!(
         still_there.body, b"original bytes",
@@ -370,52 +341,26 @@ async fn verify_read_write_unchanged(
         "RW token can DELETE tus upload"
     );
 
-    let mkcol = dav_send(
-        base_url,
-        "MKCOL",
-        "/dav/personal/rw-dir",
-        Some(writer_secret),
-        &[],
-        vec![],
-    )
-    .await;
+    let mkcol = bare(base_url, "MKCOL", "/dav/personal/rw-dir", writer_secret).await;
     assert_eq!(mkcol.status, StatusCode::CREATED, "RW token can MKCOL");
 
-    let del = dav_send(
+    let del = bare(
         base_url,
         "DELETE",
         "/dav/personal/existing.txt",
-        Some(writer_secret),
-        &[],
-        vec![],
+        writer_secret,
     )
     .await;
     assert_eq!(del.status, StatusCode::NO_CONTENT, "RW token can DELETE");
 
-    let unknown = dav_send(
-        base_url,
-        "FOOBAR",
-        "/dav/personal/",
-        Some(writer_secret),
-        &[],
-        vec![],
-    )
-    .await;
+    let unknown = bare(base_url, "FOOBAR", "/dav/personal/", writer_secret).await;
     assert_eq!(
         unknown.status,
         StatusCode::METHOD_NOT_ALLOWED,
         "RW token gets 405 on unknown method"
     );
 
-    let rw_tus_opts = dav_send(
-        base_url,
-        "OPTIONS",
-        tus_path,
-        Some(writer_secret),
-        &[],
-        vec![],
-    )
-    .await;
+    let rw_tus_opts = bare(base_url, "OPTIONS", tus_path, writer_secret).await;
     assert_eq!(rw_tus_opts.status, StatusCode::OK, "RW OPTIONS {tus_path}");
     assert_eq!(
         rw_tus_opts.header("allow"),

@@ -387,6 +387,24 @@ describe('the boards of a goal', () => {
   });
 });
 
+describe('the page of the goals', () => {
+  it('scrolls as one, and starts over with each goal opened', async () => {
+    const { workspace, workspaceId } = await makeToday();
+    Object.assign(workspace.backend, {
+      goals: () => Promise.resolve(apiOf([goal('one', 25, TEN), goal('two', 25, TEN)])),
+    });
+    const props = { workspace, router: new Router(''), workspaceId, goalId: undefined };
+    const { container, rerender } = render(GoalsPage, props);
+    const pane = (await screen.findByTestId('goals-page')).parentElement;
+    expect(pane).toBe(container.firstElementChild);
+    for (const goalId of ['two', 'one', undefined]) {
+      if (pane) pane.scrollTop = 900;
+      await rerender({ goalId });
+      expect(pane?.scrollTop).toBe(0);
+    }
+  });
+});
+
 describe('the draft of a check-in', () => {
   it('is put after what is written, to go over, and posted by nobody', async () => {
     const { postCheckin } = open([goal('one', 25, TEN, true)], 'one');

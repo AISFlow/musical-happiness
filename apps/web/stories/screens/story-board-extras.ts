@@ -1,16 +1,9 @@
 /**
- * Deterministic in-memory stubs for board automations, board intake forms,
- * office-hours booking pages, and workspace starter templates used by
+ * Deterministic in-memory stubs for board intake forms, office-hours booking
+ * pages, and workspace starter templates used by
  * `Screens/05 Dialogs & Panels` (and reused by `Screens/06` public forms/bookings).
  */
 import { createBoard, type Container } from '$lib/logic/wire.ts';
-import type {
-  Automation,
-  AutomationPatch,
-  AutomationRun,
-  AutomationSettings,
-  BoardAutomations,
-} from '$lib/state/board-automation-types.ts';
 import type {
   BoardForm,
   BoardFormPatch,
@@ -31,7 +24,6 @@ import {
   bi,
   STORY_BOARD_ID,
   STORY_CARD_IDS,
-  STORY_MEMBER_MINJUN_ID,
   STORY_READER_ID,
   STORY_TEAM_WS_ID,
   type StoryLocaleCode,
@@ -39,135 +31,6 @@ import {
 
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
-
-export function seedStoryAutomations(locale: StoryLocaleCode): Automation[] {
-  return [
-    {
-      id: 'auto-rule-p0-escalate',
-      boardId: STORY_BOARD_ID,
-      name: bi(
-        locale,
-        'Move P0 cards to In progress and notify owner',
-        'P0 카드를 진행 중으로 옮기고 담당자에게 알리기',
-      ),
-      enabled: true,
-      ownerId: STORY_READER_ID,
-      createdBy: STORY_READER_ID,
-      createdAt: STORY_NOW - 10 * DAY,
-      updatedAt: STORY_NOW - 2 * DAY,
-      timeZone: 'Asia/Seoul',
-      trigger: { type: 'propertyChanged', propertyId: 'priority', to: 'p0' },
-      conditions: [{ type: 'isTopLevel' }],
-      actions: [
-        { type: 'moveToColumn', propertyId: 'status', optionId: 'progress' },
-        { type: 'notifyUsers', assignees: true },
-      ],
-    },
-    {
-      id: 'auto-rule-form-triage',
-      boardId: STORY_BOARD_ID,
-      name: bi(
-        locale,
-        'Comment triage checklist on intake submissions',
-        '신청 폼 접수 카드에 검토 체크리스트 남기기',
-      ),
-      enabled: true,
-      ownerId: STORY_READER_ID,
-      createdBy: STORY_MEMBER_MINJUN_ID,
-      createdAt: STORY_NOW - 7 * DAY,
-      updatedAt: STORY_NOW - DAY,
-      timeZone: 'Asia/Seoul',
-      trigger: { type: 'cardCreated', from: 'form' },
-      conditions: [{ type: 'propertyEmpty', propertyId: 'owner' }],
-      actions: [
-        { type: 'addAssignee', propertyId: 'owner', userId: STORY_READER_ID },
-        {
-          type: 'addComment',
-          text: bi(
-            locale,
-            'Triaged automatically from the FVOCI intake form.',
-            'FVOCI 신청 폼에서 접수되어 자동으로 분류되었습니다.',
-          ),
-        },
-      ],
-    },
-    {
-      id: 'auto-rule-due-reminder',
-      boardId: STORY_BOARD_ID,
-      name: bi(locale, 'Notify owner when due date arrives', '마감일 도달 시 담당자에게 알림'),
-      enabled: false,
-      ownerId: STORY_READER_ID,
-      createdBy: STORY_READER_ID,
-      createdAt: STORY_NOW - 5 * DAY,
-      updatedAt: STORY_NOW - 3 * DAY,
-      timeZone: 'Asia/Seoul',
-      trigger: { type: 'dueReached' },
-      conditions: [{ type: 'propertyNotEmpty', propertyId: 'due' }],
-      actions: [{ type: 'notifyUsers', userIds: [STORY_READER_ID] }],
-    },
-  ];
-}
-
-export function createStoryBoardAutomations(locale: StoryLocaleCode): BoardAutomations {
-  let rules = seedStoryAutomations(locale);
-  const sampleRun: AutomationRun = {
-    id: 'auto-run-1',
-    automationId: 'auto-rule-p0-escalate',
-    cardId: STORY_CARD_IDS.releaseChecklist,
-    outcome: 'applied',
-    effects: [
-      { type: 'set', propertyId: 'status', before: 'backlog', after: 'progress' },
-      { type: 'notified', userIds: [STORY_READER_ID] },
-    ],
-    createdAt: STORY_NOW - 4 * HOUR,
-  };
-
-  return {
-    list: (_ws, boardId) => Promise.resolve(rules.filter((rule) => rule.boardId === boardId)),
-    create: (_ws, boardId, settings: AutomationSettings) => {
-      const created: Automation = {
-        ...settings,
-        id: `auto-rule-${rules.length + 1}`,
-        boardId,
-        ownerId: STORY_READER_ID,
-        createdBy: STORY_READER_ID,
-        createdAt: STORY_NOW,
-        updatedAt: STORY_NOW,
-      };
-      rules = [...rules, created];
-      return Promise.resolve(created);
-    },
-    update: (_ws, _boardId, automationId, patch: AutomationPatch) => {
-      rules = rules.map((rule) =>
-        rule.id === automationId ? { ...rule, ...patch, updatedAt: STORY_NOW } : rule,
-      );
-      const updated = rules.find((rule) => rule.id === automationId);
-      return updated ? Promise.resolve(updated) : Promise.reject(new Error('not found'));
-    },
-    setEnabled: (_ws, _boardId, automationId, enabled) => {
-      rules = rules.map((rule) =>
-        rule.id === automationId ? { ...rule, enabled, updatedAt: STORY_NOW } : rule,
-      );
-      const updated = rules.find((rule) => rule.id === automationId);
-      return updated ? Promise.resolve(updated) : Promise.reject(new Error('not found'));
-    },
-    remove: (_ws, _boardId, automationId) => {
-      rules = rules.filter((rule) => rule.id !== automationId);
-      return Promise.resolve();
-    },
-    runs: (_ws, _boardId, automationId) =>
-      Promise.resolve(automationId === sampleRun.automationId ? [sampleRun] : []),
-    dryRun: () =>
-      Promise.resolve(
-        rules.map((rule) => ({
-          automationId: rule.id,
-          name: rule.name,
-          verdict: rule.enabled ? 'fires' : 'disabled',
-          effects: [],
-        })),
-      ),
-  };
-}
 
 export function createStoryBoardForms(locale: StoryLocaleCode): BoardForms {
   let forms: BoardForm[] = [

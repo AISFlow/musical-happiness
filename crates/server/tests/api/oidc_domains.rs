@@ -11,10 +11,25 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::admin::socket::{socket_path, socket_request};
-use crate::common::{Client, Setup, TestServer};
+use crate::common::{ApiResponse, Client, Setup, TestServer};
 use crate::fake_oidc::{FakeProvider, Person};
 use crate::oidc::{Browser, Outcome, org_of, set_provider, with_key_and_private_addresses};
 use crate::plans::{check_plan_limit, grant, on, operator};
+
+/// What `/login-options` answers the first client for the address `email`.
+async fn login_options(ts: &TestServer, email: &str) -> Value {
+    ts.client
+        .get(&format!("/login-options?email={email}"))
+        .await
+        .ok_json()
+}
+
+/// What asking to verify the claim at `claim` by `method` answers.
+async fn verify(client: &Client, claim: &str, method: &str) -> ApiResponse {
+    client
+        .post(&format!("{claim}/verify"), &json!({"method": method}))
+        .await
+}
 
 fn open_orgs(config: &mut fvoci_server::config::Configuration) {
     with_key_and_private_addresses(config);
@@ -77,11 +92,7 @@ async fn claim_and_verify_dns_txt(
         .expect("token")
         .to_owned();
     ts.app.set_dns_txt_records(record_name, vec![token]);
-    client
-        .post(
-            &format!("{path}/{claim_id}/verify"),
-            &json!({"method": "dns_txt"}),
-        )
+    verify(client, &format!("{path}/{claim_id}"), "dns_txt")
         .await
         .ok_json()
 }
@@ -129,13 +140,7 @@ async fn verified_domains_enforce_enterprise_entitlement_gate() {
     .check_ok();
     ts.app
         .set_dns_txt_records("_fvoci-sso.acme.example", vec![token]);
-    let verify_refused = ts
-        .client
-        .post(
-            &format!("{path}/{domain_id}/verify"),
-            &json!({"method": "dns_txt"}),
-        )
-        .await;
+    let verify_refused = verify(&ts.client, &format!("{path}/{domain_id}"), "dns_txt").await;
     check_plan_limit(&verify_refused, "can_require_sso");
 
     let listed: Vec<Value> = ts.client.get(&path).await.ok_json();
@@ -176,20 +181,10 @@ async fn dns_txt_verification_drives_oidc_discovery_and_prevents_hijacking() {
         json!("_fvoci-sso.xn--bcher-kva.example")
     );
 
-    let unverified: Value = ts
-        .client
-        .get("/login-options?email=alice@xn--bcher-kva.example")
-        .await
-        .ok_json();
+    let unverified = login_options(&ts, "alice@xn--bcher-kva.example").await;
     assert_eq!(unverified["organization"], Value::Null);
 
-    let missing_txt = ts
-        .client
-        .post(
-            &format!("{alpha_path}/{claim_id}/verify"),
-            &json!({"method": "dns_txt"}),
-        )
-        .await;
+    let missing_txt = verify(&ts.client, &format!("{alpha_path}/{claim_id}"), "dns_txt").await;
     assert_eq!(missing_txt.status, StatusCode::CONFLICT);
     assert_eq!(
         missing_txt.value()["reason"],
@@ -198,21 +193,12 @@ async fn dns_txt_verification_drives_oidc_discovery_and_prevents_hijacking() {
 
     ts.app
         .set_dns_txt_records("_fvoci-sso.xn--bcher-kva.example", vec![token]);
-    let verified: Value = ts
-        .client
-        .post(
-            &format!("{alpha_path}/{claim_id}/verify"),
-            &json!({"method": "dns_txt"}),
-        )
+    let verified: Value = verify(&ts.client, &format!("{alpha_path}/{claim_id}"), "dns_txt")
         .await
         .ok_json();
     assert!(verified["verifiedAt"].is_i64());
 
-    let discovered: Value = ts
-        .client
-        .get("/login-options?email=Alice%40B%C3%BCcher.Example")
-        .await
-        .ok_json();
+    let discovered = login_options(&ts, "Alice%40B%C3%BCcher.Example").await;
     assert_eq!(discovered["organization"]["id"], json!(alpha_org));
     assert_eq!(discovered["organization"]["oidc"], json!(true));
 
@@ -261,21 +247,14 @@ async fn only_dns_txt_verifies_domains_and_concurrent_verification_has_one_winne
             .await
             .created_json();
         let claim_id = claimed["id"].as_str().expect("claim id");
-        let legacy = ts
-            .client
-            .post(
-                &format!("{alpha_path}/{claim_id}/verify"),
-                &json!({"method": "admin_email"}),
-            )
-            .await;
+        let legacy = verify(
+            &ts.client,
+            &format!("{alpha_path}/{claim_id}"),
+            "admin_email",
+        )
+        .await;
         assert_eq!(legacy.status, StatusCode::BAD_REQUEST, "{domain}");
-        let no_txt = ts
-            .client
-            .post(
-                &format!("{alpha_path}/{claim_id}/verify"),
-                &json!({"method": "dns_txt"}),
-            )
-            .await;
+        let no_txt = verify(&ts.client, &format!("{alpha_path}/{claim_id}"), "dns_txt").await;
         assert_eq!(no_txt.status, StatusCode::CONFLICT, "{domain}");
         assert_eq!(
             no_txt.value()["reason"],
@@ -354,11 +333,7 @@ async fn operator_release_frees_verified_domain_for_legitimate_owner() {
     let alpha_verified =
         claim_and_verify_dns_txt(&ts, &ts.client, &alpha_org, "corp.example").await;
     let alpha_claim_id = alpha_verified["id"].as_str().expect("alpha claim id");
-    let before: Value = ts
-        .client
-        .get("/login-options?email=ceo@corp.example")
-        .await
-        .ok_json();
+    let before = login_options(&ts, "ceo@corp.example").await;
     assert_eq!(before["organization"]["id"], json!(alpha_org));
 
     // Operator release route is never exposed on TCP and refuses mismatched org/claim.
@@ -413,20 +388,12 @@ async fn operator_release_frees_verified_domain_for_legitimate_owner() {
         Vec::<Value>::new(),
         "org A no longer holds corp.example"
     );
-    let after_release: Value = ts
-        .client
-        .get("/login-options?email=ceo@corp.example")
-        .await
-        .ok_json();
+    let after_release = login_options(&ts, "ceo@corp.example").await;
     assert_eq!(after_release["organization"], Value::Null);
 
     let beta_verified = claim_and_verify_dns_txt(&ts, &ts.client2, &beta_org, "corp.example").await;
     assert!(beta_verified["verifiedAt"].is_i64());
-    let discovered_b: Value = ts
-        .client
-        .get("/login-options?email=ceo@corp.example")
-        .await
-        .ok_json();
+    let discovered_b = login_options(&ts, "ceo@corp.example").await;
     assert_eq!(discovered_b["organization"]["id"], json!(beta_org));
     ts.teardown().await;
     fake.stop();

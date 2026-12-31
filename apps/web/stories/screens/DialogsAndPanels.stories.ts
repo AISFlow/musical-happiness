@@ -5,6 +5,7 @@ import { rememberRecent } from '../../src/app/recent-places.ts';
 import type { Route } from '../../src/app/router.svelte.ts';
 
 import { clickTrigger, openViewMoreAction, storyLocale, typeInto } from './actions.ts';
+import { openAging } from './flow-steps.ts';
 import {
   STORY_BOARD_ID,
   STORY_CARD_IDS,
@@ -19,7 +20,13 @@ import {
 } from './ids.ts';
 import ScreenShell from './ScreenShell.svelte';
 import { storyQuestion } from './story-assistant.ts';
-import { SCREEN_TIMEOUT, waitForScreenReady, waitForSelector, waitForTestId } from './wait.ts';
+import {
+  SCREEN_TIMEOUT,
+  showsOver,
+  waitForScreenReady,
+  waitForSelector,
+  waitForTestId,
+} from './wait.ts';
 
 const KANBAN_ROUTE: Route = {
   kind: 'board',
@@ -79,12 +86,7 @@ export const Search: Story = {
       await waitForSelector(document, '[data-testid="search-dialog"]', signal);
     },
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(document, 'search-dialog');
-    await waitForTestId(document, 'search-favorites');
-    await waitForTestId(document, 'search-recent');
-  },
+  play: showsOver(['search-dialog', 'search-favorites', 'search-recent']),
 };
 
 export const SearchResults: Story = {
@@ -95,12 +97,7 @@ export const SearchResults: Story = {
       await waitForSelector(document, '[data-testid="search-hits"]', signal);
     },
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(document, 'search-dialog');
-    await waitForTestId(document, 'search-favorites');
-    await waitForTestId(document, 'search-hits');
-  },
+  play: showsOver(['search-dialog', 'search-favorites', 'search-hits']),
 };
 
 /** The command palette (`>`): what to create, where to go, the views of the board, and the theme. */
@@ -131,11 +128,7 @@ export const Settings: Story = {
       await waitForTestId(document, 'account-settings-nav', signal);
     },
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(document, 'settings-dialog');
-    await waitForTestId(document, 'account-settings-nav');
-  },
+  play: showsOver(['settings-dialog', 'account-settings-nav']),
 };
 
 export const BoardShare: Story = {
@@ -146,12 +139,11 @@ export const BoardShare: Story = {
       await waitForSelector(document, '[data-testid="share-dialog"]', signal);
     },
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(document, 'share-dialog');
-    await waitForTestId(document, 'share-members');
-    await waitForSelector(document, '[data-testid="share-dialog"] [data-testid="share-open"]');
-  },
+  play: showsOver([
+    'share-dialog',
+    'share-members',
+    '[data-testid="share-dialog"] [data-testid="share-open"]',
+  ]),
 };
 
 export const Trash: Story = {
@@ -162,11 +154,7 @@ export const Trash: Story = {
       await waitForSelector(document, '[data-testid="card-trash"]', signal);
     },
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(document, 'card-trash');
-    await waitForTestId(document, 'trash-items');
-  },
+  play: showsOver(['card-trash', 'trash-items']),
 };
 
 export const Members: Story = {
@@ -176,10 +164,7 @@ export const Members: Story = {
       await waitForSelector(document, '[data-testid="people-dialog"]', signal);
     },
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(document, 'people-dialog');
-  },
+  play: showsOver(['people-dialog']),
 };
 
 export const AddContainer: Story = {
@@ -189,16 +174,10 @@ export const AddContainer: Story = {
       await waitForSelector(document, '[data-testid="template-picker"]', signal);
     },
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(document, 'template-picker');
-    await waitForTestId(document, 'new-tab-blank');
-    await waitForTestId(document, 'empty-board');
-    await waitForTestId(document, 'new-wiki');
-    await waitForTestId(document, 'new-course');
-    await waitForTestId(document, 'new-trip');
-    await expect(document.querySelector('[data-testid="templates"]')).toBeNull();
-  },
+  play: showsOver(
+    ['template-picker', 'new-tab-blank', 'empty-board', 'new-wiki', 'new-course', 'new-trip'],
+    ['templates'],
+  ),
 };
 
 export const AddContainerTemplates: Story = {
@@ -214,11 +193,7 @@ export const AddContainerTemplates: Story = {
       await waitForSelector(document, '[data-testid="templates"]', signal);
     },
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(document, 'template-picker');
-    await waitForTestId(document, 'templates');
-  },
+  play: showsOver(['template-picker', 'templates']),
 };
 
 export const AddContainerKits: Story = {
@@ -234,11 +209,7 @@ export const AddContainerKits: Story = {
       await waitForSelector(document, '[data-testid="starter-templates"]', signal);
     },
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(document, 'template-picker');
-    await waitForTestId(document, 'starter-templates');
-  },
+  play: showsOver(['template-picker', 'starter-templates']),
 };
 
 export const AddContainerPrivate: Story = {
@@ -273,42 +244,31 @@ export const AddContainerPersonal: Story = {
       await waitForSelector(document, '[data-testid="template-picker"]', signal);
     },
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(document, 'template-picker');
-    await waitForTestId(document, 'new-diary');
-  },
+  play: showsOver(['template-picker', 'new-diary']),
 };
 
 export const KeyboardShortcuts: Story = {
   args: {
     shortcutsOpen: true,
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(document, 'shortcuts-dialog');
-  },
+  play: showsOver(['shortcuts-dialog']),
 };
 
+/** The insights of a board, at how long its cards have waited and the column they are stuck in. */
 export const BoardInsights: Story = {
   args: {
-    onReady: async (root: HTMLElement, signal: AbortSignal) => {
-      await waitForSelector(root, '[data-testid="board-page"]', signal);
-      const direct = root.querySelector<HTMLElement>(
-        '[data-testid="view-header"] [data-tool="insights"]',
-      );
-      if (direct) direct.click();
-      else await openViewMoreAction(root, 'insights', signal);
-      await waitForSelector(document, '[data-testid="board-insights"]', signal);
-    },
+    extras: { workload: true },
+    onReady: openAging,
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(document, 'board-insights');
-    await waitForTestId(document, 'insights-kpis');
-  },
+  play: showsOver([
+    'board-insights',
+    'insights-kpis',
+    'insights-bottleneck',
+    'insights-aging-groups',
+  ]),
 };
 
+/** The rules of a board, and what of them clashes: two that move the same card on one change. */
 export const BoardAutomations: Story = {
   args: {
     onReady: async (root: HTMLElement, signal: AbortSignal) => {
@@ -319,6 +279,7 @@ export const BoardAutomations: Story = {
   play: async ({ canvasElement }) => {
     await waitForScreenReady(canvasElement);
     await waitForTestId(document, 'automations');
+    await waitForSelector(document, '[data-notice="overlap"]');
     await waitFor(
       async () => {
         const rules = document.querySelectorAll('[data-testid="automation-rule"]');
@@ -336,11 +297,7 @@ export const Notifications: Story = {
       await waitForSelector(document, '[data-testid="notifications"]', signal);
     },
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(document, 'notifications');
-    await waitForTestId(document, 'notification-tabs');
-  },
+  play: showsOver(['notifications', 'notification-tabs']),
 };
 
 /**

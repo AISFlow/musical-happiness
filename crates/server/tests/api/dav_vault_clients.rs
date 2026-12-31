@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::dav_client::issue_dav_token;
 use crate::dav_vault_helpers::{
-    LOCK_XML, check, check_hdr, enc, parse_propfind_entries, propfind, send,
+    LOCK_XML, check, check_hdr, enc, parse_propfind_entries, private, propfind, send,
 };
 
 async fn setup_personal_diary_and_wiki(ts: &TestServer) -> String {
@@ -156,22 +156,8 @@ async fn vault_real_clients_finder_obsidian_atomic_save_locks_and_trash() {
     .token;
     let base = format!("/dav/vault/w/{TEST_WORKSPACE_ID}");
 
-    let wiki: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/wikis"),
-            &json!({"title": "ClientWiki", "visibility": "private"}),
-        )
-        .await
-        .created_json();
-    let board: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "ClientBoard", "visibility": "private"}),
-        )
-        .await
-        .created_json();
+    let wiki = private(&ts, "wikis", "ClientWiki").await;
+    let board = private(&ts, "boards", "ClientBoard").await;
 
     verify_finder_and_obsidian_flows(&ts, &wiki.id, &board.id, &base, &tok).await;
     let (note_path, orig_id, orig_etag) =

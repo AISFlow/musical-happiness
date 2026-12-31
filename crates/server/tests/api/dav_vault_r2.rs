@@ -7,15 +7,14 @@
 //! - RFC 9110 `If-Match` + `If-Unmodified-Since` precedence, `If-Range` same-second date, and
 //!   root `MKCOL` projected-name mismatch (`400`).
 
-use fvoci_model::Container;
 use reqwest::StatusCode;
 use serde_json::json;
 
-use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::common::{Setup, TEST_WORKSPACE_ID, TestServer};
 use crate::dav_client::issue_dav_token;
 use crate::dav_vault_helpers::{
-    LOCK_XML, PROPPATCH_XML, check, check_hdr, enc, propfind, send, send_hdr, set_member_role,
-    user_id_of,
+    LOCK_XML, PROPPATCH_XML, check, check_hdr, enc, private, propfind, send, send_hdr,
+    set_member_role, user_id_of,
 };
 
 fn assert_private_no_store(resp: &crate::dav_client::DavResp, label: &str) {
@@ -35,22 +34,8 @@ fn assert_private_no_store(resp: &crate::dav_client::DavResp, label: &str) {
 async fn dav_vault_r2_cache_headers_if_limits_collection_if_match_and_draft_tmp_rbac() {
     let ts = Setup::native().start().await.init_basic().await;
     let bob_id = user_id_of(&ts.client2).await;
-    let wiki: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/wikis"),
-            &json!({"title": "CacheWiki", "visibility": "private"}),
-        )
-        .await
-        .created_json();
-    let tmp_wiki: Container = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/wikis"),
-            &json!({"title": "Draft.tmp", "visibility": "private"}),
-        )
-        .await
-        .created_json();
+    let wiki = private(&ts, "wikis", "CacheWiki").await;
+    let tmp_wiki = private(&ts, "wikis", "Draft.tmp").await;
     set_member_role(&ts, &tmp_wiki.id, &bob_id, "viewer").await;
 
     let pinned = json!({"name": "R2Part1", "workspaceId": TEST_WORKSPACE_ID});
