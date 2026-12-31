@@ -1,4 +1,4 @@
-# fvoci-server를 CDN과 Traefik 뒤에 두기: CloudFront와 Cloudflare
+# `fvoci-server`를 CDN과 Traefik 뒤에 두기: CloudFront와 Cloudflare
 
 `fvoci-server`에는 CDN 전용 코드가 없습니다.
 서버는 표준 HTTP 헤더(`Cache-Control`, `ETag`, `Last-Modified`, `Vary`, `Content-Encoding`)만 보냅니다.
@@ -75,7 +75,14 @@ CloudFront는 동작 목록의 위에서부터 경로 패턴을 비교해 처음
 | 4 | `*` (기본 동작) | 3번과 같은 정책 또는 `CachingDisabled` | 없음 | GET, HEAD |
 
 CloudFront의 Allowed HTTP methods 선택지는 `GET, HEAD`, `GET, HEAD, OPTIONS`, 전체 메서드(`GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE`) 세 가지뿐입니다.
-WebDAV 확장 메서드(`PROPFIND`, `MKCOL`, `LOCK`, `UNLOCK`, `COPY`, `MOVE`)는 CloudFront `AllowedMethods`에 없으며, `CLOUDFRONT_ORIGIN_FACING` 전용 NSG로 잠긴 같은 `:443` 포트에는 외부 WebDAV 클라이언트가 직접 연결할 수 없습니다. `/dav/**` WebDAV 동기화가 필요하면 Cloudflare Proxy(`/dav/` 캐시 우회)를 쓰거나, CloudFront를 거치지 않고 클라이언트 접속을 허용하는 별도 오리진 호스트명의 Traefik `:443` 경로로 분리하십시오.
+WebDAV 확장 메서드(`PROPFIND`, `MKCOL`, `LOCK`, `UNLOCK`, `COPY`, `MOVE`)는 CloudFront `AllowedMethods`에 없습니다.
+`CLOUDFRONT_ORIGIN_FACING` 전용 NSG로 잠근 `:443` 포트에는 외부 WebDAV 클라이언트가 직접 연결할 수도 없습니다.
+같은 포트를 가리키는 호스트명을 추가해도 이 제한은 그대로입니다.
+`/dav/**` WebDAV 동기화가 필요하면 다음 중 하나를 구성하십시오.
+
+- **Cloudflare Proxy**: `/dav/`의 캐시를 우회하고, Cloudflare의 연결을 허용하는 수신 경로를 여십시오.
+- **별도 오리진 호스트명**: `CLOUDFRONT_ORIGIN_FACING` 전용 NSG로 잠그지 않은 별도 리스너나 VNIC에서 Traefik `:443`을 여십시오. 이 리스너의 라우터는 `/dav/` 경로로 한정하십시오. CloudFront 오리진 리스너는 계속 CloudFront 대역으로 제한하십시오.
+
 CloudFront는 `GET`, `HEAD`(선택 시 `OPTIONS`) 응답만 캐시합니다.
 `/api/*`와 `/ws`의 Viewer protocol policy는 `HTTPS only`로 설정하십시오.
 
@@ -170,7 +177,7 @@ Response timeout은 CloudFront가 요청을 오리진에 넘긴 뒤 첫 응답�
 
 ### 3.6 상용 조합: OCI ARM A1 오리진, Traefik v3(`:443`), CloudFront, R2
 
-상용 경로는 뷰어 → CloudFront(TLS, AWS WAF) → OCI ARM A1 Traefik v3(`:443` 단일 포트, `docker/compose.yaml --profile proxy` 또는 호스트 공용 Traefik + `docker/traefik/host-dynamic/fvoci.yaml`) → `fvoci`(`127.0.0.1:8080` 또는 `edge` 네트워크 `fvoci:8000`) → Cloudflare R2 순서입니다.
+상용 경로는 뷰어 → CloudFront(TLS, AWS WAF) → OCI ARM A1 Traefik v3(`:443` 단일 포트) → `fvoci` → Cloudflare R2 순서입니다. Traefik은 `docker/compose.yaml --profile proxy`로 실행하거나, 호스트 공용 Traefik에 `docker/traefik/host-dynamic/fvoci.yaml`을 연결합니다. `fvoci`의 주소는 `127.0.0.1:8080` 또는 `edge` 네트워크의 `fvoci:8000`입니다.
 `fvoci`가 파일 권한을 검사한 뒤 R2에서 읽어 반환하므로 R2 버킷은 공개하지 않습니다.
 OCI·R2·CloudFront 주소 범위와 한도는 2026-11-29 공식 문서에서 확인했습니다.
 
@@ -180,8 +187,8 @@ OCI·R2·CloudFront 주소 범위와 한도는 2026-11-29 공식 문서에서 �
 
    파일 다운로드, 아카이브 내보내기, AI SSE처럼 응답이 오래 걸리는 요청은 `readTimeout`의 영향을 받지 않습니다. 이런 요청은 Traefik의 `writeTimeout`(기본값 `0s`, 제한 없음)과 CloudFront Response timeout이 제한합니다. `writeTimeout`은 기본값으로 두십시오. Response timeout은 다음 패킷을 기다리는 시간이므로, 서버가 15초마다 `: ping`을 보내는 AI SSE는 이 한도에 걸리지 않습니다.
 
-   압축은 `fvoci-compress`(`encodings: [zstd, br, gzip]`, 텍스트·JSON·SVG만 포함하는 `includedContentTypes`로 `text/event-stream`과 바이너리 자동 제외)를 적용하되, `/dav/`(WebDAV `GET`)와 `/api/geo/`(PMTiles)는 별도 높은 우선순위 라우터(`fvoci-passthrough`)로 압축을 우회시켜 `206 Partial Content` Range 응답의 `Content-Length` 보존과 Office·HWPX 재압축 방지를 보장하십시오(`docker/traefik/dynamic/fvoci.yaml` 참고).
-2. **Traefik `forwardedHeaders.trustedIPs`와 `FVOCI_TRUSTED_PROXIES`를 함께 맞추십시오.** AWS [`ip-ranges.json`](https://docs.aws.amazon.com/vpc/latest/userguide/aws-ip-ranges.html)의 `CLOUDFRONT_ORIGIN_FACING` 대역(2026-11-29 기준 IPv4 52개, IPv6 37개)을 Traefik `entryPoints.websecure.forwardedHeaders.trustedIPs`(`FVOCI_PROXY_TRUSTED_IPS`)에 등록하고, `FVOCI_TRUSTED_PROXIES`에는 `CLOUDFRONT_ORIGIN_FACING`과 `docker/compose.yaml`의 `edge` 네트워크 대역(또는 호스트 Traefik 루프백 주소)을 함께 적으십시오. AWS SNS 주제 `arn:aws:sns:us-east-1:806199016981:AmazonIpSpaceChanged`를 구독해 대역 변경 시 `FVOCI_PROXY_TRUSTED_IPS`, `FVOCI_TRUSTED_PROXIES`, 3번 방화벽 규칙을 함께 갱신하십시오([출처](https://docs.aws.amazon.com/vpc/latest/userguide/subscribe-notifications.html)).
+   압축에는 `fvoci-compress`(`encodings: [zstd, br, gzip]`)를 적용하십시오. `includedContentTypes`는 텍스트·JSON·SVG만 포함하므로 `text/event-stream`과 바이너리는 자동으로 제외합니다. `/dav/`(WebDAV `GET`)와 `/api/geo/`(PMTiles)는 우선순위가 높은 별도 라우터(`fvoci-passthrough`)로 압축을 우회시키십시오. 이 설정은 `206 Partial Content` Range 응답의 `Content-Length`를 보존하고 Office·HWPX 재압축을 막습니다(`docker/traefik/dynamic/fvoci.yaml` 참고).
+2. **Traefik `forwardedHeaders.trustedIPs`와 `FVOCI_TRUSTED_PROXIES`를 함께 맞추십시오.** AWS [`ip-ranges.json`](https://docs.aws.amazon.com/vpc/latest/userguide/aws-ip-ranges.html)의 `CLOUDFRONT_ORIGIN_FACING` 대역(2026-11-29 기준 IPv4 52개, IPv6 37개)을 Traefik `entryPoints.websecure.forwardedHeaders.trustedIPs`(`FVOCI_PROXY_TRUSTED_IPS`)에 등록하십시오. `FVOCI_TRUSTED_PROXIES`에는 `CLOUDFRONT_ORIGIN_FACING`과 `docker/compose.yaml`의 `edge` 네트워크 대역(또는 호스트 Traefik 루프백 주소)을 함께 적으십시오. AWS SNS 주제 `arn:aws:sns:us-east-1:806199016981:AmazonIpSpaceChanged`를 구독해 대역 변경 시 `FVOCI_PROXY_TRUSTED_IPS`, `FVOCI_TRUSTED_PROXIES`, 3번 방화벽 규칙을 함께 갱신하십시오([출처](https://docs.aws.amazon.com/vpc/latest/userguide/subscribe-notifications.html)).
 
    ```sh
    curl -s https://ip-ranges.amazonaws.com/ip-ranges.json | jq -r '
@@ -223,7 +230,7 @@ OCI·R2·CloudFront 주소 범위와 한도는 2026-11-29 공식 문서에서 �
            CF_DNS_API_TOKEN: ${CF_DNS_API_TOKEN:?}
      ```
 
-     DNS 공급자 자격은 `docker/.env`에 적어 환경 변수로 넘깁니다. Cloudflare는 해당 영역의 `Zone:Read`와 `DNS:Edit` 권한만 준 API 토큰을 `CF_DNS_API_TOKEN`에 적습니다([출처](https://go-acme.github.io/lego/dns/cloudflare/)). Route 53은 `provider`를 `route53`으로 바꾸고 `CF_DNS_API_TOKEN` 줄 대신 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`을 적습니다([출처](https://go-acme.github.io/lego/dns/route53/)). 이 서비스는 `read_only`와 `cap_drop: [ALL]`로 돌아 Compose의 환경 변수 secret을 붙일 수 없고, 다른 사용자가 소유한 `0600` 파일도 읽지 못합니다.
+     DNS 공급자 자격은 `docker/.env`에 적어 환경 변수로 넘깁니다. Cloudflare는 해당 영역의 `Zone:Read`와 `DNS:Edit` 권한만 준 API 토큰을 `CF_DNS_API_TOKEN`에 적습니다([출처](https://go-acme.github.io/lego/dns/cloudflare/)). Route 53은 `provider`를 `route53`으로 바꾸고 `CF_DNS_API_TOKEN` 줄 대신 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`을 적습니다([출처](https://go-acme.github.io/lego/dns/route53/)). 이 서비스는 `read_only`와 `cap_drop: [ALL]`로 실행합니다. 따라서 Compose의 환경 변수 secret을 붙일 수 없고, 다른 사용자가 소유한 `0600` 파일도 읽지 못합니다.
 
      **파일 기반 Traefik(정적 YAML)**: `docker/traefik/traefik.yaml`의 사본에서 `certificatesResolvers`를 아래로 바꾸고 `/etc/traefik/traefik.yaml`에 읽기 전용으로 마운트하십시오. 플래그와 함께 `FVOCI_ACME_EMAIL`, `FVOCI_PROXY_TRUSTED_IPS`도 쓰이지 않으므로 `email`과 `forwardedHeaders.trustedIPs`를 이 파일에 직접 적으십시오. DNS 공급자 자격은 위와 같은 환경 변수로 넘기거나, Traefik이 읽을 수 있는 파일의 경로를 `CF_DNS_API_TOKEN_FILE`로 넘깁니다.
 
