@@ -89,14 +89,7 @@ async fn a_killed_worker_leaves_the_server_answering_and_the_document_opens_agai
         (event.card_id, event.change),
         (e.card_id.clone(), DocChange::Reopened)
     );
-    collab
-        .take(
-            &e.app,
-            &e.card_id,
-            again_epoch,
-            &e.user1,
-            &again.append_paragraph("three"),
-        )
+    e.writes(collab, again_epoch, &e.user1, &again, "three")
         .await
         .expect("taken by the new worker");
     collab.close(&e.app, &e.card_id).await.expect("closed");
@@ -118,14 +111,7 @@ async fn a_request_past_the_time_limit_ends_the_worker_and_is_refused() {
     let other = editing(&th, &paragraphs(&["elsewhere"])).await;
     let collab = e.app.collab();
     let (editor, editor_epoch) = joined(collab, &e.app, &e.card_id, 101).await;
-    collab
-        .take(
-            &e.app,
-            &e.card_id,
-            editor_epoch,
-            &e.user1,
-            &editor.append_paragraph("one"),
-        )
+    e.writes(collab, editor_epoch, &e.user1, &editor, "one")
         .await
         .expect("taken");
     let wanted = editor.body().map(|body| body.document().0.clone());
@@ -187,14 +173,8 @@ async fn an_update_that_ends_the_worker_is_not_kept_and_its_sender_is_held_back(
     let before = body(&editor);
     let pid = worker_pid(&e).await;
     collab.stall_updates(&e.app, &e.card_id, 30_000);
-    let ended = collab
-        .take(
-            &e.app,
-            &e.card_id,
-            epoch,
-            &e.user1,
-            &editor.append_paragraph("never"),
-        )
+    let ended = e
+        .writes(collab, epoch, &e.user1, &editor, "never")
         .await
         .expect_err("it ended the worker");
     assert_eq!(reason_of(&ended), Some("document_unavailable"));
@@ -344,14 +324,7 @@ async fn the_updates_a_sender_sent_together_end_one_worker() {
     let (e, ..) = &sent[0];
     collab.take_updates(&e.app, &e.card_id);
     let (by_another, epoch) = joined(&collab, &e.app, &e.card_id, 300).await;
-    collab
-        .take(
-            &e.app,
-            &e.card_id,
-            epoch,
-            &e.user2,
-            &by_another.append_paragraph("by another"),
-        )
+    e.writes(&collab, epoch, &e.user2, &by_another, "by another")
         .await
         .expect("another user of the organization writes");
     th.teardown().await;
@@ -438,14 +411,7 @@ async fn the_updates_a_sender_sent_together_to_two_workers_end_one() {
     assert_eq!(kept, 1, "{pids:?} then {still:?}");
     for (e, client) in [(&first, 301), (&second, 302)] {
         let (by_another, epoch) = joined(&collab, &e.app, &e.card_id, client).await;
-        collab
-            .take(
-                &e.app,
-                &e.card_id,
-                epoch,
-                &e.user2,
-                &by_another.append_paragraph("by another"),
-            )
+        e.writes(&collab, epoch, &e.user2, &by_another, "by another")
             .await
             .expect("another user of the organization writes");
     }
@@ -514,14 +480,8 @@ async fn others_are_taken_while_an_update_of_a_sender_ends_a_worker() {
         }
     });
     until_someone_is_in_line(&collab).await;
-    collab
-        .take(
-            &other.app,
-            &other.card_id,
-            other_epoch,
-            &other.user2,
-            &on_other.append_paragraph("by another"),
-        )
+    other
+        .writes(&collab, other_epoch, &other.user2, &on_other, "by another")
         .await
         .expect("another user of the organization writes meanwhile");
     if let Some((app, card_id, user)) = &theirs {
@@ -698,14 +658,8 @@ async fn a_death_put_down_to_a_sender_does_not_make_the_next_worker_wait_longer(
     let (editor, epoch) = joined(collab, &e.app, &e.card_id, 101).await;
     collab.stall_updates(&e.app, &e.card_id, 30_000);
     let before = collab.first_worker_ended().await;
-    let ended = collab
-        .take(
-            &e.app,
-            &e.card_id,
-            epoch,
-            &e.user1,
-            &editor.append_paragraph("ending"),
-        )
+    let ended = e
+        .writes(collab, epoch, &e.user1, &editor, "ending")
         .await
         .expect_err("it ended the worker");
     assert!(!held_back(&ended), "{ended:?}");
@@ -784,14 +738,8 @@ async fn the_documents_that_take_the_most_memory_are_edited_by_a_worker_that_hol
         "the worker holds {held} documents of 100,000 nodes"
     );
     let pid = worker_pid(&marked).await;
-    let typed = collab
-        .take(
-            &marked.app,
-            &marked.card_id,
-            epoch,
-            &marked.user1,
-            &editor.append_paragraph("typed"),
-        )
+    let typed = marked
+        .writes(collab, epoch, &marked.user1, &editor, "typed")
         .await
         .expect("a letter typed");
     assert!(!typed.remade, "not made again");

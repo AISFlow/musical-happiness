@@ -123,8 +123,8 @@ export interface GoalTarget {
   readonly peakMinutes: number | undefined;
   /**
    * The most lectures a day is given, where that is more than a goal of lectures: short ones
-   * after long ones come together. `peakMinutes` is then what such a day takes at most, of the
-   * lectures whose length is known: 0 where it is of none.
+   * after long ones come together. `peakMinutes` is then what such a day takes at most, and 0
+   * where a lecture of such a day has no known length: its minutes are of the others alone.
    */
   readonly peakLectures?: number;
 }
@@ -193,7 +193,9 @@ export function targetOfGoal(
     const peakLectures = Math.max(...loads.map(({ lectures }) => lectures));
     if (peakLectures <= goal.perDay) return { date, peakMinutes: undefined };
     const fullest = loads.filter(({ lectures }) => lectures === peakLectures);
-    return { date, peakLectures, peakMinutes: Math.max(...fullest.map(({ minutes }) => minutes)) };
+    const isKnown = fullest.every(({ timed, lectures }) => timed === lectures);
+    const peakMinutes = isKnown ? Math.max(...fullest.map(({ minutes }) => minutes)) : 0;
+    return { date, peakLectures, peakMinutes };
   }
   const fewest = packedDays(units, pace, goal.perDay);
   let first: GoalTarget | undefined;
@@ -268,7 +270,10 @@ export interface PlannedUnit extends StudyUnit {
 export interface PlanSpan {
   readonly first: string;
   readonly last: string;
-  /** The most lectures, and the most minutes, that one of its days has. */
+  /**
+   * The most lectures, and the most minutes, that one of its days has: no minutes (0) where
+   * a lecture of a day with the most has no known length, as with a goal (`GoalTarget`).
+   */
   readonly peakLectures: number;
   readonly peakMinutes: number;
 }
@@ -298,12 +303,11 @@ function planSpan(
   const last = dates.at(-1);
   if (first === undefined || last === undefined) return undefined;
   const loads = [...days.values()].map((units) => studyLoad(units, pace));
-  return {
-    first,
-    last,
-    peakLectures: Math.max(...loads.map((load) => load.lectures)),
-    peakMinutes: Math.max(...loads.map((load) => load.minutes)),
-  };
+  const peakLectures = Math.max(...loads.map((load) => load.lectures));
+  const fullest = loads.filter((load) => load.lectures === peakLectures);
+  const isKnown = fullest.every(({ timed, lectures }) => timed === lectures);
+  const peakMinutes = isKnown ? Math.max(...loads.map((load) => load.minutes)) : 0;
+  return { first, last, peakLectures, peakMinutes };
 }
 
 /**

@@ -29,8 +29,9 @@ pub(super) fn quoted(digest: &[u8]) -> String {
 /// (§5.3). Not so for a request without the header: whether that is let through is the
 /// caller's to say.
 ///
-/// A list that is not well made names nothing: where its tags begin and end is a guess, and
-/// what the condition guards is refused.
+/// A list that is not well made names nothing, one with a space or a tab in a tag's quotes
+/// among them: where its tags begin and end is a guess, and what the condition guards is
+/// refused.
 pub(super) fn if_match_matches(headers: &HeaderMap, current_etag: &str) -> bool {
     let lines = headers.get_all(IF_MATCH).iter();
     let field = lines
@@ -55,11 +56,13 @@ pub(super) fn if_match_matches(headers: &HeaderMap, current_etag: &str) -> bool 
 ///
 /// A tag is named in a list that is not well made as well. This condition refuses by what it
 /// names, a write over WebDAV among them, and not to see the tag would let that through.
+/// An element that is no tag names nothing, an empty `current_etag` neither.
 pub(super) fn if_none_match_matches(headers: &HeaderMap, current_etag: &str) -> bool {
+    let current = current_etag.as_bytes();
     let mut lines = headers.get_all(IF_NONE_MATCH).iter();
     lines.any(|line| {
         let line = line.as_bytes();
-        is_any(line) || tags(line).any(|tag| tag.quoted == current_etag.as_bytes())
+        is_any(line) || tags(line).any(|tag| !tag.quoted.is_empty() && tag.quoted == current)
     })
 }
 
@@ -68,19 +71,28 @@ fn is_any(value: &[u8]) -> bool {
     value.trim_ascii() == b"*"
 }
 
+/// Whether `byte` may stand in the quotes of an entity tag (RFC 9110 §8.8.3, `etagc`): a
+/// visible one that is no quote, or `obs-text`. A space, a tab and a control byte may not.
+const fn is_etagc(byte: u8) -> bool {
+    matches!(byte, 0x21 | 0x23..=0x7E | 0x80..)
+}
+
 /// An entity tag in a list of them.
 struct ListedTag<'a> {
     /// Marked with a `W/`.
     is_weak: bool,
-    /// The tag with its quotes, and without the `W/`.
+    /// The tag with its quotes, and without the `W/`; empty where the element is no tag.
     quoted: &'a [u8],
-    /// Nothing but space comes between the tag and the next comma, or the end.
+    /// A tag of bytes a tag may hold ([`is_etagc`]), and nothing but space comes between
+    /// it and the next comma, or the end.
     is_whole: bool,
 }
 
-/// The entity tags of the field value `list`. It is read as bytes, tag by tag: a tag's
-/// quotes hold any byte but a quote (RFC 9110 §8.8.3: `obs-text`, and commas, included).
-/// What has no quote where a tag begins is passed over to the next comma.
+/// The entity tags of the field value `list`. It is read as bytes, tag by tag: a tag runs
+/// to its closing quote over any byte, a comma among them, and is whole only with bytes a
+/// tag may hold between its quotes (RFC 9110 §8.8.3: `obs-text` included, a space not).
+/// An element with no quote where a tag begins runs to the next comma: an empty one is
+/// passed over, and any other is told as one that is not whole and names nothing.
 fn tags(list: &[u8]) -> impl Iterator<Item = ListedTag<'_>> {
     let mut rest = Some(list);
     std::iter::from_fn(move || {
@@ -95,12 +107,15 @@ fn tags(list: &[u8]) -> impl Iterator<Item = ListedTag<'_>> {
             let (quoted, after) = opaque.split_at(closing.map_or(0, |at| at + 2));
             let comma = after.iter().position(|&byte| byte == b',');
             rest = comma.map(|comma| &after[comma + 1..]);
-            if closing.is_some() {
-                let between = &after[..comma.unwrap_or(after.len())];
+            let after_is_blank = after[..comma.unwrap_or(after.len())]
+                .trim_ascii()
+                .is_empty();
+            if closing.is_some() || weak.is_some() || !after_is_blank {
+                let is_tag = closing.is_some_and(|at| opaque[1..=at].iter().copied().all(is_etagc));
                 return Some(ListedTag {
                     is_weak: weak.is_some(),
                     quoted,
-                    is_whole: between.trim_ascii().is_empty(),
+                    is_whole: is_tag && after_is_blank,
                 });
             }
         }
@@ -178,6 +193,9 @@ mod tests {
             (", ,TAG,,", true),
             ("|TAG|", true),
             ("\"a,b\", TAG", true),
+            ("\"caf\u{e9}\", TAG", true),
+            ("\"a b\", TAG", false),
+            ("TAG, \"a\tb\"", false),
             ("\"stale\", *", false),
             ("*, \"stale\"", false),
             ("\"stale\"|*", false),
@@ -190,6 +208,10 @@ mod tests {
             ("TAG, \"stale\"junk", false),
             ("\"stale\"junk, TAG", false),
             ("junkTAG", false),
+            ("junk, TAG", false),
+            ("TAG, junk", false),
+            ("W/, TAG", false),
+            ("TAG, \"open", false),
             ("\"a, TAG", false),
             ("W/TAG", false),
             ("", false),
@@ -197,7 +219,8 @@ mod tests {
         ] {
             let mut headers = HeaderMap::new();
             for line in value.replace("TAG", &tag).split('|') {
-                headers.append(IF_MATCH, HeaderValue::from_str(line).unwrap());
+                // As bytes: `obs-text` is no visible ASCII, which is all a `str` may bring.
+                headers.append(IF_MATCH, HeaderValue::from_bytes(line.as_bytes()).unwrap());
             }
             assert_eq!(if_match_matches(&headers, &tag), matches, "{value:?}");
         }
@@ -213,6 +236,10 @@ mod tests {
             ("TAGjunk", true),
             ("\"stale\"junk, TAG", true),
             ("W/TAG junk", true),
+            ("junk, TAG", true),
+            ("TAG, junk", true),
+            ("W/, TAG", true),
+            ("\"a b\", TAG", true),
             ("\"stale\"|TAG", true),
             ("\"stale\"|*", true),
             ("*|\"stale\"", true),
@@ -227,5 +254,9 @@ mod tests {
             assert_eq!(if_none_match_matches(&headers, &tag), matches, "{value:?}");
         }
         assert!(!if_none_match_matches(&HeaderMap::new(), &tag), "no field");
+        // An element that is no tag has no name, and is not the tag of what has none.
+        let mut junk = HeaderMap::new();
+        junk.insert(IF_NONE_MATCH, HeaderValue::from_static("junk, W/"));
+        assert!(!if_none_match_matches(&junk, ""), "no tag at all");
     }
 }

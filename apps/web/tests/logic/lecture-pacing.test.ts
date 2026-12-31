@@ -151,9 +151,16 @@ describe('the days of study', () => {
     const window = { from: TODAY, target: calendarDate(2027, 1, 1), studyDays: STUDY_DAYS_ALL };
     const dealt = previewRedistribution(uneven, 'mine', window, AS_RECORDED)?.after;
     expect(dealt?.peakLectures).toBe(target?.peakLectures);
-    // The time is the fullest day's own, of what is known: 25 of its minutes, and none.
-    const long = targetOfGoal(lectures(200, 5, null, 5, 5, 5, 5), AS_RECORDED, goal, TODAY, 127);
-    expect(long).toMatchObject({ peakLectures: 6, peakMinutes: 25 });
+    // The time is the fullest day's own, and none where one of its lectures has no known
+    // length (25 minutes are of five of the six): one on another day takes nothing from it.
+    const long = (...minutes: (number | null)[]) =>
+      targetOfGoal(lectures(...minutes), AS_RECORDED, goal, TODAY, 127);
+    expect(long(200, 5, null, 5, 5, 5, 5)).toMatchObject({ peakLectures: 6, peakMinutes: 0 });
+    expect(long(null, 200, 5, 5, 5, 5, 5)).toMatchObject({ peakLectures: 5, peakMinutes: 25 });
+    // A redistribution previewed leaves the time out of such a day too, and of no other.
+    const seen = (...minutes: (number | null)[]) =>
+      previewRedistribution(lectures(...minutes), 'mine', window, AS_RECORDED)?.after.peakMinutes;
+    expect([seen(200, 5, null, 5, 5, 5, 5), seen(null, 200, 5, 5, 5, 5, 5)]).toEqual([0, 200]);
     const pages = [...lectures(1), ...lectures(null, null, null, null)].map((unit, at) => ({
       ...unit,
       ...{ unitId: `p${at}`, amount: at === 0 ? 900 : 1, amountUnit: 'pages' as const },

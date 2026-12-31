@@ -70,6 +70,33 @@ impl App {
         request: &CopyContainerToWorkspaceRequest,
         device: &Device,
     ) -> Result<CopiedContainerResult, AppError> {
+        let now = now_millis();
+        self.copy_container_to_workspace_at(
+            session,
+            source_ws_id,
+            container_id,
+            request,
+            device,
+            now,
+        )
+        .await
+    }
+
+    /// [`App::copy_container_to_workspace`] at the time `now`, in milliseconds: the day
+    /// the days of a built-in template are moved to is the day it is then for the user.
+    ///
+    /// # Errors
+    ///
+    /// As [`App::copy_container_to_workspace`].
+    pub async fn copy_container_to_workspace_at(
+        &self,
+        session: &Session,
+        source_ws_id: &str,
+        container_id: &str,
+        request: &CopyContainerToWorkspaceRequest,
+        device: &Device,
+        now: i64,
+    ) -> Result<CopiedContainerResult, AppError> {
         let auth = self
             .authorize_workspace_copy(session, source_ws_id, container_id, request)
             .await?;
@@ -94,6 +121,7 @@ impl App {
             request.title.as_deref(),
             device,
             snapshot,
+            now,
         )
         .await
     }
@@ -229,8 +257,8 @@ impl App {
         custom_title: Option<&str>,
         device: &Device,
         mut snapshot: SourceSnapshot,
+        now: i64,
     ) -> Result<CopiedContainerResult, AppError> {
-        let now = now_millis();
         let reader = target_app.reader_at(user_id, device, now).await?;
         let changes = changes_of_copy(&snapshot.container, reader.today.as_deref());
         let source_id = snapshot.container.id.clone();

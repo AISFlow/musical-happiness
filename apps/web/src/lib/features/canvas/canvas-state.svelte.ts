@@ -39,13 +39,18 @@ import {
   type DrawnEdge,
   type Items,
 } from '$lib/logic/canvas-items.ts';
+import { propertiesThatMeetFilterGroup } from '$lib/logic/filter.ts';
 import { manualComparator } from '$lib/logic/sort.ts';
 import { type Point, type Viewport } from '$lib/logic/viewport.ts';
 import type { BoardView, Card } from '$lib/logic/wire.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
+import { newCardDraft } from '$lib/state/card-drafts.ts';
+import { whileHere } from '$lib/state/here.ts';
 import { keepLook, lookKey } from '$lib/state/view-looks.ts';
 
 import {
+  CARD_HEIGHT,
+  CARD_WIDTH,
   layoutCards,
   placeOf,
   relationArrows,
@@ -303,12 +308,33 @@ export class CanvasState {
   }
 
   /** Puts a card just made at `point` and writes it at once. */
-  async place(cardId: string, point: Point): Promise<void> {
+  async #place(cardId: string, point: Point): Promise<void> {
     this.#pending = {
       ...this.#pending,
       places: { ...this.#pending.places, [cardId]: placeOf(point) },
     };
     await this.#send('placeCanvasCard');
+  }
+
+  /**
+   * A card made around `point` of the plane: it gets what the view's filter asks for and is
+   * put there. Its name is answered to a reader still on this board once both are answered:
+   * one who left meanwhile finds it placed all the same, and stays where they went.
+   */
+  async addCard(point: Point): Promise<string | undefined> {
+    const [on, into] = [this.#board, this.#source().view];
+    if (!on.board || !on.canEdit) return undefined;
+    const properties = propertiesThatMeetFilterGroup(
+      into.fields.filter,
+      on.board.cardProperties,
+      on.workspace.me?.id,
+    );
+    return whileHere(on, async () => {
+      const made = await on.createCard(await newCardDraft(on, into, properties));
+      const corner = { x: point.x - CARD_WIDTH / 2, y: point.y - CARD_HEIGHT / 2 };
+      if (made) await this.#place(made.id, corner);
+      return made?.id;
+    });
   }
 
   /** Looks at the plane from `next`, kept on this device at once unless `keep` is false. */

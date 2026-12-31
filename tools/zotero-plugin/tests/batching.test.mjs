@@ -243,7 +243,8 @@ describe("a preview of a sync", () => {
 });
 
 describe("a request that did not go through", () => {
-  // Answers in turn with each of `answers`: a status, with `Retry-After` and a reason, or no answer.
+  // Answers in turn with each of `answers`: a status, with `Retry-After` and a reason, or no
+  // answer; `cut`, the answer breaks off in its body.
   let error;
   async function asked(answers, call) {
     const waits = [];
@@ -253,10 +254,12 @@ describe("a request that did not go through", () => {
       token: "fvoci_dav_retry",
       sleepImpl: async (ms) => waits.push(ms),
       fetchImpl: async () => {
-        const [status, after, reason] = answers[sent] ?? [200];
+        const [status, after, reason, cut] = answers[sent] ?? [200];
         sent += 1;
         if (!status) throw new Error("connection reset");
-        return new Response(JSON.stringify({ reason }), { status, headers: after === undefined ? {} : { "Retry-After": after } });
+        const broken = new ReadableStream({ pull: (body) => body.error(new TypeError("terminated")) });
+        const body = cut ? broken : JSON.stringify({ reason });
+        return new Response(body, { status, headers: after === undefined ? {} : { "Retry-After": after } });
       },
     });
     error = await call(client).then(() => null, (err) => err);
@@ -304,5 +307,17 @@ describe("a request that did not go through", () => {
       await asked(Array.from({ length: 4 }, () => answer), call);
       assert.match(told(), /Try again in a moment/);
     }
+  });
+
+  it("goes by the status where the answer broke off in its body", async () => {
+    const cut = (status, after) => [status, after, undefined, true];
+    // A fault cut short may have gone through as a whole one; a refusal is one all the same.
+    assert.deepEqual(await asked([cut(502)], cite), { waits: [], sent: 1, status: 502 });
+    assert.match(told(), /may have gone through/);
+    assert.deepEqual(await asked([cut(409)], cite), { waits: [], sent: 1, status: 409 });
+    assert.equal(error.mayBeDone, false);
+    // Refused before anything was done of it, it is sent again, as a batch is after a fault.
+    assert.deepEqual(await asked([cut(429, "1")], cite), { waits: [1000], sent: 2, status: null });
+    assert.deepEqual(await asked([cut(502)], sync), { waits: [300], sent: 2, status: null });
   });
 });

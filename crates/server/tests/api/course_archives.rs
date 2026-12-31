@@ -327,49 +327,36 @@ async fn course_archive_round_trip_preserves_units_amounts_schedule_files_refs_a
     ts.teardown().await;
 }
 
+/// A course with the one schedule that a case of the table has refused.
+fn bad_course(start: &str, target: &str, study_days: i32) -> Vec<Value> {
+    vec![
+        board_line("c1", "course", "Bad Course"),
+        schedule_line("c1", start, target, study_days),
+    ]
+}
+
 fn bad_schedule_cases() -> Vec<(&'static str, Vec<Value>)> {
     vec![
-        (
-            "studyDays == 0",
-            vec![
-                board_line("c1", "course", "Bad Course"),
-                schedule_line("c1", "2026-12-01", "2026-12-10", 0),
-            ],
-        ),
+        ("studyDays == 0", bad_course("2026-12-01", "2026-12-10", 0)),
         (
             "studyDays == 128",
-            vec![
-                board_line("c1", "course", "Bad Course"),
-                schedule_line("c1", "2026-12-01", "2026-12-10", 128),
-            ],
+            bad_course("2026-12-01", "2026-12-10", 128),
         ),
         (
             "studyDays == -1",
-            vec![
-                board_line("c1", "course", "Bad Course"),
-                schedule_line("c1", "2026-12-01", "2026-12-10", -1),
-            ],
+            bad_course("2026-12-01", "2026-12-10", -1),
         ),
         (
             "startDate > targetDate",
-            vec![
-                board_line("c1", "course", "Bad Course"),
-                schedule_line("c1", "2026-12-20", "2026-12-10", 31),
-            ],
+            bad_course("2026-12-20", "2026-12-10", 31),
         ),
         (
             "span > 3660 days",
-            vec![
-                board_line("c1", "course", "Bad Course"),
-                schedule_line("c1", "2020-01-01", "2035-01-01", 31),
-            ],
+            bad_course("2020-01-01", "2035-01-01", 31),
         ),
         (
             "no matching study day in range",
-            vec![
-                board_line("c1", "course", "Bad Course"),
-                schedule_line("c1", "2026-12-05", "2026-12-06", 31),
-            ],
+            bad_course("2026-12-05", "2026-12-06", 31),
         ),
         (
             "courseSchedule on board",

@@ -336,23 +336,24 @@ mod tests {
     /// fewer it may pass with the fault in as well, and waits without holding the cores.
     /// Three holders run so on a machine of four cores, which a test of a pull request
     /// has; of a thousand rounds some end together on nearly every run.
+    /// The holders pace themselves, so that no fourth thread has to run between two
+    /// rounds; beside tests that hold the other cores it may still pass with the fault in.
     const ROUNDS: usize = 1000;
     const HOLDERS: usize = 3;
-    /// How long the rounds are begun one after another. Beside other tests a round
-    /// waits for the scheduler, and a thousand of them for seconds: after this long the
-    /// rounds left are let through at once, whose holders end apart and tell nothing,
-    /// so that the test takes no longer on a busy machine than on an idle one.
+    /// How long the holders of a round wait for each other. Beside other tests a holder
+    /// waits for the scheduler, and a thousand rounds for seconds: after this long nobody
+    /// waits any more, and the rounds left, whose holders end apart, tell nothing. So the
+    /// test takes no longer on a busy machine than on an idle one, and a holder that
+    /// ended without a slot is not waited for for ever.
     const TOGETHER_FOR: std::time::Duration = std::time::Duration::from_millis(50);
-    /// How long the holders and the test wait for each other: a holder that ended
-    /// without a slot is not waited for for ever.
-    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
-    /// A holder reads the clock once in so many waits: read in each, it would hold
-    /// the ends of the holders apart.
-    const WAITS_A_LOOK: u32 = 4096;
+    /// How often the test looks at the time: asleep between its looks, it takes no core
+    /// from the holders.
+    const A_LOOK: std::time::Duration = std::time::Duration::from_millis(1);
 
     #[test]
     fn the_slots_of_an_organization_that_end_together_leave_no_entry_of_it() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::thread::ScopedJoinHandle;
 
         use super::{LargeUploadSlot, UploadConcurrency};
         use crate::config::UploadSettings;
@@ -373,49 +374,45 @@ mod tests {
         } else {
             std::thread::yield_now
         };
-        let started = std::time::Instant::now();
-        let (holding, begun) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let (holding, apart) = (AtomicUsize::new(0), AtomicBool::new(false));
         std::thread::scope(|scope| {
-            for _ in 0..HOLDERS {
-                scope.spawn(|| {
-                    for (round, org) in orgs.iter().enumerate() {
-                        // The slot of the organization alone: the server's is let go
-                        // before the round, so that the holders end on nothing else.
-                        let slot = limiter.try_acquire_large(Some(org));
-                        let LargeUploadSlot {
-                            _server: of_server,
-                            _org: of_org,
-                        } = slot.expect("every holder has a slot");
-                        drop(of_server);
-                        holding.fetch_add(1, Ordering::SeqCst);
-                        let mut waits = 0_u32;
-                        while begun.load(Ordering::Acquire) <= round {
-                            waits = waits.wrapping_add(1);
-                            let in_time =
-                                !waits.is_multiple_of(WAITS_A_LOOK) || started.elapsed() < PATIENCE;
-                            assert!(in_time, "round {round} did not begin in {PATIENCE:?}");
-                            wait();
-                        }
-                        drop(of_org);
+            let hold = || {
+                for (round, org) in orgs.iter().enumerate() {
+                    // The slot of the organization alone: the server's is let go
+                    // before the round, so that the holders end on nothing else.
+                    let slot = limiter.try_acquire_large(Some(org));
+                    let LargeUploadSlot {
+                        _server: of_server,
+                        _org: of_org,
+                    } = slot.expect("every holder has a slot");
+                    drop(of_server);
+                    holding.fetch_add(1, Ordering::SeqCst);
+                    // A round is over once all its holders hold: each sees that for
+                    // itself and lets go, with nobody between them to be waited for.
+                    let all = HOLDERS * (round + 1);
+                    while holding.load(Ordering::SeqCst) < all && !apart.load(Ordering::Acquire) {
+                        wait();
                     }
-                });
-            }
-            // This thread only has to see that all hold: it gives its core away meanwhile.
-            for round in 0..ROUNDS {
-                while holding.load(Ordering::SeqCst) < HOLDERS * (round + 1) {
-                    if started.elapsed() > PATIENCE {
-                        // The holders that wait for a round are let through every round
-                        // first: the test fails when they have ended, and not before.
-                        begun.store(ROUNDS, Ordering::Release);
-                        panic!("round {round}: a holder took no slot in {PATIENCE:?}");
-                    }
-                    std::thread::yield_now();
+                    drop(of_org);
                 }
+            };
+            // Where the system has no thread for a holder, those begun are let through
+            // before the test fails: the scope waits for them, and they for all of them.
+            let begin = |_| {
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, hold)
+                    .inspect_err(|_| apart.store(true, Ordering::Release))
+                    .expect("a thread for every holder")
+            };
+            let holders: Vec<_> = (0..HOLDERS).map(begin).collect();
+            // This thread only watches the time. A holder that failed has ended too: the
+            // others are let through, and the scope fails with it.
+            let started = std::time::Instant::now();
+            while !holders.iter().all(ScopedJoinHandle::is_finished) {
                 if started.elapsed() > TOGETHER_FOR {
-                    begun.store(ROUNDS, Ordering::Release);
-                    break;
+                    apart.store(true, Ordering::Release);
                 }
-                begun.store(round + 1, Ordering::Release);
+                std::thread::sleep(A_LOOK);
             }
         });
         let kept = limiter.org_large.lock().expect("not poisoned").len();
