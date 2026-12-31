@@ -18,6 +18,7 @@ export const STORY_MEMBER_ALEX_ID = '01930000-0000-7000-8000-000000009004';
 export const STORY_BOARD_ID = 'board-roadmap';
 export const STORY_WIKI_ID = 'wiki-handbook';
 export const STORY_COURSE_ID = 'course-rust';
+export const STORY_CSAT_COURSE_ID = 'course-csat';
 export const STORY_JOURNAL_ID = 'journal-log';
 export const STORY_DIARY_ID = 'diary-personal';
 export const STORY_TRIP_ID = 'trip-jeju';

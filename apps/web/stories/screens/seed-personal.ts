@@ -4,9 +4,11 @@
  * 100% fictional data only.
  */
 import { createBoard, type Container } from '$lib/logic/wire.ts';
+import type { CreateFsrsCardRequest, FsrsCardView } from '$lib/state/fsrs-types.ts';
 import type { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { memberOf } from '$lib/state/memory/backend.ts';
 import type { StoredBlock, World } from '$lib/state/memory/world.ts';
+import type { CreateRoutineRequest, RoutineView } from '$lib/state/routine-types.ts';
 
 import { STORY_NOW } from '../fixtures.ts';
 import {
@@ -26,6 +28,8 @@ import {
   STORY_TEAM_WS_ID,
   type StoryLocaleCode,
 } from './ids.ts';
+import { seedRoutineHistory, seedStudiedCards, type StoryWorld } from './seed-history.ts';
+import { sealJournalEntries } from './seed-journal.ts';
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -272,7 +276,11 @@ export function seedPersonalAndActivity(world: World, options: PersonalSeedOptio
   seedNotificationsAndTime(world, locale);
 }
 
-async function seedStoryRoutines(backend: MemoryBackend, locale: StoryLocaleCode): Promise<void> {
+async function seedStoryRoutines(
+  world: StoryWorld,
+  backend: MemoryBackend,
+  locale: StoryLocaleCode,
+): Promise<void> {
   const minjun = backend.as(STORY_MEMBER_MINJUN_ID);
   minjun.latency = 0;
   const seoyeon = backend.as(STORY_MEMBER_SEOYEON_ID);
@@ -283,14 +291,17 @@ async function seedStoryRoutines(backend: MemoryBackend, locale: StoryLocaleCode
     seoyeon.routines(),
   ]);
 
-  const focusHabit = await routinesApi.create(STORY_TEAM_WS_ID, {
+  // Made before the first day that is kept of them.
+  const make = (input: CreateRoutineRequest): Promise<RoutineView> =>
+    world.onDayBefore(90, () => routinesApi.create(STORY_TEAM_WS_ID, input));
+  const focusHabit = await make({
     title: bi(locale, 'Morning Deep Work', '오전 딥워크'),
     icon: '🎯',
     color: 'green',
     kind: 'check',
     targetDaysPerWeek: 5,
   });
-  const readingMetric = await routinesApi.create(STORY_TEAM_WS_ID, {
+  const readingMetric = await make({
     title: bi(locale, 'Technical Reading', '기술 문서 읽기'),
     icon: '📖',
     color: 'blue',
@@ -299,13 +310,25 @@ async function seedStoryRoutines(backend: MemoryBackend, locale: StoryLocaleCode
     targetValue: 30,
     targetDaysPerWeek: 5,
   });
-  const weeklyReview = await routinesApi.create(STORY_TEAM_WS_ID, {
+  const weeklyReview = await make({
     title: bi(locale, 'Weekly Design Critique', '주간 디자인 점검'),
     icon: '✨',
     color: 'violet',
     kind: 'check',
     targetDaysPerWeek: 3,
   });
+
+  const workdays = [0, 1, 2, 3, 4];
+  await seedRoutineHistory(world, backend, [
+    { routineId: focusHabit.id, weekdays: workdays, missedEvery: 9, valueOf: () => 1 },
+    {
+      routineId: readingMetric.id,
+      weekdays: workdays,
+      missedEvery: 7,
+      valueOf: (daysAgo) => 22 + ((daysAgo * 7) % 26),
+    },
+    { routineId: weeklyReview.id, weekdays: [0, 2, 4], missedEvery: 11, valueOf: () => 1 },
+  ]);
 
   // Seed recent days for streaks, today check-ins, and multi-member team rows.
   for (const date of [
@@ -339,6 +362,7 @@ async function seedStoryRoutines(backend: MemoryBackend, locale: StoryLocaleCode
 
 /** Seeds WeakMap-backed memory domains (routines & FSRS flashcards) deterministically. */
 export async function seedStoryAsyncDomains(
+  world: StoryWorld,
   backend: MemoryBackend,
   locale: StoryLocaleCode,
 ): Promise<void> {
@@ -349,10 +373,14 @@ export async function seedStoryAsyncDomains(
     coverPreset: 'ocean',
   });
 
-  await seedStoryRoutines(backend, locale);
+  await seedStoryRoutines(world, backend, locale);
+  await seedStudiedCards(world, backend, locale);
+  await sealJournalEntries(world, backend, locale);
 
-  // Seed due personal FSRS flashcards linked to the course units.
-  await fsrsApi.createCard(STORY_TEAM_WS_ID, {
+  // Seed due personal FSRS flashcards linked to the course units, new since the day before.
+  const make = (card: CreateFsrsCardRequest): Promise<FsrsCardView> =>
+    world.onDayBefore(1, () => fsrsApi.createCard(STORY_TEAM_WS_ID, card));
+  await make({
     deckContainerId: STORY_COURSE_ID,
     cardKind: 'qa',
     front: bi(
@@ -372,7 +400,7 @@ export async function seedStoryAsyncDomains(
       targetId: STORY_COURSE_NODE_IDS.unitTokio,
     },
   });
-  await fsrsApi.createCard(STORY_TEAM_WS_ID, {
+  await make({
     deckContainerId: STORY_COURSE_ID,
     cardKind: 'cloze',
     front: bi(

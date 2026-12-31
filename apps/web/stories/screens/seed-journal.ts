@@ -2,7 +2,7 @@
  * Deterministic synthetic Journal (`journal-log`) for assembled FVOCI screen stories.
  */
 import { createBoard, type Container } from '$lib/logic/wire.ts';
-import { memberOf } from '$lib/state/memory/backend.ts';
+import { memberOf, type MemoryBackend } from '$lib/state/memory/backend.ts';
 import type { StoredBlock, World } from '$lib/state/memory/world.ts';
 
 import { STORY_NOW } from '../fixtures.ts';
@@ -91,8 +91,8 @@ function buildJournalEntries(locale: StoryLocaleCode): StoredBlock[] {
         paragraph(
           bi(
             locale,
-            'Verified 90rem two-column transition for Today Hub and pane header controls.',
-            '90rem 기준 오늘 허브 2열 전환과 패널 헤더 컨트롤을 검증했습니다.',
+            'Verified 90rem two-column transition for Today Hub and pane header controls. #responsive [[FVOCI Architecture Overview]]',
+            '90rem 기준 오늘 허브 2열 전환과 패널 헤더 컨트롤을 검증했습니다. #responsive [[FVOCI 아키텍처 개요]]',
           ),
         ),
       ),
@@ -112,8 +112,8 @@ function buildJournalEntries(locale: StoryLocaleCode): StoredBlock[] {
         paragraph(
           bi(
             locale,
-            'Disabled external geo tile lookups and cross-tab channels inside static preview worlds.',
-            '정적 프리뷰 월드에서 외부 지도 타일 요청과 탭 간 채널을 비활성화했습니다.',
+            'Disabled external geo tile lookups and cross-tab channels inside static preview worlds. #offline [[FVOCI Architecture Overview]]',
+            '정적 프리뷰 월드에서 외부 지도 타일 요청과 탭 간 채널을 비활성화했습니다. #offline [[FVOCI 아키텍처 개요]]',
           ),
         ),
       ),
@@ -173,4 +173,25 @@ export function seedTeamJournal(world: World, locale: StoryLocaleCode): void {
   ]);
 
   for (const entry of buildJournalEntries(locale)) world.blocks.set(entry.id, entry);
+}
+
+/** Seals the two oldest entries as they stand, as the record of an experiment is. */
+export async function sealJournalEntries(
+  world: World,
+  backend: MemoryBackend,
+  locale: StoryLocaleCode,
+): Promise<void> {
+  const revisions = await backend.journalRevisions();
+  const note = bi(locale, 'Reviewed and signed off.', '검토를 마치고 확정함.');
+  for (const id of [STORY_JOURNAL_ENTRY_IDS.earlier, STORY_JOURNAL_ENTRY_IDS.sprintStart]) {
+    const entry = world.blocks.get(id);
+    if (!entry) continue;
+    const { body = null, createdBy, updatedAt } = entry;
+    world.bodyVersions.set(id, {
+      versions: [{ version: 1, keptAt: updatedAt, editors: [createdBy], body, cause: 'manual' }],
+      unkept: new Set(),
+      due: undefined,
+    });
+    await revisions.seal(STORY_JOURNAL_ID, id, 1, note);
+  }
 }

@@ -419,7 +419,7 @@ describe('Storybook full-screen route and dialog coverage', () => {
   it('configures every screen story meta as fullscreen, tagged screen, with controls disabled', () => {
     for (const [file, info] of parsed) {
       if (file === 'Overview.stories.ts') continue;
-      expect(info.title, `${file} title`).toMatch(/^Screens\/0[1-6] /);
+      expect(info.title, `${file} title`).toMatch(/^Screens\/0[1-7] /);
       expect(info.text, `${file} tags`).toMatch(/tags:\s*\['screen'\]/);
       expect(info.text, `${file} layout`).toMatch(/layout:\s*'fullscreen'/);
       expect(info.text, `${file} controls`).toMatch(/controls:\s*\{\s*disable:\s*true\s*\}/);

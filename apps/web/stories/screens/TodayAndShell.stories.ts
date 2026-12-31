@@ -6,33 +6,12 @@
 import type { Meta, StoryObj } from '@storybook/svelte';
 import { expect, waitFor } from 'storybook/test';
 
+import { openForecast, readsPacedDay } from './flow-steps.ts';
 import { STORY_TEAM_WS_ID } from './ids.ts';
 import ScreenShell from './ScreenShell.svelte';
+import { keepLecturePace } from './seed-csat-course.ts';
 import { keepTodayPlan, STORY_PLAN } from './seed-today-plan.ts';
-
-const SCREEN_TIMEOUT = 15_000;
-
-async function waitForScreenReady(canvasElement: HTMLElement): Promise<HTMLElement> {
-  return waitFor(
-    () => {
-      const ready = canvasElement.querySelector<HTMLElement>('[data-screen-ready="true"]');
-      if (!ready) throw new Error('ScreenShell not ready yet');
-      return ready;
-    },
-    { timeout: SCREEN_TIMEOUT },
-  );
-}
-
-async function waitForTestId(canvasElement: HTMLElement, testId: string): Promise<HTMLElement> {
-  return waitFor(
-    () => {
-      const element = canvasElement.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
-      if (!element) throw new Error(`Element not ready: [data-testid="${testId}"]`);
-      return element;
-    },
-    { timeout: SCREEN_TIMEOUT },
-  );
-}
+import { SCREEN_TIMEOUT, shows, waitForScreenReady, waitForTestId } from './wait.ts';
 
 const meta = {
   title: 'Screens/01 Today & Shell',
@@ -55,8 +34,8 @@ export const TodayAll: Story = {
   args: {
     route: { kind: 'todayHub' },
     diaryWrittenToday: false,
+    keep: keepTodayPlan,
   },
-  beforeEach: keepTodayPlan,
   play: async ({ canvasElement }) => {
     await waitForScreenReady(canvasElement);
     await waitForTestId(canvasElement, 'today-hub-page');
@@ -89,41 +68,41 @@ export const TodayAll: Story = {
 
 /**
  * Today's Learning (`/w/ws-team/learning/today`) inside the full FVOCI shell,
- * populated with overdue and due-today course units from the Rust study track.
+ * populated with overdue and due-today course units from the Rust study track, played at 1.4x,
+ * the overdue one from where it was left.
  */
 export const TodayLearning: Story = {
   args: {
     route: { kind: 'learningToday', workspaceId: STORY_TEAM_WS_ID },
     workspaceId: STORY_TEAM_WS_ID,
+    keep: () => keepLecturePace('today', { speed: 1.4, bufferMin: 0 }),
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'today-hub-page');
-    await waitForTestId(canvasElement, 'learning-today-view');
-    await waitForTestId(canvasElement, 'learning-overdue-section');
-    await waitForTestId(canvasElement, 'learning-today-section');
-    await expect(canvasElement.querySelector('[data-testid="learning-today-skeleton"]')).toBeNull();
-  },
+  play: readsPacedDay,
 };
 
 /**
  * Today's Reviews (`/w/ws-team/reviews/today`) inside the full FVOCI shell,
- * combining scheduled course unit reviews with due personal FSRS flashcards.
+ * combining scheduled course unit reviews with due personal FSRS flashcards, and what the next
+ * 30 days hold of the deck.
  */
 export const TodayReviews: Story = {
   args: {
     route: { kind: 'reviewsToday', workspaceId: STORY_TEAM_WS_ID },
     workspaceId: STORY_TEAM_WS_ID,
+    onReady: openForecast,
   },
-  play: async ({ canvasElement }) => {
-    await waitForScreenReady(canvasElement);
-    await waitForTestId(canvasElement, 'today-hub-page');
-    await waitForTestId(canvasElement, 'today-reviews-screen');
-    await waitForTestId(canvasElement, 'today-reviews-list');
-    await waitForTestId(canvasElement, 'fsrs-deck-panel');
-    await waitForTestId(canvasElement, 'fsrs-card-list');
-    await expect(canvasElement.querySelector('[data-testid="today-reviews-skeleton"]')).toBeNull();
-  },
+  play: shows(
+    [
+      'today-hub-page',
+      'today-reviews-screen',
+      'today-reviews-list',
+      'fsrs-deck-panel',
+      'fsrs-card-list',
+      'fsrs-forecast-recall',
+      '[data-testid="fsrs-forecast-day"][data-day="30"]',
+    ],
+    ['today-reviews-skeleton'],
+  ),
 };
 
 /**
