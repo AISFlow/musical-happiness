@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 import type { ComponentProps } from 'svelte';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type VectorMap from '$lib/components/vector-map/VectorMap.svelte';
 
@@ -33,7 +33,10 @@ async function laidOut(props: Partial<ComponentProps<typeof VectorMap>> = {}) {
   return { rendered, rec, lay, goesTo };
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe('a pin of the vector map in clear view', () => {
   it('goes to a pin once selected unless it is in clear view, and not again when the same one is read anew', async () => {
@@ -87,6 +90,76 @@ describe('a pin of the vector map in clear view', () => {
     const [moved] = await goesTo(300, 0, false);
     const y = at.height / 2 + (moved?.offset[1] ?? NaN);
     expect(await goesTo(300, y), 'one gone to').toEqual([]);
+  });
+
+  it('is fitted again, at once, where it was fitted in a pane that was not shown', async () => {
+    // What each element's observer is told with: the map's is told as its pane is shown and put away.
+    const observers = new Map<Element, () => void>();
+    class Observer {
+      readonly #told: () => void;
+      constructor(told: () => void) {
+        this.#told = told;
+      }
+      observe(target: Element): void {
+        observers.set(target, this.#told);
+      }
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    }
+    vi.stubGlobal('ResizeObserver', Observer);
+    // Made and loaded with no size, as in a pane not shown: fitted, to the size the engine takes then.
+    const { rendered, rec, lay } = await laidOut({ fitKey: 'day 1' });
+    const resized = observers.get(rendered.getByTestId('vector-map-canvas'));
+    if (!resized) throw new Error('expected the map to observe its box');
+    const fits = (): unknown[] => rec.fitBounds.mock.calls.map(([, how]) => how);
+    const eased = { padding: { top: 56, right: 56, bottom: 64, left: 56 }, maxZoom: 15 };
+    expect(fits()).toEqual([
+      { ...eased, duration: 0 },
+      { ...eased, duration: 250 },
+    ]);
+    rec.fitBounds.mockClear();
+    resized();
+    expect(fits(), 'told of no size').toEqual([]);
+
+    // The pane comes, a phone's low one: fitted to it at once, and once.
+    const low = { padding: { top: 28, right: 56, bottom: 108, left: 56 }, maxZoom: 15 };
+    lay(176, 96);
+    resized();
+    expect(rec.resize).toHaveBeenCalledTimes(2);
+    expect(fits()).toEqual([{ ...low, duration: 0 }]);
+    resized();
+    await fireEvent.click(rendered.getByTestId('vector-map-fit'));
+    resized();
+    expect(fits(), 'one made with its size is not owed').toEqual([
+      { ...low, duration: 0 },
+      { ...low, duration: 250 },
+    ]);
+
+    // Put away, and other days shown meanwhile: that fit is owed too.
+    rec.fitBounds.mockClear();
+    lay(0, 0);
+    resized();
+    await rendered.rerender({ fitKey: 'day 2' });
+    expect(fits()).toEqual([{ ...eased, duration: 250 }]);
+    lay(176, 96);
+    resized();
+    expect(fits()).toEqual([
+      { ...eased, duration: 250 },
+      { ...low, duration: 0 },
+    ]);
+
+    // Put away once more, and another day shown before the map is told so: owed all the same.
+    rec.fitBounds.mockClear();
+    lay(0, 0);
+    await rendered.rerender({ fitKey: 'day 3' });
+    resized();
+    expect(fits()).toEqual([{ ...eased, duration: 250 }]);
+    lay(176, 96);
+    resized();
+    expect(fits(), 'fitted between the pane going and the map being told').toEqual([
+      { ...eased, duration: 250 },
+      { ...low, duration: 0 },
+    ]);
   });
 
   it('fits alone when what it shows and the pin selected change together', async () => {

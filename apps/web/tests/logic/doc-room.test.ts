@@ -46,11 +46,26 @@ class Harness {
     return this.of('send').map((effect) => effect.frame);
   }
 
+  /** The server refuses a change sent to room `doc`, of epoch 7, for a reason. */
+  nack(reason: string, doc = 1): RoomEffect[] {
+    return this.take({ type: 'message', message: { type: 'docNack', doc, epoch: 7, reason } });
+  }
+
+  /** The server lets the reader in as room `doc` of `epoch`: the whole document is yet to come. */
+  admitted(doc: number, epoch = 7, mode: 'write' | 'read' = 'write'): void {
+    this.take({ type: 'message', message: { type: 'docJoined', doc, epoch, mode } });
+  }
+
+  /** Let in as room `doc` of `epoch`, and the whole document received. */
+  rejoined(doc: number, epoch = 7, mode: 'write' | 'read' = 'write'): void {
+    this.admitted(doc, epoch, mode);
+    this.take({ type: 'frame', frame: { doc, epoch, sync: STEP_2, payload: WHOLE } });
+  }
+
   /** Up, joined as room `doc` of `epoch`, and the whole document received. */
   joined(doc = 1, epoch = 7, mode: 'write' | 'read' = 'write'): void {
     this.take({ type: 'up' });
-    this.take({ type: 'message', message: { type: 'docJoined', doc, epoch, mode } });
-    this.take({ type: 'frame', frame: { doc, epoch, sync: STEP_2, payload: WHOLE } });
+    this.rejoined(doc, epoch, mode);
   }
 
   /** A local change, gathered and sent. */
@@ -72,10 +87,7 @@ describe('joining', () => {
       'changed',
     ]);
     expect(room.room.status.phase).toBe('joining');
-    room.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 4, epoch: 2, mode: 'write' },
-    });
+    room.admitted(4, 2);
     expect(room.room.status.writable).toBe(false);
     // A frame of another room, then an update before the whole document: dropped.
     expect(
@@ -146,12 +158,7 @@ describe('the frames of a room', () => {
       room.take({ type: 'frame', frame: { doc: 1, epoch: 7, sync: UPDATE, payload: WHOLE } }),
     ).toEqual([{ type: 'apply', update: WHOLE }]);
     // Answers of a room left: dropped.
-    expect(
-      room.take({
-        type: 'message',
-        message: { type: 'docNack', doc: 2, epoch: 7, reason: 'update_refused' },
-      }),
-    ).toEqual([]);
+    expect(room.nack('update_refused', 2)).toEqual([]);
   });
 });
 
@@ -192,11 +199,7 @@ describe('gathering changes', () => {
     room.take({ type: 'timer', timer: 'flush' });
     expect(room.sent()).toEqual([]);
     expect(room.of('join')).toHaveLength(1);
-    room.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 2, epoch: 7, mode: 'write' },
-    });
-    room.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_2, payload: WHOLE } });
+    room.rejoined(2);
     expect(room.of('discarded')).toEqual([{ type: 'discarded', why: 'update_too_large' }]);
     expect(room.of('fresh')).toHaveLength(1);
   });
@@ -218,12 +221,7 @@ describe('receiving the document again', () => {
     room.take({ type: 'message', message: { type: 'docReset', doc: 1, epoch: 8 } });
     expect(room.room.status).toMatchObject({ phase: 'receiving', writable: false });
     // The late answer of the change sent in epoch 7 is about the document dropped.
-    expect(
-      room.take({
-        type: 'message',
-        message: { type: 'docNack', doc: 1, epoch: 7, reason: 'update_refused' },
-      }),
-    ).toEqual([]);
+    expect(room.nack('update_refused')).toEqual([]);
     expect(
       room.take({ type: 'frame', frame: { doc: 1, epoch: 7, sync: UPDATE, payload: WHOLE } }),
     ).toEqual([]);
@@ -249,23 +247,11 @@ describe('receiving the document again', () => {
     room.joined(1, 7);
     room.write();
     room.write();
-    room.take({
-      type: 'message',
-      message: { type: 'docNack', doc: 1, epoch: 7, reason: 'update_refused' },
-    });
+    room.nack('update_refused');
     expect(room.of('join')).toHaveLength(1);
     // The second change's answer comes for a room left: nothing more.
-    expect(
-      room.take({
-        type: 'message',
-        message: { type: 'docNack', doc: 1, epoch: 7, reason: 'update_refused' },
-      }),
-    ).toEqual([]);
-    room.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 2, epoch: 7, mode: 'write' },
-    });
-    room.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_2, payload: WHOLE } });
+    expect(room.nack('update_refused')).toEqual([]);
+    room.rejoined(2);
     expect(room.of('discarded')).toEqual([{ type: 'discarded', why: 'update_refused' }]);
     expect(room.of('fresh')).toHaveLength(1);
   });
@@ -274,10 +260,7 @@ describe('receiving the document again', () => {
     const room = new Harness();
     room.joined(1, 7);
     room.write();
-    room.take({
-      type: 'message',
-      message: { type: 'docNack', doc: 1, epoch: 7, reason: 'update_out_of_step' },
-    });
+    room.nack('update_out_of_step');
     expect(room.of('timer')).toEqual([{ type: 'timer', timer: 'reset', wait: RESET_WAIT }]);
     expect(room.room.status.writable).toBe(false);
     room.take({ type: 'timer', timer: 'reset' });
@@ -288,17 +271,10 @@ describe('receiving the document again', () => {
     const room = new Harness();
     room.joined(1, 7);
     room.write();
-    room.take({
-      type: 'message',
-      message: { type: 'docNack', doc: 1, epoch: 7, reason: 'document_unavailable' },
-    });
+    room.nack('document_unavailable');
     expect(room.of('timer')).toEqual([{ type: 'timer', timer: 'retry', wait: PACE_WAIT }]);
     room.take({ type: 'timer', timer: 'retry' });
-    room.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 2, epoch: 7, mode: 'write' },
-    });
-    room.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_2, payload: WHOLE } });
+    room.rejoined(2);
     expect(room.of('discarded')).toEqual([]);
     expect(room.of('offer')).toEqual([{ type: 'offer', have: WHOLE }]);
     room.take({ type: 'missing', update: update() });
@@ -315,11 +291,7 @@ describe('receiving the document again', () => {
       expect(room.room.status.phase).toBe('receiving');
       expect(room.of('timer')).toEqual([{ type: 'timer', timer: 'retry', wait: PACE_WAIT }]);
       room.take({ type: 'timer', timer: 'retry' });
-      room.take({
-        type: 'message',
-        message: { type: 'docJoined', doc: 2, epoch: 7, mode: 'write' },
-      });
-      room.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_2, payload: WHOLE } });
+      room.rejoined(2);
       expect(room.effects.map((effect) => effect.type)).toEqual(['apply', 'changed']);
     },
   );
@@ -345,11 +317,7 @@ describe('receiving the document again', () => {
     expect(room.write()).toEqual([]);
     room.take({ type: 'up' });
     expect(room.of('join')).toHaveLength(1);
-    room.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 2, epoch: 7, mode: 'write' },
-    });
-    room.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_2, payload: WHOLE } });
+    room.rejoined(2);
     // The document held goes on; what was written meanwhile is offered.
     expect(room.of('offer')).toHaveLength(1);
   });
@@ -363,10 +331,7 @@ describe('receiving the document again', () => {
     room.write();
     // The join says which document is held: the server may send what it lacks, not the whole.
     expect(room.take({ type: 'up' })).toContainEqual({ type: 'join', held: 7 });
-    room.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 2, epoch: 7, mode: 'write' },
-    });
+    room.admitted(2);
     // The server's state vector first: nothing is done with it yet.
     room.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_1, payload: theirs } });
     expect(room.effects).toEqual([]);
@@ -387,10 +352,7 @@ describe('receiving the document again', () => {
     // Nothing written meanwhile: the state vector is not answered.
     room.take({ type: 'down' });
     room.take({ type: 'up' });
-    room.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 3, epoch: 7, mode: 'write' },
-    });
+    room.admitted(3);
     room.take({ type: 'frame', frame: { doc: 3, epoch: 7, sync: STEP_1, payload: theirs } });
     room.take({ type: 'frame', frame: { doc: 3, epoch: 7, sync: STEP_2, payload: WHOLE } });
     expect(room.of('answer')).toEqual([]);
@@ -403,10 +365,7 @@ describe('receiving the document again', () => {
     const back = (room: Harness, doc: number): void => {
       room.take({ type: 'down' });
       room.take({ type: 'up' });
-      room.take({
-        type: 'message',
-        message: { type: 'docJoined', doc, epoch: 7, mode: 'write' },
-      });
+      room.admitted(doc);
     };
     // Dropped between the two: the next room's whole is answered by the whole, not by a
     // state vector of the room before.
@@ -415,10 +374,7 @@ describe('receiving the document again', () => {
     room.take({ type: 'down' });
     room.write();
     room.take({ type: 'up' });
-    room.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 2, epoch: 7, mode: 'write' },
-    });
+    room.admitted(2);
     room.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_1, payload: theirs } });
     back(room, 3);
     room.take({ type: 'frame', frame: { doc: 3, epoch: 7, sync: STEP_2, payload: WHOLE } });
@@ -431,10 +387,7 @@ describe('receiving the document again', () => {
     reset.take({ type: 'down' });
     reset.write();
     reset.take({ type: 'up' });
-    reset.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 2, epoch: 7, mode: 'write' },
-    });
+    reset.admitted(2);
     reset.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_1, payload: theirs } });
     reset.take({ type: 'message', message: { type: 'docReset', doc: 2, epoch: 8 } });
     reset.take({ type: 'frame', frame: { doc: 2, epoch: 8, sync: STEP_2, payload: WHOLE } });
@@ -450,11 +403,7 @@ describe('receiving the document again', () => {
     room.take({ type: 'down' });
     room.write();
     room.take({ type: 'up' });
-    room.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 2, epoch: 7, mode: 'read' },
-    });
-    room.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_2, payload: WHOLE } });
+    room.rejoined(2, 7, 'read');
     expect(room.of('offer')).toEqual([{ type: 'offer', have: WHOLE }]);
     // The server had them all (only its answer was lost): nothing is said lost.
     const had = room.take({ type: 'missing', update: undefined });
@@ -467,11 +416,7 @@ describe('receiving the document again', () => {
     lacks.take({ type: 'down' });
     lacks.write();
     lacks.take({ type: 'up' });
-    lacks.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 2, epoch: 7, mode: 'read' },
-    });
-    lacks.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_2, payload: WHOLE } });
+    lacks.rejoined(2, 7, 'read');
     lacks.take({ type: 'missing', update: update() });
     expect(lacks.of('join')).toEqual([{ type: 'join', held: undefined }]);
   });
@@ -482,10 +427,7 @@ describe('receiving the document again', () => {
     room.joined(1, 7);
     room.write();
     // A change refused: the document is the reader's alone, and is not named.
-    const refused = room.take({
-      type: 'message',
-      message: { type: 'docNack', doc: 1, epoch: 7, reason: 'update_refused' },
-    });
+    const refused = room.nack('update_refused');
     expect(refused).toContainEqual({ type: 'join', held: undefined });
     // Holding none, none is named.
     expect(new Harness().take({ type: 'up' })).toContainEqual({ type: 'join', held: undefined });
@@ -496,10 +438,7 @@ describe('receiving the document again', () => {
     away.take({ type: 'down' });
     away.write();
     away.take({ type: 'up' });
-    away.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 2, epoch: 9, mode: 'write' },
-    });
+    away.admitted(2, 9);
     away.take({
       type: 'frame',
       frame: { doc: 2, epoch: 9, sync: STEP_1, payload: new Uint8Array([0]) },
@@ -510,11 +449,7 @@ describe('receiving the document again', () => {
     expect(away.of('fresh')).toEqual([]);
     expect(away.of('answer')).toEqual([]);
     expect(away.of('join')).toEqual([{ type: 'join', held: undefined }]);
-    away.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 3, epoch: 9, mode: 'write' },
-    });
-    away.take({ type: 'frame', frame: { doc: 3, epoch: 9, sync: STEP_2, payload: WHOLE } });
+    away.rejoined(3, 9);
     expect(away.of('fresh')).toHaveLength(1);
     expect(away.of('discarded')).toHaveLength(1);
 
@@ -525,10 +460,7 @@ describe('receiving the document again', () => {
     gave.take({ type: 'down' });
     gave.write();
     gave.take({ type: 'up' });
-    gave.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 2, epoch: 7, mode: 'write' },
-    });
+    gave.admitted(2);
     gave.take({
       type: 'frame',
       frame: { doc: 2, epoch: 7, sync: STEP_1, payload: new Uint8Array([0]) },
@@ -541,10 +473,7 @@ describe('receiving the document again', () => {
       held: undefined,
     });
     // The answer of a join that named the document comes first: not taken for the whole.
-    gave.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 3, epoch: 7, mode: 'write' },
-    });
+    gave.admitted(3);
     gave.take({
       type: 'frame',
       frame: { doc: 3, epoch: 7, sync: STEP_1, payload: new Uint8Array([0]) },
@@ -561,11 +490,7 @@ describe('receiving the document again', () => {
     room.write();
     room.take({ type: 'down' });
     room.take({ type: 'up' });
-    room.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 2, epoch: 9, mode: 'write' },
-    });
-    room.take({ type: 'frame', frame: { doc: 2, epoch: 9, sync: STEP_2, payload: WHOLE } });
+    room.rejoined(2, 9);
     expect(room.of('discarded')).toEqual([{ type: 'discarded', why: 'document_reset' }]);
     expect(room.of('fresh')).toHaveLength(1);
   });
@@ -586,10 +511,7 @@ describe('the way of writing', () => {
     const room = new Harness();
     room.joined(1, 7);
     room.write();
-    room.take({
-      type: 'message',
-      message: { type: 'docNack', doc: 1, epoch: 7, reason: 'document_read_only' },
-    });
+    room.nack('document_read_only');
     expect(room.room.status.mode).toBe('read');
     expect(room.of('join')).toHaveLength(1);
   });
@@ -602,11 +524,7 @@ describe('answers that come late, and joins that cross', () => {
     room.take({ type: 'local', update: update() });
     room.take({ type: 'message', message: { type: 'docModeChanged', doc: 1, mode: 'read' } });
     expect(room.of('join')).toHaveLength(1);
-    room.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 2, epoch: 7, mode: 'read' },
-    });
-    room.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_2, payload: WHOLE } });
+    room.rejoined(2, 7, 'read');
     expect(room.of('discarded')).toEqual([{ type: 'discarded', why: 'document_read_only' }]);
     expect(room.room.status).toMatchObject({ mode: 'read', pending: false, writable: false });
   });
@@ -641,10 +559,7 @@ describe('answers that come late, and joins that cross', () => {
     room.take({ type: 'settle' });
     room.take({ type: 'local', update: update() });
     room.take({ type: 'settle' });
-    room.take({
-      type: 'message',
-      message: { type: 'docNack', doc: 1, epoch: 7, reason: 'update_out_of_step' },
-    });
+    room.nack('update_out_of_step');
     room.take({ type: 'message', message: { type: 'docReset', doc: 1, epoch: 7 } });
     room.take({ type: 'frame', frame: { doc: 1, epoch: 7, sync: STEP_2, payload: WHOLE } });
     expect(room.of('offer')).toHaveLength(1);
@@ -664,11 +579,7 @@ describe('answers that come late, and joins that cross', () => {
     room.write();
     room.take({ type: 'down' });
     room.take({ type: 'up' });
-    room.take({
-      type: 'message',
-      message: { type: 'docJoined', doc: 2, epoch: 7, mode: 'write' },
-    });
-    room.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_2, payload: WHOLE } });
+    room.rejoined(2);
     expect(room.of('offer')).toHaveLength(1);
     room.take({ type: 'missing', update: undefined });
     expect(room.room.status.pending).toBe(false);

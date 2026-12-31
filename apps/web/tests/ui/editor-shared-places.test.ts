@@ -105,6 +105,25 @@ function slowUpload(): { upload: (file: File) => Promise<string>; finish: () => 
   };
 }
 
+/**
+ * A body shared with the room, in an editor, and an image pasted into it that goes up until
+ * `finish`: where the caret is put, `at` a place or else at the end of the last line.
+ */
+function pasting(body: DocNode, at?: number, props: { canWrite?: boolean } = {}) {
+  const shared = room(body);
+  const { upload, finish } = slowUpload();
+  const view = render(BodyEditor, {
+    doc: null,
+    collab: shared.reader,
+    uploadFile: upload,
+    ...props,
+  });
+  const editor = editorIn(view.container);
+  editor.commands.setTextSelection(at ?? editor.state.doc.content.size - 1);
+  pasteImage(editor);
+  return { shared, upload, finish, editor, ...view };
+}
+
 afterEach(() => {
   document.querySelectorAll('.doc-math-editing').forEach((node) => {
     node.remove();
@@ -113,17 +132,9 @@ afterEach(() => {
 
 describe('an image going up in a body edited together', () => {
   it('lands where it was put, whatever the room writes above it and in its block', async () => {
-    const shared = room(doc(paragraph(text('first')), paragraph(text('second'))));
-    const { upload, finish } = slowUpload();
-    const { container } = render(BodyEditor, {
-      doc: null,
-      collab: shared.reader,
-      uploadFile: upload,
-    });
-    const editor = editorIn(container);
-    // The caret at the end of "second".
-    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
-    pasteImage(editor);
+    const { shared, finish, editor } = pasting(
+      doc(paragraph(text('first')), paragraph(text('second'))),
+    );
     shared.others(() => {
       const fragment = shared.server.getXmlFragment(BODY_FIELD);
       fragment.insert(0, [paragraphOf('above')]);
@@ -138,16 +149,9 @@ describe('an image going up in a body edited together', () => {
   });
 
   it('goes after its line when the room splits that line, writing a new one above the text', async () => {
-    const shared = room(doc(paragraph(text('first')), paragraph(text('second'))));
-    const { upload, finish } = slowUpload();
-    const { container } = render(BodyEditor, {
-      doc: null,
-      collab: shared.reader,
-      uploadFile: upload,
-    });
-    const editor = editorIn(container);
-    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
-    pasteImage(editor);
+    const { shared, finish, editor } = pasting(
+      doc(paragraph(text('first')), paragraph(text('second'))),
+    );
     // Typed at the start of the line, then Enter: the binding keeps the old
     // block for the new first part and writes the rest anew after it.
     shared.others(() => {
@@ -165,16 +169,7 @@ describe('an image going up in a body edited together', () => {
   });
 
   it('in an empty line, follows its line when the room rewrites the blocks around it', async () => {
-    const shared = room(doc(paragraph(), paragraph(text('after'))));
-    const { upload, finish } = slowUpload();
-    const { container } = render(BodyEditor, {
-      doc: null,
-      collab: shared.reader,
-      uploadFile: upload,
-    });
-    const editor = editorIn(container);
-    editor.commands.setTextSelection(1);
-    pasteImage(editor);
+    const { shared, finish, editor } = pasting(doc(paragraph(), paragraph(text('after'))), 1);
     // One change above, in and after the line: the editor replaces all of it.
     shared.others(() => {
       const fragment = shared.server.getXmlFragment(BODY_FIELD);
@@ -189,16 +184,7 @@ describe('an image going up in a body edited together', () => {
   });
 
   it('goes after its line when the room splits the line before its last letter', async () => {
-    const shared = room(doc(paragraph(text('Hello'))));
-    const { upload, finish } = slowUpload();
-    const { container } = render(BodyEditor, {
-      doc: null,
-      collab: shared.reader,
-      uploadFile: upload,
-    });
-    const editor = editorIn(container);
-    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
-    pasteImage(editor);
+    const { shared, finish, editor } = pasting(doc(paragraph(text('Hello'))));
     // Enter between "Hell" and "o": the "o" is written anew into a line of its own.
     shared.others(() => {
       const fragment = shared.server.getXmlFragment(BODY_FIELD);
@@ -213,17 +199,11 @@ describe('an image going up in a body edited together', () => {
 
   it('is put in while the editor is read-only for a moment, and not for a reader who may only read', async () => {
     for (const canWrite of [true, false]) {
-      const shared = room(doc(paragraph(text('first'))));
-      const { upload, finish } = slowUpload();
-      const { container, rerender } = render(BodyEditor, {
-        doc: null,
-        collab: shared.reader,
-        uploadFile: upload,
-        canWrite: true,
-      });
-      const editor = editorIn(container);
-      editor.commands.setTextSelection(editor.state.doc.content.size - 1);
-      pasteImage(editor);
+      const { shared, upload, finish, editor, container, rerender } = pasting(
+        doc(paragraph(text('first'))),
+        undefined,
+        { canWrite: true },
+      );
       await rerender({
         doc: null,
         collab: shared.reader,
@@ -246,17 +226,11 @@ describe('an image going up in a body edited together', () => {
   });
 
   it('is not put in while the editor takes no change (content it cannot draw), and says so', async () => {
-    const shared = room(doc(paragraph(text('first'))));
-    const { upload, finish } = slowUpload();
-    const { container } = render(BodyEditor, {
-      doc: null,
-      collab: shared.reader,
-      uploadFile: upload,
-      canWrite: true,
-    });
-    const editor = editorIn(container);
-    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
-    pasteImage(editor);
+    const { shared, finish, editor, container } = pasting(
+      doc(paragraph(text('first'))),
+      undefined,
+      { canWrite: true },
+    );
     shared.others(() => {
       shared.server.getXmlFragment(BODY_FIELD).insert(1, [new Y.XmlElement('futureNode')]);
     });
@@ -272,16 +246,9 @@ describe('an image going up in a body edited together', () => {
   });
 
   it('is not put in when the room deletes its block, and says so', async () => {
-    const shared = room(doc(paragraph(text('first')), paragraph(text('second'))));
-    const { upload, finish } = slowUpload();
-    const { container } = render(BodyEditor, {
-      doc: null,
-      collab: shared.reader,
-      uploadFile: upload,
-    });
-    const editor = editorIn(container);
-    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
-    pasteImage(editor);
+    const { shared, finish, editor, container } = pasting(
+      doc(paragraph(text('first')), paragraph(text('second'))),
+    );
     shared.others(() => {
       shared.server.getXmlFragment(BODY_FIELD).delete(1, 1);
     });
@@ -585,16 +552,10 @@ describe('the box of a formula in a line in a body edited together', () => {
   });
 
   it("says a formula's loss during an upload, and the image going in does not take it away", async () => {
-    const shared = room(doc(paragraph(text('a '), math('x'), text(' b'))));
-    const { upload, finish } = slowUpload();
-    const { container } = render(BodyEditor, {
-      doc: null,
-      collab: shared.reader,
-      uploadFile: upload,
-    });
-    const editor = editorIn(container);
-    editor.commands.setTextSelection(1);
-    pasteImage(editor);
+    const { shared, finish, editor, container } = pasting(
+      doc(paragraph(text('a '), math('x'), text(' b'))),
+      1,
+    );
     editor.view.dom.querySelector<HTMLElement>('.doc-math')?.click();
     const field = box();
     if (!field) throw new Error('no box');

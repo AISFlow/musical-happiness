@@ -29,6 +29,32 @@ const SAMPLE_ENTRY: TimeEntry = {
   updatedAt: 1_700_000_000_000,
 };
 
+/** `count` entries of half a minute, a minute apart from one in the morning, told apart by `prefix`. */
+const makePage = (prefix: string, count: number): TimeEntry[] =>
+  Array.from({ length: count }, (_, idx) => ({
+    ...SAMPLE_ENTRY,
+    id: `01930000-0000-7000-8000-${prefix}${String(idx).padStart(8, '0')}`,
+    startedAt: Date.UTC(2026, 10, 24, 1, 0, 0) + idx * 60_000,
+    endedAt: Date.UTC(2026, 10, 24, 1, 0, 30) + idx * 60_000,
+    note: `${prefix}-${String(idx)}`,
+  }));
+
+/** A workspace on a world of its own, read. */
+async function opened() {
+  const { world, readerId } = seedWorld([]);
+  const backend = new MemoryBackend(world, readerId);
+  const workspace = new Workspace({ backend, locale: () => 'en' });
+  await workspace.load(world.workspace.id);
+  return { world, backend, workspace };
+}
+
+/** The tracker of time of a workspace. */
+function trackerOf(workspace: Workspace): NonNullable<ReturnType<typeof timeTracker>> {
+  const tracker = timeTracker(workspace);
+  if (!tracker) throw new Error('expected tracker');
+  return tracker;
+}
+
 /** The screen of `tracker` in English and in UTC, where a target opens nothing. */
 function shown(tracker: NonNullable<ReturnType<typeof timeTracker>>) {
   return render(MyTimeScreen, {
@@ -111,10 +137,7 @@ describe('TargetTimerButton', () => {
 describe('MyTimeScreen', () => {
   it('renders entries, switches periods, filters by kind, and validates manual entry end < start', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 10, 24, 14, 0, 0) });
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en' });
-    await workspace.load(world.workspace.id);
+    const { backend, workspace } = await opened();
     const tz = deviceRegional('en').timeZone;
     const dayStart = startOfDay(dateOfInstant(Date.now(), tz), tz);
     await backend.time.createTimeEntry({
@@ -123,8 +146,7 @@ describe('MyTimeScreen', () => {
       endedAt: dayStart + 5_400_000,
       note: 'Review notes',
     });
-    const tracker = timeTracker(workspace);
-    if (!tracker) throw new Error('expected tracker');
+    const tracker = trackerOf(workspace);
 
     render(MyTimeScreen, {
       props: {
@@ -201,10 +223,7 @@ describe('MyTimeScreen', () => {
   it('reacts immediately when regional timeZone or hourCycle changes', async () => {
     // 2026-11-24T16:30:00Z is 2026-11-24 in UTC and 2026-11-25 in Asia/Seoul.
     vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 10, 24, 16, 30, 0) });
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en' });
-    await workspace.load(world.workspace.id);
+    const { backend, workspace } = await opened();
 
     // Entry at 2026-11-24T10:00..10:30Z (Nov 24 in UTC, Nov 24 19:00 in Seoul — NOT Nov 25 in Seoul).
     await backend.time.createTimeEntry({
@@ -221,8 +240,7 @@ describe('MyTimeScreen', () => {
       note: 'Seoul next day',
     });
 
-    const tracker = timeTracker(workspace);
-    if (!tracker) throw new Error('expected tracker');
+    const tracker = trackerOf(workspace);
 
     const utcRegional: Regional = { timeZone: 'UTC', weekStart: 1, hourCycle: 'h23' };
     const seoulRegional: Regional = { timeZone: 'Asia/Seoul', weekStart: 7, hourCycle: 'h12' };
@@ -260,12 +278,8 @@ describe('MyTimeScreen', () => {
 
   it('auto-advances today anchor across midnight rollover', async () => {
     vi.useFakeTimers({ now: Date.UTC(2026, 10, 24, 23, 59, 55) });
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en' });
-    await workspace.load(world.workspace.id);
-    const tracker = timeTracker(workspace);
-    if (!tracker) throw new Error('expected tracker');
+    const { workspace } = await opened();
+    const tracker = trackerOf(workspace);
 
     shown(tracker);
 
@@ -283,10 +297,7 @@ describe('MyTimeScreen', () => {
 
   it('keeps previous period day headings while the next period fetch is in flight, then groups spanning entries under the new period start', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 10, 15, 12, 0, 0) });
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en' });
-    await workspace.load(world.workspace.id);
+    const { backend, workspace } = await opened();
 
     // Entry on Nov 15, plus an overnight entry spanning Nov 30 23:30Z -> Dec 1 00:30Z.
     await backend.time.createTimeEntry({
@@ -302,8 +313,7 @@ describe('MyTimeScreen', () => {
       note: 'Cross-month study',
     });
 
-    const tracker = timeTracker(workspace);
-    if (!tracker) throw new Error('expected tracker');
+    const tracker = trackerOf(workspace);
 
     shown(tracker);
 
@@ -362,8 +372,7 @@ describe('MyTimeScreen', () => {
     const backend = new MemoryBackend(world, readerId);
     const workspace = new Workspace({ backend, locale: () => 'en' });
     await workspace.load(world.workspace.id);
-    const tracker = timeTracker(workspace);
-    if (!tracker) throw new Error('expected tracker');
+    const tracker = trackerOf(workspace);
     const stopTracker = tracker.start();
 
     await tracker.startTimer({ kind: 'work', note: 'Late shift' });
@@ -393,12 +402,8 @@ describe('MyTimeScreen', () => {
 
   it('reports signed-out 401 on list and manual create without getting stuck in error UI', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 10, 24, 14, 0, 0) });
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en' });
-    await workspace.load(world.workspace.id);
-    const tracker = timeTracker(workspace);
-    if (!tracker) throw new Error('expected tracker');
+    const { world, backend, workspace } = await opened();
+    const tracker = trackerOf(workspace);
 
     // Signed-out 401 on initial list transitions workspace to signedOut without flashing retry alert.
     vi.spyOn(backend.time, 'listTimeEntries').mockRejectedValueOnce(
@@ -436,21 +441,8 @@ describe('MyTimeScreen', () => {
 
   it('disables and blocks loadMore while status is not ready during a period reload', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 10, 24, 14, 0, 0) });
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en' });
-    await workspace.load(world.workspace.id);
-    const tracker = timeTracker(workspace);
-    if (!tracker) throw new Error('expected tracker');
-
-    const makePage = (prefix: string, count: number): TimeEntry[] =>
-      Array.from({ length: count }, (_, idx) => ({
-        ...SAMPLE_ENTRY,
-        id: `01930000-0000-7000-8000-${prefix}${String(idx).padStart(8, '0')}`,
-        startedAt: Date.UTC(2026, 10, 24, 1, 0, 0) + idx * 60_000,
-        endedAt: Date.UTC(2026, 10, 24, 1, 0, 30) + idx * 60_000,
-        note: `${prefix}-${String(idx)}`,
-      }));
+    const { backend, workspace } = await opened();
+    const tracker = trackerOf(workspace);
 
     let releaseNextPeriod: (() => void) | undefined;
     const listSpy = vi.spyOn(backend.time, 'listTimeEntries').mockImplementation(async (query) => {
@@ -508,21 +500,8 @@ describe('MyTimeScreen', () => {
 
   it('resets loadingMore on period switch and guards loadMore finally against stale fetches', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 10, 24, 14, 0, 0) });
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en' });
-    await workspace.load(world.workspace.id);
-    const tracker = timeTracker(workspace);
-    if (!tracker) throw new Error('expected tracker');
-
-    const makePage = (prefix: string, count: number): TimeEntry[] =>
-      Array.from({ length: count }, (_, idx) => ({
-        ...SAMPLE_ENTRY,
-        id: `01930000-0000-7000-8000-${prefix}${String(idx).padStart(8, '0')}`,
-        startedAt: Date.UTC(2026, 10, 24, 1, 0, 0) + idx * 60_000,
-        endedAt: Date.UTC(2026, 10, 24, 1, 0, 30) + idx * 60_000,
-        note: `${prefix}-${String(idx)}`,
-      }));
+    const { backend, workspace } = await opened();
+    const tracker = trackerOf(workspace);
 
     const dayAFrom = Date.UTC(2026, 10, 24, 0, 0, 0);
     const dayBFrom = Date.UTC(2026, 10, 25, 0, 0, 0);
@@ -590,21 +569,8 @@ describe('MyTimeScreen', () => {
 
   it('keeps period B loadMore failure alert visible when a stale period A loadMore rejects afterward', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 10, 24, 14, 0, 0) });
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en' });
-    await workspace.load(world.workspace.id);
-    const tracker = timeTracker(workspace);
-    if (!tracker) throw new Error('expected tracker');
-
-    const makePage = (prefix: string, count: number): TimeEntry[] =>
-      Array.from({ length: count }, (_, idx) => ({
-        ...SAMPLE_ENTRY,
-        id: `01930000-0000-7000-8000-${prefix}${String(idx).padStart(8, '0')}`,
-        startedAt: Date.UTC(2026, 10, 24, 1, 0, 0) + idx * 60_000,
-        endedAt: Date.UTC(2026, 10, 24, 1, 0, 30) + idx * 60_000,
-        note: `${prefix}-${String(idx)}`,
-      }));
+    const { backend, workspace } = await opened();
+    const tracker = trackerOf(workspace);
 
     const dayAFrom = Date.UTC(2026, 10, 24, 0, 0, 0);
     const dayBFrom = Date.UTC(2026, 10, 25, 0, 0, 0);

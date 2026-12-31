@@ -28,15 +28,15 @@ const SOURCE = [
   '}',
 ].join('\n');
 
-const codeBody = (language: string | null, source: string): object => ({
+const codeBody = (language: string | null, ...sources: string[]): object => ({
   type: 'doc',
   content: [
     { type: 'paragraph', content: [{ type: 'text', text: 'Before the code.' }] },
-    {
+    ...sources.map((text) => ({
       type: 'codeBlock',
       attrs: { language },
-      content: [{ type: 'text', text: source }],
-    },
+      content: [{ type: 'text', text }],
+    })),
   ],
 });
 
@@ -79,8 +79,8 @@ const caretInText = (body: Locator): Promise<number> =>
       return state.selection.head - start;
     });
 
-async function coloured(body: Locator): Promise<void> {
-  await expect(block(body).locator('.doc-code-keyword').first()).toBeVisible({ timeout: 30_000 });
+async function coloured(body: Locator, code = block(body)): Promise<void> {
+  await expect(code.locator('.doc-code-keyword').first()).toBeVisible({ timeout: 30_000 });
 }
 
 /** The colour a run is drawn in, and the colour of the block's plain text. */
@@ -476,7 +476,7 @@ test('a block past the length that is coloured stays plain, and the page goes on
   const body = await openCardWithBody(
     page,
     'Getting started',
-    codeBody('ts', 'const a = 1; '.repeat(1_000)),
+    codeBody('ts', 'const a = 1; '.repeat(1_000), SOURCE),
   );
   // First the written body, then its editor: the editor is ready before that body comes,
   // on the one the card had, and a press then lands in a document that is replaced under
@@ -489,8 +489,8 @@ test('a block past the length that is coloured stays plain, and the page goes on
   await page.keyboard.type(' typed');
   await expect(body.locator('p').first()).toHaveText('Before the code. typed');
   expect(Date.now() - started).toBeLessThan(5_000);
-  // No colour comes, and the page still answers.
-  await page.waitForTimeout(1_500);
+  // No colour comes by the time the block after it, in its turn, has its own; the page answers.
+  await coloured(body, body.locator('.doc-code').nth(1));
   await expect(block(body).locator('pre span:not(.doc-code-line)')).toHaveCount(0);
   await expect(page.getByTestId('card-title')).toBeVisible();
 });

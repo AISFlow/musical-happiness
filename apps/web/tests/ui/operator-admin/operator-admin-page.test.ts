@@ -6,7 +6,7 @@
  *   mandatory-reason search, and username-confirmed immediate erasure.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { tick } from 'svelte';
+import { tick, type ComponentProps } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import OperatorAdminPage from '$lib/features/operator-admin/OperatorAdminPage.svelte';
@@ -54,6 +54,32 @@ async function setupOperatorPage(preConfirmed = false) {
   return { world, readerId, backend, api, store, otherUsername };
 }
 
+/** Types `value` into the field of a test id. */
+const typeInto = (testId: string, value: string): Promise<boolean> =>
+  fireEvent.input(screen.getByTestId(testId), { target: { value } });
+
+/** The page of the operator `hana`, in English and UTC unless `props` say another. */
+function showPage(
+  { backend, store }: Pick<Awaited<ReturnType<typeof setupOperatorPage>>, 'backend' | 'store'>,
+  props: Partial<ComponentProps<typeof OperatorAdminPage>> = {},
+) {
+  return render(OperatorAdminPage, {
+    props: {
+      store,
+      username: 'hana',
+      locale: 'en',
+      timeZone: 'UTC',
+      homeHref: '/',
+      onGoHome: vi.fn(),
+      onConfirmPassword: async (password: string) => {
+        await backend.confirmPassword(password);
+        await store.afterStepUpConfirmed();
+      },
+      ...props,
+    },
+  });
+}
+
 describe('OperatorAdminPage', () => {
   it('shows the Korean statutory scope notice, unlocks via step-up password, and runs overview & subject flows', async () => {
     void setLocale('ko', { reload: false });
@@ -61,29 +87,14 @@ describe('OperatorAdminPage', () => {
     expect(store.status).toBe('stepUp');
 
     const onGoHome = vi.fn();
-    render(OperatorAdminPage, {
-      props: {
-        store,
-        username: 'hana',
-        locale: 'ko',
-        timeZone: 'Asia/Seoul',
-        homeHref: '/',
-        onGoHome,
-        onConfirmPassword: async (password: string) => {
-          await backend.confirmPassword(password);
-          await store.afterStepUpConfirmed();
-        },
-      },
-    });
+    showPage({ backend, store }, { locale: 'ko', timeZone: 'Asia/Seoul', onGoHome });
 
     expect(screen.getByTestId('operator-scope-notice')).toHaveTextContent(
       '이 콘솔은 법정 운영 메타데이터만 다루도록 제한되어 있으며, 고객 보드·위키·학습·내 공간·다이어리 본문 열람 기능은 제공하지 않습니다.',
     );
 
     // Wrong password shows error inline.
-    await fireEvent.input(screen.getByTestId('operator-step-up-password'), {
-      target: { value: 'wrong-pass' },
-    });
+    await typeInto('operator-step-up-password', 'wrong-pass');
     await fireEvent.submit(screen.getByTestId('operator-step-up-form'));
     await waitFor(() => {
       expect(screen.getByTestId('operator-step-up-problem')).toHaveTextContent(
@@ -92,9 +103,7 @@ describe('OperatorAdminPage', () => {
     });
 
     // Valid password unlocks the 4-tab console.
-    await fireEvent.input(screen.getByTestId('operator-step-up-password'), {
-      target: { value: 'operator-pass-1234' },
-    });
+    await typeInto('operator-step-up-password', 'operator-pass-1234');
     await fireEvent.submit(screen.getByTestId('operator-step-up-form'));
 
     await waitFor(() => {
@@ -103,9 +112,7 @@ describe('OperatorAdminPage', () => {
     expect(screen.getByTestId('operator-uninspected-badge')).toBeInTheDocument();
 
     // Sign off monthly inspection.
-    await fireEvent.input(screen.getByTestId('operator-inspect-note'), {
-      target: { value: '4월 정기 점검 완료' },
-    });
+    await typeInto('operator-inspect-note', '4월 정기 점검 완료');
     await fireEvent.click(screen.getByTestId('operator-inspect-submit'));
     await waitFor(() => {
       expect(screen.getByTestId('operator-inspect-status')).toBeInTheDocument();
@@ -116,29 +123,21 @@ describe('OperatorAdminPage', () => {
     await waitFor(() => {
       expect(screen.getByTestId('operator-subjects-tab')).toBeInTheDocument();
     });
-    await fireEvent.input(screen.getByTestId('operator-search-query'), {
-      target: { value: otherUsername },
-    });
-    await fireEvent.input(screen.getByTestId('operator-search-reason'), {
-      target: { value: '정보주체 파기 요청 #9' },
-    });
+    await typeInto('operator-search-query', otherUsername);
+    await typeInto('operator-search-reason', '정보주체 파기 요청 #9');
     await fireEvent.click(screen.getByTestId('operator-search-submit'));
     await waitFor(() => {
       expect(screen.getByTestId('operator-subject-card')).toBeInTheDocument();
     });
 
     // Immediate erase requires typing the exact username.
-    await fireEvent.input(screen.getByTestId('operator-action-reason'), {
-      target: { value: '즉시 파기 처리 #9' },
-    });
+    await typeInto('operator-action-reason', '즉시 파기 처리 #9');
     await fireEvent.click(screen.getByTestId('operator-action-erase'));
     await waitFor(() => {
       expect(screen.getByTestId('operator-erase-dialog')).toBeInTheDocument();
     });
     expect(screen.getByTestId('operator-erase-confirm')).toBeDisabled();
-    await fireEvent.input(screen.getByTestId('operator-erase-username-input'), {
-      target: { value: otherUsername },
-    });
+    await typeInto('operator-erase-username-input', otherUsername);
     expect(screen.getByTestId('operator-erase-confirm')).toBeEnabled();
     await fireEvent.click(screen.getByTestId('operator-erase-confirm'));
     await waitFor(() => {
@@ -150,20 +149,7 @@ describe('OperatorAdminPage', () => {
     const { world, readerId, backend, api, store } = await setupOperatorPage(true);
     expect(store.status).toBe('ready');
 
-    render(OperatorAdminPage, {
-      props: {
-        store,
-        username: 'hana',
-        locale: 'en',
-        timeZone: 'UTC',
-        homeHref: '/',
-        onGoHome: vi.fn(),
-        onConfirmPassword: async (password: string) => {
-          await backend.confirmPassword(password);
-          await store.afterStepUpConfirmed();
-        },
-      },
-    });
+    showPage({ backend, store });
 
     const listAuditSpy = vi.spyOn(api, 'listAudit');
     const listPrivilegesSpy = vi.spyOn(api, 'listPrivileges');
@@ -198,9 +184,7 @@ describe('OperatorAdminPage', () => {
     await waitFor(() => {
       expect(screen.getByTestId('operator-step-up-dialog')).toBeInTheDocument();
     });
-    await fireEvent.input(screen.getByTestId('operator-step-up-password'), {
-      target: { value: 'operator-pass-1234' },
-    });
+    await typeInto('operator-step-up-password', 'operator-pass-1234');
     await fireEvent.submit(screen.getByTestId('operator-step-up-form'));
     await waitFor(() => {
       expect(screen.queryByTestId('operator-step-up-dialog')).toBeNull();
@@ -238,9 +222,7 @@ describe('OperatorAdminPage', () => {
     await waitFor(() => {
       expect(screen.getByTestId('operator-step-up-dialog')).toBeInTheDocument();
     });
-    await fireEvent.input(screen.getByTestId('operator-step-up-password'), {
-      target: { value: 'operator-pass-1234' },
-    });
+    await typeInto('operator-step-up-password', 'operator-pass-1234');
     await fireEvent.submit(screen.getByTestId('operator-step-up-form'));
     await waitFor(() => {
       expect(screen.queryByTestId('operator-step-up-dialog')).toBeNull();
@@ -251,20 +233,7 @@ describe('OperatorAdminPage', () => {
   it('surfaces initial Tab 3 & Tab 4 load errors instead of empty state and retries cleanly', async () => {
     const { backend, api, store } = await setupOperatorPage(true);
 
-    render(OperatorAdminPage, {
-      props: {
-        store,
-        username: 'hana',
-        locale: 'en',
-        timeZone: 'UTC',
-        homeHref: '/',
-        onGoHome: vi.fn(),
-        onConfirmPassword: async (password: string) => {
-          await backend.confirmPassword(password);
-          await store.afterStepUpConfirmed();
-        },
-      },
-    });
+    showPage({ backend, store });
 
     vi.spyOn(api, 'listAudit').mockRejectedValueOnce(new BackendError(500));
     vi.spyOn(api, 'listDestructions').mockRejectedValueOnce(new BackendError(500));
@@ -308,28 +277,13 @@ describe('OperatorAdminPage', () => {
       downloadedNames.push(this.download);
     });
 
-    render(OperatorAdminPage, {
-      props: {
-        store,
-        username: 'hana',
-        locale: 'en',
-        timeZone: 'UTC',
-        homeHref: '/',
-        onGoHome: vi.fn(),
-        onConfirmPassword: async (password: string) => {
-          await backend.confirmPassword(password);
-          await store.afterStepUpConfirmed();
-        },
-      },
-    });
+    showPage({ backend, store });
 
     await fireEvent.click(screen.getByTestId('operator-tab-subjects'));
     await fireEvent.input(await screen.findByTestId('operator-search-query'), {
       target: { value: 'example.com' },
     });
-    await fireEvent.input(screen.getByTestId('operator-search-reason'), {
-      target: { value: 'PIPA multi-subject check' },
-    });
+    await typeInto('operator-search-reason', 'PIPA multi-subject check');
     await fireEvent.click(screen.getByTestId('operator-search-submit'));
     await waitFor(() => {
       expect(screen.getAllByTestId('operator-search-result').length).toBeGreaterThanOrEqual(3);
@@ -356,9 +310,7 @@ describe('OperatorAdminPage', () => {
       return pendingExport.promise;
     });
 
-    await fireEvent.input(screen.getByTestId('operator-action-reason'), {
-      target: { value: 'PIPA Art. 35 request for minjun' },
-    });
+    await typeInto('operator-action-reason', 'PIPA Art. 35 request for minjun');
     await fireEvent.click(screen.getByTestId('operator-action-export'));
 
     // Switch to Subject B (seoyeon) while Subject A's export is still in flight.
@@ -380,16 +332,12 @@ describe('OperatorAdminPage', () => {
     expect(screen.queryByTestId('operator-action-status')).toBeNull();
 
     // EraseUserDialog resets typed username on Cancel AND on Back (closeOnBack).
-    await fireEvent.input(screen.getByTestId('operator-action-reason'), {
-      target: { value: 'PIPA Art. 36 erasure test' },
-    });
+    await typeInto('operator-action-reason', 'PIPA Art. 36 erasure test');
     await fireEvent.click(screen.getByTestId('operator-action-erase'));
     await waitFor(() => {
       expect(screen.getByTestId('operator-erase-dialog')).toBeInTheDocument();
     });
-    await fireEvent.input(screen.getByTestId('operator-erase-username-input'), {
-      target: { value: 'seoyeon' },
-    });
+    await typeInto('operator-erase-username-input', 'seoyeon');
     expect(screen.getByTestId('operator-erase-confirm')).toBeEnabled();
 
     // Cancel and reopen -> must start empty and disabled.
@@ -406,9 +354,7 @@ describe('OperatorAdminPage', () => {
     expect(screen.getByTestId('operator-erase-confirm')).toBeDisabled();
 
     // Type again, dismiss via Back (closeOnBack), reopen -> must start empty and disabled.
-    await fireEvent.input(screen.getByTestId('operator-erase-username-input'), {
-      target: { value: 'seoyeon' },
-    });
+    await typeInto('operator-erase-username-input', 'seoyeon');
     expect(screen.getByTestId('operator-erase-confirm')).toBeEnabled();
     history.back();
     await waitFor(() => {
@@ -441,9 +387,7 @@ describe('OperatorAdminPage', () => {
     await waitFor(() => {
       expect(screen.getByTestId('operator-step-up-dialog')).toBeInTheDocument();
     });
-    await fireEvent.input(screen.getByTestId('operator-step-up-password'), {
-      target: { value: 'operator-pass-1234' },
-    });
+    await typeInto('operator-step-up-password', 'operator-pass-1234');
     await fireEvent.submit(screen.getByTestId('operator-step-up-form'));
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('operator-step-up-submit')).toBeDisabled();
@@ -474,28 +418,13 @@ describe('OperatorAdminPage', () => {
   it('keeps EraseUserDialog open and surfaces API errors inline on erase failure, then succeeds on retry', async () => {
     const { backend, api, store, otherUsername } = await setupOperatorPage(true);
 
-    render(OperatorAdminPage, {
-      props: {
-        store,
-        username: 'hana',
-        locale: 'en',
-        timeZone: 'UTC',
-        homeHref: '/',
-        onGoHome: vi.fn(),
-        onConfirmPassword: async (password: string) => {
-          await backend.confirmPassword(password);
-          await store.afterStepUpConfirmed();
-        },
-      },
-    });
+    showPage({ backend, store });
 
     await fireEvent.click(screen.getByTestId('operator-tab-subjects'));
     await fireEvent.input(await screen.findByTestId('operator-search-query'), {
       target: { value: otherUsername },
     });
-    await fireEvent.input(screen.getByTestId('operator-search-reason'), {
-      target: { value: 'PIPA Art. 36 erasure error test' },
-    });
+    await typeInto('operator-search-reason', 'PIPA Art. 36 erasure error test');
     await fireEvent.click(screen.getByTestId('operator-search-submit'));
     await waitFor(() => {
       expect(screen.getByTestId('operator-subject-card')).toBeInTheDocument();
@@ -505,16 +434,12 @@ describe('OperatorAdminPage', () => {
       new BackendError(409, { reason: 'last_admin' }),
     );
 
-    await fireEvent.input(screen.getByTestId('operator-action-reason'), {
-      target: { value: 'Immediate erasure attempt' },
-    });
+    await typeInto('operator-action-reason', 'Immediate erasure attempt');
     await fireEvent.click(screen.getByTestId('operator-action-erase'));
     await waitFor(() => {
       expect(screen.getByTestId('operator-erase-dialog')).toBeInTheDocument();
     });
-    await fireEvent.input(screen.getByTestId('operator-erase-username-input'), {
-      target: { value: otherUsername },
-    });
+    await typeInto('operator-erase-username-input', otherUsername);
     await fireEvent.click(screen.getByTestId('operator-erase-confirm'));
 
     // Dialog stays open and surfaces the localized problem message inside the dialog.
@@ -536,20 +461,7 @@ describe('OperatorAdminPage', () => {
   it('keeps all 8 tab panels mounted so typed statutory drafts survive tab switches and every aria-controls target exists', async () => {
     const { backend, store } = await setupOperatorPage(true);
 
-    render(OperatorAdminPage, {
-      props: {
-        store,
-        username: 'hana',
-        locale: 'en',
-        timeZone: 'UTC',
-        homeHref: '/',
-        onGoHome: vi.fn(),
-        onConfirmPassword: async (password: string) => {
-          await backend.confirmPassword(password);
-          await store.afterStepUpConfirmed();
-        },
-      },
-    });
+    showPage({ backend, store });
 
     // Every tab button's aria-controls resolves to a mounted tabpanel with tabindex="0".
     const tabs = screen
@@ -575,9 +487,7 @@ describe('OperatorAdminPage', () => {
     await fireEvent.input(await screen.findByTestId('operator-search-query'), {
       target: { value: 'minjun@example.com' },
     });
-    await fireEvent.input(screen.getByTestId('operator-search-reason'), {
-      target: { value: 'PIPA Art. 35 verification draft' },
-    });
+    await typeInto('operator-search-reason', 'PIPA Art. 35 verification draft');
 
     await fireEvent.click(screen.getByTestId('operator-tab-registers'));
     expect(subjectsPanel).toHaveAttribute('hidden');

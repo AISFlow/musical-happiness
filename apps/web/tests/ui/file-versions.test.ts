@@ -4,7 +4,7 @@
  * do with one; and what it says when a write was refused.
  */
 import { cleanup, render, screen, within } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import FileVersions from '$lib/components/file-viewer/FileVersions.svelte';
 import type { WriteRefusal } from '$lib/file-viewer/lease.svelte.ts';
@@ -69,7 +69,17 @@ async function shown(source = sourceOf(), shownVersion = 3) {
   return { list, calls, rows, rerender };
 }
 
-afterEach(cleanup);
+// The versions are of January 2026, and a day of another year is shown with its year: the year
+// the tests run in is held, and only the date, so the timers `vi.waitFor` runs on stay real.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.UTC(2026, 5, 15, 12));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 /** The three rows of the list. */
 function three(rows: HTMLElement[]): [HTMLElement, HTMLElement, HTMLElement] {

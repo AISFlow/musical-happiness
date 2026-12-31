@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { expect, test } from '@playwright/test';
 import { assertNoBrowserErrors, browserErrors } from './browser-errors.ts';
+import { attachNetworkWatchers } from './network.ts';
 
 interface Entry {
   id: string;
@@ -24,6 +25,7 @@ if (stories.length === 0) throw new Error('The built Storybook contains no stori
 for (const story of stories) {
   test(story.id, async ({ page }, info) => {
     const errors = browserErrors(page);
+    const { settled } = attachNetworkWatchers(page);
     const korean = info.project.name === 'ko-dark-390';
     const globals = korean ? 'locale:ko;theme:dark' : 'locale:en;theme:light';
     await page.goto(`iframe.html?id=${story.id}&viewMode=story&globals=${globals}`);
@@ -33,7 +35,9 @@ for (const story of stories) {
     await expect(page.locator('html')).toHaveClass(korean ? /dark/ : /^(?!.*\bdark\b)/);
     await expect(page.locator('#storybook-root')).not.toBeEmpty();
     await expect(page.locator('body')).not.toHaveClass(/sb-show-errordisplay/);
-    await page.waitForLoadState('networkidle');
+    // Every request the story began has ended: its chunks, its fonts, its pictures. What comes
+    // of them late is the errors' to tell, in the time they are watched below.
+    await settled();
     await page.evaluate(() => document.fonts.ready);
     await expect(page.locator('.doc-diagram[data-state="pending"]')).toHaveCount(0);
     await assertNoBrowserErrors(errors, story.id);

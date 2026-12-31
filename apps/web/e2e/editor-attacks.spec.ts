@@ -24,6 +24,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type * as MathModule from '../src/lib/editor/math.ts';
 
 import { diagramBody, openCardWithBody } from './embeds.support.ts';
+import { heardOut } from './shell.support.ts';
 
 const EVIL = 'https://evil.example';
 
@@ -370,8 +371,7 @@ async function paste(editor: Locator, markup: string): Promise<void> {
 
 /** Lets anything that was set in motion ask for something, then holds that nothing did. */
 async function nothingAskedOrRan(page: Page, requests: string[]): Promise<void> {
-  await page.waitForLoadState('networkidle');
-  await page.waitForTimeout(250);
+  await heardOut(page);
   expect(requests).toEqual([]);
   await pageIsWhole(page);
 }
@@ -433,7 +433,7 @@ test.describe('a hostile diagram', () => {
       await expect(body.locator('.doc-diagram').getByRole('note')).toHaveText(
         'This diagram is too long to draw.',
       );
-      await page.waitForLoadState('networkidle');
+      await heardOut(page);
     }
     // Refused by its length alone: the library itself was never fetched.
     expect(requests.filter((url) => url.includes('mermaid'))).toEqual([]);

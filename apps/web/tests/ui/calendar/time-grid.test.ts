@@ -34,6 +34,39 @@ afterEach(() => {
   cleanup();
 });
 
+/**
+ * What a grid of a board's cards over `days` is given: the times of one day, the first of the
+ * days today and chosen, used with a mouse by one who may edit. A test adds what it looks at.
+ */
+function gridOf(
+  board: Awaited<ReturnType<typeof makeDatedBoard>>['board'],
+  days: CalendarDate[],
+  nowMs: number,
+  regional: Regional = SEOUL,
+) {
+  const [today] = days;
+  if (!today) throw new Error('a grid of no days');
+  const placed = new Placed(board.realCards, DUE, regional, 'en-US', days);
+  return {
+    days,
+    scale: 'day-time' as const,
+    narrow: false,
+    placed,
+    layout: buildTimeGridLayout(board.realCards, placed.spans, DUE, days, regional.timeZone),
+    today,
+    selected: today,
+    nowMs,
+    finger: false,
+    editable: true,
+    board,
+    cardHref: (id: string) => `#${id}`,
+    onOpenCard: vi.fn(),
+    onselect: vi.fn(),
+    onmoveDay: vi.fn(),
+    onscale: vi.fn(),
+  };
+}
+
 describe('TimeGrid component', () => {
   it('renders 24 hours, initializes scroll to 08:00, pins all-day cards, packs overlapping timed cards, and draws the live now line', async () => {
     const { board } = await makeDatedBoard();
@@ -49,27 +82,12 @@ describe('TimeGrid component', () => {
     if (!extra) throw new Error('card not created');
 
     const days = [day('2026-11-10'), day('2026-11-11'), day('2026-11-12')];
-    const placed = new Placed(board.realCards, DUE, SEOUL, 'en-US', days);
-    const layout = buildTimeGridLayout(board.realCards, placed.spans, DUE, days, SEOUL.timeZone);
     const onCreateTime = vi.fn<(date: CalendarDate, value: DateValue) => void>();
 
     render(TimeGrid, {
-      days,
+      ...gridOf(board, days, at('Asia/Seoul', 2026, 11, 10, 14, 25)),
       scale: 'week-time',
       narrow: true,
-      placed,
-      layout,
-      today: day('2026-11-10'),
-      selected: day('2026-11-10'),
-      nowMs: at('Asia/Seoul', 2026, 11, 10, 14, 25),
-      finger: false,
-      editable: true,
-      board,
-      cardHref: (id) => `#${id}`,
-      onOpenCard: vi.fn(),
-      onselect: vi.fn(),
-      onmoveDay: vi.fn(),
-      onscale: vi.fn(),
       onCreateTime,
     });
 
@@ -116,27 +134,11 @@ describe('TimeGrid component', () => {
   it('hides resize handles and ignores empty slot clicks when read-only', async () => {
     const { board } = await makeDatedBoard();
     const days = [day('2026-11-10')];
-    const placed = new Placed(board.realCards, DUE, SEOUL, 'en-US', days);
-    const layout = buildTimeGridLayout(board.realCards, placed.spans, DUE, days, SEOUL.timeZone);
     const onCreateTime = vi.fn();
 
     render(TimeGrid, {
-      days,
-      scale: 'day-time',
-      narrow: false,
-      placed,
-      layout,
-      today: day('2026-11-10'),
-      selected: day('2026-11-10'),
-      nowMs: at('Asia/Seoul', 2026, 11, 10, 10, 0),
-      finger: false,
+      ...gridOf(board, days, at('Asia/Seoul', 2026, 11, 10, 10, 0)),
       editable: false,
-      board,
-      cardHref: (id) => `#${id}`,
-      onOpenCard: vi.fn(),
-      onselect: vi.fn(),
-      onmoveDay: vi.fn(),
-      onscale: vi.fn(),
       onCreateTime,
     });
 
@@ -157,26 +159,10 @@ describe('TimeGrid component', () => {
     const beta = board.realCards.find((c) => c.title === 'Beta');
     if (!beta) throw new Error('Beta missing');
     const days = [day('2026-11-10')];
-    const placed = new Placed(board.realCards, DUE, SEOUL, 'en-US', days);
-    const layout = buildTimeGridLayout(board.realCards, placed.spans, DUE, days, SEOUL.timeZone);
+    const given = gridOf(board, days, at('Asia/Seoul', 2026, 11, 10, 10, 0));
 
     const view = render(TimeGrid, {
-      days,
-      scale: 'day-time',
-      narrow: false,
-      placed,
-      layout,
-      today: day('2026-11-10'),
-      selected: day('2026-11-10'),
-      nowMs: at('Asia/Seoul', 2026, 11, 10, 10, 0),
-      finger: false,
-      editable: true,
-      board,
-      cardHref: (id) => `#${id}`,
-      onOpenCard: vi.fn(),
-      onselect: vi.fn(),
-      onmoveDay: vi.fn(),
-      onscale: vi.fn(),
+      ...given,
       preview: {
         kind: 'move',
         id: beta.id,
@@ -197,22 +183,7 @@ describe('TimeGrid component', () => {
 
     // Resizing an overnight continuation segment to 00:00 renders `00:00` cleanly.
     await view.rerender({
-      days,
-      scale: 'day-time',
-      narrow: false,
-      placed,
-      layout,
-      today: day('2026-11-10'),
-      selected: day('2026-11-10'),
-      nowMs: at('Asia/Seoul', 2026, 11, 10, 10, 0),
-      finger: false,
-      editable: true,
-      board,
-      cardHref: (id) => `#${id}`,
-      onOpenCard: vi.fn(),
-      onselect: vi.fn(),
-      onmoveDay: vi.fn(),
-      onscale: vi.fn(),
+      ...given,
       preview: {
         kind: 'resize',
         id: beta.id,
@@ -243,33 +214,8 @@ describe('TimeGrid component', () => {
 
     const nyRegional: Regional = { timeZone: 'America/New_York', weekStart: 7, hourCycle: 'h23' };
     const days = [day('2026-11-01')];
-    const placed = new Placed(board.realCards, DUE, nyRegional, 'en-US', days);
-    const layout = buildTimeGridLayout(
-      board.realCards,
-      placed.spans,
-      DUE,
-      days,
-      nyRegional.timeZone,
-    );
 
-    render(TimeGrid, {
-      days,
-      scale: 'day-time',
-      narrow: false,
-      placed,
-      layout,
-      today: day('2026-11-01'),
-      selected: day('2026-11-01'),
-      nowMs: Date.UTC(2026, 10, 1, 14, 0),
-      finger: false,
-      editable: true,
-      board,
-      cardHref: (id) => `#${id}`,
-      onOpenCard: vi.fn(),
-      onselect: vi.fn(),
-      onmoveDay: vi.fn(),
-      onscale: vi.fn(),
-    });
+    render(TimeGrid, gridOf(board, days, Date.UTC(2026, 10, 1, 14, 0), nyRegional));
 
     const blockEl = document.querySelector<HTMLElement>(`[data-time-block="${repeated.id}"]`);
     if (!blockEl) throw new Error('missing repeated block');
@@ -305,27 +251,10 @@ describe('TimeGrid component', () => {
     if (!first || !second) throw new Error('cards not created');
 
     const days = [day('2026-11-11')];
-    const placed = new Placed(board.realCards, DUE, SEOUL, 'en-US', days);
-    const layout = buildTimeGridLayout(board.realCards, placed.spans, DUE, days, SEOUL.timeZone);
     const onChangeDate = vi.fn();
 
     render(TimeGrid, {
-      days,
-      scale: 'day-time',
-      narrow: false,
-      placed,
-      layout,
-      today: day('2026-11-11'),
-      selected: day('2026-11-11'),
-      nowMs: at('Asia/Seoul', 2026, 11, 11, 8, 0),
-      finger: false,
-      editable: true,
-      board,
-      cardHref: (id) => `#${id}`,
-      onOpenCard: vi.fn(),
-      onselect: vi.fn(),
-      onmoveDay: vi.fn(),
-      onscale: vi.fn(),
+      ...gridOf(board, days, at('Asia/Seoul', 2026, 11, 11, 8, 0)),
       onChangeDate,
     });
 
