@@ -5,7 +5,7 @@
  * finds nothing to change it with.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import CanvasView from '$lib/features/canvas/CanvasView.svelte';
 import { FirstTouch } from '$lib/features/canvas/first-touch.ts';
@@ -217,6 +217,10 @@ async function drag(from: keyof typeof PLACES, to?: keyof typeof PLACES) {
 const tell = (type: string, pointerId: number) =>
   fireEvent(window, new PointerEvent(type, { pointerId }));
 const cancel = (pointerId: number) => tell('pointercancel', pointerId);
+const pressOn = (target: EventTarget) =>
+  target.dispatchEvent(
+    new PointerEvent('pointerdown', { pointerId: 1, isPrimary: true, bubbles: true }),
+  );
 
 /** Notes at `PLACES`. */
 const notesInARow = () => {
@@ -261,20 +265,49 @@ it('ends no arrow when a pointer that only clicked a handle is cancelled later',
   await openCanvas({ canvasItems: notesInARow() });
   const released = vi.fn();
   document.addEventListener('touchend', released);
-  const press = () =>
-    handle('a', 'right').dispatchEvent(
-      new PointerEvent('pointerdown', { pointerId: 1, isPrimary: true, bubbles: true }),
-    );
-  press();
+  onTestFinished(() => {
+    document.removeEventListener('touchend', released);
+  });
+  pressOn(handle('a', 'right'));
   await tell('pointerup', 1);
   await cancel(1);
   expect(released).not.toHaveBeenCalled();
   // Still down as another is lifted: the arrow it may have begun is ended.
-  press();
+  pressOn(handle('a', 'right'));
   await tell('pointerup', 2);
   await cancel(1);
   expect(released).toHaveBeenCalledOnce();
-  document.removeEventListener('touchend', released);
+});
+
+it.each([
+  ['is lifted', () => tell('pointerup', 1)],
+  ['is cancelled', () => cancel(1)],
+  [
+    'is cancelled once the canvas is gone',
+    () => {
+      cleanup();
+      return cancel(1);
+    },
+  ],
+  ['presses elsewhere', () => pressOn(screen.getByTestId('canvas-surface'))],
+] as const)('hears no more of a pressed handle once its pointer %s', async (_, end) => {
+  await openCanvas({ canvasItems: notesInARow() });
+  const heard = new Set<unknown>();
+  const add = vi.spyOn(window, 'addEventListener');
+  const remove = vi.spyOn(window, 'removeEventListener');
+  onTestFinished(() => {
+    add.mockRestore();
+    remove.mockRestore();
+  });
+  pressOn(handle('a', 'right'));
+  for (const [type, listener] of add.mock.calls) {
+    if (type === 'pointerup' || type === 'pointercancel') heard.add(listener);
+  }
+  expect(heard.size).toBe(1);
+  remove.mockClear();
+  await end();
+  const dropped = remove.mock.calls.filter(([, listener]) => heard.has(listener));
+  expect(new Set(dropped.map(([type]) => type))).toEqual(new Set(['pointerup', 'pointercancel']));
 });
 
 it.each([
@@ -293,6 +326,9 @@ it.each([
   const pressed = vi.fn();
   made.addEventListener('pointerdown', pressed);
   const event = new PointerEvent('pointerdown', { pointerType: 'touch', pointerId: 7 });
+  onTestFinished(() => {
+    canvas.remove();
+  });
   canvas.dispatchEvent(event);
   const down = () => {
     new FirstTouch().down(event);
@@ -301,5 +337,4 @@ it.each([
   else expect(down).toThrow(error);
   expect(pressed).toHaveBeenCalledOnce();
   expect(capture).toHaveBeenCalledExactlyOnceWith(7);
-  canvas.remove();
 });

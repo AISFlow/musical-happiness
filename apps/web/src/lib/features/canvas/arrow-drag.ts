@@ -9,6 +9,9 @@ import type { Whiteboard } from './whiteboard.svelte.ts';
 /** A place in the window. */
 type Place = Pick<MouseEvent, 'clientX' | 'clientY'>;
 
+/** What a pointer does last. */
+const ENDS = ['pointerup', 'pointercancel'] as const;
+
 export class ArrowDrag {
   readonly #whiteboard: Whiteboard;
   readonly #root: () => Element | undefined;
@@ -30,16 +33,22 @@ export class ArrowDrag {
   }
 
   pressed({ pointerId, target }: PointerEvent): void {
-    const onHandle = target instanceof Element && target.closest('.svelte-flow__handle');
-    this.#by = onHandle ? pointerId : undefined;
-    if (onHandle) window.addEventListener('pointerup', this.#lifted, true);
+    this.#forget();
+    if (!(target instanceof Element && target.closest('.svelte-flow__handle'))) return;
+    this.#by = pointerId;
+    // Heard here, after the canvas: it may be gone by then, and tell nothing.
+    for (const end of ENDS) window.addEventListener(end, this.#over);
   }
 
-  /** A press that began no arrow is told of nowhere else: once lifted, none of it can be cancelled. */
-  readonly #lifted = ({ pointerId }: PointerEvent): void => {
-    if (pointerId === this.#by) this.#by = undefined;
-    if (this.#by === undefined) window.removeEventListener('pointerup', this.#lifted, true);
+  /** A press that began no arrow is told of nowhere else: once over, none of it can be cancelled. */
+  readonly #over = ({ pointerId }: PointerEvent): void => {
+    if (pointerId === this.#by) this.#forget();
   };
+
+  #forget(): void {
+    this.#by = undefined;
+    for (const end of ENDS) window.removeEventListener(end, this.#over);
+  }
 
   readonly #clicked = (): void => {
     const joined = this.#joined;
@@ -53,7 +62,8 @@ export class ArrowDrag {
    * what lies there.
    */
   readonly #ended: OnConnectEnd = (event, { isValid, fromNode, toNode }) => {
-    this.#by = this.#joined = undefined;
+    this.#forget();
+    this.#joined = undefined;
     const { clientX, clientY } =
       'changedTouches' in event ? (event.changedTouches[0] ?? {}) : event;
     if (!fromNode || clientX === undefined || clientY === undefined) return;
@@ -78,7 +88,7 @@ export class ArrowDrag {
    */
   cancel({ pointerId }: PointerEvent): void {
     if (pointerId !== this.#by) return;
-    this.#by = undefined;
+    this.#forget();
     // No `TouchEvent`: Safari and Firefox on a desktop have none.
     document.dispatchEvent(new Event('touchend'));
   }
