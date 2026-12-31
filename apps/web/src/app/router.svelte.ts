@@ -26,6 +26,9 @@ export interface RouterOptions {
   readonly memory?: boolean;
 }
 
+/** The address the history is on. */
+const written = (): string => `${location.pathname}${location.search}`;
+
 export class Router {
   readonly basePath: string;
   route = $state.raw<Route>(paths.NOWHERE);
@@ -60,7 +63,7 @@ export class Router {
   #cardFromBoard = false;
   /** Addresses that `go` has yet to write to the history, and the last of them. */
   #writes = 0;
-  #heading: string | undefined;
+  #heading = '';
   #currentEntryKey: string | undefined;
   #searchStampTimer: ReturnType<typeof setTimeout> | undefined;
   #searchStampPending: PendingSearchStamp | undefined;
@@ -74,11 +77,7 @@ export class Router {
       options?.initialRoute ?? paths.parseRoute(location.pathname, basePath, location.search);
     this.route = this.#captureTokens(initial, true);
     if (!this.#memory) {
-      this.#applySnapshot(
-        routeHistory.readRouteHistoryState(this.route, history.state, {
-          restoreDiaryOpenYear: false,
-        }),
-      );
+      this.#applySnapshot(routeHistory.readRouteHistoryState(this.route, history.state));
       this.#currentEntryKey = routeHistory.stampInitialHistoryEntry(this.route);
     }
   }
@@ -146,15 +145,33 @@ export class Router {
     this.diaryOpenYear = snapshot.diaryOpenYear;
   }
 
-  #patchCurrentState(patch: Record<string, unknown>, expectedPath?: string): void {
-    if (this.#memory) return;
-    const targetPath =
-      expectedPath ?? (this.#writes > 0 ? this.#heading : `${location.pathname}${location.search}`);
+  /** The address shown: the one the history is on, or on its way to. */
+  #address(): string {
+    return this.#writes > 0 ? this.#heading : written();
+  }
+
+  #patchCurrentState(patch: Record<string, unknown>, path = this.#address()): void {
     back.afterOwnSteps(() => {
-      if (targetPath !== undefined && `${location.pathname}${location.search}` !== targetPath) {
-        return;
-      }
-      routeHistory.safePatchCurrentHistoryState(patch);
+      if (written() === path) routeHistory.safePatchCurrentHistoryState(patch);
+    });
+  }
+
+  /** Patches the entry with what it does not hold yet: a browser limits how often it is written. */
+  #keepOnEntry(patch: Record<string, unknown>): void {
+    if (this.#memory) return;
+    const held = routeHistory.stateObject(history.state) ?? {};
+    const isHeld = Object.entries(patch).every(([key, value]) => held[key] === value);
+    if (this.#writes > 0 || !isHeld) this.#patchCurrentState(patch);
+  }
+
+  /** Writes the history at `path`, after the steps asked for before; `step` says when it did. */
+  #write(path: string, step: (wrote: () => void) => void): void {
+    this.#writes += 1;
+    this.#heading = path;
+    back.afterOwnSteps(() => {
+      step(() => {
+        this.#writes -= 1;
+      });
     });
   }
 
@@ -166,42 +183,21 @@ export class Router {
 
   /** Immediately writes any pending coalesced board search query onto the current history entry. */
   flushBoardSearch(immediate = false): void {
-    clearTimeout(this.#searchStampTimer);
-    this.#searchStampTimer = undefined;
     const pending = this.#searchStampPending;
-    this.#searchStampPending = undefined;
-    if (!pending || this.#memory) return;
+    this.#cancelBoardSearchStamp();
+    if (!pending) return;
     this.#deferredSearch.delete(pending.entryKey);
     const patch = routeHistory.boardSearchPatch(pending.search, pending.userId);
-    if (immediate) {
-      if (`${location.pathname}${location.search}` === pending.path) {
-        routeHistory.safePatchCurrentHistoryState(patch);
-      }
-      return;
-    }
-    this.#patchCurrentState(patch, pending.path);
+    if (!immediate) this.#patchCurrentState(patch, pending.path);
+    else if (written() === pending.path) routeHistory.safePatchCurrentHistoryState(patch);
   }
 
   /** Stamps the active workspace onto the current `/today` or `/me/time` history entry without pushing. */
   rememberHistoryWorkspace(workspaceId: string, userId?: string): void {
     if (this.route.kind !== 'todayHub' && this.route.kind !== 'meTime') return;
-    if (this.#memory) {
-      this.historyWorkspaceId = workspaceId;
-      this.historyWorkspaceUserId = userId;
-      return;
-    }
-    if (
-      this.#writes === 0 &&
-      this.historyWorkspaceId === workspaceId &&
-      this.historyWorkspaceUserId === userId &&
-      routeHistory.readStringField(history.state, routeHistory.WORKSPACE_STATE) === workspaceId &&
-      routeHistory.readStringField(history.state, routeHistory.WORKSPACE_USER_STATE) === userId
-    ) {
-      return;
-    }
     this.historyWorkspaceId = workspaceId;
     this.historyWorkspaceUserId = userId;
-    this.#patchCurrentState({
+    this.#keepOnEntry({
       [routeHistory.WORKSPACE_STATE]: workspaceId,
       [routeHistory.WORKSPACE_USER_STATE]: userId,
     });
@@ -216,8 +212,7 @@ export class Router {
     this.boardSearch = search;
     this.boardSearchUser = nextUser;
     if (this.#memory) return;
-    const path =
-      (this.#writes > 0 ? this.#heading : undefined) ?? `${location.pathname}${location.search}`;
+    const path = this.#address();
     const entryKey = this.#currentEntryKey ?? `path:${path}`;
     this.#searchStampPending = { entryKey, path, search, userId: nextUser };
     clearTimeout(this.#searchStampTimer);
@@ -229,29 +224,15 @@ export class Router {
   /** Records the earliest expanded year on the current diary history entry without pushing. */
   setDiaryReach(year: number | undefined): void {
     if (this.route.kind !== 'diary') return;
-    const next = routeHistory.normalizeDiaryReach(year);
-    if (this.diaryReach === next) return;
-    this.diaryReach = next;
-    this.#patchCurrentState({ [routeHistory.DIARY_REACH_STATE]: next });
+    this.diaryReach = routeHistory.normalizeDiaryReach(year);
+    this.#keepOnEntry({ [routeHistory.DIARY_REACH_STATE]: this.diaryReach });
   }
 
   /** Records an inline opened diary year on `history.state` (restored on `popstate` only). */
   setDiaryOpenYear(year: string | undefined): void {
     if (this.route.kind !== 'diary') return;
-    const next = routeHistory.normalizeDiaryYear(year);
-    if (this.#memory) {
-      this.diaryOpenYear = next;
-      return;
-    }
-    if (
-      this.#writes === 0 &&
-      this.diaryOpenYear === next &&
-      routeHistory.readYearField(history.state, routeHistory.DIARY_OPEN_YEAR_STATE) === next
-    ) {
-      return;
-    }
-    this.diaryOpenYear = next;
-    this.#patchCurrentState({ [routeHistory.DIARY_OPEN_YEAR_STATE]: next });
+    this.diaryOpenYear = routeHistory.normalizeDiaryYear(year);
+    this.#keepOnEntry({ [routeHistory.DIARY_OPEN_YEAR_STATE]: this.diaryOpenYear });
   }
 
   /** Starts following the back, forward, pagehide, and same-document fragment navigations. */
@@ -261,19 +242,15 @@ export class Router {
       if (this.#writes > 0) return;
       if (this.#searchStampPending) this.#deferredSearch.save(this.#searchStampPending);
       this.#cancelBoardSearchStamp();
-      const parsed = paths.parseRoute(location.pathname, this.basePath, location.search);
-      const next = this.#captureTokens(parsed);
+      const next = this.#captureTokens(
+        paths.parseRoute(location.pathname, this.basePath, location.search),
+      );
       const landedKey = routeHistory.readStringField(history.state, routeHistory.ENTRY_KEY_STATE);
       this.#currentEntryKey = landedKey;
       const snapshot = routeHistory.readRouteHistoryState(next, history.state, {
         restoreDiaryOpenYear: true,
       });
-      this.#deferredSearch.restoreFor(
-        next,
-        landedKey,
-        `${location.pathname}${location.search}`,
-        snapshot,
-      );
+      this.#deferredSearch.restoreFor(next, landedKey, written(), snapshot);
       this.#applySnapshot(snapshot);
       if (paths.sameRoute(next, this.route)) return;
       this.route = next;
@@ -290,15 +267,15 @@ export class Router {
     const offBeforeOverlayPush = back.onBeforeOverlayPush(() => {
       this.flushBoardSearch(true);
     });
-    window.addEventListener('popstate', onPopState);
-    window.addEventListener('hashchange', onHashChange);
-    window.addEventListener('pagehide', onPageHide);
+    const listening = new AbortController();
+    const { signal } = listening;
+    window.addEventListener('popstate', onPopState, { signal });
+    window.addEventListener('hashchange', onHashChange, { signal });
+    window.addEventListener('pagehide', onPageHide, { signal });
     return () => {
       this.#cancelBoardSearchStamp();
       offBeforeOverlayPush();
-      window.removeEventListener('popstate', onPopState);
-      window.removeEventListener('hashchange', onHashChange);
-      window.removeEventListener('pagehide', onPageHide);
+      listening.abort();
     };
   }
 
@@ -316,16 +293,7 @@ export class Router {
     this.#cancelBoardSearchStamp();
     this.#deferredSearch.clear();
     if (this.#memory) {
-      this.#applySnapshot({
-        workspaceId: undefined,
-        workspaceUserId: undefined,
-        cardDepth: 0,
-        cardFromBoard: false,
-        boardSearch: '',
-        boardSearchUser: undefined,
-        diaryReach: undefined,
-        diaryOpenYear: undefined,
-      });
+      this.#applySnapshot(routeHistory.readRouteHistoryState(paths.NOWHERE, null));
       this.route = this.#captureTokens(paths.settled(route));
       return;
     }
@@ -350,29 +318,22 @@ export class Router {
       this.route = next;
       return;
     }
-    const shown = this.#writes > 0 ? this.#heading : `${location.pathname}${location.search}`;
+    const shown = this.#address();
     if (path !== shown) {
       const replace = options.replace === true;
-      const entryKey = replace
-        ? (this.#currentEntryKey ?? routeHistory.nextEntryKey())
-        : routeHistory.nextEntryKey();
-      this.#currentEntryKey = entryKey;
+      const kept = replace ? this.#currentEntryKey : undefined;
+      const entryKey = (this.#currentEntryKey = kept ?? routeHistory.nextEntryKey());
       const nextState = routeHistory.buildRouteHistoryState(next, this.#snapshot(), entryKey);
-      this.#writes += 1;
-      this.#heading = path;
-      back.afterOwnSteps(() => {
+      this.#write(path, (wrote) => {
         const released = back.releaseOverlayEntries();
         const stepsToDrop = replace ? released : released - 1;
-        if (stepsToDrop > 0) {
-          back.stepBackThen(stepsToDrop, () => {
-            this.#writes -= 1;
-            history.replaceState(nextState, '', path);
-          });
-          return;
-        }
-        this.#writes -= 1;
-        if (replace || released > 0) history.replaceState(nextState, '', path);
-        else history.pushState(nextState, '', path);
+        const write = (): void => {
+          wrote();
+          if (replace || released > 0) history.replaceState(nextState, '', path);
+          else history.pushState(nextState, '', path);
+        };
+        if (stepsToDrop > 0) back.stepBackThen(stepsToDrop, write);
+        else write();
       });
     } else {
       const diaryPatch = routeHistory.samePathDiaryPatch(next, before, this.#snapshot(), options);
@@ -391,15 +352,12 @@ export class Router {
 
   openPage(pageId: string | undefined, options: { replace?: boolean } = {}): void {
     if (this.route.kind !== 'wiki') return;
-    this.go({ workspaceId: this.route.workspaceId, wikiId: this.route.wikiId, pageId }, options);
+    this.go({ ...this.route, pageId }, options);
   }
 
   openJournalEntry(entryId: string | undefined, options: { replace?: boolean } = {}): void {
     if (this.route.kind !== 'journal') return;
-    this.go(
-      { workspaceId: this.route.workspaceId, journalId: this.route.journalId, entryId },
-      options,
-    );
+    this.go({ ...this.route, entryId }, options);
   }
 
   openDay(
@@ -407,49 +365,31 @@ export class Router {
     options: { year?: string; reach?: number; replace?: boolean } = {},
   ): void {
     if (this.route.kind !== 'diary') return;
+    const { year, reach, replace } = options;
     this.go(
+      { ...this.route, monthDay, year },
       {
-        workspaceId: this.route.workspaceId,
-        diaryId: this.route.diaryId,
-        monthDay,
-        ...(options.year ? { year: options.year } : {}),
-      },
-      {
-        ...(options.replace !== undefined ? { replace: options.replace } : {}),
-        ...(options.reach !== undefined ? { diaryReach: options.reach } : {}),
+        ...(replace !== undefined ? { replace } : {}),
+        ...(reach !== undefined ? { diaryReach: reach } : {}),
       },
     );
   }
 
   openUnit(unitId: string | undefined, options: { replace?: boolean } = {}): void {
     if (this.route.kind !== 'course') return;
-    this.go(
-      { workspaceId: this.route.workspaceId, courseId: this.route.courseId, unitId },
-      options,
-    );
+    this.go({ ...this.route, unitId, courseTab: undefined }, options);
   }
 
   /** Switches the active tab of the course shown (`units` clears `?tab=`). */
   openCourseTab(tab: CourseTab, options: { meetingId?: string; replace?: boolean } = {}): void {
     if (this.route.kind !== 'course') return;
-    this.go(
-      {
-        workspaceId: this.route.workspaceId,
-        courseId: this.route.courseId,
-        unitId: this.route.unitId,
-        ...(tab === 'units' ? {} : { courseTab: tab }),
-        ...(tab === 'meetings' && options.meetingId ? { meetingId: options.meetingId } : {}),
-      },
-      options,
-    );
+    const courseTab = tab === 'units' ? undefined : tab;
+    this.go({ ...this.route, courseTab, meetingId: options.meetingId }, options);
   }
 
   openView(viewId: string): void {
-    if (this.route.kind === 'shared') {
-      this.go({ boardId: this.route.boardId, viewId, readToken: this.route.readToken });
-    } else if (this.route.kind === 'board') {
-      this.go({ workspaceId: this.route.workspaceId, boardId: this.route.boardId, viewId });
-    }
+    if (this.route.kind !== 'board' && this.route.kind !== 'shared') return;
+    this.go({ ...this.route, viewId, cardId: undefined });
   }
 
   openCard(cardId: string, options: { replace?: boolean } = {}): void {
@@ -475,26 +415,21 @@ export class Router {
       return;
     }
     const path = paths.routePath(withoutCard, this.basePath);
-    const entryKey = this.#currentEntryKey ?? routeHistory.nextEntryKey();
-    if (!fromBoard) this.#currentEntryKey = entryKey;
-    const nextState = fromBoard
-      ? null
-      : routeHistory.buildRouteHistoryState(withoutCard, this.#snapshot(), entryKey);
+    const entryKey = (this.#currentEntryKey ??= routeHistory.nextEntryKey());
+    const nextState = routeHistory.buildRouteHistoryState(withoutCard, this.#snapshot(), entryKey);
     this.route = withoutCard;
-    this.#writes += 1;
-    this.#heading = path;
-    back.afterOwnSteps(() => {
+    this.#write(path, (wrote) => {
       const steps =
         depth + Math.max(back.releaseOverlayEntries(), back.overlayDepth(history.state));
       if (fromBoard) {
-        this.#writes -= 1;
+        wrote();
         back.stepBack(steps);
-      } else {
-        back.stepBackThen(steps, () => {
-          this.#writes -= 1;
-          history.replaceState(nextState, '', path);
-        });
+        return;
       }
+      back.stepBackThen(steps, () => {
+        wrote();
+        history.replaceState(nextState, '', path);
+      });
     });
   }
 }

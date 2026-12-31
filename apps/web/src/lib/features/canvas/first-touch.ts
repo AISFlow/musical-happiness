@@ -21,6 +21,12 @@ function tell(made: Element, type: string, event: TouchEvent, changed: TouchList
   if (!made.dispatchEvent(new TouchEvent(type, init))) event.preventDefault();
 }
 
+/** What lies topmost at a place of the window, where that is within an element of the canvas. */
+function madeAt({ clientX, clientY }: { clientX: number; clientY: number }): Element | undefined {
+  const made = document.elementFromPoint(clientX, clientY);
+  return made && idOf(made) !== undefined ? made : undefined;
+}
+
 export class FirstTouch {
   /** What was made under the finger, until it is lifted. */
   #made: Element | undefined;
@@ -30,12 +36,17 @@ export class FirstTouch {
     this.#made = undefined;
     if (event.pointerType !== 'touch' || idOf(event.target) !== undefined) return;
     flushSync();
-    const made = document.elementFromPoint(event.clientX, event.clientY);
-    if (!made || idOf(made) === undefined) return;
+    const made = madeAt(event);
+    if (!made) return;
     event.stopPropagation();
-    made.setPointerCapture(event.pointerId);
     made.dispatchEvent(new PointerEvent(event.type, event));
     this.#made = made;
+    try {
+      made.setPointerCapture(event.pointerId);
+    } catch (error) {
+      // The browser refuses a pointer already gone; its pointerup or pointercancel follows.
+      if (!(error instanceof DOMException)) throw error;
+    }
   }
 
   /** An attachment of the canvas: what the finger does then goes to the element. */
@@ -49,10 +60,14 @@ export class FirstTouch {
   };
 
   readonly #touched = (event: TouchEvent): void => {
+    const [touch, second] = event.touches;
+    const isFirst = event.type === 'touchstart' && !second && idOf(event.target) === undefined;
+    // Not found at the press, or drawn anew since: it is looked for again, or the plane moves.
+    if (isFirst && touch && !this.#made?.isConnected) this.#made = madeAt(touch);
     const made = this.#made;
     // What the element is told passes here as well.
     if (!made || (event.target instanceof Node && made.contains(event.target))) return;
-    if (event.touches.length > 1) {
+    if (second) {
       this.#made = undefined;
       tell(made, 'touchcancel', event, event.touches);
       return;

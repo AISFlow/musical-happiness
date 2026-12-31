@@ -27,7 +27,6 @@
     SvelteFlow,
     type EdgeTypes,
     type NodeTypes,
-    type OnConnectEnd,
   } from '@xyflow/svelte';
   import { untrack } from 'svelte';
 
@@ -36,6 +35,7 @@
   import type { BoardView, Card } from '$lib/logic/wire.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
 
+  import { ArrowDrag } from './arrow-drag.ts';
   import ArrowHeads from './ArrowHeads.svelte';
   import { allInSight, CANVAS_ZOOM } from './canvas.ts';
   import { setCanvas, type CanvasContext } from './canvas-context.ts';
@@ -130,6 +130,11 @@
   const focus = new FocusSight(sight);
   const elements = new CanvasWindow({ ...sight, focused: () => focus.last });
   const area = new SelectionArea(whiteboard, () => shown);
+  const arrow = new ArrowDrag(
+    whiteboard,
+    () => root,
+    (place, hit) => elements.at(onScreen(place), idOf(hit))[0],
+  );
   const touch = new FirstTouch();
   $effect(() => elements.follow());
   $effect(elements.rest);
@@ -197,25 +202,6 @@
     void addCard(toPlane(shown, onScreen(event)));
   }
 
-  /** An arrow is being dragged: where it is let go draws it, not the `onconnect` before. */
-  let dragged = false;
-
-  /**
-   * An arrow let go leads to the handle Svelte Flow brought it to, one within 32 pixels, or
-   * else to the element it is let go over: never under a button or beside the canvas, where
-   * nobody sees what lies there. One made by two clicks is not let go: `onconnect` draws it.
-   */
-  const onconnectend: OnConnectEnd = (event, { isValid, fromNode, toNode }) => {
-    dragged = false;
-    const { clientX, clientY } =
-      'changedTouches' in event ? (event.changedTouches[0] ?? {}) : event;
-    if (!fromNode || clientX === undefined || clientY === undefined) return;
-    const hit = document.elementFromPoint(clientX, clientY);
-    if (!root?.querySelector('.svelte-flow__pane')?.contains(hit)) return;
-    const to = (isValid && toNode?.id) || elements.at(onScreen({ clientX, clientY }), idOf(hit))[0];
-    if (to && whiteboard.boxes.has(to)) void whiteboard.connect(fromNode.id, to);
-  };
-
   /** What is under the pointer is made before it is pressed, and held on to while it is. */
   function onpointermove(event: PointerEvent): void {
     area.move(onScreen(event), event.pointerId);
@@ -230,6 +216,7 @@
     const selects = writes && event.button === 0 && (event.shiftKey || onPlane);
     area.pressed(toPlane(shown, onScreen(event)), selects ? pointerId : undefined);
     elements.press(onScreen(event), idOf(event.target));
+    arrow.pressed(event);
     touch.down(event);
   }
 
@@ -241,6 +228,7 @@
   function onpointercancel(event: PointerEvent): void {
     elements.release();
     area.cancel(event);
+    arrow.cancel(event);
   }
 
   /** Opens the element `id` of `target`, or lets its words be written. */
@@ -320,11 +308,7 @@
     onedgeschange={(changes) => {
       if (!area.drawn) whiteboard.edgesChanged(changes);
     }}
-    onconnectstart={() => (dragged = true)}
-    onconnect={({ source, target }) => {
-      if (!dragged) void whiteboard.connect(source, target);
-    }}
-    {onconnectend}
+    {...arrow.heard}
     {nodeTypes}
     {edgeTypes}
     minZoom={presenting.zoom.min}
@@ -417,9 +401,7 @@
       {middle}
       onAddCard={() => void addCard(middle())}
       onPresent={present}
-      onLaidOut={() => {
-        fit();
-      }}
+      onLaidOut={fit}
     />
     <SelectionBar />
   </div>

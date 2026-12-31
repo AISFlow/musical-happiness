@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GOALS } from '$lib/api/contract-bounds.ts';
 import GoalCheckins from '$lib/features/goals/GoalCheckins.svelte';
 import GoalsWorkspace from '$lib/features/goals/GoalsWorkspace.svelte';
-import { LINKED_CARDS, LinkedBoards } from '$lib/features/goals/linked-boards.svelte.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { CalendarDate } from '$lib/logic/dates.ts';
 import { displayCalendarDate } from '$lib/logic/format.ts';
@@ -23,24 +22,14 @@ import GoalsPage from '../../../src/app/GoalsPage.svelte';
 import { Router } from '../../../src/app/router.svelte.ts';
 import { settle } from '../../state/support.ts';
 import { makeToday } from '../today/support.ts';
+import { BOARD, byHand, card, CARDS, DAY } from './support.ts';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
-const DAY = { today: '2026-12-06' as CalendarDate, timeZone: 'Asia/Seoul' };
 const TEN = { startDate: '2026-12-01', dueDate: '2026-12-10' };
-const BOARD = {
-  id: 'b1',
-  title: 'Secret launch',
-  kind: 'board',
-  visibility: 'open',
-  doneWhen: { kind: 'checkbox', propertyId: 'ok' },
-  dueDatePropertyId: 'due',
-  cardProperties: [
-    { id: 'ok', name: 'Done', type: 'checkbox', options: [] },
-    { id: 'due', name: 'Due', type: 'date', options: [] },
-  ],
-  permissions: { canEdit: false },
-};
 const KR = {
   id: 'k1',
   title: 'Cards shipped',
@@ -84,13 +73,6 @@ function goal(id: string, percent: number, change: Partial<Goal> = TEN, linked =
   };
 }
 
-const card = (due: string, done = false) => ({
-  id: due,
-  title: 'One',
-  fields: { properties: { due: { from: due }, ...(done && { ok: 'true' }) } },
-});
-const CARDS = [card('2026-12-01'), card('2026-12-20'), card('2026-12-02', true)];
-
 /** Two check-ins a week apart, the later one yesterday: 20 points of progress between them. */
 const HISTORY: GoalProgressPoint[] = [
   { postedAt: Date.UTC(2026, 10, 28, 3), progressPercent: 5, status: 'on_track' },
@@ -115,7 +97,7 @@ function apiOf(views: GoalView[], postCheckin = vi.fn()): GoalsApi {
 function open(
   views: GoalView[],
   goalId?: string,
-  cards = vi.fn(() => Promise.resolve(CARDS)),
+  cards: ReturnType<typeof byHand>['cards'] = () => Promise.resolve(CARDS),
   board: object = BOARD,
 ) {
   const [postCheckin, report] = [vi.fn(() => Promise.resolve()), vi.fn()];
@@ -145,8 +127,8 @@ function open(
     onOpenContainer: vi.fn(),
   };
   const { rerender } = render(GoalsWorkspace, props);
-  const go = (id: string) => rerender({ ...props, goalId: id });
-  return { go, postCheckin, report };
+  const go = (id?: string) => rerender({ ...props, goalId: id });
+  return { api, go, postCheckin, report };
 }
 
 const cardsShown = () =>
@@ -231,36 +213,23 @@ describe('the forecast of a goal', () => {
 describe('the boards of a goal', () => {
   it('are counted: how many cards, done and late, and named in no link', async () => {
     open([goal('one', 25, TEN, true)], 'one');
-    const linked = await screen.findByTestId('goal-linked');
-    await waitFor(() => {
-      expect(linked).toHaveTextContent(m.goal_linked_done({ done: 1, total: 3, percent: 33 }));
-    });
+    await screen.findByText(m.goal_linked_done({ done: 1, total: 3, percent: 33 }));
+    const linked = screen.getByTestId('goal-linked');
     expect(linked).toHaveTextContent(m.goal_linked_overdue({ count: 1 }));
     expect(within(linked).queryByRole('link')).toBeNull();
   });
 
   it('are dropped when they are answered after the reader went to another goal', async () => {
-    const answers: ((cards: typeof CARDS) => void)[] = [];
-    const signals: AbortSignal[] = [];
-    const cards = vi.fn((_id?: string, bounds?: { signal: AbortSignal }) => {
-      if (bounds) signals.push(bounds.signal);
-      return new Promise<typeof CARDS>((resolve) => answers.push(resolve));
-    });
+    const { answers, asked, bounds, cards } = byHand();
     const views = [goal('one', 25, TEN, true), goal('two', 25, TEN, true)];
     const { go } = open(views, 'one', cards);
-    await waitFor(() => {
-      expect(answers).toHaveLength(1);
-    });
+    await asked(1);
     await go('two');
-    await waitFor(() => {
-      expect(answers).toHaveLength(2);
-    });
-    expect(signals.map(({ aborted }) => aborted)).toEqual([true, false]);
+    await asked(2);
+    expect(bounds.map(({ signal }) => signal.aborted)).toEqual([true, false]);
     answers[1]?.([card('2026-12-20', true)]);
     const whole = m.goal_linked_done({ done: 1, total: 1, percent: 100 });
-    await waitFor(() => {
-      expect(screen.getByTestId('goal-linked')).toHaveTextContent(whole);
-    });
+    await screen.findByText(whole);
     answers[0]?.(CARDS);
     await settle();
     expect(screen.getByTestId('goal-linked')).toHaveTextContent(whole);
@@ -281,87 +250,26 @@ describe('the boards of a goal', () => {
     ['is private', { visibility: 'private' }, m.goal_linked_private(), false],
   ])('say so where one %s, and are drafted from where all may read it', async (...row) => {
     const [, change, line, drafted] = row;
-    const cards = vi.fn(() => Promise.resolve(CARDS));
+    const cards = () => Promise.resolve(CARDS);
     open([goal('one', 25, TEN, true)], 'one', cards, { ...BOARD, ...change });
     expect(await screen.findByText(line)).toBeInTheDocument();
     await draft();
     expect(progress().value.includes('Linked cards')).toBe(drafted);
   });
 
-  /** The boards read by hand: each asked for its cards is answered by its turn in `answers`. */
-  function byHand() {
-    const answers: ((cards: typeof CARDS) => void)[] = [];
-    const bounds: { limit: number; signal: AbortSignal }[] = [];
-    const workspace = {
-      backend: {
-        container: (id: string) => Promise.resolve({ ...BOARD, id }),
-        cards: (_id: string, bound: { limit: number; signal: AbortSignal }) => {
-          bounds.push(bound);
-          return new Promise<typeof CARDS>((resolve) => answers.push(resolve));
-        },
-      },
-    } as unknown as Workspace;
-    return { answers, bounds, linked: new LinkedBoards(workspace) };
-  }
-
-  it('are those of the last reading, whichever is answered last', async () => {
-    const { answers, linked } = byHand();
-    const [first, second] = [linked.read(['b1'], DAY), linked.read(['b1'], DAY)];
-    answers[1]?.([card('2026-12-20')]);
-    await second;
-    answers[0]?.(CARDS);
-    await first;
-    expect(linked.status).toBe('ready');
-    expect(linked.boards).toMatchObject([{ total: 1, done: 0 }]);
-  });
-
-  it('are gone at once when none counts them, and in no draft until counted anew', async () => {
-    const { answers, bounds, linked } = byHand();
-    const both = linked.read(['b1', 'b2'], DAY);
-    answers[0]?.(CARDS);
-    await settle();
-    answers[1]?.(CARDS);
-    await both;
-    expect(linked.settled.map(({ id }) => id)).toEqual(['b1', 'b2']);
-    void linked.read(['b2'], DAY);
-    expect(linked.boards.map(({ id }) => id)).toEqual(['b2']);
-    expect(linked.settled).toEqual([]);
-    void linked.read([], DAY);
-    expect([linked.boards, linked.status]).toEqual([[], 'ready']);
-    expect(bounds.at(-1)?.signal.aborted).toBe(true);
-  });
-
-  it('are read up to a number of cards in all, and drafted from only when counted whole', async () => {
-    const { answers, bounds, linked } = byHand();
-    const reading = linked.read(['b1', 'b2', 'b3'], DAY);
-    answers[0]?.(CARDS);
-    await settle();
-    const room = LINKED_CARDS - CARDS.length;
-    expect(bounds.map(({ limit }) => limit)).toEqual([LINKED_CARDS + 1, room + 1]);
-    answers[1]?.(Array.from({ length: room + 1 }, () => card('2026-12-20')));
-    await reading;
-    expect(bounds).toHaveLength(2);
-    expect(linked).toMatchObject({ partial: true, status: 'ready', settled: [] });
-    expect(linked.boards.map(({ id }) => id)).toEqual(['b1']);
-  });
-
   it('are counted anew for another reader, who is shown nothing asked for before them', async () => {
     const { workspace, workspaceId } = await makeToday();
-    const answers: ((cards: typeof CARDS) => void)[] = [];
+    const { answers, asked, cards } = byHand();
     Object.assign(workspace.backend, {
       goals: () => Promise.resolve(apiOf([goal('one', 25, TEN, true)])),
       container: () => Promise.resolve(BOARD),
-      cards: () => new Promise((resolve) => answers.push(resolve)),
+      cards,
     });
     workspace.containers = [BOARD as unknown as Container];
     render(GoalsPage, { workspace, router: new Router(''), workspaceId, goalId: 'one' });
-    await waitFor(() => {
-      expect(answers).toHaveLength(1);
-    });
+    await asked(1);
     if (workspace.me) workspace.me = { ...workspace.me, id: 'somebody-else' };
-    await waitFor(() => {
-      expect(answers).toHaveLength(2);
-    });
+    await asked(2);
     answers[0]?.(CARDS);
     await settle();
     expect(screen.getByTestId('goal-linked')).toHaveTextContent(m.goal_linked_reading());
@@ -372,8 +280,6 @@ describe('the boards of a goal', () => {
     open([goal('one', 25, TEN, true)], 'one', cards);
     await waitFor(() => {
       expect(cards).toHaveBeenCalledOnce();
-    });
-    await waitFor(() => {
       expect(screen.queryByTestId('goal-linked')).toBeNull();
     });
     cleanup();
@@ -388,21 +294,51 @@ describe('the boards of a goal', () => {
 });
 
 describe('the page of the goals', () => {
-  it('scrolls as one, and starts over with each goal opened', async () => {
-    const { workspace, workspaceId } = await makeToday();
-    Object.assign(workspace.backend, {
-      goals: () => Promise.resolve(apiOf([goal('one', 25, TEN), goal('two', 25, TEN)])),
-    });
-    const props = { workspace, router: new Router(''), workspaceId, goalId: undefined };
-    const { container, rerender } = render(GoalsPage, props);
-    const pane = (await screen.findByTestId('goals-page')).parentElement;
-    expect(pane).toBe(container.firstElementChild);
-    for (const goalId of ['two', 'one', undefined]) {
-      if (pane) pane.scrollTop = 900;
-      await rerender({ goalId });
-      expect(pane?.scrollTop).toBe(0);
-    }
-  });
+  it.each([true, false])(
+    'keeps the list until a goal is shown (side by side: %s)',
+    async (wide) => {
+      const query = Object.assign(new EventTarget(), { matches: wide }) as MediaQueryList;
+      vi.spyOn(window, 'matchMedia').mockReturnValue(query);
+      const { api, go } = open([goal('one', 25), goal('two', 25)]);
+      const list = await screen.findByTestId('goals-list');
+      const { parentElement: reading } = screen.getByTestId('goals-detail-pane');
+      const { parentElement: page } = list;
+      if (!page || !reading) throw new Error('no panes');
+      const [listed, read] = wide ? [list, reading] : [page, page];
+      const scroll = (box: HTMLElement, top: number) => {
+        box.scrollTop = top;
+        return fireEvent.scroll(box);
+      };
+      await scroll(listed, 900);
+      // Not answered yet, and then refused: no goal is shown.
+      let refuse = (_error: Error): void => undefined;
+      const unanswered = new Promise<never>((_, reject) => (refuse = reject));
+      const get = vi.spyOn(api, 'get').mockReturnValueOnce(unanswered);
+      await go('two');
+      expect(listed.scrollTop).toBe(900);
+      refuse(new BackendError(500));
+      await settle();
+      expect(listed.scrollTop).toBe(900);
+
+      if (wide) await scroll(read, 300);
+      await go('one');
+      await screen.findByTestId('goal-forecast');
+      expect([listed.scrollTop, read.scrollTop]).toEqual([wide ? 900 : 0, 0]);
+      // Read anew, it is the same goal still.
+      await scroll(read, 300);
+      await fireEvent.click(screen.getByTestId('checkin-submit'));
+      await waitFor(() => {
+        expect(get).toHaveBeenCalledTimes(3);
+      });
+      await settle();
+      expect(read.scrollTop).toBe(300);
+      await go('two');
+      await settle();
+      expect(read.scrollTop).toBe(0);
+      await go();
+      expect(listed.scrollTop).toBe(900);
+    },
+  );
 });
 
 describe('the draft of a check-in', () => {

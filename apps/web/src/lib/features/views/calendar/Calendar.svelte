@@ -6,6 +6,7 @@
 -->
 <script lang="ts">
   import { tick, untrack } from 'svelte';
+  import { on } from 'svelte/events';
 
   import { faceProperties } from '$lib/components/card-face/face.ts';
   import BottomSheet from '$lib/components/sheet/BottomSheet.svelte';
@@ -13,16 +14,10 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { overlayPresentation } from '$lib/layout/presentation.ts';
   import { fingerPointer, page, PaneRoom } from '$lib/layout/room.svelte.ts';
-  import {
-    datesWritable,
-    displayProperty,
-    weekOf,
-    weeksOfMonth,
-    type BarGrip,
-  } from '$lib/logic/calendar.ts';
+  import { datesWritable, displayProperty, weekOf, type BarGrip } from '$lib/logic/calendar.ts';
   import { addDays, type CalendarDate, type DateValue } from '$lib/logic/dates.ts';
   import type { Days } from '$lib/logic/dependencies.ts';
-  import type { Card } from '$lib/logic/wire.ts';
+  import type { Card, PropertyTemplate } from '$lib/logic/wire.ts';
   import { DeviceToday } from '$lib/state/device-today.svelte.ts';
   import { registerNewCard } from '$lib/state/new-card.ts';
 
@@ -40,6 +35,7 @@
   import WeekAgenda from './WeekAgenda.svelte';
   import { CardDrag } from './card-drag.svelte.ts';
   import { MinuteClock } from './clock.svelte.ts';
+  import { DateChange } from './date-change.svelte.ts';
   import { CardMaker } from './making.svelte.ts';
   import { periodTitle, shownDays } from './period-title.ts';
   import { isTimeGrid, Period, type Scale } from './period.svelte.ts';
@@ -86,17 +82,13 @@
     },
   });
 
-  const weekFirst = $derived(
+  /** The week in view by its first day: another day picked in it draws nothing again. */
+  const weekFirst = $derived(weekOf(selected, regional.weekStart)[0] ?? selected);
+  const weeks = $derived(
     scale === 'week' || (scale === 'week-time' && !narrow)
-      ? weekOf(selected, regional.weekStart)[0]
-      : undefined,
+      ? [weekOf(weekFirst, regional.weekStart)]
+      : period.weeks(regional.weekStart, narrow),
   );
-  const weeks = $derived.by(() => {
-    if (scale === 'day-time') return [[selected]];
-    if (scale === 'week-time' && narrow) return period.weeks(regional.weekStart, true);
-    if (weekFirst) return [weekOf(weekFirst, regional.weekStart)];
-    return weeksOfMonth(month, regional.weekStart);
-  });
   const visibleDays = $derived(weeks[0] ?? [selected]);
   const shown = $derived(shownDays(scale, weeks, month));
   const placed = $derived(new Placed(cards, template, regional, locale, weeks.flat()));
@@ -111,13 +103,9 @@
 
   function attachBody(element: HTMLElement): () => void {
     body = element;
-    const left = (): void => {
+    return on(element, 'focusin', () => {
       undated.left();
-    };
-    element.addEventListener('focusin', left);
-    return () => {
-      element.removeEventListener('focusin', left);
-    };
+    });
   }
 
   function focusDay(): void {
@@ -157,11 +145,21 @@
     select(date);
   }
 
-  async function move(by: number): Promise<void> {
+  function move(by: number): void {
     select(addDays(selected, by));
-    await tick();
-    focusDay();
+    void tick().then(focusDay);
   }
+
+  const dateChange = new DateChange({
+    body: () => body,
+    onopen: () => {
+      dayOpen = false;
+      undated.open = false;
+    },
+    select,
+    focusDay,
+    focusUndated: () => undated.button?.focus(),
+  });
 
   const writable = $derived(datesWritable(template));
   const creatable = $derived(writable && board.canEdit);
@@ -172,7 +170,7 @@
     users: board.workspace.users,
     cardHref,
     board,
-    onChangeDate: writable ? openDatePicker : undefined,
+    onChangeDate: writable ? dateChange.start : undefined,
   });
   const fixed = $derived(
     writable
@@ -185,32 +183,28 @@
 
   let writing = $state(0);
 
-  async function applyCardWrite(
+  /** Writes a card's date as a drag left it, unless the property the drag began on has changed. */
+  async function write(
     cardId: string,
-    run: (card: Card, property: NonNullable<typeof template>) => Promise<boolean>,
-    settleFocus = false,
-    expectedTemplateId?: string,
+    templateId: string | undefined,
+    send: (...to: [typeof board, Card, PropertyTemplate]) => Promise<boolean>,
+    settlesFocus = true,
   ): Promise<void> {
     const card = placed.card(cardId);
-    if (!board.canEdit || !card || !template || !datesWritable(template)) return;
-    if (expectedTemplateId !== undefined && template.id !== expectedTemplateId) return;
+    if (!board.canEdit || !card || !template || !writable) return;
+    if (templateId !== undefined && template.id !== templateId) return;
     writing += 1;
-    void run(card, template).finally(() => {
+    void send(board, card, template).finally(() => {
       writing -= 1;
     });
-    if (!settleFocus) return;
+    if (!settlesFocus) return;
     await tick();
     if (focusAdrift(undated.button)) undated.button?.focus();
   }
 
-  const dropCard = (cardId: string, grip: BarGrip, days: Days, templateId?: string): void => {
-    void applyCardWrite(
-      cardId,
-      (card, prop) => writeDays(board, card, prop, grip, days, regional.timeZone),
-      true,
-      templateId,
-    );
-  };
+  const zone = (): string => regional.timeZone;
+  const dropCard = (id: string, grip: BarGrip, days: Days, property?: string): void =>
+    void write(id, property, (...to) => writeDays(...to, grip, days, zone()));
 
   const drag = new CardDrag({
     days: (cardId: string) => placed.span(cardId),
@@ -218,47 +212,32 @@
     ondrop: dropCard,
   });
 
+  const createOn = (date: CalendarDate, value?: DateValue, property?: string): void =>
+    void maker.on(date, value, property);
+
   const timeDrag = new TimeGridDrag({
     enabled: () => creatable && timeGrid,
-    templateId: () => (template && datesWritable(template) ? template.id : undefined),
-    timeZone: () => regional.timeZone,
+    templateId: () => (writable ? template?.id : undefined),
+    timeZone: zone,
     block: (id, date) => timeLayout?.byDay.get(date)?.find((item) => item.id === id),
     days: (id) => placed.span(id),
-    onMoveTime: (id, date, min, tid) => {
-      void applyCardWrite(
-        id,
-        (card, prop) => moveCardTime(board, card, prop, date, min, regional.timeZone),
-        true,
-        tid,
-      );
-    },
-    onResizeTime: (id, date, min, tid) => {
-      void applyCardWrite(
-        id,
-        (card, prop) => resizeCardTime(board, card, prop, date, min, regional.timeZone),
-        false,
-        tid,
-      );
-    },
-    onConvertToAllDay: (id, day, tid) => {
-      void applyCardWrite(
-        id,
-        (card, prop) => moveCardToAllDay(board, card, prop, day, regional.timeZone),
-        true,
-        tid,
-      );
-    },
-    onCreateRange: (date, value, tid) => {
-      void maker.on(date, value, tid);
-    },
+    onMoveTime: (id, day, start, property) =>
+      void write(id, property, (...to) => moveCardTime(...to, day, start, zone())),
+    onResizeTime: (id, day, end, property) =>
+      void write(id, property, (...to) => resizeCardTime(...to, day, end, zone()), false),
+    onConvertToAllDay: (id, day, property) =>
+      void write(id, property, (...to) => moveCardToAllDay(...to, day, zone())),
+    onCreateRange: createOn,
     onDropAllDay: dropCard,
   });
 
-  let activeTemplateId: string | undefined;
+  // A drag begun under another property than the one that places the cards now ends.
+  const templateId = $derived(template?.id);
   $effect(() => {
-    const id = template?.id;
-    if (activeTemplateId !== undefined && id !== activeTemplateId) timeDrag.cancel();
-    activeTemplateId = id;
+    if (templateId === undefined) return;
+    return () => {
+      timeDrag.cancel();
+    };
   });
 
   const maker = new CardMaker(() => ({ board, view, templates, template }), {
@@ -268,56 +247,10 @@
       onOpenCard(cardId);
     },
   });
-  const createOn = (date: CalendarDate): void => {
-    void maker.on(date);
-  };
-  const createOnTime = (date: CalendarDate, value: DateValue): void => {
-    void maker.on(date, value);
-  };
-  function openDatePicker(cardId: string, line: HTMLElement | undefined): void {
-    void changeDate(cardId, line);
-  }
-  const moveDays = (by: number): void => {
-    void move(by);
-  };
-
   $effect(() => {
     if (!creatable) return;
     return registerNewCard(view.id, () => maker.on(period.selected));
   });
-
-  // ------------------------------------------------------ changing a date
-
-  let changing = $state<string | undefined>(undefined);
-  let pickerOpen = $state(false);
-  let changingLine = $state<HTMLElement | null>(null);
-
-  async function changeDate(cardId: string, line?: HTMLElement): Promise<void> {
-    changingLine = line && body?.contains(line) ? line : null;
-    dayOpen = false;
-    undated.open = false;
-    changing = cardId;
-    await tick();
-    pickerOpen = true;
-  }
-
-  async function moved(date: CalendarDate): Promise<void> {
-    const onDay = body?.contains(document.activeElement) ?? false;
-    select(date);
-    await tick();
-    if (onDay) focusDay();
-  }
-
-  async function pickerClosed(dated: boolean): Promise<void> {
-    await tick();
-    const back = changingLine?.isConnected
-      ? changingLine.querySelector<HTMLElement>('[data-card-menu]')
-      : null;
-    changingLine = null;
-    if (back) back.focus();
-    else if (dated) focusDay();
-    else undated.button?.focus();
-  }
 </script>
 
 <div
@@ -375,11 +308,11 @@
           {cardHref}
           {onOpenCard}
           onselect={selectOnly}
-          onmoveDay={moveDays}
+          onmoveDay={move}
           onscale={setScale}
           onCreateAllDay={creatable ? createOn : undefined}
-          onCreateTime={creatable ? createOnTime : undefined}
-          onChangeDate={creatable ? openDatePicker : undefined}
+          onCreateTime={creatable ? createOn : undefined}
+          onChangeDate={creatable ? dateChange.start : undefined}
           preview={timeDrag.preview}
           allDayPreview={timeDrag.allDayPreview}
         />
@@ -396,7 +329,7 @@
           {cardHref}
           {onOpenCard}
           onpick={pick}
-          onmove={moveDays}
+          onmove={move}
           oncreate={creatable ? createOn : undefined}
           draggable={creatable}
           dragging={drag.preview}
@@ -416,12 +349,12 @@
             rows={{ ...rows, onOpenCard }}
             {fixed}
             onpick={pick}
-            onmove={moveDays}
+            onmove={move}
             oncreate={creatable ? createOn : undefined}
           />
         </div>
       {:else}
-        <MiniMonth {weeks} {placed} {month} {today} {selected} onpick={pick} onmove={moveDays} />
+        <MiniMonth {weeks} {placed} {month} {today} {selected} onpick={pick} onmove={move} />
         <div
           class={[
             'box-content flex min-h-36 flex-1 flex-col border-t',
@@ -459,17 +392,17 @@
 </div>
 
 <DayPicker
-  bind:cardId={changing}
-  bind:open={pickerOpen}
-  line={changingLine}
+  bind:cardId={dateChange.cardId}
+  bind:open={dateChange.open}
+  line={dateChange.line}
   {board}
   {placed}
   {template}
   {selected}
   {today}
   {sheet}
-  onmoved={(date: CalendarDate) => void moved(date)}
-  onclosed={(dated: boolean) => void pickerClosed(dated)}
+  onmoved={(date: CalendarDate) => void dateChange.moved(date)}
+  onclosed={(dated: boolean) => void dateChange.closed(dated)}
 />
 
 {#if sheet}
