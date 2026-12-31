@@ -53,6 +53,51 @@ export function fitPadding(boxes: MapBoxes): Insets {
   };
 }
 
+/** Fits the map to `bounds`, over a moment unless `immediate`: one place is gone to instead. */
+export function fitContent(
+  instance: maplibregl.Map,
+  bounds: [[number, number], [number, number]] | undefined,
+  boxes: MapBoxes,
+  immediate: boolean,
+): void {
+  if (!bounds) return;
+  const [[minLng, minLat], [maxLng, maxLat]] = bounds;
+  const duration = immediate ? 0 : 250;
+  if (Math.abs(maxLng - minLng) < 1e-4 && Math.abs(maxLat - minLat) < 1e-4) {
+    const offset = clearOffset(boxes);
+    instance.easeTo({ center: [minLng, minLat], zoom: 13, offset, duration });
+    return;
+  }
+  instance.fitBounds(bounds, { padding: fitPadding(boxes), maxZoom: 15, duration });
+}
+
+/**
+ * Whether a fit is owed the map. MapLibre draws a map whose box has no size (in a pane that is
+ * not shown) 400 by 300, and what was fitted to that is out of sight in the box that comes. So
+ * a fit made while the map knows no size is owed, and made again once it is told of one.
+ */
+export class FitOwed {
+  /** The map was made in a box with a size, or last told of one. */
+  #sized: boolean;
+  #owed = false;
+
+  /** For a map made in `boxes`. */
+  constructor(boxes: MapBoxes) {
+    this.#sized = (boxes.host?.clientHeight ?? 0) > 0;
+  }
+
+  /** A fit is made: owed again where the map knows no size. */
+  fitted(): void {
+    this.#owed = !this.#sized;
+  }
+
+  /** The map was told the size of its box: whether a fit is owed it there. */
+  resized(boxes: MapBoxes): boolean {
+    this.#sized = (boxes.host?.clientHeight ?? 0) > 0;
+    return this.#sized && this.#owed;
+  }
+}
+
 /**
  * How far from the middle of the map a pin gone to is brought, to the middle of the clear room.
  * An offset, not the `padding` of a camera move: MapLibre keeps that one, and adds it to every

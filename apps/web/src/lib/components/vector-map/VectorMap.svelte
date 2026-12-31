@@ -19,6 +19,7 @@
   import {
     computeBounds,
     createMapInstance,
+    initialView,
     loadMapEngine,
     resetArchiveSource,
     routesToGeoJson,
@@ -31,7 +32,7 @@
     syncMapMarkers,
     type ActiveMarker,
   } from './map-overlays.ts';
-  import { clearOffset, fitPadding, pinToShow, type MapBoxes } from './map-sight.ts';
+  import { clearOffset, fitContent, FitOwed, pinToShow, type MapBoxes } from './map-sight.ts';
   import { buildBasemapUrls } from './map-style.ts';
   import type { VectorBasemapConfig, VectorMapPin, VectorMapRoute } from './types.ts';
 
@@ -89,18 +90,12 @@
   }
 
   const boxes = (): MapBoxes => ({ host: canvasHost, tools: toolsHost });
+  /** A fit made while the map knew no size (its pane not shown) is made again once it has one. */
+  let owed = new FitOwed(boxes());
 
   function fitToContent(instance: maplibregl.Map, immediate = false): void {
-    const bounds = computeBounds(pins, routes);
-    if (!bounds) return;
-    const [[minLng, minLat], [maxLng, maxLat]] = bounds;
-    const duration = immediate ? 0 : 250;
-    if (Math.abs(maxLng - minLng) < 1e-4 && Math.abs(maxLat - minLat) < 1e-4) {
-      const offset = clearOffset(boxes());
-      instance.easeTo({ center: [minLng, minLat], zoom: 13, offset, duration });
-      return;
-    }
-    instance.fitBounds(bounds, { padding: fitPadding(boxes()), maxZoom: 15, duration });
+    owed.fitted();
+    fitContent(instance, computeBounds(pins, routes), boxes(), immediate);
   }
 
   function goToSelected(instance: maplibregl.Map): void {
@@ -118,17 +113,6 @@
     void source.setData(routesToGeoJson(activeRoutes)).catch((error: unknown) => {
       reportMapError(error, signal);
     });
-  }
-
-  function initialCenterOf(): { center: [number, number]; zoom: number } {
-    const bounds = computeBounds(pins, routes);
-    if (!bounds) return { center: [126.978, 37.5665], zoom: 2 };
-    const rawLng = (bounds[0][0] + bounds[1][0]) / 2;
-    const centerLng = rawLng > 180 ? rawLng - 360 : rawLng;
-    return {
-      center: [centerLng, (bounds[0][1] + bounds[1][1]) / 2],
-      zoom: 10,
-    };
   }
 
   const basemapKey = $derived(
@@ -162,20 +146,19 @@
       load: () => loadEngine(),
       create: (engine, signal) => {
         const theme = currentTheme();
-        const initial = initialCenterOf();
         const instance = createMapInstance({
           engine,
           container: host,
           origin,
           basemap: { basePath, available, shareAuth },
           theme,
-          initialCenter: initial.center,
-          initialZoom: initial.zoom,
+          ...initialView(pins, routes),
           pitch3d,
         });
         loadedEngine = engine;
         mapInstance = instance;
         mountSignal = signal;
+        owed = new FitOwed(boxes());
         let mountFailed = false;
 
         instance.on('load', () => {
@@ -215,6 +198,9 @@
           basePath,
           shareAuth,
           theme,
+          () => {
+            if (owed.resized(boxes())) fitToContent(instance, true);
+          },
         );
         return { instance, disconnectObservers };
       },

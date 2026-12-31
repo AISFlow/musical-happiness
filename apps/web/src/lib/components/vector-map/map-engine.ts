@@ -249,6 +249,18 @@ export function computeBounds(
   ];
 }
 
+/** Where the map is first drawn, before it is fitted: the middle of what it shows, or the world. */
+export function initialView(
+  pins: readonly VectorMapPin[],
+  routes: readonly VectorMapRoute[],
+): Pick<CreateMapInstanceOptions, 'initialCenter' | 'initialZoom'> {
+  const bounds = computeBounds(pins, routes);
+  if (!bounds) return { initialCenter: [126.978, 37.5665], initialZoom: 2 };
+  const rawLng = (bounds[0][0] + bounds[1][0]) / 2;
+  const centerLng = rawLng > 180 ? rawLng - 360 : rawLng;
+  return { initialCenter: [centerLng, (bounds[0][1] + bounds[1][1]) / 2], initialZoom: 10 };
+}
+
 export interface CreateMapInstanceOptions {
   engine: LoadedMapEngine;
   container: HTMLElement;
