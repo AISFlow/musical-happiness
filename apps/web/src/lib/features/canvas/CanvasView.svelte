@@ -132,6 +132,7 @@
   const area = new SelectionArea(whiteboard, () => shown);
   const arrow = new ArrowDrag(
     whiteboard,
+    () => root,
     (place, hit) => elements.at(onScreen(place), idOf(hit))[0],
   );
   const touch = new FirstTouch();
@@ -307,9 +308,7 @@
     onedgeschange={(changes) => {
       if (!area.drawn) whiteboard.edgesChanged(changes);
     }}
-    onconnectstart={arrow.begun}
-    onconnect={arrow.joined}
-    onconnectend={arrow.ended}
+    {...arrow.heard}
     {nodeTypes}
     {edgeTypes}
     minZoom={presenting.zoom.min}

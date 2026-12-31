@@ -151,7 +151,6 @@ export class Router {
   }
 
   #patchCurrentState(patch: Record<string, unknown>, path = this.#address()): void {
-    if (this.#memory) return;
     back.afterOwnSteps(() => {
       if (written() === path) routeHistory.safePatchCurrentHistoryState(patch);
     });
@@ -159,6 +158,7 @@ export class Router {
 
   /** Patches the entry with what it does not hold yet: a browser limits how often it is written. */
   #keepOnEntry(patch: Record<string, unknown>): void {
+    if (this.#memory) return;
     const held = routeHistory.stateObject(history.state) ?? {};
     const isHeld = Object.entries(patch).every(([key, value]) => held[key] === value);
     if (this.#writes > 0 || !isHeld) this.#patchCurrentState(patch);

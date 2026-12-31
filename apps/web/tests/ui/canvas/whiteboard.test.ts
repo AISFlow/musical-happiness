@@ -217,19 +217,23 @@ const cancel = (pointerId: number) =>
   fireEvent(window, new PointerEvent('pointercancel', { pointerId }));
 
 it.each([
-  ['over the handle it was led to', 'b'],
-  ['before it moved', undefined],
-] as const)('leaves nothing of an arrow cut short %s', async (_, reached) => {
+  ['over the handle it was led to', 'b', undefined],
+  ['with another finger on a handle', 'b', 'c'],
+  ['before it moved', undefined, undefined],
+] as const)('leaves nothing of an arrow cut short %s', async (_, reached, pressed) => {
   const note = { kind: 'sticky', y: 0, width: 200, height: 2 * Y, text: '' };
   const canvasItems = Object.fromEntries(
     Object.entries(PLACES).map(([id, x]) => [id, { ...note, x }]),
   );
   const { stored } = await openCanvas({ canvasItems });
-  document.elementFromPoint = () => all('.svelte-flow__pane')[0] ?? null;
+  const [pane = document.body] = all('.svelte-flow__pane');
+  let over = pane;
+  document.elementFromPoint = () => over;
   const edges = async () =>
     Object.values((await stored()).edges).map(({ from, to }) => `${from} ${to}`);
   const drawn = () => [all('.svelte-flow__connection').length, all('.svelte-flow__edge').length];
 
+  if (pressed) await drag(pressed);
   await drag('a', reached);
   // Another pointer's end is not this one's.
   await cancel(2);
@@ -238,6 +242,10 @@ it.each([
   await fireEvent.mouseMove(document, { clientX: 9500, clientY: 300 });
   expect([...drawn(), ...(await edges())]).toEqual([0, 0]);
 
+  // Let go over another canvas, as one come in the place of this.
+  over = pane.cloneNode() as Element;
+  await fireEvent.mouseUp(document, await drag('a', 'b'));
+  over = pane;
   await fireEvent.mouseUp(document, await drag('b', 'c'));
   await vi.waitFor(async () => {
     expect(await edges()).toEqual(['b c']);

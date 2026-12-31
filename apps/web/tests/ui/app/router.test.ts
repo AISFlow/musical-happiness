@@ -598,10 +598,12 @@ describe('moving about', () => {
     const spies = (['pushState', 'replaceState', 'back'] as const).map((name) =>
       vi.spyOn(history, name),
     );
+    const read = vi.spyOn(history, 'state', 'get');
     const untouched = (): void => {
       expect(shown()).toBe(page);
+      for (const spy of [...spies, read]) expect(spy).not.toHaveBeenCalled();
       expect(history.state).toEqual({ kept: true });
-      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+      read.mockClear();
     };
     const router = new Router('', { initialRoute: { kind: 'todayHub' }, memory: true });
     expect(router.route).toEqual({ kind: 'todayHub' });

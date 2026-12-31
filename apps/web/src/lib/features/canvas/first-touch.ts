@@ -41,8 +41,12 @@ export class FirstTouch {
     event.stopPropagation();
     made.dispatchEvent(new PointerEvent(event.type, event));
     this.#made = made;
-    // Last: it throws where the browser has let go of the pointer already.
-    made.setPointerCapture(event.pointerId);
+    try {
+      made.setPointerCapture(event.pointerId);
+    } catch (error) {
+      // The browser refuses a pointer already gone; its pointerup or pointercancel follows.
+      if (!(error instanceof DOMException)) throw error;
+    }
   }
 
   /** An attachment of the canvas: what the finger does then goes to the element. */

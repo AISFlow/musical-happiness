@@ -1,8 +1,8 @@
 /**
  * Cards dropped on the columns of a board, and the columns as the drop left them while the
- * store catches up. The store changes the place of a dropped card first and its column once
- * that was answered; without this the card would show back where it came from for that
- * moment, and a card the keyboard dropped would lose the focus.
+ * store catches up. The store moves a dropped card only once an earlier write of it was
+ * answered, or the board joined; without this the card would show back where it came from
+ * for that moment, and a card the keyboard dropped would lose the focus.
  */
 import type { ListOrder } from '$lib/logic/drop-target.ts';
 import type { BoardGroup } from '$lib/logic/group.ts';
@@ -25,7 +25,7 @@ interface Context {
 
 export class CardDrops {
   readonly #context: () => Context;
-  /** The columns as a drop left them; none once the store has answered. */
+  /** The columns as the last drop left them; none once the store has answered. */
   #left = $state.raw<readonly ListOrder[] | undefined>(undefined);
 
   constructor(context: () => Context) {
@@ -38,12 +38,12 @@ export class CardDrops {
 
   /** The columns with the cards the drop under way gave them. */
   shown(groups: BoardGroup[], cardById: ReadonlyMap<string, Card>): BoardGroup[] {
-    const left = this.#left;
-    if (!left) return groups;
+    if (!this.#left) return groups;
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read here, never changed
+    const left = new Map(this.#left.map(({ id, items }) => [id, items]));
     return groups.map((group) => {
-      const list = left.find((one) => one.id === columnIdOf(group.option.id));
-      if (!list) return group;
-      return { ...group, cards: list.items.flatMap((id) => cardById.get(id) ?? []) };
+      const items = left.get(columnIdOf(group.option.id));
+      return items ? { ...group, cards: items.flatMap((id) => cardById.get(id) ?? []) } : group;
     });
   }
 
@@ -59,7 +59,8 @@ export class CardDrops {
     const shown = lists.find((list) => list.id === listId)?.items ?? [];
     if (cardIds.some((id) => selection.has(id))) selection.clear();
     const place = index ?? sortedIndex(order, shown, cardIds[0] ?? '', cardIds);
-    this.#left = listsAfterDrop(lists, cardIds, listId, place);
+    const left = listsAfterDrop(lists, cardIds, listId, place);
+    this.#left = left;
     try {
       await board.dropCards({
         viewId: view.id,
@@ -69,7 +70,8 @@ export class CardDrops {
         ...(index === undefined ? {} : { index, shown }),
       });
     } finally {
-      this.#left = undefined;
+      // A later drop shows its own.
+      if (this.#left === left) this.#left = undefined;
     }
   }
 }

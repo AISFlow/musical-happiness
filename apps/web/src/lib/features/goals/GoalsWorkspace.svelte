@@ -460,7 +460,6 @@
     .list,
     .reading {
       overflow-y: auto;
-      overscroll-behavior: contain;
       /* Half the gap, for a button at the edge and the ring of the focus to reach into. */
       margin: -0.25rem -0.5rem 0;
       padding: 0.25rem 0.5rem var(--end);
