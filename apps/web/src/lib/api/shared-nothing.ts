@@ -3,7 +3,7 @@
  * nobody, who changes nothing, has no lists of the shell and is told of no
  * change.
  */
-import { BackendError, type User } from '../state/backend.ts';
+import { BackendError, type Backend, type User } from '../state/backend.ts';
 
 /** The reader by the link: nobody. */
 export const READER: User = {
@@ -25,3 +25,11 @@ export function refused(): Promise<never> {
 export const nothing = (): Promise<never[]> => Promise.resolve([]);
 export const done = (): Promise<void> => Promise.resolve();
 export const unwatched = (): (() => void) => () => undefined;
+
+/** The earlier versions of a body: none told, none brought back. */
+export const UNVERSIONED: Backend['bodyVersions'] = {
+  list: nothing,
+  read: refused,
+  restore: refused,
+  keep: refused,
+};
