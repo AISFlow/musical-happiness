@@ -597,16 +597,14 @@
    * dark surfaces). Setting `--tw-inset-shadow` with opaque theme tokens covers
    * the UA fill while composing cleanly with Tailwind's `focus-visible:ring-3`
    * and `aria-invalid:ring-3` box-shadow rings.
+   *
+   * Not by `:-webkit-autofill`: every engine that reads the theme's `oklch()`
+   * knows the plain name, and the build writes a whole rule out again for each
+   * selector of a list with a vendor's name in it, on every page. A field
+   * pointed at or focused is filled by the same rule: no other of this layer
+   * sets these properties for it.
    */
-  input:-webkit-autofill,
-  input:-webkit-autofill:hover,
-  input:-webkit-autofill:focus,
-  textarea:-webkit-autofill,
-  textarea:-webkit-autofill:hover,
-  textarea:-webkit-autofill:focus,
-  select:-webkit-autofill,
-  select:-webkit-autofill:hover,
-  select:-webkit-autofill:focus {
+  :is(input, textarea, select):autofill {
     --tw-inset-shadow: 0 0 0 1000px var(--background) inset;
     box-shadow: var(--tw-inset-shadow);
     background-color: var(--background);
@@ -615,45 +613,7 @@
     caret-color: var(--foreground);
   }
 
-  input:autofill,
-  input:autofill:hover,
-  input:autofill:focus,
-  textarea:autofill,
-  textarea:autofill:hover,
-  textarea:autofill:focus,
-  select:autofill,
-  select:autofill:hover,
-  select:autofill:focus {
-    --tw-inset-shadow: 0 0 0 1000px var(--background) inset;
-    box-shadow: var(--tw-inset-shadow);
-    background-color: var(--background);
-    -webkit-text-fill-color: var(--foreground);
-    color: var(--foreground);
-    caret-color: var(--foreground);
-  }
-
-  .dark input:-webkit-autofill,
-  .dark input:-webkit-autofill:hover,
-  .dark input:-webkit-autofill:focus,
-  .dark textarea:-webkit-autofill,
-  .dark textarea:-webkit-autofill:hover,
-  .dark textarea:-webkit-autofill:focus,
-  .dark select:-webkit-autofill,
-  .dark select:-webkit-autofill:hover,
-  .dark select:-webkit-autofill:focus {
-    --tw-inset-shadow: 0 0 0 1000px var(--card) inset;
-    background-color: var(--card);
-  }
-
-  .dark input:autofill,
-  .dark input:autofill:hover,
-  .dark input:autofill:focus,
-  .dark textarea:autofill,
-  .dark textarea:autofill:hover,
-  .dark textarea:autofill:focus,
-  .dark select:autofill,
-  .dark select:autofill:hover,
-  .dark select:autofill:focus {
+  .dark :is(input, textarea, select):autofill {
     --tw-inset-shadow: 0 0 0 1000px var(--card) inset;
     background-color: var(--card);
   }
@@ -665,49 +625,8 @@
    * yield back to system colours too.
    */
   @media (forced-colors: active) {
-    input:-webkit-autofill,
-    input:-webkit-autofill:hover,
-    input:-webkit-autofill:focus,
-    textarea:-webkit-autofill,
-    textarea:-webkit-autofill:hover,
-    textarea:-webkit-autofill:focus,
-    select:-webkit-autofill,
-    select:-webkit-autofill:hover,
-    select:-webkit-autofill:focus,
-    .dark input:-webkit-autofill,
-    .dark input:-webkit-autofill:hover,
-    .dark input:-webkit-autofill:focus,
-    .dark textarea:-webkit-autofill,
-    .dark textarea:-webkit-autofill:hover,
-    .dark textarea:-webkit-autofill:focus,
-    .dark select:-webkit-autofill,
-    .dark select:-webkit-autofill:hover,
-    .dark select:-webkit-autofill:focus {
-      --tw-inset-shadow: 0 0 transparent;
-      box-shadow: none;
-      background-color: transparent;
-      -webkit-text-fill-color: unset;
-      caret-color: auto;
-    }
-
-    input:autofill,
-    input:autofill:hover,
-    input:autofill:focus,
-    textarea:autofill,
-    textarea:autofill:hover,
-    textarea:autofill:focus,
-    select:autofill,
-    select:autofill:hover,
-    select:autofill:focus,
-    .dark input:autofill,
-    .dark input:autofill:hover,
-    .dark input:autofill:focus,
-    .dark textarea:autofill,
-    .dark textarea:autofill:hover,
-    .dark textarea:autofill:focus,
-    .dark select:autofill,
-    .dark select:autofill:hover,
-    .dark select:autofill:focus {
+    :is(input, textarea, select):autofill,
+    .dark :is(input, textarea, select):autofill {
       --tw-inset-shadow: 0 0 transparent;
       box-shadow: none;
       background-color: transparent;
