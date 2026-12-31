@@ -25,8 +25,10 @@ interface Context {
 
 export class CardDrops {
   readonly #context: () => Context;
-  /** The columns as the last drop left them; none once the store has answered. */
+  /** The columns as the last drop left them; none once the store has answered every one. */
   #left = $state.raw<readonly ListOrder[] | undefined>(undefined);
+  /** How many drops the store has yet to answer. */
+  #under = 0;
 
   constructor(context: () => Context) {
     this.#context = context;
@@ -36,7 +38,7 @@ export class CardDrops {
     return this.#left !== undefined;
   }
 
-  /** The columns with the cards the drop under way gave them. */
+  /** The columns with the cards the drops under way gave them. */
   shown(groups: BoardGroup[], cardById: ReadonlyMap<string, Card>): BoardGroup[] {
     if (!this.#left) return groups;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read here, never changed
@@ -59,8 +61,8 @@ export class CardDrops {
     const shown = lists.find((list) => list.id === listId)?.items ?? [];
     if (cardIds.some((id) => selection.has(id))) selection.clear();
     const place = index ?? sortedIndex(order, shown, cardIds[0] ?? '', cardIds);
-    const left = listsAfterDrop(lists, cardIds, listId, place);
-    this.#left = left;
+    this.#left = listsAfterDrop(lists, cardIds, listId, place);
+    this.#under += 1;
     try {
       await board.dropCards({
         viewId: view.id,
@@ -70,8 +72,8 @@ export class CardDrops {
         ...(index === undefined ? {} : { index, shown }),
       });
     } finally {
-      // A later drop shows its own.
-      if (this.#left === left) this.#left = undefined;
+      // An earlier drop may wait on still, whose cards the last one's columns have as well.
+      if (--this.#under === 0) this.#left = undefined;
     }
   }
 }
