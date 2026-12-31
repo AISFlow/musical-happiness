@@ -10,8 +10,8 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::header::{
-    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_MATCH,
-    IF_RANGE, RANGE, X_CONTENT_TYPE_OPTIONS,
+    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_RANGE,
+    RANGE, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
@@ -21,7 +21,7 @@ use axum::routing::get;
 use fvoci_model::ContainerKind;
 
 use super::ApiResult;
-use super::etag::if_none_match_matches;
+use super::etag::{if_match_allows, if_none_match_matches};
 use super::query::parse_query_map;
 use super::session::{self, optional_session_of};
 use crate::app::App;
@@ -153,13 +153,7 @@ async fn serve_asset(
         .map_err(map_storage_error)?
         .ok_or_else(|| AppError::not_found("basemap asset"))?;
 
-    if !if_match_allows(request_headers, &meta.etag) {
-        return Err(AppError::precondition_failed(
-            "the basemap asset changed since the requested ETag",
-        )
-        .with_header("If-Match"));
-    }
-
+    check_if_match(request_headers, &meta)?;
     let mut headers = common_headers(&meta, scope)?;
     if if_none_match_matches(request_headers, &meta.etag) {
         return Ok((StatusCode::NOT_MODIFIED, headers, Body::empty()).into_response());
@@ -358,23 +352,15 @@ fn if_range_allows_range(headers: &HeaderMap, current_etag: &str) -> bool {
     first.as_bytes().trim_ascii() == current_etag.as_bytes()
 }
 
-/// Evaluates an optional `If-Match` precondition header against `current_etag` (RFC 9110 §13.1.1).
-fn if_match_allows(headers: &HeaderMap, current_etag: &str) -> bool {
-    let mut values = headers.get_all(IF_MATCH).iter();
-    let Some(first) = values.next() else {
-        return true;
-    };
-    std::iter::once(first)
-        .chain(values)
-        .filter_map(|v| v.to_str().ok())
-        .any(|list| {
-            let trimmed = list.trim();
-            trimmed == "*"
-                || trimmed
-                    .split(',')
-                    .map(str::trim)
-                    .any(|tag| tag == current_etag)
-        })
+/// Refuses a request whose `If-Match` does not name the asset as it is (RFC 9110 §13.1.1).
+fn check_if_match(headers: &HeaderMap, meta: &BasemapMeta) -> Result<(), AppError> {
+    if if_match_allows(headers, &meta.etag) {
+        return Ok(());
+    }
+    Err(
+        AppError::precondition_failed("the basemap asset changed since the requested ETag")
+            .with_header("If-Match"),
+    )
 }
 
 fn is_valid_fontstack(fontstack: &str) -> bool {
@@ -432,6 +418,7 @@ fn header_value(text: &str) -> Result<HeaderValue, AppError> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::etag::{IF_MATCH_FIELDS, if_match_headers};
     use super::*;
 
     #[test]
@@ -461,6 +448,21 @@ mod tests {
         );
         assert_eq!(sprite_content_type("../light.json"), None);
         assert_eq!(sprite_content_type("light.svg"), None);
+    }
+
+    #[test]
+    fn if_match_refuses_what_does_not_name_the_asset_in_a_well_made_list() {
+        let meta = BasemapMeta {
+            size: 1,
+            etag: "\"abc123\"".to_owned(),
+            raw_etag: None,
+        };
+        assert!(check_if_match(&HeaderMap::new(), &meta).is_ok(), "no field");
+        for (field, names) in IF_MATCH_FIELDS {
+            let asked = if_match_headers(field, &meta.etag);
+            let met = check_if_match(&asked, &meta).map_err(|refused| refused.status());
+            assert_eq!(met, if names { Ok(()) } else { Err(412) }, "{field:?}");
+        }
     }
 
     #[test]

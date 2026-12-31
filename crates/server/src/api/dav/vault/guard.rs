@@ -14,7 +14,7 @@ use fvoci_webdav::{
 use super::VaultContext;
 pub(super) use super::guard_if::{evaluate_vault_if, resolve_vault_etag};
 use crate::api::dav::{DavReject, dav_error_response, dav_precondition_response, reject};
-use crate::api::etag::if_none_match_matches;
+use crate::api::etag::{if_match_is_any, if_match_matches, if_none_match_matches};
 use crate::app::dav_vault::lock_path::{LockPath, is_root_metadata};
 use crate::app::dav_vault::tree::VaultContainerEntry;
 use crate::app::dav_vault::{
@@ -158,17 +158,12 @@ pub(super) fn check_write_preconditions(
         TargetState::Absent | TargetState::Collection | TargetState::Resource(None) => None,
     };
     if headers.contains_key(IF_MATCH) {
-        if !exists {
-            return Err(reject(StatusCode::PRECONDITION_FAILED.into_response()));
-        }
-        let matched = if header_has_wildcard(headers, IF_MATCH) {
-            true
-        } else {
-            current_quoted
-                .as_deref()
-                .is_some_and(|quoted| if_match_matches(headers, quoted))
-        };
-        if !matched {
+        // What has no tag to name is met by `*` alone, and what is not there by nothing.
+        let named = current_quoted.as_deref().map_or_else(
+            || if_match_is_any(headers),
+            |tag| if_match_matches(headers, tag),
+        );
+        if !(exists && named) {
             return Err(reject(StatusCode::PRECONDITION_FAILED.into_response()));
         }
     }
@@ -221,25 +216,6 @@ pub(super) fn header_has_wildcard(headers: &HeaderMap, name: HeaderName) -> bool
         .iter()
         .filter_map(|v| v.to_str().ok())
         .any(|raw| raw.trim() == "*")
-}
-
-/// Evaluates HTTP `If-Match` against `current_quoted_etag` (already surrounded in `"`).
-pub(super) fn if_match_matches(headers: &HeaderMap, current_quoted_etag: &str) -> bool {
-    let mut vals = headers.get_all(IF_MATCH).iter();
-    let Some(first) = vals.next() else {
-        return true;
-    };
-    std::iter::once(first)
-        .chain(vals)
-        .filter_map(|v| v.to_str().ok())
-        .any(|list| {
-            let trimmed = list.trim();
-            trimmed == "*"
-                || trimmed
-                    .split(',')
-                    .map(str::trim)
-                    .any(|t| t == current_quoted_etag)
-        })
 }
 
 /// Owned parts for serializing active in-memory vault locks into `<D:activelock>`.
@@ -317,5 +293,35 @@ pub(super) async fn scratch_err_response(ctx: &VaultContext, err: ScratchError) 
             ),
             Err(resp) => resp.into_response(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::etag::{IF_MATCH_FIELDS, if_match_headers};
+
+    /// The status a write with `headers` is refused with, of what `target` is.
+    fn refused(headers: &HeaderMap, target: TargetState<'_>) -> Option<StatusCode> {
+        let refusal = check_write_preconditions(headers, target).err()?;
+        Some(refusal.into_response().status())
+    }
+
+    #[test]
+    fn if_match_of_a_write_is_met_by_the_tag_in_a_well_made_list() {
+        const FAILED: Option<StatusCode> = Some(StatusCode::PRECONDITION_FAILED);
+        let file = TargetState::Resource(Some("abc123"));
+        assert_eq!(refused(&HeaderMap::new(), file), None, "no field");
+        for (field, names) in IF_MATCH_FIELDS {
+            let asked = if_match_headers(field, "\"abc123\"");
+            let met = if names { None } else { FAILED };
+            assert_eq!(refused(&asked, file), met, "{field:?}");
+            assert_eq!(refused(&asked, TargetState::Absent), FAILED, "{field:?}");
+            // What has no tag to name is met by a star and nothing else.
+            let star = if field.trim() == "*" { None } else { FAILED };
+            for untagged in [TargetState::Collection, TargetState::Resource(None)] {
+                assert_eq!(refused(&asked, untagged), star, "{untagged:?} {field:?}");
+            }
+        }
     }
 }

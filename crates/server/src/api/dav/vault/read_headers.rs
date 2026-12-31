@@ -11,9 +11,9 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use fvoci_webdav::EntityTag;
 
-use super::guard::{header_has_wildcard, if_match_matches};
+use super::guard::header_has_wildcard;
 use crate::api::dav::propfind::millis_to_http_time;
-use crate::api::etag::if_none_match_matches;
+use crate::api::etag::{if_match_allows, if_match_is_any, if_none_match_matches};
 
 /// Adds `Cache-Control: private, no-store` and `Vary: Authorization` so shared browser
 /// profiles or private HTTP caches never serve one user's authenticated vault bytes to another.
@@ -46,7 +46,7 @@ pub(super) fn read_preconditions(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?
         .to_string();
     let modtime = millis_to_http_time(updated_at).to_string();
-    if !if_match_matches(req_headers, &quoted_etag) {
+    if !if_match_allows(req_headers, &quoted_etag) {
         return Err(StatusCode::PRECONDITION_FAILED.into_response());
     }
     // RFC 9110 §13.1.4: ignore If-Unmodified-Since when If-Match is present.
@@ -83,7 +83,7 @@ pub(super) fn read_preconditions(
 
 /// Evaluates `If-Match` / `If-None-Match` on an existing collection (`GET`/`HEAD`).
 pub(super) fn check_collection_read_preconditions(req_headers: &HeaderMap) -> Result<(), Response> {
-    if req_headers.contains_key(IF_MATCH) && !header_has_wildcard(req_headers, IF_MATCH) {
+    if req_headers.contains_key(IF_MATCH) && !if_match_is_any(req_headers) {
         return Err(StatusCode::PRECONDITION_FAILED.into_response());
     }
     if req_headers.contains_key(IF_NONE_MATCH) && header_has_wildcard(req_headers, IF_NONE_MATCH) {
@@ -229,6 +229,33 @@ fn system_time_secs(t: std::time::SystemTime) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::etag::{IF_MATCH_FIELDS, if_match_headers};
+
+    #[test]
+    fn if_match_of_a_read_is_met_by_the_tag_in_a_well_made_list() {
+        const FAILED: Result<(), StatusCode> = Err(StatusCode::PRECONDITION_FAILED);
+        let read = |headers: &HeaderMap| {
+            let answer = read_preconditions(headers, "abc123", 0, DateValidator::Allowed);
+            answer.map(|_| ()).map_err(|refused| refused.status())
+        };
+        assert_eq!(read(&HeaderMap::new()), Ok(()), "no field");
+        for (field, names) in IF_MATCH_FIELDS {
+            let asked = if_match_headers(field, "\"abc123\"");
+            assert_eq!(
+                read(&asked),
+                if names { Ok(()) } else { FAILED },
+                "{field:?}"
+            );
+            // A collection has no tag to name: a star and nothing else is met.
+            let of_collection = check_collection_read_preconditions(&asked);
+            let star = if field.trim() == "*" { Ok(()) } else { FAILED };
+            assert_eq!(
+                of_collection.map_err(|refused| refused.status()),
+                star,
+                "{field:?}"
+            );
+        }
+    }
 
     #[test]
     fn if_range_enforces_strong_etag_and_rfc9110_strong_date_criterion() {
