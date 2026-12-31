@@ -5,17 +5,15 @@ use serde_json::json;
 use super::Case;
 
 pub(super) async fn exercise(case: &mut Case) {
-    let wiki = case
-        .run(
+    let wiki_id = case
+        .make(
             "createWiki",
             &[],
             json!({"title": format!("secret {} synced wiki", case.label), "visibility": "private"}),
         )
-        .await
-        .value();
-    let wiki_id = case.remember(&wiki, "id");
-    let created = case
-        .run(
+        .await;
+    let sb_id = case
+        .make(
             "createSyncedBlock",
             &[],
             json!({
@@ -27,9 +25,7 @@ pub(super) async fn exercise(case: &mut Case) {
                 }
             }),
         )
-        .await
-        .value();
-    let sb_id = case.remember(&created, "id");
+        .await;
     let params = [("syncedBlockId", sb_id.as_str())];
 
     case.present("getSyncedBlock", &params, &sb_id).await;

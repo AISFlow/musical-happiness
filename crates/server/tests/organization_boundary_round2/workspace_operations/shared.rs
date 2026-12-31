@@ -6,27 +6,23 @@ use serde_json::json;
 use super::Case;
 
 pub(super) async fn exercise(case: &mut Case) {
-    let made = case
-        .run(
+    let board = case
+        .make(
             "createBoard",
             &[],
             json!({"title": format!("{} shared", case.label), "visibility": "private"}),
         )
-        .await
-        .value();
-    let board = case.remember(&made, "id");
+        .await;
     let at = &[("boardId", board.as_str())];
-    let made = case
-        .run(
+    let card = case
+        .make(
             "createCard",
             at,
             // A text, so that the card has a preview.
             json!({"title": format!("{} shared card", case.label), "body": {"type": "doc",
                 "content": [{"type": "paragraph", "content": [{"type": "text", "text": "seen"}]}]}}),
         )
-        .await
-        .value();
-    let card = case.remember(&made, "id");
+        .await;
     let sharing = case
         .run("setPublicLink", at, json!({"enabled": true}))
         .await
@@ -78,24 +74,20 @@ pub(super) async fn exercise(case: &mut Case) {
 
 /// A wiki's link reads its tree and its pages, of this organization, naming nobody.
 pub(super) async fn exercise_wiki(case: &mut Case) {
-    let made = case
-        .run(
+    let wiki = case
+        .make(
             "createWiki",
             &[],
             json!({"title": format!("{} shared wiki", case.label), "visibility": "private"}),
         )
-        .await
-        .value();
-    let wiki = case.remember(&made, "id");
-    let made = case
-        .run(
+        .await;
+    let page = case
+        .make(
             "createPage",
             &[("wikiId", wiki.as_str())],
             json!({"title": format!("{} shared page", case.label)}),
         )
-        .await
-        .value();
-    let page = case.remember(&made, "id");
+        .await;
     let at = &[("containerId", wiki.as_str())];
     let sharing = case
         .run("setPublicLink", at, json!({"enabled": true}))
@@ -126,24 +118,20 @@ pub(super) async fn exercise_wiki(case: &mut Case) {
 
 /// A course's link reads its outline and its units, of this organization, naming nobody.
 pub(super) async fn exercise_course(case: &mut Case) {
-    let made = case
-        .run(
+    let course = case
+        .make(
             "createCourse",
             &[],
             json!({"title": format!("{} shared course", case.label), "visibility": "private"}),
         )
-        .await
-        .value();
-    let course = case.remember(&made, "id");
-    let made = case
-        .run(
+        .await;
+    let unit = case
+        .make(
             "createUnit",
             &[("courseId", course.as_str())],
             json!({"title": format!("{} shared unit", case.label)}),
         )
-        .await
-        .value();
-    let unit = case.remember(&made, "id");
+        .await;
     let at = &[("containerId", course.as_str())];
     let sharing = case
         .run("setPublicLink", at, json!({"enabled": true}))
@@ -177,15 +165,13 @@ pub(super) async fn exercise_course(case: &mut Case) {
 /// made it, agreeing to its words, which the admin reads with the card; then given a
 /// new address and deleted.
 pub(super) async fn exercise_forms(case: &mut Case) {
-    let made = case
-        .run(
+    let board = case
+        .make(
             "createBoard",
             &[],
             json!({"title": format!("{} intake", case.label), "visibility": "private"}),
         )
-        .await
-        .value();
-    let board = case.remember(&made, "id");
+        .await;
     let at = &[("boardId", board.as_str())];
     let made = case
         .run(
@@ -246,27 +232,23 @@ pub(super) async fn exercise_forms(case: &mut Case) {
 /// A rule of a board of the founder's: made, listed, turned off and on, changed, tried
 /// on a card, run on it by a comment, its log read, and deleted.
 pub(super) async fn exercise_automations(case: &mut Case) {
-    let made = case
-        .run(
+    let board = case
+        .make(
             "createBoard",
             &[],
             json!({"title": format!("{} rules", case.label), "visibility": "private"}),
         )
-        .await
-        .value();
-    let board = case.remember(&made, "id");
+        .await;
     let at = &[("boardId", board.as_str())];
-    let made = case
-        .run(
+    let rule = case
+        .make(
             "createBoardAutomation",
             at,
             json!({"name": format!("{} rule", case.label),
                 "trigger": {"type": "commentAdded"},
                 "actions": [{"type": "addComment", "text": "Seen."}]}),
         )
-        .await
-        .value();
-    let rule = case.remember(&made, "id");
+        .await;
     case.present("listBoardAutomations", at, &rule).await;
     let of_rule = &[("boardId", board.as_str()), ("automationId", rule.as_str())];
     case.run("disableBoardAutomation", of_rule, json!({})).await;
@@ -278,14 +260,12 @@ pub(super) async fn exercise_automations(case: &mut Case) {
     )
     .await;
     let card = case
-        .run(
+        .make(
             "createCard",
             at,
             json!({"title": format!("{} card of rules", case.label)}),
         )
-        .await
-        .value();
-    let card = case.remember(&card, "id");
+        .await;
     case.run("dryRunBoardAutomations", at, json!({"cardId": card}))
         .await;
     let of_card = &[("boardId", board.as_str()), ("cardId", card.as_str())];

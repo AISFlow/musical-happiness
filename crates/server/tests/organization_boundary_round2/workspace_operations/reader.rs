@@ -28,14 +28,12 @@ pub(super) async fn exercise(case: &mut Case, site: &str) {
         .value();
     let spare = case.remember(&spare["item"], "id");
     let feed = case
-        .run(
+        .make(
             "createReaderFeed",
             &[],
             json!({"url": format!("{site}/feed.xml"), "folder": "Parity"}),
         )
-        .await
-        .value();
-    let feed = case.remember(&feed, "id");
+        .await;
     let at_feed = &[("readerFeedId", feed.as_str())];
     case.present("listReaderFeeds", &[], &feed).await;
     case.run(
@@ -56,14 +54,12 @@ pub(super) async fn exercise(case: &mut Case, site: &str) {
     )
     .await;
     let highlight = case
-        .run(
+        .make(
             "createReaderHighlight",
             at_item,
             json!({"quoteText": "A calm paragraph", "note": "Why calm?", "startOffset": 0, "endOffset": 16}),
         )
-        .await
-        .value();
-    let highlight = case.remember(&highlight, "id");
+        .await;
     let at_highlight = &[
         ("readerItemId", item.as_str()),
         ("highlightId", highlight.as_str()),

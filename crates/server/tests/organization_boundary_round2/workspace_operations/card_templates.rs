@@ -5,8 +5,8 @@ use serde_json::json;
 use super::Case;
 
 pub(super) async fn exercise(case: &mut Case) {
-    let made = case
-        .run(
+    let board = case
+        .make(
             "createBoard",
             &[],
             json!({
@@ -15,12 +15,10 @@ pub(super) async fn exercise(case: &mut Case) {
                 "cardIdPrefix": "TPL",
             }),
         )
-        .await
-        .value();
-    let board = case.remember(&made, "id");
+        .await;
 
-    let created = case
-        .run(
+    let template = case
+        .make(
             "createBoardCardTemplate",
             &[("boardId", &board)],
             json!({
@@ -32,9 +30,7 @@ pub(super) async fn exercise(case: &mut Case) {
                 "isDefault": true,
             }),
         )
-        .await
-        .value();
-    let template = case.remember(&created, "id");
+        .await;
     let params = [
         ("boardId", board.as_str()),
         ("templateId", template.as_str()),

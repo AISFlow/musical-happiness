@@ -11,15 +11,13 @@ use super::super::routes::archive_entries;
 use super::Case;
 
 pub(super) async fn exercise(case: &mut Case) {
-    let made = case
-        .run(
+    let wiki = case
+        .make(
             "createWiki",
             &[],
             json!({"title": format!("secret {} vault", case.label), "visibility": "private"}),
         )
-        .await
-        .value();
-    let wiki = case.remember(&made, "id");
+        .await;
     let title = format!("secret {} ledger", case.label);
     let page = page(case, &wiki, &title).await;
     let of_page = &[("wikiId", wiki.as_str()), ("pageId", page.as_str())];
@@ -121,15 +119,13 @@ async fn vault(case: &mut Case, wiki: &str) {
 
 /// A canvas of two cards imported onto a board's canvas view, and the view exported.
 async fn canvas(case: &mut Case) {
-    let made = case
-        .run(
+    let board = case
+        .make(
             "createBoard",
             &[],
             json!({"title": format!("secret {} canvas board", case.label), "visibility": "open"}),
         )
-        .await
-        .value();
-    let board = case.remember(&made, "id");
+        .await;
     let at = &[("boardId", board.as_str())];
     let view = case
         .run(

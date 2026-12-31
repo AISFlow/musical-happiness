@@ -8,8 +8,8 @@ use super::Case;
 /// A board with an estimate and a formula of it: its computed values read, and another
 /// formula tried on it.
 pub(super) async fn computed(case: &mut Case) {
-    let made = case
-        .run(
+    let board = case
+        .make(
             "createBoard",
             &[],
             json!({
@@ -22,19 +22,15 @@ pub(super) async fn computed(case: &mut Case) {
                 ],
             }),
         )
-        .await
-        .value();
-    let board = case.remember(&made, "id");
+        .await;
     let at = &[("boardId", board.as_str())];
     let card = case
-        .run(
+        .make(
             "createCard",
             at,
             json!({"title": format!("{} estimate", case.label), "properties": {"est": "3"}}),
         )
-        .await
-        .value();
-    let card = case.remember(&card, "id");
+        .await;
     case.present("getBoardComputed", at, &card).await;
     case.run(
         "previewBoardFormula",
@@ -50,15 +46,13 @@ pub(super) async fn computed(case: &mut Case) {
 /// every day for 60 days, more slots than an address reads at once, so that both
 /// founders read as many whenever they ask.
 pub(super) async fn booking(case: &mut Case) {
-    let made = case
-        .run(
+    let board = case
+        .make(
             "createBoard",
             &[],
             json!({"title": format!("{} office hours", case.label), "visibility": "private"}),
         )
-        .await
-        .value();
-    let board = case.remember(&made, "id");
+        .await;
     let windows: Vec<Value> = (1..=7)
         .map(|weekday| json!({"weekday": weekday, "start": "00:00", "end": "23:40"}))
         .collect();
