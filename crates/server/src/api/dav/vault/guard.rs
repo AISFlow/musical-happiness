@@ -14,7 +14,7 @@ use fvoci_webdav::{
 use super::VaultContext;
 pub(super) use super::guard_if::{evaluate_vault_if, resolve_vault_etag};
 use crate::api::dav::{DavReject, dav_error_response, dav_precondition_response, reject};
-use crate::api::etag::{if_match_is_any, if_match_matches, if_none_match_matches};
+use crate::api::etag::{if_match_is_any, if_match_matches, if_match_tags, if_none_match_matches};
 use crate::app::dav_vault::lock_path::{LockPath, is_root_metadata};
 use crate::app::dav_vault::tree::VaultContainerEntry;
 use crate::app::dav_vault::{
@@ -181,11 +181,24 @@ pub(super) fn check_write_preconditions(
 
 /// Parses an `If-Match` or `If-None-Match` header into an [`EtagMatchSpec`] for atomic
 /// verification inside [`crate::app::dav_vault::VaultRuntime::put_scratch`].
+///
+/// `If-Match` is read by the reader [`check_write_preconditions`] asks: a request that
+/// passed there is met here by the same tags, if what is there has not changed since.
+/// `If-None-Match` is cut at its commas, line by line.
 #[must_use]
 pub(super) fn parse_etag_match_spec(
     headers: &HeaderMap,
     name: &HeaderName,
 ) -> Option<EtagMatchSpec> {
+    if *name == IF_MATCH {
+        return headers.contains_key(IF_MATCH).then(|| {
+            if if_match_is_any(headers) {
+                EtagMatchSpec::Any
+            } else {
+                EtagMatchSpec::Tags(if_match_tags(headers))
+            }
+        });
+    }
     let mut vals = headers.get_all(name).iter();
     let first = vals.next()?;
     let mut tags = Vec::new();
@@ -322,6 +335,23 @@ mod tests {
             for untagged in [TargetState::Collection, TargetState::Resource(None)] {
                 assert_eq!(refused(&asked, untagged), star, "{untagged:?} {field:?}");
             }
+        }
+    }
+
+    /// The scratch transfer compares the spec again under its lock. A write that passed
+    /// the check before its body was read is not refused there while the file is the same.
+    #[test]
+    fn if_match_spec_of_a_scratch_write_is_met_where_the_check_before_it_is() {
+        let tag = "\"abc123\"".to_owned();
+        assert_eq!(parse_etag_match_spec(&HeaderMap::new(), &IF_MATCH), None);
+        for (field, names) in IF_MATCH_FIELDS {
+            let asked = if_match_headers(field, &tag);
+            let met = match parse_etag_match_spec(&asked, &IF_MATCH) {
+                Some(EtagMatchSpec::Any) => true,
+                Some(EtagMatchSpec::Tags(tags)) => tags.contains(&tag),
+                None => false,
+            };
+            assert_eq!(met, names, "{field:?}");
         }
     }
 }

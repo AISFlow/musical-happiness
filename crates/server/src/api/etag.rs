@@ -34,17 +34,7 @@ pub(super) fn quoted(digest: &[u8]) -> String {
 /// refused.
 pub(super) fn if_match_matches(headers: &HeaderMap, current_etag: &str) -> bool {
     let field = if_match_field(headers);
-    if is_any(&field) {
-        return true;
-    }
-    let mut is_named = false;
-    for tag in tags(&field) {
-        if !tag.is_whole {
-            return false;
-        }
-        is_named |= !tag.is_weak && tag.quoted == current_etag.as_bytes();
-    }
-    is_named
+    is_any(&field) || strong_tags(&field).contains(&current_etag.as_bytes())
 }
 
 /// Whether the request's `If-Match` lets it through to what has `current_etag`: one without
@@ -57,6 +47,33 @@ pub(super) fn if_match_allows(headers: &HeaderMap, current_etag: &str) -> bool {
 /// tag to name, a collection, meets that alone.
 pub(super) fn if_match_is_any(headers: &HeaderMap) -> bool {
     is_any(&if_match_field(headers))
+}
+
+/// The strong tags the request's `If-Match` names, each with its quotes: what
+/// [`if_match_matches`] compares, for a caller that compares again later, with what is
+/// there by then. None for `*` ([`if_match_is_any`] tells that) and none for a list that
+/// is not well made. A tag that is no text is left out: no tag of this server is one.
+pub(super) fn if_match_tags(headers: &HeaderMap) -> Vec<String> {
+    let field = if_match_field(headers);
+    let named = strong_tags(&field).into_iter();
+    named
+        .filter_map(|tag| str::from_utf8(tag).ok().map(str::to_owned))
+        .collect()
+}
+
+/// The strong tags of the `If-Match` value `field`, each with its quotes. A list that is
+/// not well made has none.
+fn strong_tags(field: &[u8]) -> Vec<&[u8]> {
+    let mut strong = Vec::new();
+    for tag in tags(field) {
+        if !tag.is_whole {
+            return Vec::new();
+        }
+        if !tag.is_weak {
+            strong.push(tag.quoted);
+        }
+    }
+    strong
 }
 
 /// The request's `If-Match` as one field value: its lines, a comma between them (§5.3).
@@ -255,6 +272,13 @@ mod tests {
             assert_eq!(if_match_matches(&headers, &tag), matches, "{field:?}");
             assert_eq!(if_match_allows(&headers, &tag), matches, "{field:?}");
             assert_eq!(if_match_is_any(&headers), field.trim() == "*", "{field:?}");
+            // Who compares later is given the tag where it is named, and nothing for `*`.
+            let is_listed = matches && field.trim() != "*";
+            assert_eq!(
+                if_match_tags(&headers).contains(&tag),
+                is_listed,
+                "{field:?}"
+            );
         }
         let none = HeaderMap::new();
         assert!(
