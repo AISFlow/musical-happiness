@@ -272,7 +272,8 @@ export interface PlanSpan {
   readonly last: string;
   /**
    * The most lectures, and the most minutes, that one of its days has: no minutes (0) where
-   * a lecture of a day with the most has no known length, as with a goal (`GoalTarget`).
+   * a lecture of a day with the most of either has no known length. Its minutes are then of
+   * the others alone, and the longest day is not known.
    */
   readonly peakLectures: number;
   readonly peakMinutes: number;
@@ -304,10 +305,11 @@ function planSpan(
   if (first === undefined || last === undefined) return undefined;
   const loads = [...days.values()].map((units) => studyLoad(units, pace));
   const peakLectures = Math.max(...loads.map((load) => load.lectures));
-  const fullest = loads.filter((load) => load.lectures === peakLectures);
-  const isKnown = fullest.every(({ timed, lectures }) => timed === lectures);
-  const peakMinutes = isKnown ? Math.max(...loads.map((load) => load.minutes)) : 0;
-  return { first, last, peakLectures, peakMinutes };
+  const most = Math.max(...loads.map((load) => load.minutes));
+  const isKnown = loads
+    .filter((load) => load.lectures === peakLectures || load.minutes === most)
+    .every(({ timed, lectures }) => timed === lectures);
+  return { first, last, peakLectures, peakMinutes: isKnown ? most : 0 };
 }
 
 /**

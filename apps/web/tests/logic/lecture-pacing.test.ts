@@ -157,10 +157,12 @@ describe('the days of study', () => {
       targetOfGoal(lectures(...minutes), AS_RECORDED, goal, TODAY, 127);
     expect(long(200, 5, null, 5, 5, 5, 5)).toMatchObject({ peakLectures: 6, peakMinutes: 0 });
     expect(long(null, 200, 5, 5, 5, 5, 5)).toMatchObject({ peakLectures: 5, peakMinutes: 25 });
-    // A redistribution previewed leaves the time out of such a day too, and of no other.
+    // A redistribution previewed leaves the time out of such a day too, and out of the longest
+    // one: the 200 minutes there are of one of its two lectures.
     const seen = (...minutes: (number | null)[]) =>
       previewRedistribution(lectures(...minutes), 'mine', window, AS_RECORDED)?.after.peakMinutes;
-    expect([seen(200, 5, null, 5, 5, 5, 5), seen(null, 200, 5, 5, 5, 5, 5)]).toEqual([0, 200]);
+    expect([seen(200, 5, null, 5, 5, 5, 5), seen(null, 200, 5, 5, 5, 5, 5)]).toEqual([0, 0]);
+    expect(seen(200, 10, 10, 5, 5, 5, 5)).toBe(200);
     const pages = [...lectures(1), ...lectures(null, null, null, null)].map((unit, at) => ({
       ...unit,
       ...{ unitId: `p${at}`, amount: at === 0 ? 900 : 1, amountUnit: 'pages' as const },
