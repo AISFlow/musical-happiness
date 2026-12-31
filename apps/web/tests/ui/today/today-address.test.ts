@@ -71,6 +71,17 @@ describe('the hub of today in a workspace', () => {
     expect([workspace.info?.id, shown()]).toEqual([own, '/today']);
   });
 
+  it('is left for another by the switcher, which stays there when the page is loaded again', async () => {
+    const { workspace, router, shared, rest } = await openAt((id) => `/today?ws=${id}`);
+    router.go({ workspaceId: shared });
+    await rest();
+    // To where the reader was last in that one: the hub.
+    router.go({ todayHub: true }, { replace: true });
+    await rest();
+    expect([workspace.info?.id, shown()]).toEqual([shared, '/today']);
+    expect(restorableWorkspace(new Router(''), workspace)).toBe(shared);
+  });
+
   it('goes to the one a link names from the hub of another', async () => {
     const { workspace, router, own, shared, rest } = await openAt(() => '/today');
     expect(workspace.info?.id).toBe(shared);

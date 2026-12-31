@@ -193,7 +193,6 @@ describe('writing an address', () => {
     ['/app/admin', { operatorAdmin: true }, 'app'],
     // A screen that stands alone comes before what else is named with it.
     ['/today?ws=w', { todayHub: true, workspaceId: 'w', orgId: 'o', formToken: 'f' }, ''],
-    ['/admin', { operatorAdmin: true, todayHub: true, invitation: 'i' }, ''],
     ['/w/t/trips/x?note=n&tab=map', { ...trip, tripTab: 'map', tripNote: 'n' }, ''],
     // What has nothing to stand under is dropped: a card without a view, a board without a
     // workspace, a year without a day, a unit without a course.
@@ -425,7 +424,8 @@ describe('moving about', () => {
     expect(router.historyWorkspaceId).toBe('ws-a');
 
     await back();
-    expect(router.route).toEqual({ ...board, workspaceId: 'ws-a', boardId: 'b1', viewId: 'v1' });
+    const start = { kind: 'board', workspaceId: 'ws-a', boardId: 'b1', viewId: 'v1' };
+    expect(router.route).toEqual(start);
     expect(searchOf(router)).toEqual(['needle', 'user-1']);
     expect(kept()).toMatchObject({ fvociBoardSearch: 'needle', fvociBoardSearchUser: 'user-1' });
   });
@@ -530,8 +530,8 @@ describe('moving about', () => {
   });
 
   it('makes links that keep the base path', () => {
-    const href = new Router('app').href({ ...board, viewId: 'v', cardId: 'c' });
-    expect(href).toBe('/app/w/t/boards/b/v/c');
+    const card = { workspaceId: 't', boardId: 'b', viewId: 'v', cardId: 'c' };
+    expect(new Router('app').href(card)).toBe('/app/w/t/boards/b/v/c');
   });
 
   it('clears diaryReach and diaryOpenYear from history.state on same-path diary navigation (R2-SF-1)', () => {

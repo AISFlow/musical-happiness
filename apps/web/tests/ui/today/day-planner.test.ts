@@ -236,8 +236,10 @@ describe('the plan of the day', () => {
     await add('Email');
     expect(rows()).toEqual([]);
     const block: TimeBlock = {
-      ...{ kind: 'card', refId: made.paper.id },
-      ...{ startMin: 12 * 60, durationMin: 60 },
+      kind: 'card',
+      refId: made.paper.id,
+      startMin: 12 * 60,
+      durationMin: 60,
     };
     localStorage.setItem(keyOf(made), JSON.stringify(keptPlan([block])));
     await letGo();

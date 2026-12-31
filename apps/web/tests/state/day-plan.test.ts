@@ -260,13 +260,19 @@ describe('changes made in turn', () => {
     expect(kept()).toEqual(['paper', 'email']);
   });
 
-  it('fail alone: the next one is made', async () => {
+  it.each([
+    ['with locks', () => browserLocks()],
+    ['with none', () => undefined],
+  ])('fail once and alone %s: the next one is made', async (_, prepare) => {
+    prepare();
     const here = new DayPlan(PLACE);
-    const broken = here.changeInTurn(() => {
+    const bug = vi.fn(() => {
       throw new Error('a bug');
     });
+    const broken = here.changeInTurn(bug);
     const next = addInTurn(here, 'paper');
     await expect(broken).rejects.toThrow('a bug');
+    expect(bug).toHaveBeenCalledOnce();
     expect([await next, kept()]).toEqual(['kept', ['paper']]);
   });
 });

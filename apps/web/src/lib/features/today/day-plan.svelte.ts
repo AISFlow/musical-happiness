@@ -80,16 +80,19 @@ async function inPageTurn(key: string, work: () => PlanChange): Promise<PlanChan
 function inTurn(key: string, work: () => PlanChange): Promise<PlanChange> {
   if (!('locks' in navigator)) return inPageTurn(key, work);
   return new Promise((resolve) => {
-    let came: PlanChange | undefined;
+    let isGiven = false;
     navigator.locks
       .request(key, async () => {
-        came = work();
-        resolve(came);
-        if (came === 'kept') await new Promise((handedOn) => setTimeout(handedOn, HANDED_ON_MS));
+        isGiven = true;
+        const turn = Promise.resolve().then(work);
+        resolve(turn);
+        if ((await turn) === 'kept') {
+          await new Promise((handedOn) => setTimeout(handedOn, HANDED_ON_MS));
+        }
       })
       .catch(() => {
-        // No lock was given, as with the storage blocked; or `work` threw, and throws there again.
-        if (came === undefined) resolve(inPageTurn(key, work));
+        // No lock is given with the storage blocked. Where one was, `work` threw, and `turn` says so.
+        if (!isGiven) resolve(inPageTurn(key, work));
       });
   });
 }
