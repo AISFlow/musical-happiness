@@ -26,11 +26,7 @@
 </script>
 
 {#snippet summary({ date, load, isRest, exams }: StudyDay, isToday: boolean)}
-  <span class="sr-only">{dayWithWeekday(date, locale)}</span>
-  <span
-    class={['text-xs font-medium tabular-nums', isToday ? 'text-primary' : 'text-foreground']}
-    aria-hidden="true"
-  >
+  <span class={['text-xs font-medium tabular-nums', isToday ? 'text-primary' : 'text-foreground']}>
     {isToday ? m.course_plan_filter_today() : displayWeekday(date, locale)}
     {displayDayNumber(date, locale)}
   </span>
@@ -49,7 +45,8 @@
       {m.course_plan_day_load({ count: load.lectures })}
     </span>
   {/if}
-  {#if load.timed > 0}
+  <!-- No time where a lecture has no length: that of the others is not the day's. -->
+  {#if load.timed > 0 && load.timed === load.lectures}
     <span class="text-xs text-muted-foreground tabular-nums">{minutesText(load.minutes)}</span>
   {/if}
   {#each exams as exam (exam.id)}
@@ -58,13 +55,18 @@
       {exam.title}
     </span>
   {/each}
+  <span class="sr-only">{dayWithWeekday(date, locale)}</span>
 {/snippet}
 
 <div class="flex flex-col gap-1.5" data-testid="plan-week">
   <p id="{uid}-week" class="text-xs font-medium text-muted-foreground">{m.course_week_title()}</p>
   <ul class="week" aria-labelledby="{uid}-week">
     {#each days as day, at (day.date)}
-      <li data-testid="plan-week-day" data-week-date={day.date}>
+      <li
+        data-testid="plan-week-day"
+        data-week-date={day.date}
+        aria-current={at === 0 ? 'date' : undefined}
+      >
         {#if day.load.lectures > 0 || day.exams.length > 0}
           <button
             type="button"

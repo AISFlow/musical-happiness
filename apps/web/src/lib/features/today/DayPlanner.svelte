@@ -78,7 +78,9 @@
   const planned = $derived(new Set(plan.blocks.map(blockKey)));
   const waiting = $derived(items.list.filter((item) => !item.done && !planned.has(item.key)));
   /** All there is to plan is known, but for routines that could not be read, which is said. */
-  const known = $derived(items.listed('card') === 'yes' && items.listed('routine') !== 'loading');
+  const known = $derived(
+    ['yes', 'partial'].includes(items.listed('card')) && items.listed('routine') !== 'loading',
+  );
   const full = $derived(plan.blocks.length >= MAX_BLOCKS);
 
   const timeText = (minutes: number): string =>
@@ -215,12 +217,14 @@
               {#each blocks as block (blockKey(block))}
                 {@const key = blockKey(block)}
                 {@const item = items.of(key)}
+                {@const listed = items.listed(block.kind)}
                 {@const over = overlaps.get(key)}
                 <PlanBlockRow
                   {block}
                   title={titleOf(key)}
                   about={aboutOf(block)}
-                  done={items.listed(block.kind) === 'yes' && !items.isOpen(key)}
+                  done={!items.isOpen(key) &&
+                    (listed === 'yes' || (listed === 'partial' && item !== undefined))}
                   now={block.startMin <= nowMin && nowMin < endOf(block)}
                   overlap={over
                     ? m.today_plan_overlaps({

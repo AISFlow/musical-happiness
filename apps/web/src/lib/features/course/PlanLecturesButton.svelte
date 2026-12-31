@@ -17,18 +17,23 @@
     lectures: readonly Pick<StudyUnit, 'unitId' | 'amount' | 'amountUnit'>[];
     pace: LecturePace;
     planner: LecturePlanner;
+    /** The day of one of them is being changed, or whether it is done: they may not be today's. */
+    busy: boolean;
   }
 
-  let { lectures, pace, planner }: Props = $props();
+  let { lectures, pace, planner, busy }: Props = $props();
 
-  let told = $state.raw<LecturesPlanned>();
+  const which = $derived(lectures.map((unit) => unit.unitId).join());
+  const nothingOf = (_which: string): LecturesPlanned | undefined => undefined;
+  /** Of the lectures there were as it was pressed: nothing is said of others. */
+  let told = $derived(nothingOf(which));
 
   function textOf({ added, left, kept }: LecturesPlanned): string {
+    if (!kept) return m.today_plan_not_kept();
     return [
       added > 0 && m.course_today_plan_added({ count: added }),
       left > 0 && m.course_today_plan_left({ count: left }),
       added === 0 && left === 0 && m.course_today_plan_already(),
-      !kept && m.today_plan_not_kept(),
     ]
       .filter((text) => text !== false)
       .join(' ');
@@ -49,6 +54,7 @@
     variant="outline"
     size="sm"
     class="gap-1.5 roomy:min-h-touch"
+    disabled={busy}
     data-testid="plan-today-lectures"
     onclick={add}
   >
@@ -58,7 +64,7 @@
   <span class="text-xs text-muted-foreground" role="status" data-testid="plan-today-told">
     {told ? textOf(told) : ''}
   </span>
-  {#if told}
+  {#if told?.kept}
     <a
       href={planner.href}
       class="inline-flex items-center justify-center text-xs font-medium text-primary hover:underline roomy:min-h-touch roomy:min-w-touch"

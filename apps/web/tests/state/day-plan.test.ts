@@ -100,6 +100,21 @@ it('writes over nothing it was told of by an edit that came to nothing', () => {
   expect(kept()).toEqual(['paper', 'email']);
 });
 
+it.each([
+  [2, true, ['there-0', 'there-1', 'email']],
+  // One that goes on changing the plan is not written over.
+  [99, false, ['there-0', 'there-1', 'there-2', 'there-3', 'there-4']],
+])('takes in what another tab keeps as an edit is made, %i times over', (times, isKept, there) => {
+  const here = new DayPlan(PLACE);
+  let tries = 0;
+  here.change((blocks) => {
+    if (tries < times) add(new DayPlan(PLACE), `there-${String(tries)}`, 540);
+    tries += 1;
+    return placeBlock(blocks, block('email', 600));
+  });
+  expect([here.kept, kept()]).toEqual([isKept, there]);
+});
+
 describe('a thing added at the next free time', () => {
   it('goes after what another tab has just put there', () => {
     const [here, there] = [new DayPlan(PLACE), new DayPlan(PLACE)];

@@ -376,6 +376,10 @@
       const at: RouteFields = router.route;
       return at.unitId ?? at.tripNote;
     },
+    get shownTab() {
+      const at: RouteFields = router.route;
+      return at.courseTab;
+    },
     titleOf: shownTitle,
     href: (goal) => router.href(routeOf(goal)),
     go: (goal) =>

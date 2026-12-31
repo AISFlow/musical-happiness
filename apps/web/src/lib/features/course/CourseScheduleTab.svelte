@@ -47,6 +47,7 @@
   import type { LecturePlanner } from './lecture-plan.ts';
   import LecturePaceControls from './LecturePaceControls.svelte';
   import PlanLecturesButton from './PlanLecturesButton.svelte';
+  import ScheduleDayHead from './ScheduleDayHead.svelte';
   import ScheduleLectureRow from './ScheduleLectureRow.svelte';
   import ScheduleWeekStrip from './ScheduleWeekStrip.svelte';
 
@@ -90,23 +91,38 @@
   });
   const week = $derived.by(() => {
     const day = parseCalendarDate(today);
-    if (!day || course.schedule.scheduledUnitCount === 0) return [];
+    const hasExam = exams.some((exam) => exam.days >= 0 && exam.days < 7);
+    if (!day || (course.schedule.scheduledUnitCount === 0 && !hasExam)) return [];
     const studyDays = course.schedule.schedule?.studyDays;
     return studyWeek(units, exams, { today: day, pace, studyDays });
   });
   const leftToday = $derived(left.filter((unit) => unit.effectiveDate === today));
+  /** What is left today may be about to change. */
+  const isChanging = $derived(
+    course.schedule.busy ||
+      course.schedule.isWritingUnit ||
+      units.some((unit) => course.progress.isBusy(unit.unitId)),
+  );
 
   let filter = $state<RoadmapFilter>('all');
   let completed = $state(true);
   let limit = $state(PAGE);
+  /** The day the list begins with, where one gone to was past the rows drawn. */
+  let first = $state<string | null>();
   const days = $derived(roadmapDays(units, exams, { filter, completed, today }));
-  const roomOf = (shown: typeof days): number =>
-    shown.reduce((sum, day) => sum + Math.max(1, day.units.length), 0);
-  const matching = $derived(roomOf(days));
+  const before = $derived(
+    Math.max(
+      0,
+      days.findIndex((day) => day.date === first),
+    ),
+  );
+  const matching = $derived(
+    days.slice(before).reduce((sum, day) => sum + Math.max(1, day.units.length), 0),
+  );
   /** The days drawn, each with as many of its lectures as there is room for. */
   const drawn = $derived.by(() => {
     let room = limit;
-    return days.flatMap((day) => {
+    return days.slice(before).flatMap((day) => {
       if (room <= 0) return [];
       const rows = day.units.slice(0, room);
       room -= Math.max(1, rows.length);
@@ -142,12 +158,14 @@
     (row ?? root)?.focus();
   }
 
-  /** Goes to a day of the week: one the filter leaves out, or not drawn yet, is shown first. */
-  async function goToDay(date: string): Promise<void> {
-    if (!days.some((day) => day.date === date)) [filter, completed] = ['all', true];
-    limit = Math.max(limit, roomOf(days.slice(0, days.findIndex((day) => day.date === date) + 1)));
+  /** Goes to a day, shown first where the filter leaves it out or its rows are not drawn yet. */
+  async function goToDay(date: string | null): Promise<void> {
+    const isHidden = (): boolean => !days.some((day) => day.date === date);
+    if (isHidden()) filter = 'all';
+    if (isHidden()) completed = true;
+    if (!drawn.some((day) => day.date === date)) [first, limit] = [date, PAGE];
     await tick();
-    const heading = document.getElementById(`${uid}-${date}`);
+    const heading = document.getElementById(`${uid}-${date ?? 'none'}`);
     heading?.focus({ preventScroll: true });
     heading?.scrollIntoView({
       block: 'start',
@@ -350,15 +368,27 @@
     <p class="py-10 text-center text-sm text-muted-foreground" data-testid="plan-no-units">
       {course.schedule.view ? m.course_no_units() : m.app_loading()}
     </p>
-  {:else}
+  {/if}
+  {#if units.length > 0 || (course.schedule.view && exams.length > 0)}
     {#if week.length > 0}
       <ScheduleWeekStrip days={week} {locale} onPick={(date: string) => void goToDay(date)} />
     {/if}
     {#if dayPlan?.date === today && leftToday.length > 0}
-      <PlanLecturesButton lectures={leftToday} {pace} planner={dayPlan} />
+      <PlanLecturesButton lectures={leftToday} {pace} planner={dayPlan} busy={isChanging} />
     {/if}
     {@render tools()}
     {#if failed !== ''}<p class="text-xs text-destructive" role="alert">{failed}</p>{/if}
+    {#if before > 0}
+      <Button
+        variant="outline"
+        size="sm"
+        class="self-center roomy:min-h-touch"
+        data-testid="plan-earlier"
+        onclick={() => void goToDay(days[0]?.date ?? null)}
+      >
+        {m.course_plan_earlier()}
+      </Button>
+    {/if}
     {#each drawn as day (day.date ?? '')}
       <section
         class="flex flex-col gap-2.5"
@@ -366,35 +396,15 @@
         data-testid="plan-day"
         data-date={day.date ?? ''}
       >
-        <div class="flex flex-wrap items-center gap-2">
-          <h3
-            id="{uid}-{day.date ?? 'none'}"
-            tabindex="-1"
-            class={[
-              'day-heading text-sm font-semibold tabular-nums',
-              day.date === today && 'text-primary',
-            ]}
-          >
-            {day.date === null
-              ? m.course_plan_filter_unscheduled()
-              : dayWithWeekday(day.date, locale)}
-          </h3>
-          {#if day.units.length > 0}
-            <span class="text-xs text-muted-foreground tabular-nums" data-testid="plan-day-load">
-              {m.course_plan_day_load({ count: day.units.length })}
-              {#if day.load.rawMinutes > 0}· {runtimeText(day.load, pace)}{/if}
-            </span>
-          {/if}
-          {#each day.exams as exam (exam.id)}
-            <span
-              class="max-w-full rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary"
-              data-testid="plan-day-exam"
-            >
-              {dDayLabel(exam.days)}
-              {exam.title}
-            </span>
-          {/each}
-        </div>
+        <ScheduleDayHead
+          id="{uid}-{day.date ?? 'none'}"
+          date={day.date}
+          isToday={day.date === today}
+          load={day.load}
+          {pace}
+          exams={day.exams}
+          {locale}
+        />
         {#if day.rows.length > 0}
           <ul class="flex flex-col gap-2">
             {#each day.rows as unit (unit.unitId)}
@@ -439,17 +449,3 @@
     {/snippet}
   </LazyDialog>
 {/if}
-
-<style>
-  /* Gone to from the week above: under the bar of the tabs, which stays at the top. */
-  .day-heading {
-    scroll-margin-top: calc(var(--spacing-touch) + 1.25rem);
-  }
-
-  /* It may have been on the screen already: the day gone to is told apart all the same. */
-  .day-heading:focus {
-    outline: none;
-    text-decoration: underline;
-    text-underline-offset: 0.3em;
-  }
-</style>

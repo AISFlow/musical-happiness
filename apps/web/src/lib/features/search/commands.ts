@@ -195,11 +195,11 @@ function boardViews({ workspace, shownId }: PaletteHost): Shown[] {
 }
 
 /**
- * The tabs of the course shown that have something in them, as its own bar has them; and its
- * schedule for an exam alone, which counts the days to it there. None for its units alone,
- * which are what is shown.
+ * The tabs of the course shown that have something in them, and the one that is open, as its own
+ * bar has them; and its schedule for an exam alone, which counts the days to it there. None for
+ * its units alone, which are what is shown.
  */
-function courseTabs({ workspace, shownId, shownPart: unitId }: PaletteHost): Shown[] {
+function courseTabs({ workspace, shownId, shownPart: unitId, shownTab }: PaletteHost): Shown[] {
   const course = workspace.activeContainer;
   if (course?.kind !== 'course' || course.courseId !== shownId) return [];
   const { courseId, schedule, events } = course;
@@ -227,7 +227,7 @@ function courseTabs({ workspace, shownId, shownPart: unitId }: PaletteHost): Sho
       goal: { ...goal, courseTab: 'exams' as const },
       isThere: hasExams,
     },
-  ].filter((tab) => tab.isThere);
+  ].filter((tab) => tab.isThere || tab.goal.courseTab === shownTab);
   if (past.length === 0) return [];
   const units: Shown = {
     id: 'tab-units',

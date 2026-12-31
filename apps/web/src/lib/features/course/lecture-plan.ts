@@ -17,7 +17,7 @@ export interface LecturesPlanned {
   readonly already: number;
   /** Not put in: the day has no free time that long, or holds no more. */
   readonly left: number;
-  /** Whether the browser keeps the plan past this page. */
+  /** Whether the browser has kept the plan: where it has not, nothing was put in it. */
   readonly kept: boolean;
 }
 

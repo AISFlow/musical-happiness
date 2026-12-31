@@ -26,7 +26,7 @@ export function lecturePlanner(
   const { info, me } = workspace;
   if (!me || info?.id !== workspaceId || !isOpen(info) || isGuest(workspace)) return undefined;
   const { timeZone } = workspace.regional;
-  const plan = new DayPlan({ userId: me.id, workspaceId, date });
+  const place = { userId: me.id, workspaceId, date };
 
   const itemsOf = (lectures: readonly PlannedLecture[]) => {
     const units = lectures.map(({ unitId, minutes }) => ({
@@ -45,9 +45,13 @@ export function lecturePlanner(
     },
     add: (lectures) => {
       const from = minuteOfDay(Date.now(), timeZone);
-      const told = { added: 0, already: 0, left: 0 };
-      // In one change: what another tab has put in by now is among `blocks`, and stays.
+      // The hub reads what the browser keeps: so does each press, one after a refusal too.
+      const plan = new DayPlan(place);
+      let told = { added: 0, already: 0, left: 0 };
+      // In one change: what another tab has put in by now is among `blocks`, and stays. It is
+      // made anew where that tab puts in more meanwhile, and told of from the start then.
       plan.change((blocks) => {
+        told = { added: 0, already: 0, left: 0 };
         let there = blocks;
         for (const { key, kind, refId, durationMin } of itemsOf(lectures)) {
           if (there.some((block) => blockKey(block) === key)) {
@@ -64,7 +68,7 @@ export function lecturePlanner(
         }
         return there;
       });
-      return { ...told, kept: plan.kept };
+      return plan.kept ? { ...told, kept: true } : { added: 0, already: 0, left: 0, kept: false };
     },
   };
 }

@@ -55,6 +55,8 @@ export interface PaletteHost {
   readonly shownId: string | undefined;
   /** What the address has open of it: the unit of a course, the note of a trip. */
   readonly shownPart?: string | undefined;
+  /** The tab of the course on the page, but for its units: there, though nothing is in it yet. */
+  readonly shownTab?: 'schedule' | 'meetings' | 'exams' | undefined;
   readonly titleOf: (container: Container) => string;
   readonly href: (goal: PaletteGoal) => string;
   /** Closes the search, then goes. */

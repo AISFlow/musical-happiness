@@ -199,6 +199,7 @@
           lectures={items}
           pace={{ speed: store.speed, bufferMin: 0 }}
           {planner}
+          busy={items.some((item) => store.isChanging(item.unitId))}
         />
       {/if}
       <ul class="flex flex-col gap-2">

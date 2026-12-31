@@ -16,7 +16,7 @@ const WEEK = [0, 1, 2, 3, 4, 5, 6] as const;
 
 export interface StudyDay {
   readonly date: CalendarDate;
-  /** Of every lecture on the day, done or not, as the day's own heading tells it. */
+  /** Of every lecture on the day, done or not. */
   readonly load: StudyLoad;
   /** Not one of the course's study days. */
   readonly isRest: boolean;

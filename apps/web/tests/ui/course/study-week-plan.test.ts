@@ -15,7 +15,6 @@ import { CourseStore } from '$lib/state/course.svelte.ts';
 import CourseSectionPanels from '../../../src/app/CourseSectionPanels.svelte';
 import { Router } from '../../../src/app/router.svelte.ts';
 import TodayHubLearningTab from '../../../src/app/TodayHubLearningTab.svelte';
-import { settle } from '../../state/support.ts';
 
 import { day, openCourse, passTo, TODAY, usePlannerCourse } from './planner-course.ts';
 
@@ -43,6 +42,23 @@ async function openTab({ workspace, store }: Opened) {
 const drawn = (): (string | undefined)[] =>
   screen.queryAllByTestId('plan-day').map((one) => one.dataset.date);
 const text = (one: HTMLElement): string => one.textContent.replace(/\s+/g, ' ').trim();
+/** What the week tells of its days, today first. */
+const week = (): string[] => screen.getAllByTestId('plan-week-day').map(text);
+
+/** Presses what leads to a day, and waits to be there. */
+async function goTo(from: HTMLElement, heading: string): Promise<void> {
+  await fireEvent.click(from);
+  await waitFor(() => {
+    expect(screen.getByRole('heading', { name: heading })).toHaveFocus();
+  });
+}
+
+/** Adds lectures of no known length to a day of the course. */
+async function addLectures({ store, backend, chapterId }: Opened, on: string, count = 1) {
+  const lecture = { kind: 'unit', title: '05강', parentId: chapterId, scheduledDate: on } as const;
+  for (let at = 0; at < count; at += 1) await backend.course.createUnit(store.courseId, lecture);
+  await store.schedule.refresh();
+}
 
 it('begins with nothing picked where another course is shown', async () => {
   const made = await openCourse();
@@ -62,48 +78,66 @@ it('begins with nothing picked where another course is shown', async () => {
 });
 
 describe('the week over the schedule', () => {
-  it('tells each day from today, and goes to one the filter had left out', async () => {
+  it('tells each day from today, and goes to one that is not shown', async () => {
     const made = await openCourse();
     const { store, backend } = made;
-    await backend.course.exams.create(store.courseId, {
-      ...{ title: '모의평가', examDate: day(3), maxScore: 100 },
-    });
+    const mock = { title: '모의평가', examDate: day(3), maxScore: 100 };
+    await backend.course.exams.create(store.courseId, mock);
     // Without Saturday and Sunday, which are days 3 and 4 from today.
     const span = { startDate: day(-5), targetDate: day(30), studyDays: 0b0011111 };
     expect(await store.schedule.saveSchedule(span)).toMatchObject({ ok: true });
     store.setLecturePace({ speed: 1.5, bufferMin: 15 });
     await store.load({ activeTab: 'exams' });
     await openTab(made);
-    await screen.findByTestId('plan-week-exam');
-    expect(screen.getAllByTestId('plan-week-day').map(text)).toEqual([
-      '2026-12-30 (수) 오늘 30 강의 1개 1시간 5분',
-      '2026-12-31 (목) 목 31 강의 0개',
-      '2027-01-01 (금) 금 1 강의 0개',
-      '2027-01-02 (토) 토 2 쉬는 날 D-3 모의평가',
-      '2027-01-03 (일) 일 3 쉬는 날',
-      '2027-01-04 (월) 월 4 강의 1개 43분',
-      '2027-01-05 (화) 화 5 강의 0개',
+    const exam = await screen.findByTestId('plan-week-exam');
+    expect(week()).toEqual([
+      '오늘 30 강의 1개 1시간 5분 2026-12-30 (수)',
+      '목 31 강의 0개 2026-12-31 (목)',
+      '금 1 강의 0개 2027-01-01 (금)',
+      '토 2 쉬는 날 D-3 모의평가 2027-01-02 (토)',
+      '일 3 쉬는 날 2027-01-03 (일)',
+      '월 4 강의 1개 43분 2027-01-04 (월)',
+      '화 5 강의 0개 2027-01-05 (화)',
     ]);
+    expect(document.querySelector('[aria-current="date"]')).toHaveTextContent('오늘 30');
     expect(within(screen.getByTestId('plan-week')).getAllByRole('button')).toHaveLength(3);
 
+    await fireEvent.click(screen.getByTestId('plan-show-completed'));
     await fireEvent.click(screen.getByTestId('plan-filter-overdue'));
-    await fireEvent.click(screen.getByRole('button', { name: /^2027-01-04/ }));
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: '2027-01-04 (월)' })).toHaveFocus();
-    });
+    await goTo(screen.getByRole('button', { name: /^월 4 .*2027-01-04/ }), '2027-01-04 (월)');
     expect(scrolled.mock.contexts).toEqual([document.activeElement]);
     expect(drawn()).toContain(day(3));
+    // The filter alone had left the day out: the lectures done stay hidden.
+    expect(screen.getByTestId('plan-show-completed')).not.toBeChecked();
+
+    // An exam is led to where there is no lecture at all.
+    for (const { id, parentId } of store.units) {
+      if (parentId === '') await backend.course.deleteUnit(store.courseId, id);
+    }
+    await store.schedule.refresh();
+    expect(await screen.findByTestId('plan-no-units')).toBeInTheDocument();
+    await goTo(exam, '2027-01-02 (토)');
   });
+
+  it('goes past the rows drawn without drawing those before, and back to the first day', async () => {
+    const made = await openCourse();
+    await addLectures(made, day(-1), 100);
+    await openTab(made);
+    expect(drawn()).toEqual([day(-2), day(-1)]);
+    await goTo(screen.getByRole('button', { name: /^오늘 30/ }), '2026-12-30 (수)');
+    expect(drawn()).toEqual([day(0), day(5), '']);
+    await goTo(screen.getByTestId('plan-earlier'), '2026-12-28 (월)');
+    expect(drawn()).toEqual([day(-2), day(-1)]);
+    expect(screen.queryByTestId('plan-earlier')).toBeNull();
+  }, 15_000);
 });
 
 it('tells no time of the longest day where a lecture on it has none', async () => {
-  const { store, backend, chapterId } = await openCourse();
-  const lecture = { kind: 'unit', title: '05강', parentId: chapterId } as const;
-  await backend.course.createUnit(store.courseId, { ...lecture, scheduledDate: day(0) });
-  await store.schedule.refresh();
+  const made = await openCourse();
+  await addLectures(made, day(0));
   const preview = { from: TODAY, target: day(0), studyDays: STUDY_DAYS_ALL };
   const rest = { fromError: undefined, busy: false, onMine: vi.fn(), onShared: vi.fn() };
-  const props = { course: store, fromDate: TODAY, ...preview, ...rest };
+  const props = { course: made.store, fromDate: TODAY, ...preview, ...rest };
   render(ScheduleRedistributeSection, { props });
   for (const id of ['redistribute-now-mine', 'redistribute-after-mine']) {
     expect(screen.getByTestId(id)).toHaveTextContent(/강 · 실소요 \u2014$/);
@@ -122,13 +156,20 @@ describe('the lectures of today in the plan of the day', () => {
 
   it('go in once each, at the pace, around what is planned, with the way there', async () => {
     const made = await openCourse();
-    const { store, backend, chapterId } = made;
-    const lecture = { kind: 'unit', title: '05강', parentId: chapterId } as const;
-    await backend.course.createUnit(store.courseId, { ...lecture, scheduledDate: day(0) });
-    await store.schedule.refresh();
-    store.setLecturePace({ speed: 1.5, bufferMin: 15 });
+    await addLectures(made, day(0));
+    made.store.setLecturePace({ speed: 1.5, bufferMin: 15 });
     const { router } = await openTab(made);
-    planOf(made).add({ kind: 'card', refId: 'c', durationMin: 30 }, () => 13 * 60);
+    // The time of one of two lectures is not told as the day's.
+    expect(week()[0]).toBe('오늘 30 강의 2개 2026-12-30 (수)');
+    // Another tab puts a card in as the lectures are given their times: right before the write.
+    const read = vi.spyOn(Storage.prototype, 'getItem');
+    read
+      .mockReturnValueOnce(null)
+      .mockReturnValueOnce(null)
+      .mockImplementationOnce((key) => {
+        planOf(made).add({ kind: 'card', refId: 'c', durationMin: 30 }, () => 13 * 60);
+        return localStorage.getItem(key);
+      });
     await add();
     expect(told()).toHaveTextContent('강의 2개를 하루 계획에 담았습니다.');
     // 75 minutes are 50 at the speed and 15 to go over them, from noon; no length counts as 45.
@@ -144,21 +185,42 @@ describe('the lectures of today in the plan of the day', () => {
     expect(planOf(made).blocks.map((one) => one.startMin)).toEqual([720, 780, 810]);
     await fireEvent.click(screen.getByTestId('plan-today-open'));
     expect(router.route.kind).toBe('todayHub');
+    // What was said is not said of a lecture that has come since.
+    await addLectures(made, day(0));
+    await waitFor(() => {
+      expect(text(told())).toBe('');
+    });
   });
 
-  it('are said to have been left out where the day is over, or the browser keeps none', async () => {
+  it('stay out where the day is over, the browser keeps none, or a day is changing', async () => {
     const made = await openCourse();
     await openTab(made);
     vi.setSystemTime(Date.UTC(2026, 11, 30, 22, 50));
     await add();
-    expect(told()).toHaveTextContent('빈 시간이 모자라 1개는 담지 못했습니다.');
+    expect(told()).toHaveTextContent('자리가 모자라 강의 1개는 담지 못했습니다.');
     expect(planOf(made).blocks).toEqual([]);
     passTo(0);
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('full', 'QuotaExceededError');
     });
     await add();
-    expect(told()).toHaveTextContent('이 브라우저에 계획을 저장하지 못했습니다.');
+    expect(text(told())).toMatch(/^이 브라우저에 계획을 저장하지 못했습니다\./);
+    expect(screen.queryByTestId('plan-today-open')).toBeNull();
+    // Once there is room, a press puts them in.
+    write.mockRestore();
+    await add();
+    expect(told()).toHaveTextContent('강의 1개를 하루 계획에 담았습니다.');
+    expect(planOf(made).blocks).toHaveLength(1);
+    // Nothing is put in while the day of one is being changed: it may be today's no more.
+    const lecture = made.store.units.find((unit) => unit.title === '02강 연속');
+    const moved = made.store.schedule.setUnitPlannedDate(lecture?.id ?? '', day(1));
+    await waitFor(() => {
+      expect(screen.getByTestId('plan-today-lectures')).toBeDisabled();
+    });
+    expect(await moved).toMatchObject({ ok: true });
+    await waitFor(() => {
+      expect(screen.queryByTestId('plan-today-lectures')).toBeNull();
+    });
   });
 
   it('go in from the hub, the overdue ones left where they are', async () => {
@@ -167,19 +229,26 @@ describe('the lectures of today in the plan of the day', () => {
     render(TodayHubLearningTab, { workspace, workspaceId, router: new Router('') });
     await screen.findByTestId('learning-overdue-item');
     await add();
-    await settle();
     const lecture = made.store.units.find((unit) => unit.title === '02강 연속');
     expect(planOf(made).blocks).toEqual([
       { kind: 'unit', refId: lecture?.id, startMin: 12 * 60, durationMin: 75 },
     ]);
   });
 
-  it.each(['reader who is not on the course', 'guest'])('are not offered to a %s', async (who) => {
-    const made = await openCourse(false, who === 'guest' ? 'reader' : 'visitor');
-    if (who === 'guest' && made.workspace.info) {
-      made.workspace.info = { ...made.workspace.info, role: 'guest' };
-    }
-    expect(made.store.canTrackProgress).toBe(who === 'guest');
+  it.each([
+    ['to a reader who is not on the course', 'visitor', {}],
+    ['to a guest', 'reader', { info: { role: 'guest' } }],
+    ['where the workspace is locked', 'reader', { info: { ssoRequired: true } }],
+    ['from another workspace', 'reader', { info: { id: 'elsewhere' } }],
+    ['of a template', 'reader', { course: { isTemplate: true } }],
+    ['on another day than the schedule is of', 'reader', { days: 1 }],
+  ] as const)('are not offered %s', async (_where, by, change) => {
+    const made = await openCourse(false, by);
+    const { workspace, store } = made;
+    if (workspace.info && 'info' in change) workspace.info = { ...workspace.info, ...change.info };
+    if (store.course && 'course' in change) store.course = { ...store.course, ...change.course };
+    if ('days' in change) passTo(change.days);
+    expect(store.canTrackProgress).toBe(by === 'reader');
     await openTab(made);
     expect(screen.queryByTestId('plan-week')).not.toBeNull();
     expect(screen.queryByTestId('plan-today-lectures')).toBeNull();
