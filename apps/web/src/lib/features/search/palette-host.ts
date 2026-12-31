@@ -11,11 +11,36 @@ import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 /** The pages of the workspace, and the reader's own, a command goes to. */
 export type Hub =
-  'today' | 'my-work' | 'time' | 'library' | 'graph' | 'routines' | 'goals' | 'reader' | 'catalog';
+  | 'today'
+  | 'learning-today'
+  | 'reviews-today'
+  | 'my-work'
+  | 'time'
+  | 'library'
+  | 'graph'
+  | 'routines'
+  | 'goals'
+  | 'reader'
+  | 'catalog'
+  | 'migrate';
 
-/** Where a command goes: a page, or a view of the board shown. */
+/**
+ * Where a command goes: a page, a view of the board shown, or a tab of the course or of the
+ * trip shown (none: its first), what is open there staying open.
+ */
 export type PaletteGoal =
-  { readonly hub: Hub } | { readonly boardId: string; readonly viewId: string };
+  | { readonly hub: Hub }
+  | { readonly boardId: string; readonly viewId: string }
+  | {
+      readonly courseId: string;
+      readonly courseTab: 'schedule' | 'meetings' | 'exams' | undefined;
+      readonly unitId: string | undefined;
+    }
+  | {
+      readonly tripId: string;
+      readonly tripTab: 'map' | 'money' | undefined;
+      readonly tripNote: string | undefined;
+    };
 
 /** A thing made in the palette, and where it is: what `open` goes to. */
 export interface Made {
@@ -26,8 +51,10 @@ export interface Made {
 
 export interface PaletteHost {
   readonly workspace: Workspace;
-  /** The board, wiki, journal or trip on the page: what is made goes there first. */
+  /** The board, wiki, course, journal or trip on the page: what is made goes there first. */
   readonly shownId: string | undefined;
+  /** What the address has open of it: the unit of a course, the note of a trip. */
+  readonly shownPart?: string | undefined;
   readonly titleOf: (container: Container) => string;
   readonly href: (goal: PaletteGoal) => string;
   /** Closes the search, then goes. */
