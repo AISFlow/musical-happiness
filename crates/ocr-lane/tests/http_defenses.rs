@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
-use axum::http::{Request, StatusCode};
+use axum::http::{HeaderName, Request, StatusCode};
 use axum::response::Response;
 use image::{ImageFormat, Rgb, RgbImage};
 use tokio::sync::Notify;
@@ -179,12 +179,27 @@ fn crc32_ieee(bytes: &[u8]) -> u32 {
     !crc
 }
 
-fn default_router(limits: ServiceLimits) -> axum::Router {
+/// A router over `engine` that takes [`TEST_KEY`].
+fn router(engine: Arc<dyn PageRecognizer>, limits: ServiceLimits) -> axum::Router {
     let key = BearerKey::parse(TEST_KEY).expect("valid test key");
-    build_router(AppState::new(Arc::new(InstantFakeEngine), key, limits))
+    build_router(AppState::new(engine, key, limits))
 }
 
-async fn read_json<T: serde::de::DeserializeOwned>(response: axum::response::Response) -> T {
+fn default_router(limits: ServiceLimits) -> axum::Router {
+    router(Arc::new(InstantFakeEngine), limits)
+}
+
+/// What `app` answers to `request`.
+async fn answer(app: &axum::Router, request: Request<Body>) -> Response {
+    app.clone().oneshot(request).await.expect("call")
+}
+
+/// A header of an answer, as text.
+fn header(response: &Response, name: HeaderName) -> Option<&str> {
+    response.headers().get(name)?.to_str().ok()
+}
+
+async fn read_json<T: serde::de::DeserializeOwned>(response: Response) -> T {
     let bytes = to_bytes(response.into_body(), 1024 * 1024)
         .await
         .expect("read response body");
@@ -239,16 +254,11 @@ fn bearer_key_validates_format_redacts_debug_and_strips_single_newline() {
 async fn health_is_unauthenticated_and_valid_png_and_jpeg_succeed() {
     let app = default_router(ServiceLimits::default());
 
-    let health_resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/health")
-                .body(Body::empty())
-                .expect("build health req"),
-        )
-        .await
-        .expect("health call");
+    let health = Request::builder()
+        .uri("/health")
+        .body(Body::empty())
+        .expect("build health req");
+    let health_resp = answer(&app, health).await;
     assert_eq!(health_resp.status(), StatusCode::OK, "/health returns 200");
     let health: HealthResponse = read_json(health_resp).await;
     assert_eq!(health.status, "ok", "health status ok");
@@ -256,18 +266,11 @@ async fn health_is_unauthenticated_and_valid_png_and_jpeg_succeed() {
 
     for (format, name) in [(ImageFormat::Png, "png"), (ImageFormat::Jpeg, "jpeg")] {
         let body = encode_test_image(format, 32, 24);
-        let resp = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/v1/ocr/page?lang_hint=ja")
-                    .header(AUTHORIZATION, format!("Bearer {TEST_KEY}"))
-                    .body(Body::from(body))
-                    .expect("build ocr req"),
-            )
-            .await
-            .expect("ocr call");
+        let resp = answer(
+            &app,
+            page_request_at("/v1/ocr/page?lang_hint=ja", Body::from(body)),
+        )
+        .await;
         assert_eq!(resp.status(), StatusCode::OK, "{name} request succeeds");
         let page: PageResponse = read_json(resp).await;
         assert_eq!(page.language.code, Language::Ja, "{name} hint forwarded");
@@ -299,20 +302,15 @@ async fn refuses_missing_or_wrong_bearer_key_with_401() {
         if let Some(value) = auth {
             builder = builder.header(AUTHORIZATION, value);
         }
-        let resp = app
-            .clone()
-            .oneshot(builder.body(Body::from(png.clone())).expect("build req"))
-            .await
-            .expect("call");
+        let request = builder.body(Body::from(png.clone())).expect("build req");
+        let resp = answer(&app, request).await;
         assert_eq!(
             resp.status(),
             StatusCode::UNAUTHORIZED,
             "{label} must return 401"
         );
         assert_eq!(
-            resp.headers()
-                .get(WWW_AUTHENTICATE)
-                .and_then(|v| v.to_str().ok()),
+            header(&resp, WWW_AUTHENTICATE),
             Some("Bearer"),
             "{label} must include WWW-Authenticate: Bearer"
         );
@@ -333,11 +331,11 @@ async fn a_jpeg_past_the_side_limit_is_refused_like_a_png_and_a_broken_one_as_co
         (ImageFormat::Jpeg, "pixel_cap_exceeded"),
         (ImageFormat::Png, "pixel_cap_exceeded"),
     ] {
-        let resp = app
-            .clone()
-            .oneshot(page_request(Body::from(encode_test_image(format, 2, 1))))
-            .await
-            .expect("call");
+        let resp = answer(
+            &app,
+            page_request(Body::from(encode_test_image(format, 2, 1))),
+        )
+        .await;
         assert_eq!(
             resp.status(),
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -349,10 +347,8 @@ async fn a_jpeg_past_the_side_limit_is_refused_like_a_png_and_a_broken_one_as_co
 
     // A JPEG whose header breaks off after its magic bytes is corrupt.
     let broken = encode_test_image(ImageFormat::Jpeg, 2, 1)[..6].to_vec();
-    let resp = default_router(ServiceLimits::default())
-        .oneshot(page_request(Body::from(broken)))
-        .await
-        .expect("call");
+    let app = default_router(ServiceLimits::default());
+    let resp = answer(&app, page_request(Body::from(broken))).await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "a broken JPEG");
     let err: ErrorBody = read_json(resp).await;
     assert_eq!(err.error.code, "corrupt_image", "a broken JPEG's code");
@@ -372,18 +368,7 @@ async fn refuses_body_cap_pixel_cap_bomb_bad_magic_and_bad_hint() {
 
     // 1. Body cap refusal -> 413.
     let huge_body = vec![0x89_u8; 600];
-    let resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/v1/ocr/page")
-                .header(AUTHORIZATION, format!("Bearer {TEST_KEY}"))
-                .body(Body::from(huge_body))
-                .expect("build req"),
-        )
-        .await
-        .expect("call");
+    let resp = answer(&app, page_request(Body::from(huge_body))).await;
     assert_eq!(
         resp.status(),
         StatusCode::PAYLOAD_TOO_LARGE,
@@ -393,18 +378,7 @@ async fn refuses_body_cap_pixel_cap_bomb_bad_magic_and_bad_hint() {
     // 2. Pixel cap decompression bomb (tiny 33-byte PNG declaring 10_000 x 10_000) -> 422.
     let bomb = craft_png_header_bomb(10_000, 10_000);
     assert!(bomb.len() < 100, "bomb payload is tiny");
-    let resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/v1/ocr/page")
-                .header(AUTHORIZATION, format!("Bearer {TEST_KEY}"))
-                .body(Body::from(bomb))
-                .expect("build req"),
-        )
-        .await
-        .expect("call");
+    let resp = answer(&app, page_request(Body::from(bomb))).await;
     assert_eq!(
         resp.status(),
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -420,19 +394,14 @@ async fn refuses_body_cap_pixel_cap_bomb_bad_magic_and_bad_hint() {
         ("webp", b"RIFF\x00\x00\x00\x00WEBP".as_slice()),
         ("html", b"<!doctype html><html></html>".as_slice()),
     ] {
-        let resp = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/v1/ocr/page")
-                    .header(AUTHORIZATION, format!("Bearer {TEST_KEY}"))
-                    .header(CONTENT_TYPE, "image/png")
-                    .body(Body::from(bytes.to_vec()))
-                    .expect("build req"),
-            )
-            .await
-            .expect("call");
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/ocr/page")
+            .header(AUTHORIZATION, format!("Bearer {TEST_KEY}"))
+            .header(CONTENT_TYPE, "image/png")
+            .body(Body::from(bytes.to_vec()))
+            .expect("build req");
+        let resp = answer(&app, request).await;
         assert_eq!(
             resp.status(),
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -442,17 +411,11 @@ async fn refuses_body_cap_pixel_cap_bomb_bad_magic_and_bad_hint() {
 
     // 4. Invalid lang_hint -> 400.
     let png = encode_test_image(ImageFormat::Png, 16, 16);
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/v1/ocr/page?lang_hint=klingon")
-                .header(AUTHORIZATION, format!("Bearer {TEST_KEY}"))
-                .body(Body::from(png))
-                .expect("build req"),
-        )
-        .await
-        .expect("call");
+    let resp = answer(
+        &app,
+        page_request_at("/v1/ocr/page?lang_hint=klingon", Body::from(png)),
+    )
+    .await;
     assert_eq!(
         resp.status(),
         StatusCode::BAD_REQUEST,
@@ -464,39 +427,19 @@ async fn refuses_body_cap_pixel_cap_bomb_bad_magic_and_bad_hint() {
 async fn runs_one_page_at_a_time_and_returns_429_with_retry_after_when_queue_is_full() {
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let active = Arc::new(AtomicUsize::new(0));
-    let max_active = Arc::new(AtomicUsize::new(0));
-    let saw_cancel = Arc::new(AtomicBool::new(false));
-
-    let engine = Arc::new(BlockingFakeEngine {
-        started: Arc::clone(&started),
-        release: Arc::clone(&release),
-        active: Arc::clone(&active),
-        max_active: Arc::clone(&max_active),
-        saw_cancel,
-    });
-    let key = BearerKey::parse(TEST_KEY).expect("valid key");
+    let (engine, _) = blocking_engine(&started, &release);
+    let max_active = Arc::clone(&engine.max_active);
     let limits = ServiceLimits {
         max_queue: 1, // 1 executing + 1 queued = 2 total
         page_timeout: Duration::from_secs(5),
         retry_after_secs: 12,
         ..ServiceLimits::default()
     };
-    let app = build_router(AppState::new(engine, key, limits));
+    let app = router(engine, limits);
     let png = encode_test_image(ImageFormat::Png, 16, 16);
 
-    let send_one = |router: axum::Router, body: Vec<u8>| async move {
-        router
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/v1/ocr/page")
-                    .header(AUTHORIZATION, format!("Bearer {TEST_KEY}"))
-                    .body(Body::from(body))
-                    .expect("build req"),
-            )
-            .await
-            .expect("call")
+    let send_one = |app: axum::Router, body: Vec<u8>| async move {
+        answer(&app, page_request(Body::from(body))).await
     };
 
     // Request 1 enters execution and blocks at the gate.
@@ -515,10 +458,7 @@ async fn runs_one_page_at_a_time_and_returns_429_with_retry_after_when_queue_is_
         "third concurrent request refused with 429"
     );
     assert_eq!(
-        resp3
-            .headers()
-            .get(RETRY_AFTER)
-            .and_then(|v| v.to_str().ok()),
+        header(&resp3, RETRY_AFTER),
         Some("12"),
         "429 response must include Retry-After header"
     );
@@ -552,33 +492,15 @@ async fn runs_one_page_at_a_time_and_returns_429_with_retry_after_when_queue_is_
 async fn enforces_per_page_time_limit_with_504_and_cancels_worker() {
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let saw_cancel = Arc::new(AtomicBool::new(false));
-    let engine = Arc::new(BlockingFakeEngine {
-        started: Arc::clone(&started),
-        release,
-        active: Arc::new(AtomicUsize::new(0)),
-        max_active: Arc::new(AtomicUsize::new(0)),
-        saw_cancel: Arc::clone(&saw_cancel),
-    });
-    let key = BearerKey::parse(TEST_KEY).expect("valid key");
+    let (engine, saw_cancel) = blocking_engine(&started, &release);
     let limits = ServiceLimits {
         page_timeout: Duration::from_millis(80),
         ..ServiceLimits::default()
     };
-    let app = build_router(AppState::new(engine, key, limits));
+    let app = router(engine, limits);
     let png = encode_test_image(ImageFormat::Png, 16, 16);
 
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/v1/ocr/page")
-                .header(AUTHORIZATION, format!("Bearer {TEST_KEY}"))
-                .body(Body::from(png))
-                .expect("build req"),
-        )
-        .await
-        .expect("call");
+    let resp = answer(&app, page_request(Body::from(png))).await;
 
     assert_eq!(
         resp.status(),
@@ -609,34 +531,22 @@ fn tripwire_body() -> (Body, Arc<AtomicBool>) {
 async fn refused_requests_are_answered_before_their_body_is_read() {
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let engine = Arc::new(BlockingFakeEngine {
-        started: Arc::clone(&started),
-        release: Arc::clone(&release),
-        active: Arc::new(AtomicUsize::new(0)),
-        max_active: Arc::new(AtomicUsize::new(0)),
-        saw_cancel: Arc::new(AtomicBool::new(false)),
-    });
-    let key = BearerKey::parse(TEST_KEY).expect("valid key");
+    let (engine, _) = blocking_engine(&started, &release);
     let limits = ServiceLimits {
         max_queue: 0,
         page_timeout: Duration::from_secs(5),
         ..ServiceLimits::default()
     };
-    let app = build_router(AppState::new(engine, key, limits));
+    let app = router(engine, limits);
 
     let (body, polled) = tripwire_body();
-    let resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/v1/ocr/page")
-                .header(AUTHORIZATION, "Bearer wrong-token-0123456789abcdef")
-                .body(body)
-                .expect("build req"),
-        )
-        .await
-        .expect("call");
+    let wrong_key = Request::builder()
+        .method("POST")
+        .uri("/v1/ocr/page")
+        .header(AUTHORIZATION, "Bearer wrong-token-0123456789abcdef")
+        .body(body)
+        .expect("build req");
+    let resp = answer(&app, wrong_key).await;
     assert_eq!(
         resp.status(),
         StatusCode::UNAUTHORIZED,
@@ -649,30 +559,12 @@ async fn refused_requests_are_answered_before_their_body_is_read() {
 
     // One page executes; with no waiting places the next is refused before its upload.
     let png = encode_test_image(ImageFormat::Png, 16, 16);
-    let first = app.clone().oneshot(
-        Request::builder()
-            .method("POST")
-            .uri("/v1/ocr/page")
-            .header(AUTHORIZATION, format!("Bearer {TEST_KEY}"))
-            .body(Body::from(png))
-            .expect("build req"),
-    );
+    let first = app.clone().oneshot(page_request(Body::from(png)));
     let mut first = tokio::spawn(async move { first.await.expect("call") });
     wait_until_started(&started, &mut first).await;
 
     let (body, polled) = tripwire_body();
-    let resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/v1/ocr/page")
-                .header(AUTHORIZATION, format!("Bearer {TEST_KEY}"))
-                .body(body)
-                .expect("build req"),
-        )
-        .await
-        .expect("call");
+    let resp = answer(&app, page_request(body)).await;
     assert_eq!(
         resp.status(),
         StatusCode::TOO_MANY_REQUESTS,
@@ -697,9 +589,14 @@ async fn refused_requests_are_answered_before_their_body_is_read() {
 }
 
 fn page_request(body: Body) -> Request<Body> {
+    page_request_at("/v1/ocr/page", body)
+}
+
+/// A page sent to `uri` with [`TEST_KEY`].
+fn page_request_at(uri: &str, body: Body) -> Request<Body> {
     Request::builder()
         .method("POST")
-        .uri("/v1/ocr/page")
+        .uri(uri)
         .header(AUTHORIZATION, format!("Bearer {TEST_KEY}"))
         .body(body)
         .expect("build req")
@@ -763,13 +660,12 @@ async fn wait_for_flag(flag: &AtomicBool) -> bool {
 
 #[tokio::test]
 async fn a_stalled_upload_gives_its_place_back_when_the_page_time_runs_out() {
-    let key = BearerKey::parse(TEST_KEY).expect("valid key");
     let limits = ServiceLimits {
         max_queue: 0,
         page_timeout: Duration::from_millis(300),
         ..ServiceLimits::default()
     };
-    let app = build_router(AppState::new(Arc::new(InstantFakeEngine), key, limits));
+    let app = default_router(limits);
     let png = encode_test_image(ImageFormat::Png, 16, 16);
 
     // The upload sends its first bytes and then nothing, over a connection kept open.
@@ -790,10 +686,7 @@ async fn a_stalled_upload_gives_its_place_back_when_the_page_time_runs_out() {
     let error: ErrorBody = read_json(resp).await;
     assert_eq!(error.error.code, "body_timeout", "stalled upload's code");
 
-    let resp = app
-        .oneshot(page_request(Body::from(png)))
-        .await
-        .expect("call");
+    let resp = answer(&app, page_request(Body::from(png))).await;
     assert_eq!(
         resp.status(),
         StatusCode::OK,
@@ -807,12 +700,11 @@ async fn a_dropped_request_cancels_its_recognition() {
     let release = Arc::new(Notify::new());
     let _release_at_end = ReleaseOnDrop(Arc::clone(&release));
     let (engine, saw_cancel) = blocking_engine(&started, &release);
-    let key = BearerKey::parse(TEST_KEY).expect("valid key");
     let limits = ServiceLimits {
         page_timeout: Duration::from_secs(30),
         ..ServiceLimits::default()
     };
-    let app = build_router(AppState::new(engine, key, limits));
+    let app = router(engine, limits);
     let png = encode_test_image(ImageFormat::Png, 16, 16);
 
     // The caller goes away while its page is recognized: the request future is dropped.
@@ -851,15 +743,10 @@ async fn every_oversized_body_gets_the_same_json_413() {
         ("crossing inside a chunk", chunked(2048, 2048)),
     ];
     for (name, body) in bodies {
-        let resp = default_router(limits)
-            .oneshot(page_request(body))
-            .await
-            .expect("call");
+        let resp = answer(&default_router(limits), page_request(body)).await;
         assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE, "{name}");
         assert_eq!(
-            resp.headers()
-                .get(CONTENT_TYPE)
-                .and_then(|value| value.to_str().ok()),
+            header(&resp, CONTENT_TYPE),
             Some("application/json"),
             "{name}: a JSON answer"
         );
@@ -875,26 +762,21 @@ async fn a_page_past_its_time_keeps_its_place_until_its_worker_ends() {
     let engine = Arc::new(UncancellableFakeEngine {
         released: Arc::clone(&released),
     });
-    let key = BearerKey::parse(TEST_KEY).expect("valid key");
     let limits = ServiceLimits {
         max_queue: 0,
         page_timeout: Duration::from_millis(200),
         ..ServiceLimits::default()
     };
-    let app = build_router(AppState::new(engine, key, limits));
+    let app = router(engine, limits);
     let png = encode_test_image(ImageFormat::Png, 16, 16);
 
-    let first = app
-        .clone()
-        .oneshot(page_request(Body::from(png.clone())))
-        .await
-        .expect("call");
+    let first = answer(&app, page_request(Body::from(png.clone()))).await;
     assert_eq!(first.status(), StatusCode::GATEWAY_TIMEOUT, "out of time");
 
     // Its worker still runs: with no waiting places, the next page is refused before its
     // upload, not admitted to wait for a worker that is not free.
     let (body, polled) = tripwire_body();
-    let second = app.clone().oneshot(page_request(body)).await.expect("call");
+    let second = answer(&app, page_request(body)).await;
     assert_eq!(
         second.status(),
         StatusCode::TOO_MANY_REQUESTS,
@@ -906,11 +788,7 @@ async fn a_page_past_its_time_keeps_its_place_until_its_worker_ends() {
     released.store(true, Ordering::SeqCst);
     let freed = tokio::time::timeout(WAIT_LIMIT, async {
         loop {
-            let resp = app
-                .clone()
-                .oneshot(page_request(Body::from(png.clone())))
-                .await
-                .expect("call");
+            let resp = answer(&app, page_request(Body::from(png.clone()))).await;
             if resp.status() == StatusCode::OK {
                 return;
             }
@@ -925,17 +803,13 @@ async fn a_page_past_its_time_keeps_its_place_until_its_worker_ends() {
 async fn limits_past_what_the_service_can_hold_are_held_to_its_bounds() {
     // A queue past the semaphore's permits, and a page time no deadline can hold: the
     // library holds both to its bounds instead of panicking.
-    let key = BearerKey::parse(TEST_KEY).expect("valid key");
     let limits = ServiceLimits {
         max_queue: usize::MAX,
         page_timeout: Duration::MAX,
         ..ServiceLimits::default()
     };
-    let app = build_router(AppState::new(Arc::new(InstantFakeEngine), key, limits));
+    let app = default_router(limits);
     let png = encode_test_image(ImageFormat::Png, 16, 16);
-    let resp = app
-        .oneshot(page_request(Body::from(png)))
-        .await
-        .expect("call");
+    let resp = answer(&app, page_request(Body::from(png))).await;
     assert_eq!(resp.status(), StatusCode::OK, "the page is read");
 }
