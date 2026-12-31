@@ -2,17 +2,20 @@
   Embedded "Today's learning" tab panel inside `TodayHubPage.svelte`: connects
   `LearningTodayView` to `LearningTodayStore` for the active workspace without
   registering a competing `nameWindow`. A unit completed or moved here is told to
-  the hub (`onChanged`), whose tab badges count it.
+  the hub (`onChanged`), whose tab badges count it. The lectures of today go into
+  the reader's plan of the day from here (`lecture-planner.ts`).
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
 
   import LearningTodayView from '$lib/features/course/LearningTodayView.svelte';
   import type { LearningTodayItem } from '$lib/state/course-types.ts';
+  import { DeviceToday } from '$lib/state/device-today.svelte.ts';
   import { LearningTodayStore } from '$lib/state/learning-today.svelte.ts';
   import { onScheduleDay, scheduleTimeZone } from '$lib/state/schedule-day.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
+  import { lecturePlanner } from './lecture-planner.ts';
   import type { Router } from './router.svelte.ts';
 
   interface Props {
@@ -26,6 +29,8 @@
   let { workspace, workspaceId, router, onChanged }: Props = $props();
 
   const store = $derived(new LearningTodayStore(workspace));
+  const day = new DeviceToday(() => workspace.regional.timeZone);
+  const planner = $derived(lecturePlanner(workspace, router, { workspaceId, date: day.date }));
 
   $effect(() => {
     const current = store;
@@ -72,5 +77,6 @@
   }}
   onRefresh={() => void store.load(workspaceId)}
   {onChanged}
+  {planner}
   embedded
 />

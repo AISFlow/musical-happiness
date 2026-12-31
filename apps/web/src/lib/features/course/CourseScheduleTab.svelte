@@ -1,12 +1,14 @@
 <!--
   Schedule tab of a course: how far the learner is and what is left at their
-  playback speed, the exams ahead, and every lecture under its day, the ones
-  without a day last. Lectures are ticked off and moved to another day of the
-  learner's own in place, and the plan is taken along as a calendar file or as
+  playback speed, the exams ahead, the week from today at a glance, and every
+  lecture under its day, the ones without a day last. Lectures are ticked off
+  and moved to another day of the learner's own in place, today's go into the
+  plan of the day, and the schedule is taken along as a calendar file or as
   Markdown. Never mounted on public share links (`/shared/...`).
 -->
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
 
   import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
   import CalendarPlusIcon from '@lucide/svelte/icons/calendar-plus';
@@ -26,6 +28,7 @@
     type LecturePace,
     type RoadmapFilter,
   } from '$lib/logic/lecture-pacing.ts';
+  import { studyWeek } from '$lib/logic/study-week.ts';
   import { fileName, saveBlob } from '$lib/save.ts';
   import type { ScheduledUnit } from '$lib/state/course-types.ts';
   import type { CourseStore } from '$lib/state/course.svelte.ts';
@@ -41,8 +44,11 @@
     type Planner,
   } from './course-schedule-export.ts';
   import { dayWithWeekday, runtimeText } from './course-schedule-labels.ts';
+  import type { LecturePlanner } from './lecture-plan.ts';
   import LecturePaceControls from './LecturePaceControls.svelte';
+  import PlanLecturesButton from './PlanLecturesButton.svelte';
   import ScheduleLectureRow from './ScheduleLectureRow.svelte';
+  import ScheduleWeekStrip from './ScheduleWeekStrip.svelte';
 
   interface Props {
     course: CourseStore;
@@ -52,9 +58,11 @@
     onBulkAdd: () => void;
     /** Starts and stops the time spent on a lecture, where time is kept. */
     timer?: Snippet<[string]> | undefined;
+    /** The reader's plan of the day, for a learner's lectures of today. */
+    planner?: LecturePlanner | undefined;
   }
 
-  let { course, unitHref, onOpenUnit, onBulkAdd, timer }: Props = $props();
+  let { course, unitHref, onOpenUnit, onBulkAdd, timer, planner: dayPlan }: Props = $props();
 
   /** An exam is told of for as many days after it. */
   const EXAM_KEPT_DAYS = 7;
@@ -80,12 +88,21 @@
     const dated = day ? examDays(course.events.exams, day) : [];
     return dated.filter((exam) => exam.days >= -EXAM_KEPT_DAYS);
   });
+  const week = $derived.by(() => {
+    const day = parseCalendarDate(today);
+    if (!day || course.schedule.scheduledUnitCount === 0) return [];
+    const studyDays = course.schedule.schedule?.studyDays;
+    return studyWeek(units, exams, { today: day, pace, studyDays });
+  });
+  const leftToday = $derived(left.filter((unit) => unit.effectiveDate === today));
 
   let filter = $state<RoadmapFilter>('all');
   let completed = $state(true);
   let limit = $state(PAGE);
   const days = $derived(roadmapDays(units, exams, { filter, completed, today }));
-  const matching = $derived(days.reduce((sum, day) => sum + Math.max(1, day.units.length), 0));
+  const roomOf = (shown: typeof days): number =>
+    shown.reduce((sum, day) => sum + Math.max(1, day.units.length), 0);
+  const matching = $derived(roomOf(days));
   /** The days drawn, each with as many of its lectures as there is room for. */
   const drawn = $derived.by(() => {
     let room = limit;
@@ -123,6 +140,19 @@
     if (document.activeElement !== document.body) return;
     const row = root?.querySelector<HTMLElement>(`[data-unit="${CSS.escape(unitId)}"] a`);
     (row ?? root)?.focus();
+  }
+
+  /** Goes to a day of the week: one the filter leaves out, or not drawn yet, is shown first. */
+  async function goToDay(date: string): Promise<void> {
+    if (!days.some((day) => day.date === date)) [filter, completed] = ['all', true];
+    limit = Math.max(limit, roomOf(days.slice(0, days.findIndex((day) => day.date === date) + 1)));
+    await tick();
+    const heading = document.getElementById(`${uid}-${date}`);
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({
+      block: 'start',
+      behavior: prefersReducedMotion.current ? 'auto' : 'smooth',
+    });
   }
 
   function save(text: string, type: string, extension: string): void {
@@ -321,6 +351,12 @@
       {course.schedule.view ? m.course_no_units() : m.app_loading()}
     </p>
   {:else}
+    {#if week.length > 0}
+      <ScheduleWeekStrip days={week} {locale} onPick={(date: string) => void goToDay(date)} />
+    {/if}
+    {#if dayPlan?.date === today && leftToday.length > 0}
+      <PlanLecturesButton lectures={leftToday} {pace} planner={dayPlan} />
+    {/if}
     {@render tools()}
     {#if failed !== ''}<p class="text-xs text-destructive" role="alert">{failed}</p>{/if}
     {#each drawn as day (day.date ?? '')}
@@ -333,7 +369,11 @@
         <div class="flex flex-wrap items-center gap-2">
           <h3
             id="{uid}-{day.date ?? 'none'}"
-            class={['text-sm font-semibold tabular-nums', day.date === today && 'text-primary']}
+            tabindex="-1"
+            class={[
+              'day-heading text-sm font-semibold tabular-nums',
+              day.date === today && 'text-primary',
+            ]}
           >
             {day.date === null
               ? m.course_plan_filter_unscheduled()
@@ -399,3 +439,17 @@
     {/snippet}
   </LazyDialog>
 {/if}
+
+<style>
+  /* Gone to from the week above: under the bar of the tabs, which stays at the top. */
+  .day-heading {
+    scroll-margin-top: calc(var(--spacing-touch) + 1.25rem);
+  }
+
+  /* It may have been on the screen already: the day gone to is told apart all the same. */
+  .day-heading:focus {
+    outline: none;
+    text-decoration: underline;
+    text-underline-offset: 0.3em;
+  }
+</style>

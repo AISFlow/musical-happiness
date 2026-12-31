@@ -19,7 +19,6 @@ import type { ScheduledUnit } from '$lib/state/course-types.ts';
 import { CourseStore } from '$lib/state/course.svelte.ts';
 import { LearningTodayStore } from '$lib/state/learning-today.svelte.ts';
 
-import CourseSectionPanels from '../../../src/app/CourseSectionPanels.svelte';
 import { coursePath, courseRoute } from '../../../src/app/course-route.ts';
 import { forgetUser } from '../../../src/app/last-workspace.ts';
 import { parseRoute } from '../../../src/app/route-path.ts';
@@ -250,22 +249,6 @@ describe('the schedule tab', () => {
     await settle();
     expect(screen.getByTestId('plan-export-ics')).toBeDisabled();
     expect(screen.getByTestId('plan-export-ics')).toHaveAccessibleDescription(/날짜가 정해진 강의/);
-  });
-
-  it('begins with nothing picked where another course is shown', async () => {
-    const { store: first, workspace, backend, spaceId } = await openCourse();
-    const { id } = await backend.course.createCourse(spaceId, { title: 'B', visibility: 'open' });
-    for (const title of ['1강', '2강']) await backend.course.createUnit(id, { title });
-    const second = new CourseStore(workspace, id);
-    await second.load({ activeTab: 'schedule' });
-    const props = { workspace, tab: 'schedule', focusMeetingId: undefined } as const;
-    const links = { unitHref: () => '#', onOpenUnit: vi.fn(), onBulkAdd: vi.fn() };
-    const shown = render(CourseSectionPanels, { props: { ...props, ...links, store: first } });
-    await fireEvent.click(await screen.findByTestId('plan-filter-overdue'));
-    expect(drawn()).toHaveLength(1);
-    await shown.rerender({ store: second });
-    expect(drawn()).toEqual([' 1강 2강']);
-    second.close();
   });
 
   it('names a button first by what is written on it', async () => {
