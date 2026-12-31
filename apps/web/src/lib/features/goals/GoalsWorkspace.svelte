@@ -127,6 +127,11 @@
     if (box) box.scrollTop = id === undefined && box !== reading ? listTop : 0;
   };
 
+  /** Side by side the page keeps no place of the list: once narrow, it is where the page stands then. */
+  const narrowed = (goalsPage: HTMLElement) => {
+    if (!columns.current) listTop = untrack(() => shownId) ? 0 : goalsPage.scrollTop;
+  };
+
   /** Runs a write, telling the form whether it went through; the shell shows why not. */
   async function saved(write: () => Promise<unknown>): Promise<boolean> {
     try {
@@ -167,6 +172,7 @@
   onscroll={({ currentTarget }) => {
     if (!shownId) listTop = currentTarget.scrollTop;
   }}
+  {@attach narrowed}
 >
   <header class="top">
     <GoalsToolbar
