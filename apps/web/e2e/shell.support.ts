@@ -97,12 +97,13 @@ export async function openApp(page: Page, address = '/'): Promise<void> {
   };
   page.on('pageerror', onPageError);
   try {
-    await page.goto(address);
-    // The whole app is read here for the first time: on a busy machine that takes its time.
-    await expect(page.getByTestId('board-page')).toBeVisible({ timeout: 20_000 });
-    // The address has settled on the first view of the board, and lazy chunks have finished arriving.
-    await expect(page).toHaveURL(SETTLED);
-    await page.waitForLoadState('networkidle');
+    await untilRead(page, async () => {
+      await page.goto(address);
+      // The whole app is read here for the first time: on a busy machine that takes its time.
+      await expect(page.getByTestId('board-page')).toBeVisible({ timeout: 20_000 });
+      // The address has settled on the first view of the board; then lazy chunks finish arriving.
+      await expect(page).toHaveURL(SETTLED);
+    });
   } finally {
     page.off('pageerror', onPageError);
   }

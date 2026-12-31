@@ -26,7 +26,7 @@ import { measuredFiles } from './lengths.ts';
 /** The most calls of `waitForTimeout`: only ever lowered. */
 export const MAX_WAIT_FOR_TIMEOUT = 6;
 /** The most waits for `networkidle`: only ever lowered. */
-export const MAX_NETWORKIDLE = 3;
+export const MAX_NETWORKIDLE = 2;
 
 const FOLDERS = ['e2e', 'e2e-live'];
 
