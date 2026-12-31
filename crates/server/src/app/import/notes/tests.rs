@@ -252,6 +252,16 @@ fn base64_refuses_padding_past_its_group_without_holding_it() {
     assert_eq!(out, b"ABCA");
 }
 
+/// The `.enex` that `enex` is the text of, read from a file of its own within a minute.
+async fn enex_read(enex: &str) -> Result<Exported, AppError> {
+    let path = std::env::temp_dir().join(format!("fvoci-enex-{}.enex", new_id()));
+    std::fs::write(&path, enex).expect("write the .enex");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let read = read_enex(&path, &BundleLimits::default(), deadline).await;
+    std::fs::remove_file(&path).expect("remove the .enex");
+    read
+}
+
 #[tokio::test]
 async fn enex_tags_past_the_most_a_note_has_are_counted_not_kept() {
     let tags: Vec<String> = (0..5_000).map(|n| format!("<tag>t{n}</tag>")).collect();
@@ -260,11 +270,7 @@ async fn enex_tags_past_the_most_a_note_has_are_counted_not_kept() {
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<en-export><note><title>Tagged</title>\
          <content><![CDATA[<en-note>x</en-note>]]></content><tag>t1</tag>{tags}</note></en-export>"
     );
-    let path = std::env::temp_dir().join(format!("fvoci-enex-tags-{}.enex", new_id()));
-    std::fs::write(&path, enex).expect("write the .enex");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let read = read_enex(&path, &BundleLimits::default(), deadline).await;
-    std::fs::remove_file(&path).expect("remove the .enex");
+    let read = enex_read(&enex).await;
     let exported = read.expect("the .enex is read");
     let tags = &exported.notes[0].tags;
     assert_eq!(tags.len(), 99, "the first 100, one of them twice: {tags:?}");
@@ -304,12 +310,7 @@ async fn enex_of_part(bytes: usize, pad: usize) -> Result<Exported, AppError> {
         "{start}{}{note}<![CDATA[<en-note>{content}</en-note>]]></content></note></en-export>",
         " ".repeat(pad)
     );
-    let path = std::env::temp_dir().join(format!("fvoci-enex-part-{}.enex", new_id()));
-    std::fs::write(&path, enex).expect("write the .enex");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let read = read_enex(&path, &BundleLimits::default(), deadline).await;
-    std::fs::remove_file(&path).expect("remove the .enex");
-    read
+    enex_read(&enex).await
 }
 
 /// A part of an `.enex` held whole, here a note's content, may not pass 32 MiB: past
@@ -380,11 +381,7 @@ async fn a_file_an_enex_note_shows_and_lacks_is_said_so() {
     let enex = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<en-export><note><title>Lacking</title>\
          <content><![CDATA[<en-note>x<en-media hash=\"0123\" type=\"image/png\"/></en-note>]]></content>\
          </note></en-export>";
-    let path = std::env::temp_dir().join(format!("fvoci-enex-missing-{}.enex", new_id()));
-    std::fs::write(&path, enex).expect("write the .enex");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let read = read_enex(&path, &BundleLimits::default(), deadline).await;
-    std::fs::remove_file(&path).expect("remove the .enex");
+    let read = enex_read(enex).await;
     let warnings = read.expect("the .enex is read").summary.warnings;
     let missing = warnings
         .iter()
@@ -398,11 +395,7 @@ async fn an_enex_is_one_export_and_nothing_after_it() {
     let enex = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<en-export>{note}</en-export><en-export>{note}</en-export>"
     );
-    let path = std::env::temp_dir().join(format!("fvoci-enex-roots-{}.enex", new_id()));
-    std::fs::write(&path, enex).expect("write the .enex");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let read = read_enex(&path, &BundleLimits::default(), deadline).await;
-    std::fs::remove_file(&path).expect("remove the .enex");
+    let read = enex_read(&enex).await;
     let notes = read.map(|exported| exported.notes.len());
     assert!(notes.is_err(), "an XML document has one root: {notes:?}");
 }
