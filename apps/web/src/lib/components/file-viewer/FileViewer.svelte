@@ -52,7 +52,7 @@
   import SheetTabs from './SheetTabs.svelte';
   import { asNewest, editedFrom, isHangul } from './shown-document.ts';
   import SlideCount from './SlideCount.svelte';
-  import { command, isLeft } from './viewer-keys.ts';
+  import { command, leftToOthers } from './viewer-keys.ts';
   import ViewerNotice from './ViewerNotice.svelte';
   import { display } from '$lib/display.svelte.ts';
   import type { EditedFile } from '$lib/file-viewer/editing.svelte.ts';
@@ -272,7 +272,7 @@
   }
 
   function onkeydown(event: KeyboardEvent): void {
-    if (isLeft(event)) return;
+    if (leftToOthers(event)) return;
     if (command(event.key, session, onClose)) event.preventDefault();
   }
 </script>

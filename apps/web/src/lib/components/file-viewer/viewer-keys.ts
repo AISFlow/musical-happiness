@@ -14,7 +14,7 @@ export function command(key: string, session: ViewerSession, close: () => void):
 }
 
 /** Whether a key pressed in the viewer, outside of the frame, is left to others. */
-export function isLeft(event: KeyboardEvent): boolean {
+export function leftToOthers(event: KeyboardEvent): boolean {
   // Escape is the dialog's own; keys typed into a control are the control's.
   if (event.key === 'Escape' || event.ctrlKey || event.metaKey || event.altKey) return true;
   // With Shift, the arrows across are the frame's, which scrolls across with them where it has
