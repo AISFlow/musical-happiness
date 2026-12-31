@@ -45,10 +45,10 @@ export async function openFirstBoard(page: Page): Promise<void> {
 }
 
 /**
- * Does `open`, then waits until all the page set out to read has been read. The browser has
- * been idle once, so what the app puts off until then has begun (the card's dialog, the other
- * fonts' rules); every request begun since `open` began has ended; every style sheet linked is
- * read, and no font is on its way.
+ * Does `open`, then waits until the page, idle, asks for nothing more. What the app puts off
+ * until it is idle has begun by then (the card's dialog, the other fonts' rules), every style
+ * sheet linked is read, and no font is on its way. Not for a page whose clock is paused: it is
+ * never idle, and the wait fails.
  */
 export async function untilRead(page: Page, open: () => Promise<unknown>): Promise<void> {
   const going = new Set<{ url: () => string }>();
@@ -57,20 +57,21 @@ export async function untilRead(page: Page, open: () => Promise<unknown>): Promi
   page.on('request', began).on('requestfinished', ended).on('requestfailed', ended);
   try {
     await open();
-    // Asked after the app's own, the test's turn comes after them. A clock of the test's (its
-    // timers answer as the test moves them) and a browser without the call are not waited for.
-    await page.evaluate(async () => {
-      const idle = typeof requestIdleCallback === 'function' ? requestIdleCallback : undefined;
-      if (!idle || !Function.prototype.toString.call(idle).includes('[native code]')) return;
-      await new Promise((resolve) => idle(resolve));
-    });
-    const still = (): string[] => [...going].map((request) => request.url());
+    // Idle, the page gives the test its turn after the app's own (asked first) and after a part
+    // that came asked for the next; with no such call a timer of 200 ms stands in, as in the app.
+    const still = async (): Promise<string[]> => {
+      await page.evaluate(async () => {
+        const idle = typeof requestIdleCallback === 'function' ? requestIdleCallback : undefined;
+        await new Promise((turn) => (idle ? idle(turn) : setTimeout(turn, 200)));
+      });
+      return [...going].map((request) => request.url());
+    };
     await expect.poll(still, { message: 'still asked for', timeout: 15_000 }).toEqual([]);
-    await page.evaluate(async () => {
-      const sheets = document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]');
+    await page.locator('link[rel="stylesheet"]').evaluateAll(async (links: HTMLLinkElement[]) => {
+      // A sheet that could not be had is a sheet with no rules, in both engines: not waited for.
       const read = (link: HTMLLinkElement): unknown =>
         link.sheet ?? new Promise((resolve) => (link.onload = link.onerror = resolve));
-      await Promise.all([...sheets].map(read));
+      await Promise.all(links.map(read));
       await document.fonts.ready;
     });
   } finally {

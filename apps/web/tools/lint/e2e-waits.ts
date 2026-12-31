@@ -3,8 +3,8 @@
  * (`page.waitForTimeout`), and the network gone quiet (`networkidle`). A busy machine is
  * slower than any while that was chosen, and a page that polls is never quiet, so a test
  * waits for what it needs instead: an `expect` that retries, or a helper of
- * `e2e/shell.support.ts` such as `atRest`, `untilRead` (all a page set out to read has been
- * read) and `heardOut` (what a page shows has asked for what it shows). A timer of the app's is
+ * `e2e/shell.support.ts` such as `atRest`, `untilRead` (the page, idle, asks for nothing
+ * more) and `heardOut` (what a page shows has asked for what it shows). A timer of the app's is
  * moved by the test's clock (`page.clock.runFor`), and what is to be shown not to come is
  * waited out by something that comes after it.
  *
