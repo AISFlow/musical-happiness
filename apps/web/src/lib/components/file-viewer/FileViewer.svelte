@@ -47,13 +47,16 @@
 
   import EditingNote from './EditingNote.svelte';
   import OpenInStudio from './OpenInStudio.svelte';
+  import { pageWords, slidesOf } from './page-words.ts';
   import PageControls from './PageControls.svelte';
   import SheetTabs from './SheetTabs.svelte';
+  import { asNewest, editedFrom, isHangul } from './shown-document.ts';
   import SlideCount from './SlideCount.svelte';
+  import { command, isLeft } from './viewer-keys.ts';
   import ViewerNotice from './ViewerNotice.svelte';
   import { display } from '$lib/display.svelte.ts';
   import type { EditedFile } from '$lib/file-viewer/editing.svelte.ts';
-  import { hangulRefused, isHangulName } from '$lib/file-viewer/hangul.ts';
+  import { hangulRefused } from '$lib/file-viewer/hangul.ts';
   import { LeaseWatch, startEditing, type EditLease } from '$lib/file-viewer/lease.svelte.ts';
   import { frameAddress, ViewerSession, type ViewedFile } from '$lib/file-viewer/session.svelte.ts';
   import {
@@ -100,7 +103,7 @@
     new ViewerSession(viewed, {
       theme: () => display.resolved.theme,
       lang: getLocale,
-      onKey: command,
+      onKey: (key) => command(key, session, onClose),
       onDownload: download,
     });
 
@@ -113,16 +116,10 @@
   let listed = $state(false);
   let panel = $state<HTMLElement>();
   const status = $derived(session.status);
-  /** True once bytes are sniffed as Hangul (catches HWP/HWPX renamed as `.docx` or `.bin`). */
-  const sniffedHangul = $derived(
-    (status.name === 'opening' || status.name === 'shown') &&
-      (status.format === 'hwp' || status.format === 'hwpx'),
-  );
-  /** Who edits the file and whether the plan allows Hangul editing, asked by name or sniffed bytes. */
+  const hangul = $derived(isHangul(file.name, status));
+  /** Who edits a Hangul document, and whether the plan allows it. */
   const watch = $derived(
-    versions && !hangulRefused() && (isHangulName(file.name) || sniffedHangul)
-      ? new LeaseWatch(versions)
-      : undefined,
+    versions && !hangulRefused() && hangul ? new LeaseWatch(versions) : undefined,
   );
   $effect(() => watch?.watch(untrack(() => released)));
   /** "Edit" is under way: its lease is asked for. */
@@ -136,31 +133,13 @@
     closed = true;
   });
 
-  /**
-   * The file as the viewer opens it. Where its versions are listed it is read
-   * as the newest of them by number, and that number is the version on
-   * screen; where the list could not be read, as the file is, its version
-   * unknown.
-   */
+  /** The file as the viewer opens it. */
   function opening(): ViewedFile {
-    const source = versions;
-    if (!source || !list) return file;
-    const { name, size, read } = file;
-    let opened: FileVersion | undefined;
-    return {
-      name,
-      size,
-      read: async (signal) => {
-        await list.first;
-        // The same version however often it is read: the download is of what is on screen.
-        opened ??= list.current;
-        if (!opened) return read(signal);
-        const blob = await source.bytes(opened.version, signal);
-        // Not over a version picked meanwhile.
-        if (blob) shownVersion ??= opened.version;
-        return blob;
-      },
-    };
+    if (!versions || !list) return file;
+    return asNewest(file, versions, list, (version) => {
+      // Not over a version picked meanwhile.
+      shownVersion ??= version;
+    });
   }
 
   /** What is on screen is not the file's newest version. */
@@ -175,47 +154,16 @@
   const compact = $derived(page.stage === 'compact');
   const framed = $derived(status.name === 'opening' || status.name === 'shown');
   const hwpPlanLimited = $derived(
-    (isHangulName(file.name) || sniffedHangul) &&
-      (watch?.canEditHwpStudio === false || editNote === 'plan'),
+    hangul && (watch?.canEditHwpStudio === false || editNote === 'plan'),
   );
-  /**
-   * What "Edit" opens the editor on: the Hangul document on screen, for who may write its
-   * versions, once shown with a known version (a new version is written from it; not an earlier one).
-   */
-  const editable = $derived.by(() => {
-    if (!onEdit || !versions?.canWrite || hwpPlanLimited || status.name !== 'shown' || older)
-      return undefined;
-    const { format } = status;
-    if ((format !== 'hwp' && format !== 'hwpx') || shownVersion === undefined) return undefined;
-    return session.blob ? { format, blob: session.blob, version: shownVersion } : undefined;
-  });
-  /** The sheet shown, when the file is a workbook. */
-  const sheet = $derived(session.sheets[session.page - 1]);
-  /** A deck's pages are its slides, and are called so. */
-  const slides = $derived(status.name === 'shown' && status.format === 'pptx');
-  /** A deck's slides, when some are hidden from a show. */
-  const order = $derived(slides ? session.slides : undefined);
-  const onHidden = $derived(order?.hidden.has(session.page) === true);
-  const where = $derived(
-    sheet
-      ? m.viewer_sheet({ page: session.page, pages: session.pages, name: sheet.name })
-      : (onHidden ? m.viewer_slide_hidden : slides ? m.viewer_slide : m.viewer_page)({
-          page: session.page,
-          pages: session.pages,
-        }),
+  /** What "Edit" opens the editor on, for who may write the file's versions; not an earlier one. */
+  const editable = $derived(
+    onEdit && versions?.canWrite && !hwpPlanLimited && !older
+      ? editedFrom(session, shownVersion)
+      : undefined,
   );
-  /** What is said of the page turned to: of a sheet with drawings, that they are not shown. */
-  const announced = $derived(sheet?.drawings ? `${where} ${m.viewer_sheet_drawings()}` : where);
-  const previous = $derived(
-    sheet
-      ? m.viewer_previous_sheet()
-      : slides
-        ? m.viewer_previous_slide()
-        : m.viewer_previous_page(),
-  );
-  const next = $derived(
-    sheet ? m.viewer_next_sheet() : slides ? m.viewer_next_slide() : m.viewer_next_page(),
-  );
+  const order = $derived(slidesOf(session));
+  const { where, announced, previous, next } = $derived(pageWords(session));
 
   closeOnBack(
     () => true,
@@ -323,24 +271,9 @@
     document.getElementById(`${uid}-versions`)?.focus();
   }
 
-  function command(key: string): boolean {
-    if (key === 'ArrowLeft') session.turn(-1);
-    else if (key === 'ArrowRight') session.turn(1);
-    else if (key === '+' || key === '=') session.zoomBy(1);
-    else if (key === '-') session.zoomBy(-1);
-    else if (key === '0') session.zoomBy(0);
-    else if (key === 'Escape') onClose();
-    else return false;
-    return true;
-  }
-
   function onkeydown(event: KeyboardEvent): void {
-    // Escape is the dialog's own; keys typed into a control are the control's.
-    if (event.key === 'Escape' || event.ctrlKey || event.metaKey || event.altKey) return;
-    // With Shift, the arrows across are the frame's, which scrolls across with them where it has
-    // the focus: they turn no page from the viewer's buttons either.
-    if (event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) return;
-    if (command(event.key)) event.preventDefault();
+    if (isLeft(event)) return;
+    if (command(event.key, session, onClose)) event.preventDefault();
   }
 </script>
 
