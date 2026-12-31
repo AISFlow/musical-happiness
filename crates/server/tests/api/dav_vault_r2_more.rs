@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::dav_client::issue_dav_token;
-use crate::dav_vault_helpers::{check, check_hdr, enc, private, send};
+use crate::dav_vault_helpers::{Mount, enc, private};
 
 #[tokio::test]
 async fn dav_vault_r2_wikilinks_frontmatter_trip_date_and_transfer_integrity() {
@@ -25,21 +25,22 @@ async fn dav_vault_r2_wikilinks_frontmatter_trip_date_and_transfer_integrity() {
     )
     .await
     .token;
+    let dav = Mount::new(&ts, &tok);
     let base = format!("/dav/vault/w/{TEST_WORKSPACE_ID}");
 
-    verify_literal_wikilink_and_frontmatter_preservation(&ts, &base, &tok).await;
-    verify_trip_date_inference(&ts, &base, &tok).await;
-    verify_board_subcard_rename_and_copy(&ts, &base, &tok).await;
-    let (src_wiki_id, dst_wiki_id) = verify_cross_container_guards(&ts, &base, &tok).await;
-    verify_cross_copy_title(&ts, &dst_wiki_id, &base, &tok).await;
-    verify_atomic_wiki_move(&ts, &src_wiki_id, &base, &tok).await;
+    verify_literal_wikilink_and_frontmatter_preservation(&ts, &base, dav).await;
+    verify_trip_date_inference(&ts, &base, dav).await;
+    verify_board_subcard_rename_and_copy(&ts, &base, dav).await;
+    let (src_wiki_id, dst_wiki_id) = verify_cross_container_guards(&ts, &base, dav).await;
+    verify_cross_copy_title(&ts, &dst_wiki_id, &base, dav).await;
+    verify_atomic_wiki_move(&ts, &src_wiki_id, &base, dav).await;
     ts.teardown().await;
 }
 
 async fn verify_literal_wikilink_and_frontmatter_preservation(
     ts: &TestServer,
     base: &str,
-    tok: &str,
+    dav: Mount<'_>,
 ) {
     let wiki = private(ts, "wikis", "FidelityWiki").await;
     let existing: Page = ts
@@ -92,7 +93,7 @@ async fn verify_literal_wikilink_and_frontmatter_preservation(
         .await
         .check_ok();
 
-    assert_plain_roundtrip_and_properties(ts, &wiki.id, &plain.id, base, tok).await;
+    assert_plain_roundtrip_and_properties(ts, &wiki.id, &plain.id, base, dav).await;
 }
 
 async fn assert_plain_roundtrip_and_properties(
@@ -100,10 +101,10 @@ async fn assert_plain_roundtrip_and_properties(
     wiki_id: &str,
     plain_id: &str,
     base: &str,
-    tok: &str,
+    dav: Mount<'_>,
 ) {
     let plain_path = format!("{base}/FidelityWiki/Plain.md");
-    let got = send(ts, "GET", &plain_path, tok, &[]).await;
+    let got = dav.send("GET", &plain_path, &[]).await;
     assert_eq!(got.status, StatusCode::OK, "GET Plain.md");
     let md = got.text();
     assert!(md.contains(r"\[\[Existing\]\]"), "literal escaped: {md}");
@@ -111,11 +112,9 @@ async fn assert_plain_roundtrip_and_properties(
 
     // Round-trip PUT with a small body append must keep literal text plain & preserve all props.
     let edited = format!("{md}\nExtra line.\n");
-    check(
-        ts,
+    dav.check(
         "PUT",
         &plain_path,
-        tok,
         edited.as_bytes(),
         StatusCode::NO_CONTENT,
     )
@@ -157,21 +156,20 @@ async fn assert_plain_roundtrip_and_properties(
         "---\ntitle: \"Big\"\np: \"{}\"\n---\nBody\n",
         "z".repeat(70 * 1024)
     );
-    check(
-        ts,
+    dav.check(
         "PUT",
         &format!("{base}/FidelityWiki/Huge.md"),
-        tok,
         huge.as_bytes(),
         StatusCode::PAYLOAD_TOO_LARGE,
     )
     .await;
 }
 
-async fn verify_trip_date_inference(ts: &TestServer, base: &str, tok: &str) {
+async fn verify_trip_date_inference(ts: &TestServer, base: &str, dav: Mount<'_>) {
     let trip = private(ts, "trips", "DateTrip").await;
     let at = format!("{base}/DateTrip/2026-12-18-Day-1.md");
-    check(ts, "PUT", &at, tok, b"Shinkansen.\n", StatusCode::CREATED).await;
+    dav.check("PUT", &at, b"Shinkansen.\n", StatusCode::CREATED)
+        .await;
     let snap: TripSnapshot = ts
         .client
         .get(&format!("{TEST_WS}/trips/{}", trip.id))
@@ -189,7 +187,7 @@ async fn verify_trip_date_inference(ts: &TestServer, base: &str, tok: &str) {
     );
 }
 
-async fn verify_board_subcard_rename_and_copy(ts: &TestServer, base: &str, tok: &str) {
+async fn verify_board_subcard_rename_and_copy(ts: &TestServer, base: &str, dav: Mount<'_>) {
     // Board sub-card rename MOVE succeeds while preserving parentId + COPY keeps destination title.
     let board = private(ts, "boards", "SubBoard").await;
     let parent: Card = ts
@@ -211,11 +209,9 @@ async fn verify_board_subcard_rename_and_copy(ts: &TestServer, base: &str, tok: 
     let sub_num = sub.number.expect("sub number");
     let sub_src = format!("{base}/SubBoard/{sub_num}-OldSub.md");
     let sub_dst = format!("{base}/SubBoard/{sub_num}-NewSub.md");
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "MOVE",
         &sub_src,
-        tok,
         &[("destination", &sub_dst)],
         &[],
         StatusCode::CREATED,
@@ -232,11 +228,9 @@ async fn verify_board_subcard_rename_and_copy(ts: &TestServer, base: &str, tok: 
     // Same-container Board COPY onto existing card keeps destination's title.
     let parent_num = parent.number.expect("parent number");
     let parent_path = format!("{base}/SubBoard/{parent_num}-ParentCard.md");
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "COPY",
         &parent_path,
-        tok,
         &[("destination", &sub_dst), ("overwrite", "T")],
         &[],
         StatusCode::NO_CONTENT,
@@ -255,11 +249,9 @@ async fn verify_board_subcard_rename_and_copy(ts: &TestServer, base: &str, tok: 
     // Cross-container MOVE of Board parent card with sub-card is refused (409).
     let board2 = private(ts, "boards", "OtherBoard").await;
     let _ = board2;
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "MOVE",
         &parent_path,
-        tok,
         &[("destination", &format!("{base}/OtherBoard/MovedParent.md"))],
         &[],
         StatusCode::CONFLICT,
@@ -267,20 +259,22 @@ async fn verify_board_subcard_rename_and_copy(ts: &TestServer, base: &str, tok: 
     .await;
 }
 
-async fn verify_cross_container_guards(ts: &TestServer, base: &str, tok: &str) -> (String, String) {
+async fn verify_cross_container_guards(
+    ts: &TestServer,
+    base: &str,
+    dav: Mount<'_>,
+) -> (String, String) {
     let src_wiki = private(ts, "wikis", "MoveSrc").await;
     let dst_wiki = private(ts, "wikis", "MoveDst").await;
 
     // 1) Cross-container MOVE of Wiki page with child subpage -> 409 Conflict.
     let at = format!("{base}/MoveSrc/Parent");
-    check(ts, "MKCOL", &at, tok, &[], StatusCode::CREATED).await;
+    dav.check("MKCOL", &at, &[], StatusCode::CREATED).await;
     let at = format!("{base}/MoveSrc/Parent/Child.md");
-    check(ts, "PUT", &at, tok, b"child\n", StatusCode::CREATED).await;
-    check_hdr(
-        ts,
+    dav.check("PUT", &at, b"child\n", StatusCode::CREATED).await;
+    dav.check_hdr(
         "MOVE",
         &format!("{base}/MoveSrc/Parent.md"),
-        tok,
         &[("destination", &format!("{base}/MoveDst/Parent.md"))],
         &[],
         StatusCode::CONFLICT,
@@ -289,22 +283,19 @@ async fn verify_cross_container_guards(ts: &TestServer, base: &str, tok: &str) -
 
     // 2) Cross-container COPY/MOVE of note with attachment -> 409 Conflict.
     let at = format!("{base}/MoveSrc/attachments/pic.png");
-    check(ts, "PUT", &at, tok, b"png-bytes", StatusCode::CREATED).await;
-    check(
-        ts,
+    dav.check("PUT", &at, b"png-bytes", StatusCode::CREATED)
+        .await;
+    dav.check(
         "PUT",
         &format!("{base}/MoveSrc/WithPic.md"),
-        tok,
         b"![p](attachments/pic.png)\n",
         StatusCode::CREATED,
     )
     .await;
     for method in ["COPY", "MOVE"] {
-        check_hdr(
-            ts,
+        dav.check_hdr(
             method,
             &format!("{base}/MoveSrc/WithPic.md"),
-            tok,
             &[("destination", &format!("{base}/MoveDst/WithPic.md"))],
             &[],
             StatusCode::CONFLICT,
@@ -314,22 +305,18 @@ async fn verify_cross_container_guards(ts: &TestServer, base: &str, tok: &str) -
     (src_wiki.id, dst_wiki.id)
 }
 
-async fn verify_cross_copy_title(ts: &TestServer, dst_wiki_id: &str, base: &str, tok: &str) {
+async fn verify_cross_copy_title(ts: &TestServer, dst_wiki_id: &str, base: &str, dav: Mount<'_>) {
     // 3) Cross-container COPY derives new note's title from destination filename.
-    check(
-        ts,
+    dav.check(
         "PUT",
         &format!("{base}/MoveSrc/SourceNote.md"),
-        tok,
         b"---\ntitle: \"SourceNote\"\n---\nBody.\n",
         StatusCode::CREATED,
     )
     .await;
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "COPY",
         &format!("{base}/MoveSrc/SourceNote.md"),
-        tok,
         &[(
             "destination",
             &format!("{base}/MoveDst/{}", enc("Renamed Copy.md")),
@@ -349,17 +336,16 @@ async fn verify_cross_copy_title(ts: &TestServer, dst_wiki_id: &str, base: &str,
     );
 }
 
-async fn verify_atomic_wiki_move(ts: &TestServer, src_wiki_id: &str, base: &str, tok: &str) {
+async fn verify_atomic_wiki_move(ts: &TestServer, src_wiki_id: &str, base: &str, dav: Mount<'_>) {
     // 4) Same-container atomic Wiki reparent + rename + overwrite trash in one tx.
     let at = format!("{base}/MoveSrc/TargetDir");
-    check(ts, "MKCOL", &at, tok, &[], StatusCode::CREATED).await;
+    dav.check("MKCOL", &at, &[], StatusCode::CREATED).await;
     let at = format!("{base}/MoveSrc/TargetDir/Victim.md");
-    check(ts, "PUT", &at, tok, b"old victim\n", StatusCode::CREATED).await;
-    check_hdr(
-        ts,
+    dav.check("PUT", &at, b"old victim\n", StatusCode::CREATED)
+        .await;
+    dav.check_hdr(
         "MOVE",
         &format!("{base}/MoveSrc/SourceNote.md"),
-        tok,
         &[
             (
                 "destination",

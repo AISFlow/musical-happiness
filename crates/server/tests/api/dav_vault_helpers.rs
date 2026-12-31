@@ -152,6 +152,54 @@ pub(crate) async fn check_hdr(
     );
 }
 
+/// A vault as one device mounts it: what it asks of the server carries the device's token.
+#[derive(Clone, Copy)]
+pub(crate) struct Mount<'a> {
+    ts: &'a TestServer,
+    tok: &'a str,
+}
+
+impl<'a> Mount<'a> {
+    pub(crate) fn new(ts: &'a TestServer, tok: &'a str) -> Self {
+        Self { ts, tok }
+    }
+
+    pub(crate) async fn send(self, method: &str, path: &str, body: &[u8]) -> DavResp {
+        send(self.ts, method, path, self.tok, body).await
+    }
+
+    pub(crate) async fn send_hdr(
+        self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+    ) -> DavResp {
+        send_hdr(self.ts, method, path, self.tok, headers, body).await
+    }
+
+    pub(crate) async fn propfind(self, path: &str, depth: &str) -> DavResp {
+        propfind(self.ts, path, self.tok, depth).await
+    }
+
+    /// Asks, and holds the answer to the status `want`.
+    pub(crate) async fn check(self, method: &str, path: &str, body: &[u8], want: StatusCode) {
+        check(self.ts, method, path, self.tok, body, want).await;
+    }
+
+    /// Asks with `headers`, and holds the answer to the status `want`.
+    pub(crate) async fn check_hdr(
+        self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+        want: StatusCode,
+    ) {
+        check_hdr(self.ts, method, path, self.tok, headers, body, want).await;
+    }
+}
+
 pub(crate) async fn upload_via_rest_multipart(
     ts: &TestServer,
     container_id: &str,
