@@ -4,7 +4,7 @@
 //! header alone; and the query lane goes on by the words when it is busy, late or
 //! failing, never waiting past its second.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -81,6 +81,13 @@ fn embedder(service: EmbedService, to: IpAddr, addresses: Addresses) -> Embedder
     Embedder::with_tenant_client(service, tenant).expect("an embedder")
 }
 
+/// An embedder of the service at `path` of `port`, a call of which takes no longer than
+/// `timeout`: its organizations' providers resolve to this machine, which they may reach.
+fn reaching(port: u16, path: &str, timeout: Duration) -> Embedder {
+    let loopback = IpAddr::from(Ipv4Addr::LOCALHOST);
+    embedder(service(port, path, timeout), loopback, Addresses::Any)
+}
+
 fn platform() -> Route {
     Route::Platform {
         model: ModelId {
@@ -145,11 +152,7 @@ async fn a_name_of_an_organizations_provider_that_resolves_to_an_address_not_pub
         );
     }
     assert!(receiver.heard().is_empty(), "nothing was sent");
-    let reached = embedder(
-        service(receiver.port, "/ok", Duration::from_secs(1)),
-        "127.0.0.1".parse().expect("loopback"),
-        Addresses::Any,
-    );
+    let reached = reaching(receiver.port, "/ok", Duration::from_secs(1));
     assert_eq!(
         index(&reached, &tenant(&url, Provider::Custom)).await,
         Ok(1),
@@ -160,12 +163,7 @@ async fn a_name_of_an_organizations_provider_that_resolves_to_an_address_not_pub
 #[tokio::test]
 async fn a_redirect_is_never_followed_neither_of_the_platform_nor_of_an_organization() {
     let receiver = Receiver::start(answer).await;
-    let loopback: IpAddr = "127.0.0.1".parse().expect("loopback");
-    let of_platform = embedder(
-        service(receiver.port, "/redirect", Duration::from_secs(1)),
-        loopback,
-        Addresses::Any,
-    );
+    let of_platform = reaching(receiver.port, "/redirect", Duration::from_secs(1));
     assert_eq!(
         index(&of_platform, &platform()).await,
         Err(Failure::Status(307))
@@ -189,17 +187,12 @@ async fn a_redirect_is_never_followed_neither_of_the_platform_nor_of_an_organiza
 #[tokio::test]
 async fn an_answer_is_read_up_to_its_bound_and_by_its_time() {
     let receiver = Receiver::start(answer).await;
-    let loopback: IpAddr = "127.0.0.1".parse().expect("loopback");
     for (path, failure) in [
         ("/endless", Failure::TooLarge),
         ("/long", Failure::TooLarge),
         ("/late", Failure::Timeout),
     ] {
-        let embedder = embedder(
-            service(receiver.port, path, Duration::from_millis(300)),
-            loopback,
-            Addresses::Any,
-        );
+        let embedder = reaching(receiver.port, path, Duration::from_millis(300));
         let began = Instant::now();
         assert_eq!(index(&embedder, &platform()).await, Err(failure), "{path}");
         assert!(
@@ -208,11 +201,7 @@ async fn an_answer_is_read_up_to_its_bound_and_by_its_time() {
             began.elapsed()
         );
     }
-    let embedder = embedder(
-        service(receiver.port, "/ok", Duration::from_secs(1)),
-        loopback,
-        Addresses::Any,
-    );
+    let embedder = reaching(receiver.port, "/ok", Duration::from_secs(1));
     let route = platform();
     let target = Target::index(&route, embedder.service(), "org").expect("a target");
     let soon = Instant::now() + Duration::from_secs(1);
@@ -241,12 +230,7 @@ async fn an_answer_is_read_up_to_its_bound_and_by_its_time() {
 #[tokio::test]
 async fn the_key_goes_in_its_header_alone_and_never_into_a_failure() {
     let receiver = Receiver::start(answer).await;
-    let loopback: IpAddr = "127.0.0.1".parse().expect("loopback");
-    let embedder = embedder(
-        service(receiver.port, "/refused", Duration::from_secs(1)),
-        loopback,
-        Addresses::Any,
-    );
+    let embedder = reaching(receiver.port, "/refused", Duration::from_secs(1));
     let failure = index(&embedder, &platform()).await.expect_err("refused");
     assert_eq!(failure, Failure::Status(401));
     let shown = format!("{failure} {failure:?} {embedder:?}");
@@ -271,13 +255,8 @@ async fn the_key_goes_in_its_header_alone_and_never_into_a_failure() {
 #[tokio::test]
 async fn the_query_lane_goes_on_by_the_words_when_it_is_off_busy_late_or_failing() {
     let receiver = Receiver::start(answer).await;
-    let loopback: IpAddr = "127.0.0.1".parse().expect("loopback");
     let far = || Instant::now() + Duration::from_secs(5);
-    let ok = embedder(
-        service(receiver.port, "/ok", Duration::from_secs(1)),
-        loopback,
-        Addresses::Any,
-    );
+    let ok = reaching(receiver.port, "/ok", Duration::from_secs(1));
     let vector = ok
         .embed_query("org", &platform(), "검색", far())
         .await
@@ -302,11 +281,7 @@ async fn the_query_lane_goes_on_by_the_words_when_it_is_off_busy_late_or_failing
         "no wait for a call"
     );
     drop(held);
-    let late = embedder(
-        service(receiver.port, "/late", Duration::from_millis(200)),
-        loopback,
-        Addresses::Any,
-    );
+    let late = reaching(receiver.port, "/late", Duration::from_millis(200));
     for _ in 0..super::breaker::FAILURES_TO_OPEN {
         let began = Instant::now();
         assert_eq!(
@@ -346,11 +321,7 @@ async fn the_query_lane_goes_on_by_the_words_when_it_is_off_busy_late_or_failing
         "another organization's provider is not the platform's breaker"
     );
     let by_the_search = Instant::now() + Duration::from_millis(50);
-    let slow = embedder(
-        service(receiver.port, "/late", Duration::from_secs(1)),
-        loopback,
-        Addresses::Any,
-    );
+    let slow = reaching(receiver.port, "/late", Duration::from_secs(1));
     let began = Instant::now();
     assert_eq!(
         slow.embed_query("org", &platform(), "q", by_the_search)
@@ -461,11 +432,7 @@ fn became(each: &[Embedded]) -> Vec<String> {
 #[tokio::test]
 async fn a_source_begun_in_the_turns_time_goes_on_past_it_to_its_end_and_no_other_is_begun() {
     let receiver = Receiver::start(answer).await;
-    let embedder = embedder(
-        service(receiver.port, "/slow", Duration::from_secs(5)),
-        "127.0.0.1".parse().expect("loopback"),
-        Addresses::Any,
-    );
+    let embedder = reaching(receiver.port, "/slow", Duration::from_secs(5));
     let route = platform();
     let target = Target::index(&route, embedder.service(), "org").expect("a target");
     let model = route.model().expect("a model");
@@ -483,11 +450,7 @@ async fn a_source_begun_in_the_turns_time_goes_on_past_it_to_its_end_and_no_othe
 #[tokio::test]
 async fn a_turn_whose_route_changed_sends_nothing_more_and_keeps_nothing_answered() {
     let receiver = Receiver::start(answer).await;
-    let embedder = embedder(
-        service(receiver.port, "/slow", Duration::from_secs(5)),
-        "127.0.0.1".parse().expect("loopback"),
-        Addresses::Any,
-    );
+    let embedder = reaching(receiver.port, "/slow", Duration::from_secs(5));
     let route = platform();
     let target = Target::index(&route, embedder.service(), "org").expect("a target");
     let model = route.model().expect("a model");
@@ -505,12 +468,7 @@ async fn a_turn_whose_route_changed_sends_nothing_more_and_keeps_nothing_answere
 #[tokio::test]
 async fn a_tenant_query_times_out_within_the_query_lane_budget() {
     let receiver = Receiver::start(answer).await;
-    let loopback: IpAddr = "127.0.0.1".parse().expect("loopback");
-    let embedder = embedder(
-        service(receiver.port, "/ok", Duration::from_millis(200)),
-        loopback,
-        Addresses::Any,
-    );
+    let embedder = reaching(receiver.port, "/ok", Duration::from_millis(200));
     let url = format!(
         "http://embed.example.com:{}/late/v1/embeddings",
         receiver.port
@@ -535,11 +493,7 @@ async fn a_tenant_query_times_out_within_the_query_lane_budget() {
 #[tokio::test]
 async fn a_single_batch_turn_whose_route_changed_in_flight_keeps_nothing_answered() {
     let receiver = Receiver::start(answer).await;
-    let embedder = embedder(
-        service(receiver.port, "/ok", Duration::from_secs(5)),
-        "127.0.0.1".parse().expect("loopback"),
-        Addresses::Any,
-    );
+    let embedder = reaching(receiver.port, "/ok", Duration::from_secs(5));
     let route = platform();
     let target = Target::index(&route, embedder.service(), "org").expect("a target");
     let model = route.model().expect("a model");
@@ -686,11 +640,7 @@ async fn a_long_source_begun_in_a_mixed_batch_finishes_within_overrun() {
         refused: None,
     })
     .await;
-    let embedder = embedder(
-        service(upstream.port, "", Duration::from_millis(170)),
-        "127.0.0.1".parse().expect("loopback"),
-        Addresses::Any,
-    );
+    let embedder = reaching(upstream.port, "", Duration::from_millis(170));
     let route = platform();
     let target = Target::index(&route, embedder.service(), "org").expect("a target");
     let model = route.model().expect("a model");
@@ -734,11 +684,7 @@ async fn a_call_of_one_source_alone_is_not_made_again_and_the_overrun_holds_its_
             .then_some(400),
     })
     .await;
-    let embedder = embedder(
-        service(upstream.port, "", Duration::from_secs(5)),
-        "127.0.0.1".parse().expect("loopback"),
-        Addresses::Any,
-    );
+    let embedder = reaching(upstream.port, "", Duration::from_secs(5));
     let route = platform();
     let target = Target::index(&route, embedder.service(), "org").expect("a target");
     let model = route.model().expect("a model");

@@ -1,19 +1,26 @@
 /**
  * The commands of the palette, as they are now: what can be made and whether
  * the reader may, the pages of the workspace the backend has and the reader
- * may open (as the sidebar lists them), the views of the board shown, and how
- * the page looks. Each is named in the reader's language and found in any.
+ * may open (as the app lists them), the views of the board shown or the tabs of
+ * the course or the trip, and how the page looks. Each is named in the reader's
+ * language and found in any.
  */
 import AlignJustifyIcon from '@lucide/svelte/icons/align-justify';
 import BookHeartIcon from '@lucide/svelte/icons/book-heart';
 import BookOpenIcon from '@lucide/svelte/icons/book-open';
 import BookOpenTextIcon from '@lucide/svelte/icons/book-open-text';
+import CalendarCheckIcon from '@lucide/svelte/icons/calendar-check';
+import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
+import ClipboardCheckIcon from '@lucide/svelte/icons/clipboard-check';
 import ClockIcon from '@lucide/svelte/icons/clock';
 import FilePlusIcon from '@lucide/svelte/icons/file-plus';
+import GraduationCapIcon from '@lucide/svelte/icons/graduation-cap';
 import HistoryIcon from '@lucide/svelte/icons/history';
+import ImportIcon from '@lucide/svelte/icons/import';
 import KeyboardIcon from '@lucide/svelte/icons/keyboard';
 import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
 import ListChecksIcon from '@lucide/svelte/icons/list-checks';
+import MapIcon from '@lucide/svelte/icons/map';
 import MonitorIcon from '@lucide/svelte/icons/monitor';
 import MoonIcon from '@lucide/svelte/icons/moon';
 import ReceiptIcon from '@lucide/svelte/icons/receipt';
@@ -24,7 +31,9 @@ import SproutIcon from '@lucide/svelte/icons/sprout';
 import SquarePenIcon from '@lucide/svelte/icons/square-pen';
 import SunIcon from '@lucide/svelte/icons/sun';
 import TargetIcon from '@lucide/svelte/icons/target';
+import UsersIcon from '@lucide/svelte/icons/users';
 import WaypointsIcon from '@lucide/svelte/icons/waypoints';
+import { MediaQuery } from 'svelte/reactivity';
 
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { locales } from '$lib/i18n/paraglide/runtime.js';
@@ -34,7 +43,7 @@ import { isGuest } from '$lib/state/people.ts';
 import { readerIn } from '$lib/state/reader-types.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
-import type { Hub, PaletteCommand, PaletteHost } from './palette-host.ts';
+import type { Hub, PaletteCommand, PaletteGoal, PaletteHost } from './palette-host.ts';
 import type { KindAccess } from './write-access.svelte.ts';
 
 type Locale = (typeof locales)[number];
@@ -90,6 +99,16 @@ export function createCommand(
 
 const HUBS: Record<Hub, { label: Words; words: Words; icon: PaletteCommand['icon'] }> = {
   today: { label: m.today_hub_title, words: m.command_words_today, icon: SunIcon },
+  'learning-today': {
+    label: m.learning_today_title,
+    words: m.command_words_learning,
+    icon: GraduationCapIcon,
+  },
+  'reviews-today': {
+    label: m.today_reviews_title,
+    words: m.command_words_reviews,
+    icon: CalendarCheckIcon,
+  },
   'my-work': { label: m.command_my_work, words: m.command_words_my_work, icon: ListChecksIcon },
   time: { label: m.time_title, words: m.command_words_time, icon: ClockIcon },
   library: { label: m.shell_library, words: m.command_words_library, icon: BookOpenIcon },
@@ -98,14 +117,24 @@ const HUBS: Record<Hub, { label: Words; words: Words; icon: PaletteCommand['icon
   goals: { label: m.shell_goals, words: m.command_words_goals, icon: TargetIcon },
   reader: { label: m.shell_reader, words: m.command_words_reader, icon: BookOpenTextIcon },
   catalog: { label: m.shell_catalog, words: m.command_words_catalog, icon: BookHeartIcon },
+  migrate: {
+    label: m.shell_migrate_from_service,
+    words: m.command_words_migrate,
+    icon: ImportIcon,
+  },
 };
 
-/** The pages there are for this reader: those the sidebar lists, by the same rules. */
+/**
+ * The pages there are for this reader, by the rules of what lists them elsewhere: the sidebar,
+ * the tabs of the page of today, and the settings for moving from another service.
+ */
 export function hubsOf(workspace: Workspace): Hub[] {
   const { backend, info } = workspace;
   const guest = isGuest(workspace);
   const there: Record<Hub, boolean> = {
     today: true,
+    'learning-today': backend.course !== undefined,
+    'reviews-today': backend.course !== undefined,
     'my-work': true,
     time: backend.time !== undefined,
     library: backend.library !== undefined && !guest,
@@ -114,6 +143,7 @@ export function hubsOf(workspace: Workspace): Hub[] {
     goals: backend.goals !== undefined && !guest,
     reader: readerIn(backend, info) !== undefined,
     catalog: backend.catalogs !== undefined && !guest,
+    migrate: backend.migrations !== undefined && !guest,
   };
   return (Object.keys(HUBS) as Hub[]).filter((hub) => there[hub]);
 }
@@ -131,24 +161,119 @@ function hubCommands(host: PaletteHost): PaletteCommand[] {
   }));
 }
 
+/** One of the views, or of the tabs, of what is shown. */
+interface Shown {
+  readonly id: string;
+  readonly title: (locale?: Locale) => string;
+  readonly icon: PaletteCommand['icon'];
+  readonly goal: PaletteGoal;
+}
+
+function shownCommand(host: PaletteHost, { id, title, icon, goal }: Shown): PaletteCommand {
+  return {
+    id,
+    group: 'views',
+    ...named((locale) => m.command_view({ title: title(locale) }, inLocale(locale))),
+    icon,
+    href: host.href(goal),
+    run: () => {
+      host.go(goal);
+    },
+  };
+}
+
 /** The views of the board shown, but where another container is. */
-function viewCommands(host: PaletteHost): PaletteCommand[] {
-  const board = host.workspace.board;
-  if (!board || board.boardId !== host.shownId) return [];
-  return board.orderedViews.map((view) => {
-    const goal = { boardId: board.boardId, viewId: view.id };
-    const title = view.title || m['Sidebar.untitled-view']();
-    return {
-      id: `view-${view.id}`,
-      group: 'views',
-      ...named((locale) => m.command_view({ title }, inLocale(locale))),
-      icon: LayoutGridIcon,
-      href: host.href(goal),
-      run: () => {
-        host.go(goal);
-      },
-    };
-  });
+function boardViews({ workspace, shownId }: PaletteHost): Shown[] {
+  const board = workspace.board;
+  if (!board || board.boardId !== shownId) return [];
+  return board.orderedViews.map((view) => ({
+    id: `view-${view.id}`,
+    title: () => view.title || m['Sidebar.untitled-view'](),
+    icon: LayoutGridIcon,
+    goal: { boardId: board.boardId, viewId: view.id },
+  }));
+}
+
+/**
+ * The tabs of the course shown that have something in them, and the one that is open, as its own
+ * bar has them; and its schedule for an exam alone, which counts the days to it there. None for
+ * its units alone, which are what is shown.
+ */
+function courseTabs({ workspace, shownId, shownPart: unitId, shownTab }: PaletteHost): Shown[] {
+  const course = workspace.activeContainer;
+  if (course?.kind !== 'course' || course.courseId !== shownId) return [];
+  const { courseId, schedule, events } = course;
+  const [hasMeetings, hasExams] = [events.meetings.length > 0, events.exams.length > 0];
+  const goal = { courseId, unitId };
+  const past = [
+    {
+      id: 'tab-schedule',
+      title: said(m.course_tab_schedule),
+      icon: CalendarClockIcon,
+      goal: { ...goal, courseTab: 'schedule' as const },
+      isThere: schedule.isPlanned || hasExams,
+    },
+    {
+      id: 'tab-meetings',
+      title: said(m.course_tab_meetings),
+      icon: UsersIcon,
+      goal: { ...goal, courseTab: 'meetings' as const },
+      isThere: hasMeetings,
+    },
+    {
+      id: 'tab-exams',
+      title: said(m.course_tab_exams),
+      icon: ClipboardCheckIcon,
+      goal: { ...goal, courseTab: 'exams' as const },
+      isThere: hasExams,
+    },
+  ].filter((tab) => tab.isThere || tab.goal.courseTab === shownTab);
+  if (past.length === 0) return [];
+  const units: Shown = {
+    id: 'tab-units',
+    title: said(m.course_tab_units),
+    icon: BookOpenIcon,
+    goal: { ...goal, courseTab: undefined },
+  };
+  return [units, ...past];
+}
+
+/** A window this wide has every pane of a trip at once, and no tabs (`TripHead`). */
+const wholeTrip = new MediaQuery('min-width: 1024px');
+
+/** The panes of the trip shown, where one is on the screen at a time. */
+function tripTabs({ workspace, shownId, shownPart: tripNote }: PaletteHost): Shown[] {
+  const trip = workspace.activeContainer;
+  if (trip?.kind !== 'trip' || trip.tripId !== shownId || !trip.trip) return [];
+  if (wholeTrip.current) return [];
+  const goal = { tripId: trip.tripId, tripNote };
+  return [
+    {
+      id: 'tab-notes',
+      title: said(m.trip_tab_notes),
+      icon: ScrollTextIcon,
+      goal: { ...goal, tripTab: undefined },
+    },
+    {
+      id: 'tab-map',
+      title: said(m.trip_tab_map),
+      icon: MapIcon,
+      goal: { ...goal, tripTab: 'map' },
+    },
+    {
+      id: 'tab-money',
+      title: said(m.trip_tab_money),
+      icon: ReceiptIcon,
+      goal: { ...goal, tripTab: 'money' },
+    },
+  ];
+}
+
+/** What else there is of the board, the course or the trip shown. */
+function shownCommands(host: PaletteHost): PaletteCommand[] {
+  return [...boardViews(host), ...courseTabs(host), ...tripTabs(host)].map((shown) =>
+    shownCommand(host, shown),
+  );
 }
 
 const THEMES = [
@@ -242,7 +367,7 @@ function otherCommands(host: PaletteHost): PaletteCommand[] {
 export function plainCommands(host: PaletteHost): PaletteCommand[] {
   return [
     ...hubCommands(host),
-    ...viewCommands(host),
+    ...shownCommands(host),
     ...lookCommands(host),
     ...otherCommands(host),
   ];

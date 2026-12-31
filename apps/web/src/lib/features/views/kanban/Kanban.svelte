@@ -27,7 +27,6 @@
   import { pane } from '$lib/layout/room.svelte.ts';
   import { moveItems, type ListOrder } from '$lib/logic/drop-target.ts';
   import type { BoardGroup } from '$lib/logic/group.ts';
-  import type { CardDrop } from '$lib/state/board.svelte.ts';
   import { newCardDraft } from '$lib/state/card-drafts.ts';
   import { whileHere } from '$lib/state/here.ts';
 
@@ -39,6 +38,7 @@
 
   import { addGroup, faceContextOf, propertiesForColumn } from './board-data.ts';
   import { BoardKeys } from './board-keys.svelte.ts';
+  import { CardDrops } from './card-drops.svelte.ts';
   import ColumnTabs from './ColumnTabs.svelte';
   import DragLayer from './DragLayer.svelte';
   import { CARD_MESSAGES, COLUMN_MESSAGES } from './drag-messages.ts';
@@ -48,7 +48,6 @@
     columnIdOf,
     drawnColumns,
     hiddenIdOf,
-    listsAfterDrop,
     optionIdOf,
     ROW,
     sortedIndex,
@@ -86,28 +85,14 @@
   const shownCardIds = $derived(cards.map((card) => card.id));
   const cardById = $derived(new Map(cards.map((card) => [card.id, card])));
 
-  /**
-   * The columns as a drop left them, while the store catches up. The store
-   * changes the place of a dropped card first and its column once that was
-   * answered; without this the card would show back where it came from for
-   * that moment, and a card the keyboard dropped would lose the focus.
-   */
-  let settling = $state.raw<readonly ListOrder[] | undefined>(undefined);
-  const visible = $derived.by((): BoardGroup[] => {
-    const after = settling;
-    if (!after) return groups.visible;
-    const afterById = new Map(after.map((candidate) => [candidate.id, candidate]));
-    return groups.visible.map((group) => {
-      const list = afterById.get(columnIdOf(group.option.id));
-      if (!list) return group;
-      return { ...group, cards: list.items.flatMap((id) => cardById.get(id) ?? []) };
-    });
-  });
+  const selection = new Selection(() => lists.flatMap((list) => list.items));
+  const selectedIds = $derived(selection.ids);
+  const drops = new CardDrops(() => ({ board, view, selection, order: shownCardIds, lists }));
 
+  const visible: BoardGroup[] = $derived(drops.shown(groups.visible, cardById));
   const shownIds = $derived(visible.map((group) => group.option.id));
   const lists = $derived(cardLists(visible));
   const listsById = $derived(new Map(lists.map((list) => [list.id, list])));
-  const allListItems = $derived(lists.flatMap((list) => list.items));
   const row = $derived<ListOrder[]>([{ id: ROW, items: shownIds.map(columnIdOf) }]);
 
   /** The name a column shows: of its option, or of the person it stands for. */
@@ -127,54 +112,23 @@
     })),
   );
 
-  // ------------------------------------------------------------ selection
-
-  const selection = new Selection(() => allListItems);
-  const selectedIds = $derived(selection.ids);
-
   function activate(cardId: string, how: Activation): void {
     if (!editable || !selection.press(cardId, how)) onOpenCard(cardId);
   }
 
   // -------------------------------------------------------------- changes
 
-  /** Cards go to a column, at a place among the cards it shows or where the view's order puts them. */
-  async function dropCards(
-    cardIds: readonly string[],
-    optionId: string,
-    index: number | undefined,
-    changeColumn: boolean,
-  ): Promise<void> {
-    if (!groupBy) return;
-    const target = listsById.get(columnIdOf(optionId))?.items ?? [];
-    const drop: CardDrop = { viewId: view.id, cardIds };
-    if (changeColumn) drop.optionId = optionId;
-    if (index !== undefined) {
-      // A place among the cards the column shows: the store counts the hidden ones in.
-      drop.index = index;
-      drop.shown = target;
-    }
-    if (cardIds.some((id) => selection.has(id))) selection.clear();
-    const place = index ?? sortedIndex(shownCardIds, target, cardIds[0] ?? '', cardIds);
-    settling = listsAfterDrop(lists, cardIds, columnIdOf(optionId), place);
-    try {
-      await board.dropCards(drop);
-    } finally {
-      settling = undefined;
-    }
-  }
-
   function onCardDrop({ itemIds, from, to }: SortableMove): void {
     const optionId = optionIdOf(to.kind === 'zone' ? to.zoneId : to.listId);
     const stays = to.kind !== 'zone' && to.listId === from.listId;
     // A column that is no value to set (who made the card) cannot be changed by a drop.
     if (!settable && !stays) return;
-    void dropCards(itemIds, optionId, to.kind === 'index' ? to.index : undefined, settable);
+    void drops.drop(itemIds, optionId, to.kind === 'index' ? to.index : undefined, settable);
   }
 
   /** "Move to another column" in the menu of a card: to the end of that column. */
   function moveCards(cardIds: readonly string[], optionId: string): void {
-    void dropCards(cardIds, optionId, sorted ? undefined : Number.POSITIVE_INFINITY, true);
+    void drops.drop(cardIds, optionId, sorted ? undefined : Number.POSITIVE_INFINITY, true);
   }
 
   async function addCard(optionId: string): Promise<void> {
@@ -211,12 +165,8 @@
     setColumns(withColumnShown(shownIds, view.fields.hiddenGroups, optionId));
   }
 
-  function stepColumn(optionId: string, step: -1 | 1): void {
-    void board.setViewFields(
-      view.id,
-      { visibleGroups: withColumnStepped(shownIds, optionId, step) },
-      'moveColumn',
-    );
+  function orderColumns(visibleGroups: string[]): void {
+    void board.setViewFields(view.id, { visibleGroups }, 'moveColumn');
   }
 
   /** The column whose heading is a field for its name. */
@@ -238,12 +188,7 @@
     zoneLabel: (id) => nameOfOption(optionIdOf(id)),
     placement: () => (sorted ? 'list' : 'free'),
     sortedIndex: (itemId, listId, carried) =>
-      sortedIndex(
-        shownCardIds,
-        lists.find((list) => list.id === listId)?.items ?? [],
-        itemId,
-        carried,
-      ),
+      sortedIndex(shownCardIds, listsById.get(listId)?.items ?? [], itemId, carried),
     selection: () => selectedIds,
     zones: () => (settable ? groups.hidden.map((group) => hiddenIdOf(group.option.id)) : []),
     // The device buzzes when a resting finger has picked something up, unless the reader turned that off.
@@ -256,8 +201,7 @@
     order: () => row,
     onDrop: ({ itemIds, to }) => {
       if (to.kind !== 'index') return;
-      const ids = moveItems(row, itemIds, to)[0]?.items ?? [];
-      void board.setViewFields(view.id, { visibleGroups: ids.map(optionIdOf) }, 'moveColumn');
+      orderColumns((moveItems(row, itemIds, to)[0]?.items ?? []).map(optionIdOf));
     },
     messages: COLUMN_MESSAGES,
     itemLabel: (id) => nameOfOption(optionIdOf(id)),
@@ -313,24 +257,6 @@
     () => pane.measured && !pane.columns,
     () => visible.length + (hasMore ? 1 : 0),
   );
-  const tabs = $derived([
-    ...visible.map((group, at) => ({
-      key: group.option.id,
-      name: nameOf(group),
-      count: group.cards.length,
-      panelId: `${uid}-panel-${at}`,
-    })),
-    ...(hasMore
-      ? [
-          {
-            key: ' more',
-            name: groups.hidden.length > 0 ? m['BoardComponent.hidden-columns']() : m.shared_more(),
-            count: groups.hidden.length > 0 ? groups.hidden.length : undefined,
-            panelId: `${uid}-more`,
-          },
-        ]
-      : []),
-  ]);
 
   // The page keeps this component when the reader goes to another board
   // view: that one starts at its first column, with nothing selected.
@@ -358,7 +284,10 @@
     {@attach selection.attach}
   >
     <ColumnTabs
-      {tabs}
+      columns={visible}
+      {nameOf}
+      hidden={hasMore ? groups.hidden.length : undefined}
+      panelId={uid}
       current={paging.current}
       visible={pane.measured && !pane.columns}
       onShow={(at: number) => {
@@ -375,7 +304,7 @@
       data-drag-scroll="x"
       data-dragging={cardDrag?.mode ?? columnDrag?.mode}
       data-drop-index={cardDrag?.gap?.index}
-      data-settling={settling ? '' : undefined}
+      data-settling={drops.settling ? '' : undefined}
       data-outside={(cardDrag ?? columnDrag)?.outside ? '' : undefined}
       class={[
         'relative flex min-h-0 flex-1 items-start gap-3 overflow-x-auto overflow-y-hidden px-[max(1.75rem,calc((100%-24rem)/2))] pt-3 pb-[calc(0.75rem+var(--safe-bottom))] @columns/pane:px-3 @header/pane:px-4',
@@ -427,7 +356,9 @@
             onMove={moveCards}
             onAddCard={(optionId: string) => void addCard(optionId)}
             onHide={hideColumn}
-            onStep={stepColumn}
+            onStep={(optionId: string, step: -1 | 1) => {
+              orderColumns(withColumnStepped(shownIds, optionId, step));
+            }}
             onRenaming={(optionId: string | undefined) => {
               renamingId = optionId;
             }}

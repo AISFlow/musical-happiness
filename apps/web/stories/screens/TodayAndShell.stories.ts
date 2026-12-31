@@ -91,18 +91,32 @@ export const TodayReviews: Story = {
     workspaceId: STORY_TEAM_WS_ID,
     onReady: openForecast,
   },
-  play: shows(
-    [
-      'today-hub-page',
-      'today-reviews-screen',
-      'today-reviews-list',
-      'fsrs-deck-panel',
-      'fsrs-card-list',
-      'fsrs-forecast-recall',
-      '[data-testid="fsrs-forecast-day"][data-day="30"]',
-    ],
-    ['today-reviews-skeleton'],
-  ),
+  play: async (played) => {
+    await shows(
+      [
+        'today-hub-page',
+        'today-reviews-screen',
+        'today-reviews-list',
+        'fsrs-deck-panel',
+        'fsrs-card-list',
+        'fsrs-forecast-recall',
+        '[data-testid="fsrs-forecast-day"][data-day="30"]',
+      ],
+      ['today-reviews-skeleton'],
+    )(played);
+    // Cards gone over on the days before come back on days to come, not all of them today.
+    const later = (): number[] =>
+      [...played.canvasElement.querySelectorAll<HTMLElement>('[data-testid="fsrs-forecast-day"]')]
+        .filter((day) => Number(day.dataset.day) > 0)
+        .map((day) => Number(day.dataset.count));
+    await waitFor(
+      async () => {
+        await expect(later()).toHaveLength(30);
+        await expect(later().filter((count) => count > 0).length).toBeGreaterThan(0);
+      },
+      { timeout: SCREEN_TIMEOUT },
+    );
+  },
 };
 
 /**

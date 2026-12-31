@@ -61,7 +61,7 @@
         {m.course_schedule_range({ start: dates.first, target: dates.last })}<br />
         {m.course_schedule_preview_peak({
           lectures: dates.peakLectures,
-          time: dates.peakMinutes > 0 ? minutesText(dates.peakMinutes) : '–',
+          time: dates.peakMinutes > 0 ? minutesText(dates.peakMinutes) : '—',
         })}
       {:else}
         {m.course_plan_filter_unscheduled()}

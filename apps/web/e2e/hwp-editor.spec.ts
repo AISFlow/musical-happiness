@@ -27,6 +27,7 @@ import {
   TYPED,
   writtenElsewhere,
 } from './hwp-editor.support.ts';
+import { untilRead } from './shell.support.ts';
 
 // WASM Hangul engine instantiation and round-trip export can exceed 30s on 2-vCPU WebKit CI.
 test.describe.configure({ timeout: 90_000 });
@@ -376,8 +377,7 @@ test('the editor’s page, opened as a page of the app, runs nothing', async ({ 
     Object.assign(window, { heard });
     window.addEventListener('message', (event) => heard.push(event.data));
   });
-  await page.goto('/static/editor-frame.html?chrome=embed');
-  await page.waitForLoadState('networkidle');
+  await untilRead(page, () => page.goto('/static/editor-frame.html?chrome=embed'));
   // Asked to open a document as the app asks, by the only sender it would hear.
   await page.evaluate(() => {
     window.postMessage(

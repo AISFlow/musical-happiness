@@ -24,6 +24,8 @@ import {
 const PREFIX = 'fvoci:day-plan:';
 /** Days a plan is kept past its own: a reader who flies west is on the day before again. */
 const KEPT_DAYS = 2;
+/** How often an edit is made anew to what another tab has kept meanwhile. */
+const TRIES = 5;
 
 export interface PlanPlace {
   readonly userId: string;
@@ -60,17 +62,24 @@ export class DayPlan {
   /**
    * Changes the plan: the one the browser has, which another tab may have changed with the word
    * of it (`storage`) still to come, or this page's own where it is not kept. It is written over
-   * nothing but what this page has read or written. False where the edit changed nothing: then
-   * nothing is written, and another tab's plan is shown all the same (one too full to add to).
+   * nothing but what this page has read or written: the browser is looked at once more right
+   * before, and where another tab has kept something since, `edit` is made anew to that, so it
+   * may be called more than once. False where the edit changed nothing: then nothing is written,
+   * and another tab's plan is shown all the same (one too full to add to).
    */
   change(edit: (blocks: readonly TimeBlock[]) => readonly TimeBlock[]): boolean {
-    const look = lookStored(this.#key);
-    const theirs = this.kept && look.ok && look.text !== this.#seen;
-    const latest = theirs ? planOf(look.text) : this.blocks;
-    const next = edit(latest);
-    // The plan the edit was made to is the one shown, though nothing came of the edit.
-    if (theirs) [this.#seen, this.blocks] = [look.text, latest];
-    if (next === latest) return false;
+    let look = lookStored(this.#key);
+    let next = this.blocks;
+    for (let tries = 0; tries < TRIES; tries += 1) {
+      // The plan the edit is made to is the one shown, though nothing should come of the edit.
+      if (this.kept && look.ok && look.text !== this.#seen) {
+        [this.#seen, this.blocks] = [look.text, planOf(look.text)];
+      }
+      next = edit(this.blocks);
+      if (next === this.blocks) return false;
+      look = lookStored(this.#key);
+      if (!this.kept || !look.ok || look.text === this.#seen) break;
+    }
     this.blocks = next;
     const text = next.length > 0 ? JSON.stringify(keptPlan(next)) : null;
     this.kept = look.ok && look.text === this.#seen && writeStored(this.#key, text);

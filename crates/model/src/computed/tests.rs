@@ -206,7 +206,7 @@ fn a_formula_names_one_property_of_a_kind_it_reads() {
 fn a_rollup_gathers_only_what_its_aggregate_reads() {
     let reason = |definitions: &[CardPropertyDefinition]| match ComputedPlan::of(definitions) {
         Err(CardPropertyError::InvalidRollup { reason, .. }) => reason,
-        other => panic!("refused, not {other:?}"),
+        other => panic!("{definitions:?} is refused, not {other:?}"),
     };
     let text = property("t", "Note", PropertyType::Text);
     reason(&[
@@ -222,30 +222,14 @@ fn a_rollup_gathers_only_what_its_aggregate_reads() {
         ),
         text,
     ]);
-    reason(&[rollup(
-        "r",
-        RollupSource::SubCards,
-        RollupAggregate::Sum,
-        None,
-    )]);
-    reason(&[rollup(
-        "r",
-        RollupSource::TimeEntries,
-        RollupAggregate::Count,
-        None,
-    )]);
-    reason(&[rollup(
-        "r",
-        RollupSource::SubCards,
-        RollupAggregate::LoggedHours,
-        None,
-    )]);
-    reason(&[rollup(
-        "r",
-        RollupSource::SubCards,
-        RollupAggregate::Max,
-        Some("gone"),
-    )]);
+    for (source, aggregate, of) in [
+        (RollupSource::SubCards, RollupAggregate::Sum, None),
+        (RollupSource::TimeEntries, RollupAggregate::Count, None),
+        (RollupSource::SubCards, RollupAggregate::LoggedHours, None),
+        (RollupSource::SubCards, RollupAggregate::Max, Some("gone")),
+    ] {
+        reason(&[rollup("r", source, aggregate, of)]);
+    }
 }
 
 #[test]

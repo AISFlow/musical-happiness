@@ -314,6 +314,7 @@
         {#snippet section(tab: Exclude<CourseTab, 'units'>)}
           <CourseSectionPanels
             {workspace}
+            {router}
             {store}
             {tab}
             {focusMeetingId}

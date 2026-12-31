@@ -14,6 +14,8 @@ import { dialog, Finger, fitPane, nextFrame, paneOf, undo } from './kanban.suppo
 const MANY = 400;
 const ACROSS = 20;
 const [WIDTH, HEIGHT] = [252, 108];
+/** From the middle of a card to where the gaps around it cross. */
+const away = { x: WIDTH / 2, y: HEIGHT / 2 };
 
 const cards = (page: Page) => page.locator('[data-canvas-card]');
 const surface = (page: Page) => page.getByTestId('canvas-surface');
@@ -103,7 +105,6 @@ test('a painted card is opened, moved, selected with others and joined as any', 
 
   // Nine selected by a rectangle around them, none of them made: one is dragged, all move.
   await page.getByTestId('canvas-marquee').click();
-  const away = { x: WIDTH / 2, y: HEIGHT / 2 };
   await drag(
     page,
     await spotOf(page, 205, { x: -away.x, y: -away.y }),
@@ -216,7 +217,6 @@ test('a finger drags a painted card with its first touch, and a rectangle cut sh
   await expect.poll(() => moved(page, ids)).toEqual([212]);
 
   await page.getByTestId('canvas-marquee').click();
-  const away = { x: WIDTH / 2, y: HEIGHT / 2 };
   const bare = await spotOf(page, 205, { x: -away.x, y: -away.y });
   // Cut short before it is drawn, it is over as well: a pointer not pressed draws none.
   await finger.down(bare);
@@ -245,25 +245,21 @@ test('a finger that comes down on a painted card is told to the card it makes th
   const ids = await openMany(page, info);
   const card = page.locator(`[data-canvas-card="${ids[230]}"]`);
   await expect(card).toHaveCount(0);
-  const told = page.evaluate(
-    (id) =>
-      new Promise<string[]>((resolve) => {
-        const types: string[] = [];
-        const tell = (event: Event): void => {
-          if (
-            !(event.target instanceof Element) ||
-            !event.target.closest(`[data-canvas-card="${id}"]`)
-          )
-            return;
-          if (types.push(event.type) === 3) resolve(types);
-        };
-        for (const type of ['touchstart', 'touchend', 'click']) addEventListener(type, tell, true);
-      }),
-    ids[230],
-  );
+  // Kept in the page and asked for: an event that never comes is then named as missing.
+  await page.evaluate((id) => {
+    const told: string[] = [];
+    Object.assign(window, { told });
+    const tell = ({ type, target }: Event): void => {
+      if (target instanceof Element && target.closest(`[data-canvas-card="${id}"]`))
+        told.push(type);
+    };
+    for (const type of ['touchstart', 'touchend', 'click']) addEventListener(type, tell, true);
+  }, ids[230]);
   const at = await spotOf(page, 230, { x: -60, y: -20 });
   await page.touchscreen.tap(at.x, at.y);
-  expect(await told).toEqual(['touchstart', 'touchend', 'click']);
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { told: string[] }).told))
+    .toEqual(['touchstart', 'touchend', 'click']);
   await expect(dialog(page)).toContainText('Card 230');
 });
 

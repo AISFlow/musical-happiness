@@ -53,6 +53,8 @@ describe('what a reader may do', () => {
     const kinds = rows().map((row) => parseRoute(row.getAttribute('href') ?? '', '').kind);
     expect(pages().map((page, at) => [page, kinds[at]])).toEqual([
       ['today', 'todayHub'],
+      ['learning-today', 'learningToday'],
+      ['reviews-today', 'reviewsToday'],
       ['my-work', 'my-work'],
       ['time', 'meTime'],
       ['library', 'library'],
@@ -61,14 +63,18 @@ describe('what a reader may do', () => {
       ['goals', 'goals'],
       ['reader', 'reader'],
       ['catalog', 'catalog'],
+      ['migrate', 'migrate'],
     ]);
   });
 
   it.each([
-    ['member', 'today my-work time library graph routines goals reader catalog'],
-    // As the sidebar has them for one invited to a board or two.
-    ['guest', 'today my-work time graph'],
-  ] as const)('goes for a %s to the pages the sidebar has', async (role, there) => {
+    [
+      'member',
+      'today learning-today reviews-today my-work time library graph routines goals reader catalog migrate',
+    ],
+    // As the app has them for one invited to a board or two.
+    ['guest', 'today learning-today reviews-today my-work time graph'],
+  ] as const)('goes for a %s to the pages the app has for them', async (role, there) => {
     const made = await paletteWorld();
     withEveryPage(made);
     made.world.workspace.role = role;
@@ -78,13 +84,24 @@ describe('what a reader may do', () => {
     expect(pages().join(' ')).toBe(there);
   });
 
+  it('has no page for what the server has not', async () => {
+    const made = await paletteWorld();
+    Object.assign(made.backend, { course: undefined, migrations: undefined });
+    await made.workspace.load(made.shared);
+    await openPalette(made);
+    await typeIn('search-field', '>');
+    expect(pages().filter((page) => /-today$|migrate/.test(page))).toEqual([]);
+  });
+
   it('leaves out of the own space the pages of a team', async () => {
     const made = await paletteWorld();
     withEveryPage(made);
     await made.workspace.load(made.own);
     await openPalette(made);
     await typeIn('search-field', '>');
-    expect(pages().join(' ')).toBe('today my-work time library routines goals catalog');
+    expect(pages().join(' ')).toBe(
+      'today learning-today reviews-today my-work time library routines goals catalog migrate',
+    );
   });
 
   it.each(['guest', 'member'] as const)(

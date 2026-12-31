@@ -6,6 +6,7 @@
  * typed that stays through the other changes.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import type { ComponentProps } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import OrgPage from '$lib/features/organization/OrgPage.svelte';
@@ -78,23 +79,53 @@ function sampleUsage(memberCount: number): OrgUsage {
   };
 }
 
+/** The organization `o1` of a server that has nothing else, but for the `parts` a test gives it. */
+function apiOf(parts: Partial<Record<keyof Organizations, unknown>>): Organizations {
+  return {
+    organization: () =>
+      Promise.resolve({ id: 'o1', name: 'Acme', publicLinks: true, defaultWorkspaceId: 'w1' }),
+    workspaces: () => Promise.resolve([]),
+    records: () => Promise.resolve([]),
+    oidcProvider: () => Promise.resolve(undefined),
+    oidcDomains: () => Promise.resolve([]),
+    quotePlan: (_id: string, req: PlanQuoteRequest) => Promise.resolve(quoteMemoryPlan(req)),
+    ...parts,
+  } as unknown as Organizations;
+}
+
+/** The screen of the organization, for the reader `u1` unless `props` say another. */
+function show(admin: OrgAdmin, props: Partial<ComponentProps<typeof OrgPage>> = {}): void {
+  render(OrgPage, {
+    props: {
+      admin,
+      locale: 'en-US',
+      meId: 'u1',
+      homeHref: '/',
+      workspaceHref: (id: string) => `/w/${id}`,
+      onSsoSignIn: () => Promise.resolve(),
+      ...props,
+    },
+  });
+}
+
+/** The screen of the organization of `api`, read and then shown. */
+async function shown(api: Organizations, props?: Parameters<typeof show>[1]): Promise<OrgAdmin> {
+  const admin = new OrgAdmin(api, 'o1');
+  await admin.load();
+  show(admin, props);
+  return admin;
+}
+
 function apiWith(
   members: OrgMember[],
   removeMember: Organizations['removeMember'] = vi.fn(() => Promise.resolve()),
   usage?: Organizations['usage'],
 ): { api: Organizations; removeMember: Organizations['removeMember'] } {
-  const api = {
-    organization: () =>
-      Promise.resolve({ id: 'o1', name: 'Acme', publicLinks: true, defaultWorkspaceId: 'w1' }),
-    workspaces: () => Promise.resolve([]),
+  const api = apiOf({
     members: () => Promise.resolve({ members: [...members], nextCursor: null }),
-    records: () => Promise.resolve([]),
-    oidcProvider: () => Promise.resolve(undefined),
-    oidcDomains: () => Promise.resolve([]),
     usage: usage ?? (() => Promise.resolve(sampleUsage(members.length))),
-    quotePlan: (_id: string, req: PlanQuoteRequest) => Promise.resolve(quoteMemoryPlan(req)),
     removeMember,
-  } as unknown as Organizations;
+  });
   return { api, removeMember };
 }
 
@@ -104,19 +135,7 @@ async function mount(
   usage?: Organizations['usage'],
 ) {
   const made = apiWith(members, removeMember, usage);
-  const admin = new OrgAdmin(made.api, 'o1');
-  await admin.load();
-  render(OrgPage, {
-    props: {
-      admin,
-      locale: 'en-US',
-      meId: 'u1',
-      homeHref: '/',
-      workspaceHref: (id: string) => `/w/${id}`,
-      onSsoSignIn: () => Promise.resolve(),
-    },
-  });
-  return { admin, removeMember: made.removeMember };
+  return { admin: await shown(made.api), removeMember: made.removeMember };
 }
 
 describe('removing a member from the organization screen', () => {
@@ -177,18 +196,7 @@ describe('removing a member from the organization screen', () => {
   });
 
   it('hides Remove buttons when meId is unknown', async () => {
-    const admin = new OrgAdmin(apiWith([ADA, BEA]).api, 'o1');
-    await admin.load();
-    render(OrgPage, {
-      props: {
-        admin,
-        locale: 'en-US',
-        meId: undefined,
-        homeHref: '/',
-        workspaceHref: (id: string) => `/w/${id}`,
-        onSsoSignIn: () => Promise.resolve(),
-      },
-    });
+    await shown(apiWith([ADA, BEA]).api, { meId: undefined });
     const list = screen.getByTestId('org-members');
     expect(within(list).queryByRole('button', { name: /Remove/ })).toBeNull();
   });
@@ -236,29 +244,7 @@ describe('removing a member from the organization screen', () => {
       return Promise.resolve({ members: [ADA], nextCursor: 'c1' });
     });
     const usageSpy = vi.fn<Organizations['usage']>(() => Promise.resolve(sampleUsage(3)));
-    const api = {
-      organization: () =>
-        Promise.resolve({ id: 'o1', name: 'Acme', publicLinks: true, defaultWorkspaceId: 'w1' }),
-      workspaces: () => Promise.resolve([]),
-      members: membersSpy,
-      records: () => Promise.resolve([]),
-      oidcProvider: () => Promise.resolve(undefined),
-      oidcDomains: () => Promise.resolve([]),
-      usage: usageSpy,
-      quotePlan: (_id: string, req: PlanQuoteRequest) => Promise.resolve(quoteMemoryPlan(req)),
-    } as unknown as Organizations;
-    const admin = new OrgAdmin(api, 'o1');
-    await admin.load();
-    render(OrgPage, {
-      props: {
-        admin,
-        locale: 'en-US',
-        meId: 'u1',
-        homeHref: '/',
-        workspaceHref: (id: string) => `/w/${id}`,
-        onSsoSignIn: () => Promise.resolve(),
-      },
-    });
+    await shown(apiOf({ members: membersSpy, usage: usageSpy }));
 
     await screen.findByTestId('org-usage');
     expect(screen.getByTestId('org-members')).toHaveTextContent('@ada');
@@ -333,34 +319,16 @@ describe('removing a member from the organization screen', () => {
         expiresAt: Date.UTC(2026, 8, 1),
       },
     ];
-    const api = {
-      organization: () =>
-        Promise.resolve({ id: 'o1', name: 'Acme', publicLinks: true, defaultWorkspaceId: 'w1' }),
-      workspaces: () => Promise.resolve([]),
+    const api = apiOf({
       // Only page 1 (ADA) is loaded — neither u-page-2 nor u-erased is in admin.members.
       members: () => Promise.resolve({ members: [ADA], nextCursor: 'c1' }),
-      records: () => Promise.resolve([]),
-      oidcProvider: () => Promise.resolve(undefined),
-      oidcDomains: () => Promise.resolve([]),
       usage: () => Promise.resolve(sampleUsage(51)),
-      quotePlan: (_id: string, req: PlanQuoteRequest) => Promise.resolve(quoteMemoryPlan(req)),
       apiTokens: {
         list: () => Promise.resolve(tokens),
         revoke: revokeSpy,
       },
-    } as unknown as Organizations;
-    const admin = new OrgAdmin(api, 'o1');
-    await admin.load();
-    render(OrgPage, {
-      props: {
-        admin,
-        locale: 'en-US',
-        meId: 'u1',
-        homeHref: '/',
-        workspaceHref: (id: string) => `/w/${id}`,
-        onSsoSignIn: () => Promise.resolve(),
-      },
     });
+    await shown(api);
 
     const rows = await screen.findAllByTestId('org-api-token');
     const [firstRow, secondRow] = rows;
@@ -386,30 +354,12 @@ describe('removing a member from the organization screen', () => {
     const usageSpy = vi.fn<Organizations['usage']>(() =>
       Promise.resolve(sampleUsage(roster.length)),
     );
-    const api = {
-      organization: () =>
-        Promise.resolve({ id: 'o1', name: 'Acme', publicLinks: true, defaultWorkspaceId: 'w1' }),
-      workspaces: () => Promise.resolve([]),
+    const api = apiOf({
       members: membersSpy,
-      records: () => Promise.resolve([]),
-      oidcProvider: () => Promise.resolve(undefined),
-      oidcDomains: () => Promise.resolve([]),
       usage: usageSpy,
-      quotePlan: (_id: string, req: PlanQuoteRequest) => Promise.resolve(quoteMemoryPlan(req)),
       apiTokens: { list: () => Promise.resolve([]), revoke: () => Promise.resolve() },
-    } as unknown as Organizations;
-    const admin = new OrgAdmin(api, 'o1');
-    await admin.load();
-    render(OrgPage, {
-      props: {
-        admin,
-        locale: 'en-US',
-        meId: 'u1',
-        homeHref: '/',
-        workspaceHref: (id: string) => `/w/${id}`,
-        onSsoSignIn: () => Promise.resolve(),
-      },
     });
+    const admin = await shown(api);
 
     await waitFor(() => {
       expect(screen.getByTestId('org-usage')).toHaveTextContent('1 of 5');
@@ -446,33 +396,14 @@ describe('removing a member from the organization screen', () => {
     const usageSpy = vi.fn<Organizations['usage']>(() =>
       Promise.resolve({ ...sampleUsage(totalMembers), tiers: cloneCatalog() }),
     );
-    const api = {
-      organization: () =>
-        Promise.resolve({ id: 'o1', name: 'Acme', publicLinks: true, defaultWorkspaceId: 'w1' }),
-      workspaces: () => Promise.resolve([]),
+    const api = apiOf({
       members: () => Promise.resolve({ members: fiftyOne.slice(0, 50), nextCursor: 'c50' }),
-      records: () => Promise.resolve([]),
-      oidcProvider: () => Promise.resolve(undefined),
-      oidcDomains: () => Promise.resolve([]),
       usage: usageSpy,
-      quotePlan: (_id: string, req: PlanQuoteRequest) => Promise.resolve(quoteMemoryPlan(req)),
       requestEduVerification: () => Promise.resolve(),
       setRole: setRoleSpy,
       apiTokens: { list: () => Promise.resolve([]), revoke: () => Promise.resolve() },
-    } as unknown as Organizations;
-
-    const admin = new OrgAdmin(api, 'o1');
-    await admin.load();
-    render(OrgPage, {
-      props: {
-        admin,
-        locale: 'en-US',
-        meId: 'u1',
-        homeHref: '/',
-        workspaceHref: (id: string) => `/w/${id}`,
-        onSsoSignIn: () => Promise.resolve(),
-      },
     });
+    const admin = await shown(api);
 
     await waitFor(() => {
       expect(screen.getByTestId('org-usage')).toHaveTextContent('51 of 5');
@@ -561,16 +492,7 @@ async function mountPolicy(
   const made = policyApi(provider);
   const admin = new OrgAdmin(made.api, 'o1', { report: vi.fn(), renamedOrganization });
   await admin.load();
-  render(OrgPage, {
-    props: {
-      admin,
-      locale: 'en-US',
-      meId: 'u1',
-      homeHref: '/',
-      workspaceHref: (id: string) => `/w/${id}`,
-      onSsoSignIn: () => Promise.resolve(),
-    },
-  });
+  show(admin);
   await screen.findByTestId('org-policy');
   return { admin, ...made };
 }
@@ -676,24 +598,16 @@ describe('the policies of the organization', () => {
       });
       const admin = new OrgAdmin(made.api, 'o1', { report: vi.fn() });
       await admin.load();
-      render(OrgPage, {
-        props: {
-          admin,
-          locale: 'en-US',
-          meId: 'u1',
-          homeHref: '/',
-          workspaceHref: (id: string) => `/w/${id}`,
-          onSsoSignIn: () => Promise.resolve(),
-          security: () =>
-            Promise.resolve({
-              stepUpState: () => Promise.resolve({ password: true, passkey: true }),
-              stepUpWithPasskey,
-              orgDeletion: () =>
-                Promise.resolve({ orgId: 'o1', name: 'Acme', graceDays: 30, requirePasskey: true }),
-              orgPasskeyPolicy: () => Promise.resolve({ required: true, canRequire: true }),
-            } as never),
-          confirmPassword: () => Promise.resolve(),
-        },
+      show(admin, {
+        security: () =>
+          Promise.resolve({
+            stepUpState: () => Promise.resolve({ password: true, passkey: true }),
+            stepUpWithPasskey,
+            orgDeletion: () =>
+              Promise.resolve({ orgId: 'o1', name: 'Acme', graceDays: 30, requirePasskey: true }),
+            orgPasskeyPolicy: () => Promise.resolve({ required: true, canRequire: true }),
+          } as never),
+        confirmPassword: () => Promise.resolve(),
       });
 
       await fireEvent.click(await screen.findByTestId('org-webhooks-open'));

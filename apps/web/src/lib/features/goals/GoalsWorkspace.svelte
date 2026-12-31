@@ -1,13 +1,16 @@
 <!--
   The goals of a workspace (`/w/{workspaceId}/goals`): the alignment tree with
   the period, status and pace pills above it, the goal selected with where it
-  is headed and its key results, and its weekly check-ins (GoalCheckins.svelte). Three panes side by side on a wide screen (from
-  1440px), two on a laptop (from 1024px: the check-ins under the goal), and one
-  over another below that, where the goal replaces the list and the check-in is
-  written in a sheet from the bottom on a compact page.
+  is headed and its key results, and its weekly check-ins (GoalCheckins.svelte).
+  Three panes side by side on a wide screen (from 1440px), two on a laptop (from
+  1024px: the check-ins under the goal), where the list and the goal scroll each
+  for itself; and one over another below that, where the page scrolls, the goal
+  replaces the list and the check-in is written in a sheet from the bottom on a
+  compact page.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -88,6 +91,7 @@
   );
   const counts = $derived(statusCounts(store.statusPool));
   const detail = $derived(store.detail?.view.goal.id === goalId ? store.detail : undefined);
+  const shownId = $derived(detail?.view.goal.id);
   /** Of the goal opened; none for one that takes no check-ins. */
   const pace = $derived(detail && day && paceOf(detail.view, day.today));
   const canDeleteGoal = $derived(
@@ -112,6 +116,16 @@
   /** The key result whose removal waits for a yes. */
   let removingKr = $state<KeyResultView>();
   let confirmKr = $state(false);
+
+  const columns = new MediaQuery('min-width: 64rem');
+  /** Where the list was left, whose place the goal takes on a narrow screen. */
+  let listTop = 0;
+
+  /** A goal is read from its start once it is shown, and the list on from where it was left. */
+  const readFrom = (id: string | undefined) => (reading: HTMLElement) => {
+    const box = untrack(() => columns.current) ? reading : reading.parentElement;
+    if (box) box.scrollTop = id === undefined && box !== reading ? listTop : 0;
+  };
 
   /** Runs a write, telling the form whether it went through; the shell shows why not. */
   async function saved(write: () => Promise<unknown>): Promise<boolean> {
@@ -150,6 +164,9 @@
   data-testid="goals-page"
   data-selected={detail ? 'true' : 'false'}
   data-compact={compact ? 'true' : 'false'}
+  onscroll={({ currentTarget }) => {
+    if (!shownId) listTop = currentTarget.scrollTop;
+  }}
 >
   <header class="top">
     <GoalsToolbar
@@ -228,72 +245,74 @@
     {/if}
   </section>
 
-  <section class="detail" data-testid="goals-detail-pane">
-    {#if detail}
-      <Button
-        variant="ghost"
-        class="back"
-        onclick={() => {
-          onGoal(undefined);
-        }}
-      >
-        ← {m.goals_back()}
-      </Button>
-      <GoalDetailPane
-        {detail}
-        goals={allGoals}
-        canDelete={canDeleteGoal}
-        outlook={pace && outlook}
-        goalHref={(id: string) => goalHref(id)}
-        {containerHref}
-        onGoal={(id: string) => {
-          onGoal(id);
-        }}
-        {onOpenContainer}
-        onEdit={() => {
-          goalFormMode = 'edit';
-          goalFormOpen = true;
-        }}
-        onArchive={(nextArchived: boolean) => {
-          if (nextArchived) sheet = false;
-          void saved(() => store.patch(detail.view.goal.id, { archived: nextArchived }));
-        }}
-        onDelete={() => (deleting = true)}
-        onAddKeyResult={() => (krForm = true)}
-        onValue={(kr: KeyResultView, value: number) =>
-          void store.setValue(detail.view.goal.id, kr.id, value)}
-        onRemoveKeyResult={(kr: KeyResultView) => {
-          removingKr = kr;
-          confirmKr = true;
-        }}
-      />
-    {:else}
-      <p class="muted pick">{m.goals_select_prompt()}</p>
-    {/if}
-    {#snippet outlook()}
-      {#if detail && pace && day}
-        <GoalOutlook
-          {workspace}
+  <div class="reading" {@attach readFrom(shownId)}>
+    <section class="detail" data-testid="goals-detail-pane">
+      {#if detail}
+        <Button
+          variant="ghost"
+          class="back"
+          onclick={() => {
+            onGoal(undefined);
+          }}
+        >
+          ← {m.goals_back()}
+        </Button>
+        <GoalDetailPane
           {detail}
-          {pace}
-          {day}
-          onDraft={(draft: string) => checkins?.draft(draft) ?? false}
+          goals={allGoals}
+          canDelete={canDeleteGoal}
+          outlook={pace && outlook}
+          goalHref={(id: string) => goalHref(id)}
+          {containerHref}
+          onGoal={(id: string) => {
+            onGoal(id);
+          }}
+          {onOpenContainer}
+          onEdit={() => {
+            goalFormMode = 'edit';
+            goalFormOpen = true;
+          }}
+          onArchive={(nextArchived: boolean) => {
+            if (nextArchived) sheet = false;
+            void saved(() => store.patch(detail.view.goal.id, { archived: nextArchived }));
+          }}
+          onDelete={() => (deleting = true)}
+          onAddKeyResult={() => (krForm = true)}
+          onValue={(kr: KeyResultView, value: number) =>
+            void store.setValue(detail.view.goal.id, kr.id, value)}
+          onRemoveKeyResult={(kr: KeyResultView) => {
+            removingKr = kr;
+            confirmKr = true;
+          }}
         />
+      {:else}
+        <p class="muted pick">{m.goals_select_prompt()}</p>
       {/if}
-    {/snippet}
-  </section>
+      {#snippet outlook()}
+        {#if detail && pace && day}
+          <GoalOutlook
+            {workspace}
+            {detail}
+            {pace}
+            {day}
+            onDraft={(draft: string) => checkins?.draft(draft) ?? false}
+          />
+        {/if}
+      {/snippet}
+    </section>
 
-  {#if detail}
-    <GoalCheckins
-      bind:this={checkins}
-      bind:sheet
-      {workspace}
-      {store}
-      {detail}
-      {compact}
-      save={saved}
-    />
-  {/if}
+    {#if detail}
+      <GoalCheckins
+        bind:this={checkins}
+        bind:sheet
+        {workspace}
+        {store}
+        {detail}
+        {compact}
+        save={saved}
+      />
+    {/if}
+  </div>
 </div>
 
 <GoalFormDialog
@@ -343,21 +362,31 @@
     gap: 0.5rem;
   }
   .goals {
+    --end: calc(1rem + var(--safe-bottom) + var(--keyboard));
+
     display: grid;
     gap: 1rem;
     align-content: start;
     width: 100%;
     max-width: 112rem;
     margin-inline: auto;
-    padding: 1rem;
+    padding: 1rem 1rem var(--end);
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: 'top' 'list' 'detail' 'checkins';
+    grid-template-areas: 'top' 'list' 'reading';
   }
   .top {
     grid-area: top;
   }
   .list {
     grid-area: list;
+  }
+  .reading {
+    display: grid;
+    gap: inherit;
+    grid-area: reading;
+    align-content: start;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'detail' 'checkins';
   }
   .detail {
     grid-area: detail;
@@ -382,15 +411,16 @@
   /* One over another: the goal takes the list's place, with a way back. */
   @media (max-width: 63.99rem) {
     .goals[data-selected='true'] .list,
-    .goals[data-selected='false'] .detail {
+    .goals[data-selected='false'] .reading {
       display: none;
     }
   }
   @media (min-width: 64rem) {
     .goals {
       grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr);
-      grid-template-areas: 'top top' 'list detail' 'list checkins';
-      grid-template-rows: auto auto 1fr;
+      grid-template-areas: 'top top' 'list reading';
+      /* A window too low for both rows scrolls as a whole. */
+      grid-template-rows: auto minmax(16rem, 1fr);
     }
     .detail :global(.back) {
       display: none;
@@ -398,16 +428,41 @@
   }
   @media (min-width: 90rem) {
     .goals {
-      grid-template-columns: minmax(18rem, 24rem) minmax(0, 1fr) minmax(20rem, 28rem);
-      grid-template-areas: 'top top top' 'list detail checkins';
-      grid-template-rows: auto 1fr;
+      grid-template-columns: minmax(18rem, 24rem) minmax(0, 1fr);
+    }
+    .reading {
+      grid-template-columns: minmax(0, 1fr) minmax(20rem, 28rem);
+      grid-template-areas: 'detail checkins';
     }
   }
   @media (min-width: 120rem) {
     .goals {
-      grid-template-columns: minmax(20rem, 26rem) minmax(0, 1fr) minmax(22rem, 30rem);
+      grid-template-columns: minmax(20rem, 26rem) minmax(0, 1fr);
       gap: 1.25rem;
-      padding: 1.25rem 1.5rem;
+      padding: 1.25rem 1.5rem var(--end);
+    }
+    .reading {
+      grid-template-columns: minmax(0, 1fr) minmax(22rem, 30rem);
+    }
+  }
+  /* The shell clips what is too long for it. On paper nothing scrolls. */
+  @media screen {
+    .goals {
+      height: 100%;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+  }
+  @media screen and (min-width: 64rem) {
+    .goals {
+      padding-bottom: 0;
+    }
+    .list,
+    .reading {
+      overflow-y: auto;
+      /* Half the gap, for a button at the edge and the ring of the focus to reach into. */
+      margin: -0.25rem -0.5rem 0;
+      padding: 0.25rem 0.5rem var(--end);
     }
   }
 </style>

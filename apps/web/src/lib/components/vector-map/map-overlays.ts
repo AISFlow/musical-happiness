@@ -80,7 +80,8 @@ export function clearMapMarkers(activeMarkers: Map<string, ActiveMarker>): void 
 
 /**
  * Observes container resize (`ResizeObserver`) and document `.dark` theme toggles
- * (`MutationObserver`), returning a deterministic disconnect callback.
+ * (`MutationObserver`), returning a deterministic disconnect callback. `onResize` is told once
+ * the map knows the new size of its box.
  */
 export function attachMapObservers(
   host: HTMLDivElement,
@@ -89,12 +90,14 @@ export function attachMapObservers(
   basePath: string,
   shareAuth: VectorBasemapConfig['shareAuth'],
   initialTheme: MapTheme,
+  onResize: () => void,
 ): () => void {
   let theme = initialTheme;
   let resizeObserver: ResizeObserver | undefined;
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
       instance.resize();
+      onResize();
     });
     resizeObserver.observe(host);
   }

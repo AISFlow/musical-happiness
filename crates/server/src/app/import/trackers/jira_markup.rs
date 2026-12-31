@@ -13,10 +13,11 @@
 //! up for the markup as plain text.
 
 use super::Deadline;
-use super::text::{escape_markdown, longest_run, markdown_bound, plain_markdown};
+use super::text::{longest_run, markdown_bound, plain_markdown};
 
-/// How deep marks nest before the rest is text.
-const MOST_MARKS: usize = 8;
+mod marks;
+
+use marks::inline;
 
 /// How many lines are read between two looks at the deadline.
 const LINES_PER_LOOK: usize = 1024;
@@ -34,7 +35,10 @@ const PANELS: [(&str, &str); 6] = [
 /// `markup` as Markdown. Once `deadline` passes, what is left is not read: the caller
 /// refuses the import then.
 pub(crate) fn jira_to_markdown(markup: &str, deadline: Deadline) -> String {
-    let mut writer = Writer::new(markdown_bound(markup.len()));
+    let mut writer = Writer {
+        most: markdown_bound(markup.len()),
+        ..Writer::default()
+    };
     for (at, line) in markup.lines().enumerate() {
         if at % LINES_PER_LOOK == 0 && deadline.passed() {
             break;
@@ -48,6 +52,7 @@ pub(crate) fn jira_to_markdown(markup: &str, deadline: Deadline) -> String {
     writer.finish().unwrap_or_else(|| plain_markdown(markup))
 }
 
+#[derive(Default)]
 struct Writer {
     /// The Markdown written, a line feed after each line.
     out: String,
@@ -64,17 +69,6 @@ struct Writer {
 }
 
 impl Writer {
-    const fn new(most: usize) -> Self {
-        Self {
-            out: String::new(),
-            most,
-            code: None,
-            code_cost: 0,
-            panels: Vec::new(),
-            in_table: false,
-        }
-    }
-
     /// Whether the Markdown passed its bound: what is written is given up.
     const fn over(&self) -> bool {
         self.out.len().saturating_add(self.code_cost) > self.most
@@ -127,9 +121,9 @@ impl Writer {
                 self.end_table();
                 self.code = Some((String::new(), language));
                 &trimmed[trimmed.find('}').map_or(trimmed.len(), |at| at + 1)..]
-            } else if let Some((name, after)) = panel_tag(trimmed) {
+            } else if let Some((panel, after)) = panel_tag(trimmed) {
                 self.end_table();
-                self.panel(name);
+                self.panel(panel);
                 after
             } else {
                 self.text_line(trimmed);
@@ -142,17 +136,14 @@ impl Writer {
         }
     }
 
-    /// Closes the panel `name` (with those open in it) where one is open, else opens it.
-    fn panel(&mut self, name: &'static str) {
+    /// Closes the panel `name` (with those open in it) where one is open, else opens it,
+    /// as the callout `alert` if it is one.
+    fn panel(&mut self, (name, alert): (&'static str, &'static str)) {
         if let Some(at) = self.panels.iter().rposition(|open| *open == name) {
             self.panels.truncate(at);
             self.out.push('\n');
             return;
         }
-        let alert = PANELS
-            .iter()
-            .find(|(panel, _)| *panel == name)
-            .map_or("", |(_, alert)| alert);
         self.push("");
         self.panels.push(name);
         if !alert.is_empty() {
@@ -276,31 +267,26 @@ fn code_opener(trimmed: &str) -> Option<String> {
         && language.chars().all(|letter| {
             letter.is_ascii_alphanumeric() || matches!(letter, '-' | '+' | '#' | '_')
         });
-    Some(if fit {
-        language.to_owned()
-    } else {
-        String::new()
-    })
+    Some(if fit { language } else { "" }.to_owned())
 }
 
-/// The panel a line opens or closes, and what follows its tag.
-fn panel_tag(trimmed: &str) -> Option<(&'static str, &str)> {
+/// The panel a line opens or closes, with its alert, and what follows its tag.
+fn panel_tag(trimmed: &str) -> Option<((&'static str, &'static str), &str)> {
     let rest = trimmed.strip_prefix('{')?;
-    let (name, _) = PANELS.iter().find(|(name, _)| {
+    let panel = PANELS.iter().find(|(name, _)| {
         rest.strip_prefix(name)
             .is_some_and(|after| after.starts_with([':', '}']))
     })?;
     let end = trimmed.find('}')?;
-    Some((name, &trimmed[end + 1..]))
+    Some((*panel, &trimmed[end + 1..]))
 }
 
+/// The level of a heading `h1.` to `h6.`, and its text.
 fn heading(trimmed: &str) -> Option<(usize, &str)> {
-    let bytes = trimmed.as_bytes();
-    if bytes.len() >= 3 && bytes[0] == b'h' && (b'1'..=b'6').contains(&bytes[1]) && bytes[2] == b'.'
-    {
-        return Some((usize::from(bytes[1] - b'0'), &trimmed[3..]));
-    }
-    None
+    let [b'h', level @ b'1'..=b'6', b'.', ..] = trimmed.as_bytes() else {
+        return None;
+    };
+    Some((usize::from(level - b'0'), &trimmed[3..]))
 }
 
 /// A list item: how deep, whether numbered, and its text.
@@ -345,156 +331,4 @@ fn split_cells<'a>(row: &'a str, separator: &str) -> Vec<&'a str> {
     let last_blank = cells.len() > 1 && cells.last().is_some_and(|cell| cell.trim().is_empty());
     let end = cells.len() - usize::from(last_blank);
     cells[usize::from(first_blank)..end.max(usize::from(first_blank))].to_vec()
-}
-
-/// What closes a mark of a line: `]`, `}}`, `}`, `??`, and each of the [`MARKERS`].
-const CLOSERS: usize = 4 + MARKERS.len();
-const BRACKET: usize = 0;
-const BRACES: usize = 1;
-const BRACE: usize = 2;
-const CITATION: usize = 3;
-
-/// The letters that open and close a mark, and what each is written as.
-const MARKERS: [(char, &str); 6] = [
-    ('*', "**"),
-    ('_', "*"),
-    ('-', "~~"),
-    ('+', ""),
-    ('^', ""),
-    ('~', ""),
-];
-
-/// Of one text, where each closer was looked for and not found: a look from there on
-/// finds none either, so none is made again, and every closer of a line is looked for
-/// past each place at most once.
-struct Misses([usize; CLOSERS]);
-
-impl Misses {
-    const fn new() -> Self {
-        Self([usize::MAX; CLOSERS])
-    }
-
-    /// What `find` finds in `text` from `from` on, unless a look for `closer` from as far
-    /// found nothing.
-    fn find(
-        &mut self,
-        closer: usize,
-        text: &str,
-        from: usize,
-        find: impl FnOnce(&str) -> Option<usize>,
-    ) -> Option<usize> {
-        if from >= self.0[closer] {
-            return None;
-        }
-        let found = text.get(from..).and_then(find);
-        if found.is_none() {
-            self.0[closer] = from;
-        }
-        found
-    }
-}
-
-/// A line of text with its marks as Markdown.
-fn inline(text: &str, depth: usize) -> String {
-    let mut out = String::with_capacity(text.len() + 8);
-    let mut misses = Misses::new();
-    let mut at = 0;
-    while at < text.len() {
-        if let Some((written, used)) = special(text, at, depth, &mut misses) {
-            out.push_str(&written);
-            at += used;
-            continue;
-        }
-        let letter = text[at..].chars().next().unwrap_or(' ');
-        if letter.is_ascii_punctuation() {
-            out.push('\\');
-        }
-        out.push(letter);
-        at += letter.len_utf8();
-    }
-    out
-}
-
-/// The Markdown of the markup that starts at `at` of `text`, and how many bytes it took.
-fn special(text: &str, at: usize, depth: usize, misses: &mut Misses) -> Option<(String, usize)> {
-    let rest = &text[at..];
-    if rest.starts_with("{{") {
-        let end = misses.find(BRACES, text, at + 2, |inner| inner.find("}}"))?;
-        let code = &rest[2..2 + end];
-        let ticks = "`".repeat(longest_run(code, '`') + 1);
-        return Some((format!("{ticks} {code} {ticks}"), end + 4));
-    }
-    if rest.starts_with('[') {
-        let end = misses.find(BRACKET, text, at, |rest| rest.find(']'))?;
-        return Some((link(&rest[1..end], depth), end + 1));
-    }
-    if rest.starts_with("{color") {
-        let end = misses.find(BRACE, text, at, |rest| rest.find('}'))?;
-        return Some((String::new(), end + 1));
-    }
-    if depth >= MOST_MARKS {
-        return None;
-    }
-    if rest.starts_with("??") {
-        let end = misses
-            .find(CITATION, text, at + 2, |inner| inner.find("??"))
-            .filter(|&end| end > 0)?;
-        let written = inline(&rest[2..2 + end], depth + 1);
-        return Some((format!("*{written}*"), end + 4));
-    }
-    let marker = rest.chars().next()?;
-    let (place, (_, wrap)) = MARKERS
-        .iter()
-        .enumerate()
-        .find(|(_, (letter, _))| *letter == marker)?;
-    let before = text[..at].chars().next_back();
-    if before.is_some_and(char::is_alphanumeric) {
-        return None;
-    }
-    let inner = &rest[1..];
-    if inner.starts_with(char::is_whitespace) {
-        return None;
-    }
-    let end = misses.find(4 + place, text, at + 1, |inner| closing(inner, marker))?;
-    let written = inline(&inner[..end], depth + 1);
-    Some((format!("{wrap}{written}{wrap}"), end + 2))
-}
-
-/// Where the mark `marker` that opened before `inner` closes in it. A place that closes
-/// it closes every mark of `marker` opened before it, so where none is found from one
-/// place on, none is from any later place.
-fn closing(inner: &str, marker: char) -> Option<usize> {
-    inner
-        .match_indices(marker)
-        .map(|(end, _)| end)
-        .find(|&end| {
-            end > 0
-                && !inner[..end].ends_with(char::is_whitespace)
-                && !inner[end + 1..].starts_with(char::is_alphanumeric)
-        })
-}
-
-/// A link `[label|url]`, `[url]` or mention `[~name]` as Markdown: a link only to an
-/// address with a scheme a body keeps, else its label as text.
-fn link(inside: &str, depth: usize) -> String {
-    if let Some(name) = inside.strip_prefix('~') {
-        let name = name.strip_prefix("accountid:").unwrap_or(name);
-        return escape_markdown(&format!("@{name}"));
-    }
-    let (label, target) = inside.split_once('|').unwrap_or(("", inside));
-    let target = target.trim();
-    let shown = if label.trim().is_empty() {
-        target
-    } else {
-        label.trim()
-    };
-    let linkable = ["http://", "https://", "mailto:"]
-        .iter()
-        .any(|scheme| target.to_ascii_lowercase().starts_with(scheme))
-        && !target.contains(['<', '>', ' ']);
-    if linkable {
-        format!("[{}](<{target}>)", inline(shown, depth + 1))
-    } else {
-        inline(shown, depth + 1)
-    }
 }

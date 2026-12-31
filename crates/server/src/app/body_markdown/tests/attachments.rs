@@ -261,3 +261,89 @@ fn non_attachment_images_and_encoded_traversal_paths_are_missing_local() {
         );
     }
 }
+
+#[test]
+fn format_relative_link_and_container_attachments_follow_commonmark() {
+    for (path, link) in [
+        ("attachments/photo.jpg", "attachments/photo.jpg"),
+        ("../attachments/회의록.pdf", "../attachments/회의록.pdf"),
+        (
+            "attachments/오사카 첫날.jpg",
+            "<attachments/오사카 첫날.jpg>",
+        ),
+        ("attachments/photo (2).jpg", "<attachments/photo (2).jpg>"),
+    ] {
+        assert_eq!(format_relative_link(path), link, "{path}");
+    }
+
+    let records = [
+        file_record("s1.jpg", "photo.jpg"),
+        file_record("s2.jpg", "photo.jpg"),
+        file_record("s3.png", "오사카 첫날.png"),
+        file_record("s4.pdf", "report.pdf"),
+    ];
+    let attachments = ContainerAttachments::from_records(&records);
+    assert_eq!(attachments.len(), 4);
+    assert!(!attachments.is_empty());
+    assert_eq!(attachments.relative_link("s1.jpg"), "attachments/photo.jpg");
+    assert_eq!(
+        attachments.relative_link("s2.jpg"),
+        "<attachments/photo (2).jpg>"
+    );
+    assert_eq!(
+        attachments.relative_link("s3.png"),
+        "<attachments/오사카 첫날.png>"
+    );
+
+    let mut targets = ContainerTargets::new(&attachments);
+    // NFD Korean percent-encoded and plain paths resolve to NFC keys.
+    let nfd = "\u{110B}\u{1169}\u{1109}\u{1161}\u{110F}\u{1161} \u{110E}\u{1165}\u{11BA}\u{1102}\u{1161}\u{11AF}.png";
+    for (input, expected) in [
+        ("attachments/photo.jpg", "s1.jpg"),
+        ("./attachments/photo.jpg", "s1.jpg"),
+        ("../attachments/photo.jpg", "s1.jpg"),
+        ("../../attachments/photo.jpg", "s1.jpg"),
+        ("photo.jpg", "s1.jpg"),
+        ("./photo.jpg", "s1.jpg"),
+        ("<attachments/photo (2).jpg>", "s2.jpg"),
+        ("attachments/photo%20(2).jpg", "s2.jpg"),
+        ("<attachments/오사카 첫날.png>", "s3.png"),
+        (
+            "attachments/%EC%98%A4%EC%82%AC%EC%B9%B4%20%EC%B2%AB%EB%82%A0.png",
+            "s3.png",
+        ),
+        (&format!("attachments/{nfd}"), "s3.png"),
+    ] {
+        assert_eq!(
+            targets.resolve_image(input),
+            ResolvedTarget::LocalImage {
+                file_id: expected.to_owned()
+            },
+            "{input}"
+        );
+    }
+    let file = |id: &str| ResolvedTarget::LocalFile {
+        file_id: id.to_owned(),
+    };
+    let image = |id: &str| ResolvedTarget::LocalImage {
+        file_id: id.to_owned(),
+    };
+    for (is_image, input, expected) in [
+        (false, "attachments/report.pdf", file("s4.pdf")),
+        (false, "report.pdf", file("s4.pdf")),
+        (false, "attachments/elsewhere.pdf", file("__missing__")),
+        (true, "elsewhere.png", image("__missing__")),
+        (false, "missing.md", ResolvedTarget::MissingLocal),
+        (false, "#section", ResolvedTarget::MissingLocal),
+        // Proprietary fvoci-file:// scheme is retired.
+        (true, "fvoci-file://s1.jpg", ResolvedTarget::ExternalUrl),
+        (false, "fvoci-file://s4.pdf", ResolvedTarget::ExternalUrl),
+    ] {
+        let resolved = if is_image {
+            targets.resolve_image(input)
+        } else {
+            targets.resolve_link(input)
+        };
+        assert_eq!(resolved, expected, "{input}");
+    }
+}

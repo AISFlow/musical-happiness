@@ -15,13 +15,44 @@ afterEach(() => {
   cleanup();
 });
 
+/** A workspace on a world of its own, its backend and the id of its first space. */
+async function fresh() {
+  const { world, readerId } = seedWorld([]);
+  const backend = new MemoryBackend(world, readerId);
+  const workspace = new Workspace({ backend, locale: () => 'en-US' });
+  return { backend, workspace, wsId: (await backend.workspaces())[0]?.id ?? '' };
+}
+
+/**
+ * A store whose first load of the cards is asked and not answered: `answerNone` answers it with
+ * no cards, late. Every later load is the server's own.
+ */
+async function loadingSlowly(
+  fsrsApi: Awaited<ReturnType<MemoryBackend['fsrs']>>,
+  workspace: Workspace,
+  wsId: string,
+) {
+  let answer: ((list: FsrsCardList) => void) | undefined;
+  const real = fsrsApi.listCards.bind(fsrsApi);
+  const listed = vi.spyOn(fsrsApi, 'listCards').mockImplementation((id, query, signal) => {
+    if (listed.mock.calls.length > 1) return real(id, query, signal);
+    return new Promise<FsrsCardList>((resolve) => {
+      answer = resolve;
+    });
+  });
+  const store = new FsrsStore(workspace);
+  const pendingLoad = store.load(wsId);
+  await waitFor(() => {
+    expect(answer).toBeDefined();
+  });
+  const answerNone = (): void =>
+    answer?.({ cards: [], dueCount: 0, totalCount: 0, canUseFsrs: true });
+  return { store, pendingLoad, answerNone, listed };
+}
+
 describe('FsrsReviewSession keyboard ergonomics, interval previews, and source jump', () => {
   it('supports Space reveal, 1-4 rating shortcuts, input-focus guard, and clean unavailable source notice', async () => {
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en-US' });
-    const wsList = await backend.workspaces();
-    const wsId = wsList[0]?.id ?? '';
+    const { backend, workspace, wsId } = await fresh();
     const store = new FsrsStore(workspace);
 
     const wiki = await backend.wiki.createWiki(wsId, {
@@ -109,30 +140,10 @@ describe('FsrsReviewSession keyboard ergonomics, interval previews, and source j
   });
 
   it('drops stale in-flight load() responses when a mutation starts concurrently', async () => {
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en-US' });
-    const wsId = (await backend.workspaces())[0]?.id ?? '';
+    const { backend, workspace, wsId } = await fresh();
     const fsrsApi = await backend.fsrs();
 
-    let resolveSlowLoad: ((list: FsrsCardList) => void) | undefined;
-    const origList = fsrsApi.listCards.bind(fsrsApi);
-    let callCount = 0;
-    vi.spyOn(fsrsApi, 'listCards').mockImplementation((id, query, signal) => {
-      callCount += 1;
-      if (callCount === 1) {
-        return new Promise<FsrsCardList>((resolve) => {
-          resolveSlowLoad = resolve;
-        });
-      }
-      return origList(id, query, signal);
-    });
-
-    const store = new FsrsStore(workspace);
-    const pendingLoad = store.load(wsId);
-    await waitFor(() => {
-      expect(resolveSlowLoad).toBeDefined();
-    });
+    const { store, pendingLoad, answerNone } = await loadingSlowly(fsrsApi, workspace, wsId);
 
     const created = await store.create(wsId, {
       cardKind: 'qa',
@@ -143,7 +154,7 @@ describe('FsrsReviewSession keyboard ergonomics, interval previews, and source j
     expect(store.cards.map((c) => c.id)).toEqual([created?.id]);
 
     // Older in-flight load resolves with empty cards: must be dropped while reload settles.
-    resolveSlowLoad?.({ cards: [], dueCount: 0, totalCount: 0, canUseFsrs: true });
+    answerNone();
     await pendingLoad;
     await waitFor(() => {
       expect(store.status).toBe('ready');
@@ -153,10 +164,7 @@ describe('FsrsReviewSession keyboard ergonomics, interval previews, and source j
   });
 
   it('reloads all server cards when a mutation supersedes an in-flight initial load', async () => {
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en-US' });
-    const wsId = (await backend.workspaces())[0]?.id ?? '';
+    const { backend, workspace, wsId } = await fresh();
     const fsrsApi = await backend.fsrs();
 
     // Seed 3 cards on the server while local store starts empty.
@@ -168,24 +176,11 @@ describe('FsrsReviewSession keyboard ergonomics, interval previews, and source j
       });
     }
 
-    let resolveSlowLoad: ((list: FsrsCardList) => void) | undefined;
-    const origList = fsrsApi.listCards.bind(fsrsApi);
-    let callCount = 0;
-    vi.spyOn(fsrsApi, 'listCards').mockImplementation((id, query, signal) => {
-      callCount += 1;
-      if (callCount === 1) {
-        return new Promise<FsrsCardList>((resolve) => {
-          resolveSlowLoad = resolve;
-        });
-      }
-      return origList(id, query, signal);
-    });
-
-    const store = new FsrsStore(workspace);
-    const pendingLoad = store.load(wsId);
-    await waitFor(() => {
-      expect(resolveSlowLoad).toBeDefined();
-    });
+    const { store, pendingLoad, answerNone, listed } = await loadingSlowly(
+      fsrsApi,
+      workspace,
+      wsId,
+    );
 
     const created = await store.create(wsId, {
       cardKind: 'qa',
@@ -195,48 +190,28 @@ describe('FsrsReviewSession keyboard ergonomics, interval previews, and source j
     expect(created).toBeDefined();
 
     // Stale first load resolves after supersede, while finally-triggered reload brings all 4 cards.
-    resolveSlowLoad?.({ cards: [], dueCount: 0, totalCount: 0, canUseFsrs: true });
+    answerNone();
     await pendingLoad;
     await waitFor(() => {
       expect(store.status).toBe('ready');
       expect(store.cards).toHaveLength(4);
     });
     expect(store.totalCount).toBe(4);
-    expect(callCount).toBe(2);
+    expect(listed).toHaveBeenCalledTimes(2);
   });
 
   it('recovers status cleanly when a mutation rejects during an in-flight load', async () => {
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en-US' });
-    const wsId = (await backend.workspaces())[0]?.id ?? '';
+    const { backend, workspace, wsId } = await fresh();
     const fsrsApi = await backend.fsrs();
     await fsrsApi.createCard(wsId, { cardKind: 'qa', front: 'Seed Q', back: 'Seed A' });
 
-    let resolveSlowLoad: ((list: FsrsCardList) => void) | undefined;
-    const origList = fsrsApi.listCards.bind(fsrsApi);
-    let callCount = 0;
-    vi.spyOn(fsrsApi, 'listCards').mockImplementation((id, query, signal) => {
-      callCount += 1;
-      if (callCount === 1) {
-        return new Promise<FsrsCardList>((resolve) => {
-          resolveSlowLoad = resolve;
-        });
-      }
-      return origList(id, query, signal);
-    });
     vi.spyOn(fsrsApi, 'createCard').mockRejectedValueOnce(new Error('network down'));
-
-    const store = new FsrsStore(workspace);
-    const pendingLoad = store.load(wsId);
-    await waitFor(() => {
-      expect(resolveSlowLoad).toBeDefined();
-    });
+    const { store, pendingLoad, answerNone } = await loadingSlowly(fsrsApi, workspace, wsId);
 
     const failed = await store.create(wsId, { cardKind: 'qa', front: 'Boom', back: 'Fail' });
     expect(failed).toBeUndefined();
 
-    resolveSlowLoad?.({ cards: [], dueCount: 0, totalCount: 0, canUseFsrs: true });
+    answerNone();
     await pendingLoad;
     await waitFor(() => {
       expect(store.status).toBe('ready');
@@ -246,10 +221,7 @@ describe('FsrsReviewSession keyboard ergonomics, interval previews, and source j
   });
 
   it('does not re-fetch target items in FsrsSourcePicker when typing quote/section/page', async () => {
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en-US' });
-    const wsId = (await backend.workspaces())[0]?.id ?? '';
+    const { backend, workspace, wsId } = await fresh();
     const wiki = await backend.wiki.createWiki(wsId, { title: 'Physics', visibility: 'open' });
     const page = await backend.wiki.createPage(wiki.id, { title: 'Maxwell' });
 
@@ -284,10 +256,7 @@ describe('FsrsReviewSession keyboard ergonomics, interval previews, and source j
   });
 
   it('drops stale mutations after scope change or close and respects dueOnly on create', async () => {
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en-US' });
-    const ws1 = (await backend.workspaces())[0]?.id ?? '';
+    const { backend, workspace, wsId: ws1 } = await fresh();
     const ws2 = 'ws-other';
     const fsrsApi = await backend.fsrs();
 
@@ -366,10 +335,7 @@ describe('FsrsReviewSession keyboard ergonomics, interval previews, and source j
   });
 
   it('aborts in-flight source jumps when FsrsDeckPanel or FsrsReviewSession unmounts or switches workspace', async () => {
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en-US' });
-    const wsId = (await backend.workspaces())[0]?.id ?? '';
+    const { backend, workspace, wsId } = await fresh();
     const fsrsApi = await backend.fsrs();
 
     const wiki = await backend.wiki.createWiki(wsId, { title: 'Math', visibility: 'private' });
@@ -463,10 +429,7 @@ describe('FsrsReviewSession keyboard ergonomics, interval previews, and source j
   });
 
   it('reconciles a delete started under due filter when switched to all with a stale snapshot and still invokes onChanged', async () => {
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en-US' });
-    const wsId = (await backend.workspaces())[0]?.id ?? '';
+    const { backend, workspace, wsId } = await fresh();
     const fsrsApi = await backend.fsrs();
 
     const deletedCard = await fsrsApi.createCard(wsId, {
@@ -544,10 +507,7 @@ describe('FsrsReviewSession keyboard ergonomics, interval previews, and source j
   });
 
   it('drops an in-flight source jump and its error when rating advances FsrsReviewSession to the next card', async () => {
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en-US' });
-    const wsId = (await backend.workspaces())[0]?.id ?? '';
+    const { backend, workspace, wsId } = await fresh();
     const fsrsApi = await backend.fsrs();
 
     const wiki = await backend.wiki.createWiki(wsId, { title: 'Physics', visibility: 'private' });

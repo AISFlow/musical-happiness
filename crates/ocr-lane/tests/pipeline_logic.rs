@@ -40,6 +40,35 @@ fn make_region(label: &str, bbox: [u32; 4], order: f32) -> LayoutRegion {
     }
 }
 
+/// A box of the layout model as it comes out, its corners as `[x1, y1, x2, y2]`.
+fn raw_box(class_id: usize, score: f32, corners: [f32; 4], reading_order: f32) -> RawLayoutBox {
+    let [x1, y1, x2, y2] = corners;
+    RawLayoutBox {
+        class_id,
+        score,
+        x1,
+        y1,
+        x2,
+        y2,
+        reading_order,
+    }
+}
+
+/// A line read as `text`, placed in the region of that index.
+fn read_line(
+    quad: LineQuad,
+    text: &str,
+    confidence: f32,
+    region_index: Option<usize>,
+) -> RecognizedLine {
+    RecognizedLine {
+        quad,
+        text: text.to_owned(),
+        confidence,
+        region_index,
+    }
+}
+
 fn make_rec(text: &str, conf: f32) -> RecLineOutput {
     let char_count = text.chars().count();
     RecLineOutput {
@@ -51,58 +80,21 @@ fn make_rec(text: &str, conf: f32) -> RecLineOutput {
 
 #[test]
 fn layout_nms_and_reading_order_restores_two_column_order() {
+    // The classes of the layout model that the boxes below are of.
+    const TEXT: usize = 22;
+    const DOC_TITLE: usize = 6;
     let raw = vec![
         // Right column appears earlier in raw output and scores above the left column (so
         // NMS keeps it first), but has reading_order = 2.0.
-        RawLayoutBox {
-            class_id: 22, // text
-            score: 0.94,
-            x1: 520.0,
-            y1: 200.0,
-            x2: 960.0,
-            y2: 800.0,
-            reading_order: 2.0,
-        },
+        raw_box(TEXT, 0.94, [520.0, 200.0, 960.0, 800.0], 2.0),
         // Left column has reading_order = 1.0.
-        RawLayoutBox {
-            class_id: 22, // text
-            score: 0.93,
-            x1: 40.0,
-            y1: 200.0,
-            x2: 480.0,
-            y2: 800.0,
-            reading_order: 1.0,
-        },
+        raw_box(TEXT, 0.93, [40.0, 200.0, 480.0, 800.0], 1.0),
         // Duplicate overlapping left column with lower score should be suppressed by NMS.
-        RawLayoutBox {
-            class_id: 22,
-            score: 0.72,
-            x1: 45.0,
-            y1: 205.0,
-            x2: 475.0,
-            y2: 795.0,
-            reading_order: 3.0,
-        },
+        raw_box(TEXT, 0.72, [45.0, 205.0, 475.0, 795.0], 3.0),
         // Title at top with reading_order = 0.0.
-        RawLayoutBox {
-            class_id: 6, // doc_title
-            score: 0.95,
-            x1: 40.0,
-            y1: 40.0,
-            x2: 960.0,
-            y2: 140.0,
-            reading_order: 0.0,
-        },
+        raw_box(DOC_TITLE, 0.95, [40.0, 40.0, 960.0, 140.0], 0.0),
         // Below score threshold should be dropped.
-        RawLayoutBox {
-            class_id: 22,
-            score: 0.20,
-            x1: 40.0,
-            y1: 820.0,
-            x2: 400.0,
-            y2: 900.0,
-            reading_order: 4.0,
-        },
+        raw_box(TEXT, 0.20, [40.0, 820.0, 400.0, 900.0], 4.0),
     ];
 
     let regions = postprocess_layout(
@@ -195,24 +187,9 @@ fn cross_column_line_is_split_and_assigned_to_two_columns_in_reading_order() {
     );
 
     let recognized = vec![
-        RecognizedLine {
-            quad: split[0],
-            text: "Left line 1".to_owned(),
-            confidence: 0.96,
-            region_index: assignments[0],
-        },
-        RecognizedLine {
-            quad: split[1],
-            text: "Right line 1".to_owned(),
-            confidence: 0.95,
-            region_index: assignments[1],
-        },
-        RecognizedLine {
-            quad: split[2],
-            text: "Left line 2".to_owned(),
-            confidence: 0.97,
-            region_index: assignments[2],
-        },
+        read_line(split[0], "Left line 1", 0.96, assignments[0]),
+        read_line(split[1], "Right line 1", 0.95, assignments[1]),
+        read_line(split[2], "Left line 2", 0.97, assignments[2]),
     ];
     let (out_regions, page_text) =
         assemble_regions(&regions, &recognized, (1000, 1000), HanjaFlag::None);
@@ -237,19 +214,19 @@ fn vertical_japanese_regions_never_emit_tier1_text_and_flag_whole_page() {
     );
 
     let recognized = vec![
-        RecognizedLine {
-            quad: make_quad(120.0, 25.0, 400.0, 55.0),
-            text: "鶴見大学紀要".to_owned(),
-            confidence: 0.95,
-            region_index: Some(0),
-        },
+        read_line(
+            make_quad(120.0, 25.0, 400.0, 55.0),
+            "鶴見大学紀要",
+            0.95,
+            Some(0),
+        ),
         // Even if lines somehow carried text for vertical regions, assembly suppresses them.
-        RecognizedLine {
-            quad: make_quad(520.0, 120.0, 560.0, 800.0),
-            text: "garbage".to_owned(),
-            confidence: 0.60,
-            region_index: Some(1),
-        },
+        read_line(
+            make_quad(520.0, 120.0, 560.0, 800.0),
+            "garbage",
+            0.60,
+            Some(1),
+        ),
     ];
     let (out_regions, page_text) =
         assemble_regions(&regions, &recognized, (1000, 1000), HanjaFlag::None);
@@ -493,11 +470,13 @@ fn one_stray_glyph_of_the_other_script_leaves_no_room_for_a_wrong_hint() {
 
 #[test]
 fn nearby_rows_never_chain_into_one() {
-    let line = |text: &str, x: f32, top: f32, height: f32| RecognizedLine {
-        quad: make_quad(x, top, x + 80.0, top + height),
-        text: text.to_owned(),
-        confidence: 0.95,
-        region_index: Some(0),
+    let line = |text: &str, x: f32, top: f32, height: f32| {
+        read_line(
+            make_quad(x, top, x + 80.0, top + height),
+            text,
+            0.95,
+            Some(0),
+        )
     };
     let order = |lines: &[RecognizedLine]| {
         let mut refs: Vec<&RecognizedLine> = lines.iter().collect();
@@ -778,12 +757,7 @@ fn a_horizontal_line_outside_every_region_is_read_where_it_stands() {
     ];
     let recognized: Vec<RecognizedLine> = texts
         .iter()
-        .map(|&(idx, text)| RecognizedLine {
-            quad: lines[idx],
-            text: text.to_owned(),
-            confidence: 0.9,
-            region_index: assignments[idx],
-        })
+        .map(|&(idx, text)| read_line(lines[idx], text, 0.9, assignments[idx]))
         .collect();
     let (out, text) = assemble_regions(&regions, &recognized, (1000, 1000), HanjaFlag::None);
     assert_eq!(out.len(), 5, "every region read; the figure is skipped");

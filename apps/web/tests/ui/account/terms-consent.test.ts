@@ -27,6 +27,18 @@ afterEach(() => {
   void setLocale('en', { reload: false });
 });
 
+/** What the form sends for one who agreed to both pages, of this version where they have one. */
+const agreed = (version = ''): object => ({
+  displayName: '',
+  email: 'grace@example.test',
+  password: 'a long password',
+  acceptedTerms: true,
+  acceptedPrivacy: true,
+  confirmedAge: true,
+  acceptedTermsVersion: version,
+  acceptedPrivacyVersion: version,
+});
+
 /** What an operator changes while the form is open: each asks for the box to be checked anew. */
 const CHANGES: [string, ConsentPolicy, ConsentPolicy][] = [
   [
@@ -121,16 +133,7 @@ describe('the pages of the terms on the sign-in page', () => {
     await waitFor(() => {
       expect(onSignIn).toHaveBeenCalledOnce();
     });
-    expect(onRegister).toHaveBeenCalledExactlyOnceWith({
-      displayName: '',
-      email: 'grace@example.test',
-      password: 'a long password',
-      acceptedTerms: true,
-      acceptedPrivacy: true,
-      confirmedAge: true,
-      acceptedTermsVersion: '',
-      acceptedPrivacyVersion: '',
-    });
+    expect(onRegister).toHaveBeenCalledExactlyOnceWith(agreed());
   });
 
   it('sends only the configured policy flags alongside confirmedAge on partial or versioned policies', async () => {
@@ -181,16 +184,7 @@ describe('the pages of the terms on the sign-in page', () => {
     await fireEvent.click(await screen.findByRole('checkbox', { name: AGREE }));
     await fireEvent.submit(screen.getByTestId('register-form'));
     await waitFor(() => {
-      expect(versionOnly.onRegister).toHaveBeenCalledExactlyOnceWith({
-        displayName: '',
-        email: 'grace@example.test',
-        password: 'a long password',
-        acceptedTerms: true,
-        acceptedPrivacy: true,
-        confirmedAge: true,
-        acceptedTermsVersion: '2026-06',
-        acceptedPrivacyVersion: '2026-06',
-      });
+      expect(versionOnly.onRegister).toHaveBeenCalledExactlyOnceWith(agreed('2026-06'));
     });
   });
 
@@ -217,16 +211,7 @@ describe('the pages of the terms on the sign-in page', () => {
     await fireEvent.click(expandedBox);
     await fireEvent.submit(screen.getByTestId('register-form'));
     await waitFor(() => {
-      expect(onRegister).toHaveBeenCalledExactlyOnceWith({
-        displayName: '',
-        email: 'grace@example.test',
-        password: 'a long password',
-        acceptedTerms: true,
-        acceptedPrivacy: true,
-        confirmedAge: true,
-        acceptedTermsVersion: '',
-        acceptedPrivacyVersion: '',
-      });
+      expect(onRegister).toHaveBeenCalledExactlyOnceWith(agreed());
     });
   });
 
@@ -312,16 +297,7 @@ describe('the pages of the terms on the sign-in page', () => {
       await fireEvent.click(box);
       await fireEvent.submit(screen.getByTestId('register-form'));
       await waitFor(() => {
-        expect(onRegister).toHaveBeenLastCalledWith({
-          displayName: '',
-          email: 'grace@example.test',
-          password: 'a long password',
-          acceptedTerms: true,
-          acceptedPrivacy: true,
-          confirmedAge: true,
-          acceptedTermsVersion: '',
-          acceptedPrivacyVersion: '',
-        });
+        expect(onRegister).toHaveBeenLastCalledWith(agreed());
       });
     },
   );
@@ -579,16 +555,7 @@ describe('the pages of the terms on the page of an invitation', () => {
     await waitFor(() => {
       expect(onJoined).toHaveBeenCalledOnce();
     });
-    expect(accept).toHaveBeenCalledExactlyOnceWith('the-token', {
-      displayName: '',
-      email: 'grace@example.test',
-      password: 'a long password',
-      acceptedTerms: true,
-      acceptedPrivacy: true,
-      confirmedAge: true,
-      acceptedTermsVersion: '',
-      acceptedPrivacyVersion: '',
-    });
+    expect(accept).toHaveBeenCalledExactlyOnceWith('the-token', agreed());
   });
 
   it('sends partial consent flags and maps /account consent refusals on the invitation page', async () => {

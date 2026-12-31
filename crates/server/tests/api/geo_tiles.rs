@@ -16,7 +16,7 @@ use axum::routing::any;
 use fvoci_model::{Container, PublicLink, new_id};
 use fvoci_server::app::Unrecorded;
 use fvoci_server::auth::now_millis;
-use reqwest::header::{IF_MATCH, IF_NONE_MATCH, IF_RANGE, RANGE};
+use reqwest::header::{HeaderName, IF_MATCH, IF_NONE_MATCH, IF_RANGE, RANGE};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -132,13 +132,23 @@ async fn map_base_path_surfaces_in_client_config_and_ping() {
 }
 
 async fn pmtiles_get(client: &Client, range: Option<&str>) -> crate::common::ApiResponse {
-    let mut req = client
-        .raw_request(Method::GET, "/api/geo/planet.pmtiles")
+    let range = range.map(|value| (RANGE, value));
+    signed_get(client, "/api/geo/planet.pmtiles", range.as_slice()).await
+}
+
+/// What the signed-in `client` is answered for a GET of `path` asked with `headers`.
+async fn signed_get(
+    client: &Client,
+    path: &str,
+    headers: &[(HeaderName, &str)],
+) -> crate::common::ApiResponse {
+    let mut request = client
+        .raw_request(Method::GET, path)
         .bearer_auth(&client.token);
-    if let Some(value) = range {
-        req = req.header(RANGE, value);
+    for (name, value) in headers {
+        request = request.header(name, *value);
     }
-    Client::send(req).await
+    Client::send(request).await
 }
 
 /// `/api/geo/planet.pmtiles` serves bounded `<= 4 MiB` byte ranges (`206`), `ETag`/`304`,
@@ -179,24 +189,20 @@ async fn pmtiles_bounded_range_headers_etag_and_416_caps() {
     );
 
     // If-None-Match -> 304 Not Modified with empty body.
-    let not_mod = Client::send(
-        th.client
-            .raw_request(Method::GET, "/api/geo/planet.pmtiles")
-            .bearer_auth(&th.client.token)
-            .header(RANGE, "bytes=0-126")
-            .header(IF_NONE_MATCH, &etag),
+    let not_mod = signed_get(
+        &th.client,
+        "/api/geo/planet.pmtiles",
+        &[(RANGE, "bytes=0-126"), (IF_NONE_MATCH, &etag)],
     )
     .await;
     assert_eq!(not_mod.status, StatusCode::NOT_MODIFIED);
     assert_eq!(not_mod.body, b"");
 
     // If-Match mismatch -> 412 Precondition Failed.
-    let mismatch = Client::send(
-        th.client
-            .raw_request(Method::GET, "/api/geo/planet.pmtiles")
-            .bearer_auth(&th.client.token)
-            .header(RANGE, "bytes=0-126")
-            .header(IF_MATCH, "\"stale-etag\""),
+    let mismatch = signed_get(
+        &th.client,
+        "/api/geo/planet.pmtiles",
+        &[(RANGE, "bytes=0-126"), (IF_MATCH, "\"stale-etag\"")],
     )
     .await;
     assert_eq!(mismatch.status, StatusCode::PRECONDITION_FAILED);
@@ -258,24 +264,20 @@ async fn if_range_mismatch_ignores_range_for_pmtiles_and_sprites() {
     assert_eq!(initial.status, StatusCode::PARTIAL_CONTENT);
     let etag = initial.header("etag").clone();
 
-    let matched = Client::send(
-        th.client
-            .raw_request(Method::GET, "/api/geo/planet.pmtiles")
-            .bearer_auth(&th.client.token)
-            .header(RANGE, "bytes=0-126")
-            .header(IF_RANGE, &etag),
+    let matched = signed_get(
+        &th.client,
+        "/api/geo/planet.pmtiles",
+        &[(RANGE, "bytes=0-126"), (IF_RANGE, &etag)],
     )
     .await;
     assert_eq!(matched.status, StatusCode::PARTIAL_CONTENT);
     assert_eq!(matched.body, &expected[..127]);
 
     for non_matching in ["\"stale-etag\"".to_owned(), format!("W/{etag}")] {
-        let ignored = Client::send(
-            th.client
-                .raw_request(Method::GET, "/api/geo/planet.pmtiles")
-                .bearer_auth(&th.client.token)
-                .header(RANGE, "bytes=0-126")
-                .header(IF_RANGE, &non_matching),
+        let ignored = signed_get(
+            &th.client,
+            "/api/geo/planet.pmtiles",
+            &[(RANGE, "bytes=0-126"), (IF_RANGE, &non_matching)],
         )
         .await;
         assert_eq!(
@@ -285,32 +287,23 @@ async fn if_range_mismatch_ignores_range_for_pmtiles_and_sprites() {
         );
     }
 
-    let sprite_full = Client::send(
-        th.client
-            .raw_request(Method::GET, "/api/geo/sprites/light.json")
-            .bearer_auth(&th.client.token),
-    )
-    .await;
+    let sprite_full = signed_get(&th.client, "/api/geo/sprites/light.json", &[]).await;
     assert_eq!(sprite_full.status, StatusCode::OK);
     let sprite_etag = sprite_full.header("etag").clone();
 
-    let sprite_stale = Client::send(
-        th.client
-            .raw_request(Method::GET, "/api/geo/sprites/light.json")
-            .bearer_auth(&th.client.token)
-            .header(RANGE, "bytes=0-1")
-            .header(IF_RANGE, "\"stale-sprite\""),
+    let sprite_stale = signed_get(
+        &th.client,
+        "/api/geo/sprites/light.json",
+        &[(RANGE, "bytes=0-1"), (IF_RANGE, "\"stale-sprite\"")],
     )
     .await;
     assert_eq!(sprite_stale.status, StatusCode::OK);
     assert_eq!(sprite_stale.body, sprite_full.body);
 
-    let sprite_match = Client::send(
-        th.client
-            .raw_request(Method::GET, "/api/geo/sprites/light.json")
-            .bearer_auth(&th.client.token)
-            .header(RANGE, "bytes=0-1")
-            .header(IF_RANGE, &sprite_etag),
+    let sprite_match = signed_get(
+        &th.client,
+        "/api/geo/sprites/light.json",
+        &[(RANGE, "bytes=0-1"), (IF_RANGE, &sprite_etag)],
     )
     .await;
     assert_eq!(sprite_match.status, StatusCode::PARTIAL_CONTENT);
@@ -346,25 +339,11 @@ async fn pmtiles_enforces_exact_4_mib_range_cap_on_large_archive() {
         .init_basic()
         .await;
 
-    let max_ok = Client::send(
-        th_big
-            .client
-            .raw_request(Method::GET, "/api/geo/planet.pmtiles")
-            .bearer_auth(&th_big.client.token)
-            .header(RANGE, "bytes=0-4194303"),
-    )
-    .await;
+    let max_ok = pmtiles_get(&th_big.client, Some("bytes=0-4194303")).await;
     assert_eq!(max_ok.status, StatusCode::PARTIAL_CONTENT);
     assert_eq!(max_ok.body.len(), 4 * 1024 * 1024);
 
-    let over = Client::send(
-        th_big
-            .client
-            .raw_request(Method::GET, "/api/geo/planet.pmtiles")
-            .bearer_auth(&th_big.client.token)
-            .header(RANGE, "bytes=0-4194304"),
-    )
-    .await;
+    let over = pmtiles_get(&th_big.client, Some("bytes=0-4194304")).await;
     assert_eq!(over.status, StatusCode::RANGE_NOT_SATISFIABLE);
     assert_eq!(over.header("accept-ranges"), "bytes");
     assert_eq!(over.header("content-range"), format!("bytes */{big_size}"));
@@ -376,13 +355,7 @@ async fn pmtiles_enforces_exact_4_mib_range_cap_on_large_archive() {
         "oversized Range detail must not hardcode byte prose: {over_detail}"
     );
 
-    let over_asset = Client::send(
-        th_big
-            .client
-            .raw_request(Method::GET, "/api/geo/sprites/light.json")
-            .bearer_auth(&th_big.client.token),
-    )
-    .await;
+    let over_asset = signed_get(&th_big.client, "/api/geo/sprites/light.json", &[]).await;
     assert_eq!(over_asset.status, StatusCode::RANGE_NOT_SATISFIABLE);
     assert_eq!(over_asset.header("accept-ranges"), "bytes");
     let asset_problem = over_asset.value();
@@ -400,13 +373,10 @@ async fn pmtiles_enforces_exact_4_mib_range_cap_on_large_archive() {
 async fn glyphs_and_sprites_stream_same_origin_and_reject_traversal() {
     let th = with_local_tiles().await;
 
-    let glyph = Client::send(
-        th.client
-            .raw_request(
-                Method::GET,
-                "/api/geo/fonts/Noto%20Sans%20Regular/0-255.pbf",
-            )
-            .bearer_auth(&th.client.token),
+    let glyph = signed_get(
+        &th.client,
+        "/api/geo/fonts/Noto%20Sans%20Regular/0-255.pbf",
+        &[],
     )
     .await;
     assert_eq!(glyph.status, StatusCode::OK);
@@ -414,12 +384,7 @@ async fn glyphs_and_sprites_stream_same_origin_and_reject_traversal() {
     assert_eq!(glyph.header("x-content-type-options"), "nosniff");
     assert_ne!(glyph.body, b"");
 
-    let sprite_json = Client::send(
-        th.client
-            .raw_request(Method::GET, "/api/geo/sprites/light.json")
-            .bearer_auth(&th.client.token),
-    )
-    .await;
+    let sprite_json = signed_get(&th.client, "/api/geo/sprites/light.json", &[]).await;
     assert_eq!(sprite_json.status, StatusCode::OK);
     assert!(
         sprite_json
@@ -427,12 +392,7 @@ async fn glyphs_and_sprites_stream_same_origin_and_reject_traversal() {
             .starts_with("application/json")
     );
 
-    let sprite_png = Client::send(
-        th.client
-            .raw_request(Method::GET, "/api/geo/sprites/dark@2x.png")
-            .bearer_auth(&th.client.token),
-    )
-    .await;
+    let sprite_png = signed_get(&th.client, "/api/geo/sprites/dark@2x.png", &[]).await;
     assert_eq!(sprite_png.status, StatusCode::OK);
     assert_eq!(sprite_png.header("content-type"), "image/png");
 
@@ -442,12 +402,7 @@ async fn glyphs_and_sprites_stream_same_origin_and_reject_traversal() {
         "/api/geo/sprites/..%2Flight.json",
         "/api/geo/sprites/light.svg",
     ] {
-        let resp = Client::send(
-            th.client
-                .raw_request(Method::GET, bad_path)
-                .bearer_auth(&th.client.token),
-        )
-        .await;
+        let resp = signed_get(&th.client, bad_path, &[]).await;
         assert_eq!(
             resp.status,
             StatusCode::NOT_FOUND,
@@ -664,13 +619,7 @@ async fn s3_basemap_streams_exact_slice_and_stays_isolated_from_org_quotas_and_g
         .await;
 
     let before = fake_maps.counts();
-    let resp = Client::send(
-        th.client
-            .raw_request(Method::GET, "/api/geo/planet.pmtiles")
-            .bearer_auth(&th.client.token)
-            .header(RANGE, "bytes=0-126"),
-    )
-    .await;
+    let resp = pmtiles_get(&th.client, Some("bytes=0-126")).await;
     assert_eq!(resp.status, StatusCode::PARTIAL_CONTENT);
     assert_eq!(resp.body, &big[..127]);
     assert_eq!(

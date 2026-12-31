@@ -1,33 +1,26 @@
 /**
- * Shared reactive state and lifecycle for `WikiStore` and `CourseStore`:
- * metadata, members, permissions, optional `JoinOnWrite`, hierarchy write
- * queue, live changes, background resync, and sharing mutations.
+ * What `WikiStore` and `CourseStore` have in common beyond `ContainerStore`: the tree of
+ * items and the one open, the hierarchy write queue, live changes and background resync.
  */
 import type { PagePlace } from '../logic/page-moves.ts';
 import { pageTree } from '../logic/page-tree.ts';
-import type { Container, ContainerMember, MemberRole } from '../logic/wire.ts';
+import type { Container, ContainerMember } from '../logic/wire.ts';
 
 import {
   isBackendError,
-  READ_ONLY_PERMISSIONS,
   type Change,
   type ContainerRole,
   type MyContainerPermissions,
 } from './backend.ts';
-import { roleOf } from './board-parts.ts';
-import { ContainerPresence } from './board-presence.svelte.ts';
 import { isCommentBlock } from './changes.ts';
 import type { CommentThreadStore } from './comment-thread.svelte.ts';
+import { ContainerStore } from './container-store.svelte.ts';
 import {
   HierarchyWriteQueue,
   type HierarchyNode,
   type OpenHierarchyNode,
 } from './hierarchy-writes.ts';
-import { JoinOnWrite, joinsOnWrite, listOpened } from './join-on-write.ts';
-import { MemberWrites, type Shareable } from './member-writes.ts';
-import { noteMembership } from './memberships.svelte.ts';
-import { orderMembers } from './order.ts';
-import { PermissionsGate } from './permissions-gate.ts';
+import { listOpened } from './join-on-write.ts';
 import { memberId } from './user-names.ts';
 import type { LoadStatus, Workspace } from './workspace.svelte.ts';
 import { reread } from './write.ts';
@@ -73,58 +66,21 @@ export abstract class TreeContainer<
   TDetail extends TNode,
   TDraft,
   TOpen extends OpenTreeItemLike,
-> implements Shareable {
-  readonly workspace: Workspace;
-  readonly containerId: string;
-
-  status = $state<LoadStatus>('idle');
-  missing = $state(false);
-  joining = $state(false);
+> extends ContainerStore {
   /** Holds `joinable` across early WS `members` until `joinContainer` hands off to `reload()`. */
   #awaitingJoin = $state(false);
   speculativeItemId = $state<string | undefined>(undefined);
-  container = $state.raw<Container | undefined>(undefined);
   protected items = $state.raw<TNode[]>([]);
-  #members = $state.raw<ContainerMember[]>([]);
-  /** Its members as read; whether the reader is one is told to the sidebar (`noteMembership`). */
-  get members(): ContainerMember[] {
-    return this.#members;
-  }
-  set members(members: ContainerMember[]) {
-    this.#members = members;
-    noteMembership(this.workspace, this.containerId, members);
-  }
-  permissions = $state.raw<MyContainerPermissions>({ ...READ_ONLY_PERMISSIONS });
   protected openItem = $state.raw<TOpen | undefined>(undefined);
   moving = $state(0);
 
   readonly settling = $derived.by(() => this.moving > 0 || this.workspace.undoBusy);
   readonly tree = $derived(pageTree(this.items));
-  readonly orderedMembers = $derived.by(() =>
-    orderMembers(
-      this.members,
-      (userId) => this.workspace.userName(userId) ?? '',
-      this.workspace.locale,
-    ),
-  );
-  readonly role = $derived<MemberRole>(
-    roleOf(this.members.find((member) => member.userId === this.workspace.me?.id)),
-  );
   readonly joinable = $derived(
     this.status === 'ready' &&
       this.container?.visibility === 'open' &&
       (this.role === '' || (this.joining && this.#awaitingJoin)),
   );
-  readonly joinRole = $derived(this.permissions.joinRole);
-  readonly joinsOnWrite = $derived.by(
-    () => this.#joinsByWrite && joinsOnWrite(this.joinable && this.role === '', this.permissions),
-  );
-  readonly shownPermissions = $derived.by(() =>
-    this.joinsOnWrite && this.permissions.joinPermissions
-      ? this.permissions.joinPermissions
-      : this.permissions,
-  );
-  readonly canEdit = $derived(this.shownPermissions.canEdit);
   readonly canComment = $derived(this.shownPermissions.canComment);
   readonly canManageOthersComments = $derived(this.shownPermissions.canManageOthersComments);
   readonly canManage = $derived(
@@ -133,47 +89,12 @@ export abstract class TreeContainer<
   readonly canDelete = $derived(this.shownPermissions.canDelete);
   readonly canShare = $derived(this.shownPermissions.canShare);
 
-  readonly presence: ContainerPresence;
   protected readonly writes: HierarchyWriteQueue<TNode, TDetail, TDraft>;
-  protected readonly people: MemberWrites;
-  protected readonly permGate: PermissionsGate;
-  readonly #joinOnWrite: JoinOnWrite | undefined;
-  readonly #joinsByWrite: boolean;
   readonly #changeStep: 'changeWiki' | 'changeCourse';
 
-  #stopWatching: (() => void) | undefined;
-  #closed = false;
-  #readings = 0;
-
   constructor(init: TreeContainerInit) {
-    this.workspace = init.workspace;
-    this.containerId = init.containerId;
-    this.#joinsByWrite = init.joinsByWrite;
+    super(init.workspace, init.containerId, init.joinsByWrite);
     this.#changeStep = init.changeStep;
-    this.presence = new ContainerPresence(init);
-    this.people = new MemberWrites(this);
-    this.permGate = new PermissionsGate({
-      read: () => this.workspace.backend.myPermissions(this.containerId),
-      isClosed: () => this.#closed,
-      currentReading: () => this.#readings,
-      apply: (permissions) => {
-        const before = this.permissions;
-        this.permissions = permissions;
-        if (
-          before.canComment !== permissions.canComment ||
-          before.canManageOthersComments !== permissions.canManageOthersComments
-        ) {
-          void this.openItem?.comments.reread();
-        }
-      },
-    });
-    this.#joinOnWrite = init.joinsByWrite
-      ? new JoinOnWrite(this, async () => {
-          const fallback =
-            this.permissions.joinPermissions ?? (this.role !== '' ? this.permissions : undefined);
-          await this.permGate.refresh(fallback ? { ...fallback } : undefined);
-        })
-      : undefined;
     this.writes = new HierarchyWriteQueue({
       workspace: init.workspace,
       nodes: () => this.items,
@@ -214,26 +135,25 @@ export abstract class TreeContainer<
   protected findItem(itemId: string | undefined): TNode | undefined {
     return this.items.find((item) => item.id === itemId);
   }
-  isClosed(): boolean {
-    return this.#closed;
-  }
-  protected nextReading(): number {
-    return ++this.#readings;
-  }
-  protected currentReading(): number {
-    return this.#readings;
-  }
-  protected beginWatch(onChange: (change: Change) => void): void {
-    this.#stopWatching?.();
-    this.#stopWatching = this.workspace.backend.watchContainer(this.containerId, onChange);
+  protected override takePermissions(permissions: MyContainerPermissions): void {
+    const before = this.permissions;
+    super.takePermissions(permissions);
+    if (
+      before.canComment !== permissions.canComment ||
+      before.canManageOthersComments !== permissions.canManageOthersComments
+    ) {
+      void this.openItem?.comments.reread();
+    }
   }
   settleBody(): Promise<void> {
     return this.openItem?.settleBody() ?? Promise.resolve();
   }
-  close(): void {
-    this.#closed = true;
-    this.#stopWatching?.();
-    this.#stopWatching = undefined;
+  override close(): void {
+    super.close();
+    this.#closeItem();
+  }
+  #closeItem(): void {
+    this.speculativeItemId = undefined;
     this.openItem?.close();
     this.openItem = undefined;
   }
@@ -257,11 +177,8 @@ export abstract class TreeContainer<
 
   protected clearSpeculativeItem(itemId: string): void {
     if (this.speculativeItemId !== itemId) return;
-    this.speculativeItemId = undefined;
-    if (this.openItem?.id === itemId) {
-      this.openItem.close();
-      this.openItem = undefined;
-    }
+    if (this.openItem?.id === itemId) this.#closeItem();
+    else this.speculativeItemId = undefined;
   }
 
   takeContainer(next: Container): void {
@@ -299,19 +216,15 @@ export abstract class TreeContainer<
   ): void {
     const shown = this.openItem;
     const title = (shown && this.findItem(shown.id)?.title) ?? '';
-    const read = this.writes.admitted(loaded, mark);
-    this.items = reread(this.items, read, before, (item) => this.writes.receive(item));
-    this.writes.remember(this.items);
+    this.applyLoadedItems(loaded, before, mark);
     if (shown && !this.findItem(shown.id)) {
       if (!this.writes.isDeleting(shown.id)) shown.gone('others', title);
     } else if (shown) void shown.refresh();
   }
 
   protected handleLoadFailure(error: unknown, reading: number): void {
-    if (this.#closed || reading !== this.#readings) return;
-    this.speculativeItemId = undefined;
-    this.openItem?.close();
-    this.openItem = undefined;
+    if (this.isClosed() || reading !== this.currentReading()) return;
+    this.#closeItem();
     if (isBackendError(error) && (error.status === 403 || error.status === 404)) {
       this.workspace.evictContainer(this.containerId);
       this.missing = true;
@@ -320,7 +233,7 @@ export abstract class TreeContainer<
   }
 
   protected handleRefreshFailure(error: unknown, reading: number, reload: () => void): void {
-    if (this.#closed || reading !== this.#readings) return;
+    if (this.isClosed() || reading !== this.currentReading()) return;
     if (isBackendError(error) && error.status === 401) {
       this.workspace.report('load', error);
       return;
@@ -338,9 +251,7 @@ export abstract class TreeContainer<
   #markMissingContainer(): void {
     this.nextReading();
     this.permGate.clamp();
-    this.speculativeItemId = undefined;
-    this.openItem?.close();
-    this.openItem = undefined;
+    this.#closeItem();
     this.workspace.evictContainer(this.containerId);
     [this.missing, this.status] = [true, 'failed'];
   }
@@ -364,7 +275,7 @@ export abstract class TreeContainer<
       case 'containerDeleted':
         if (change.containerId !== this.containerId) return true;
         if (options.evictOpenOnRemoval) this.workspace.evictContainer(this.containerId);
-        if (this.container?.visibility === 'open' && !this.#closed) {
+        if (this.container?.visibility === 'open' && !this.isClosed()) {
           options.reload();
         } else {
           this.#markMissingContainer();
@@ -421,16 +332,11 @@ export abstract class TreeContainer<
       } finally {
         this.#awaitingJoin = false;
       }
-      if (!this.#closed) await reload();
+      if (!this.isClosed()) await reload();
       return this.status === 'ready';
     } finally {
       this.joining = false;
     }
-  }
-
-  /** Sends `write`, joining first only when `joinsByWrite` is enabled (`WikiStore`). */
-  writeJoined<T>(write: () => Promise<T>): Promise<T> {
-    return this.#joinOnWrite ? this.#joinOnWrite.run(this.containerId, write) : write();
   }
 
   protected async moveItem(
@@ -487,14 +393,5 @@ export abstract class TreeContainer<
   }
   setMinimumRole(role: ContainerRole): Promise<void> {
     return this.changeContainer({ minimumRole: role }, 'changeMinimumRole');
-  }
-  addMember(userId: string, role: ContainerRole): Promise<void> {
-    return this.people.add(userId, role);
-  }
-  setMemberRole(userId: string, role: ContainerRole): Promise<void> {
-    return this.people.setRole(userId, role);
-  }
-  removeMember(userId: string): Promise<void> {
-    return this.people.remove(userId);
   }
 }

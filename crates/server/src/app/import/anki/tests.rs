@@ -113,6 +113,14 @@ async fn convert(
     .await
 }
 
+/// Converts a package that holds the collection `db` alone, the schedule of its cards kept.
+async fn convert_collection(
+    dir: &TempDir,
+    db: &[u8],
+) -> Result<super::AnkiDeck, crate::error::AppError> {
+    convert(dir, &[("collection.anki2", db)], Scheduling::Keep, 1 << 20).await
+}
+
 fn leftover_copies(dir: &TempDir) -> usize {
     std::fs::read_dir(&dir.0)
         .expect("the temp dir")
@@ -192,14 +200,7 @@ async fn a_view_in_a_tables_place_and_anki_2_1_50s_own_format_are_refused() {
          CREATE TABLE cards (id integer, nid integer, did integer, ord integer, type integer, queue integer, due integer, ivl integer, factor integer, reps integer, lapses integer);
          CREATE VIEW notes AS WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM r) SELECT x AS id, 1 AS mid, '' AS tags, '' AS flds FROM r;",
     );
-    let refused = convert(
-        &dir,
-        &[("collection.anki2", &db)],
-        Scheduling::Keep,
-        1 << 20,
-    )
-    .await
-    .map(|d| d.drafts.len());
+    let refused = convert_collection(&dir, &db).await.map(|d| d.drafts.len());
     let error = refused.expect_err("a view is refused");
     assert_eq!(error.status(), 400);
     assert!(
@@ -235,14 +236,7 @@ async fn a_deck_past_the_cards_is_refused() {
          INSERT INTO cards SELECT 10000 + i, 100, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, '' FROM n;"
     );
     let db = collection(&extra);
-    let refused = convert(
-        &dir,
-        &[("collection.anki2", &db)],
-        Scheduling::Keep,
-        1 << 20,
-    )
-    .await
-    .map(|d| d.drafts.len());
+    let refused = convert_collection(&dir, &db).await.map(|d| d.drafts.len());
     assert_eq!(refused.map_err(|e| e.status()), Err(413));
     assert_eq!(leftover_copies(&dir), 0);
 }
@@ -296,12 +290,7 @@ async fn many_cards_of_one_large_note_read_the_note_once() {
     let db = collection(extra);
     let drafted = tokio::time::timeout(
         std::time::Duration::from_secs(60),
-        convert(
-            &dir,
-            &[("collection.anki2", &db)],
-            Scheduling::Keep,
-            1 << 20,
-        ),
+        convert_collection(&dir, &db),
     )
     .await
     .expect("drafted in time, not once per card")
@@ -646,14 +635,7 @@ async fn a_note_type_with_a_typed_answer_keeps_it_on_the_back() {
          DELETE FROM cards WHERE nid = 200;"
     );
     let db = collection(&extra);
-    let deck = convert(
-        &dir,
-        &[("collection.anki2", &db)],
-        Scheduling::Keep,
-        1 << 20,
-    )
-    .await
-    .expect("a deck");
+    let deck = convert_collection(&dir, &db).await.expect("a deck");
     assert_eq!(deck.drafts.len(), 1, "{:?}", deck.summary.skipped);
     assert_eq!(deck.drafts[0].card.front, "猫\n[이미지: cat.jpg]");
     assert_eq!(deck.drafts[0].card.back, "cat");
@@ -673,14 +655,7 @@ async fn the_cards_past_the_text_a_deck_is_drafted_with_are_left_out_and_counted
         Limits::default().cards.get() - 1
     );
     let db = collection(&extra);
-    let deck = convert(
-        &dir,
-        &[("collection.anki2", &db)],
-        Scheduling::Keep,
-        1 << 20,
-    )
-    .await
-    .expect("a deck");
+    let deck = convert_collection(&dir, &db).await.expect("a deck");
     let kept: usize = deck
         .drafts
         .iter()
