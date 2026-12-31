@@ -5,7 +5,7 @@
  */
 import { flushSync } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { CanvasState, type CanvasSource } from '$lib/features/canvas/canvas-state.svelte.ts';
 import { CanvasWindow, WINDOW_FROM } from '$lib/features/canvas/canvas-window.svelte.ts';
@@ -39,6 +39,13 @@ function cardAt(id: string, at: number): Card {
   const properties = before === undefined ? {} : { after: [relationLink(before)] };
   return createCard({ id, title: id, type: 'card', fields: { properties } } as never);
 }
+
+const cardNamed = (title: string, fields: object = {}) =>
+  createCard({ id: title, title, type: 'card', fields } as never);
+
+/** What Svelte Flow is given of an element `x` to the right on the plane, as large as a card. */
+const nodeAt = (id: string, x: number, zIndex: number, type = 'card', data = {}) =>
+  ({ id, type, position: { x, y: 0 }, width: 220, height: 76, zIndex, data }) as CanvasFlowNode;
 
 /** The names of what is another object than it was. */
 function madeAnew<One extends { id: string }>(was: readonly One[], is: readonly One[]): string[] {
@@ -137,10 +144,12 @@ describe('a canvas of 5,000 cards', () => {
     });
     // As an effect does, the frame asked for before is let go of.
     let drop: (() => void) | undefined;
-    const stop = watched(() => {
-      drop?.();
-      drop = elements.follow();
-    });
+    onTestFinished(
+      watched(() => {
+        drop?.();
+        drop = elements.follow();
+      }),
+    );
     const names = () => elements.nodes.map(({ id }) => id);
     /** The most that were made anew in one of the frames until nothing more is to be made. */
     const settle = (): number => {
@@ -156,11 +165,11 @@ describe('a canvas of 5,000 cards', () => {
       }
       return most;
     };
-    return { whiteboard, look, focused, elements, names, settle, stop };
+    return { whiteboard, look, focused, elements, names, settle };
   }
 
   it('makes those near sight, a few in each frame, and none where they are too many', () => {
-    const { whiteboard, look, elements, names, settle, stop } = windowOf(MANY);
+    const { whiteboard, look, elements, names, settle } = windowOf(MANY);
     // Before any frame there are the first and the last, which Tab goes to.
     expect(names()).toEqual(['c0', 'c4999']);
     expect(settle()).toBeLessThanOrEqual(4);
@@ -187,14 +196,13 @@ describe('a canvas of 5,000 cards', () => {
     look(0, 0, 0.1);
     settle();
     expect(names()).toEqual(['c0', 'c4999']);
-    stop();
   });
 
   it.each([
     [2560, 1440],
     [3840, 2160],
   ])('makes at most 200 on a screen of %i by %i, those around its middle', (width, height) => {
-    const { look, focused, elements, names, settle, stop } = windowOf(MANY, width, height);
+    const { look, focused, elements, names, settle } = windowOf(MANY, width, height);
     // Come to from the whole plane, as a canvas that is opened is.
     look(0, 0, 0.1);
     settle();
@@ -211,11 +219,10 @@ describe('a canvas of 5,000 cards', () => {
     expect(names().length).toBeGreaterThan(150);
     expect(names().length).toBeLessThanOrEqual(200);
     expect(names()).toContain(ids[50 * 50 + 25]);
-    stop();
   });
 
   it('holds on to those beside the focus, the one pressed and the ends of a line in use', () => {
-    const { look, focused, elements, names, settle, stop } = windowOf(MANY);
+    const { look, focused, elements, names, settle } = windowOf(MANY);
     look(0, 0, 0.1);
     settle();
     focused.add('c2000');
@@ -242,11 +249,10 @@ describe('a canvas of 5,000 cards', () => {
     elements.press({ x: 1, y: 11 });
     elements.press({ x: 251, y: 181 });
     expect(names()).toEqual(['c0', 'c1010', 'c4999']);
-    stop();
   });
 
   it('gives Svelte Flow the selected ones that are not made as hidden, the same each time', () => {
-    const { whiteboard, look, elements, settle, stop } = windowOf(MANY);
+    const { whiteboard, look, elements, settle } = windowOf(MANY);
     look(0, 0, 0.1);
     settle();
     whiteboard.selectWithin({ x: 2490, y: 1990, width: 500, height: 200 });
@@ -261,18 +267,16 @@ describe('a canvas of 5,000 cards', () => {
     elements.hover({ x: 276, y: 201 });
     expect(chosen().map((node, at) => node === was[at])).toEqual([true, false, true, true]);
     expect(chosen()[1]?.hidden).toBeUndefined();
-    stop();
   });
 
   it('is made whole where the cards are few', () => {
-    const { whiteboard, elements, stop } = windowOf(WINDOW_FROM - 1);
+    const { whiteboard, elements } = windowOf(WINDOW_FROM - 1);
     expect(elements.nodes).toBe(whiteboard.nodes);
     expect(elements.edges).toBe(whiteboard.edges);
-    stop();
   });
 
   it('finds what is at a point, and what a rectangle touches with its lines', () => {
-    const { whiteboard, stop } = windowOf(MANY);
+    const { whiteboard } = windowOf(MANY);
     const { nodes, edges, boxes, canvas } = whiteboard;
     const at = (x: number, y: number, zoom = 1) => foundAt({ x, y }, nodes, edges, zoom);
     expect(at(255, 105)).toEqual(['c51']);
@@ -303,18 +307,15 @@ describe('a canvas of 5,000 cards', () => {
     // The least part of a card is enough.
     const area = { x: 219, y: 8075, width: 32, height: 10 };
     expect([...foundWithin(area, boxes, canvas.edges)]).toEqual(['c4000', 'c4001', drawnByHand]);
-    stop();
   });
 
   it('makes what lies over a made one too, and finds it there', () => {
-    const at = (id: string, x: number, zIndex: number, type = 'card') =>
-      ({ id, type, position: { x, y: 0 }, width: 220, height: 76, zIndex }) as CanvasFlowNode;
     const nodes = [
-      at('note', 200, 2, 'sticky'),
-      at('one', 0, 1),
-      at('two', 400, 1),
-      at('far', 700, 1),
-      at('frame', 0, -1, 'frame'),
+      nodeAt('note', 200, 2, 'sticky'),
+      nodeAt('one', 0, 1),
+      nodeAt('two', 400, 1),
+      nodeAt('far', 700, 1),
+      nodeAt('frame', 0, -1, 'frame'),
     ];
     // The note lies over both cards; what lies over a frame is painted over it.
     const made = (...held: string[]) => [...withOver(new Set(held), nodes)];
@@ -374,14 +375,9 @@ describe('what is painted', () => {
 
   it('covers the words of a card with the one that lies over it, a selected one over a note', () => {
     const cardOf = (title: string, zIndex: number) =>
-      ({
-        ...{ id: title, type: 'card', position: { x: 0, y: 0 }, width: 220, height: 76, zIndex },
-        data: { card: createCard({ id: title, title, type: 'card' } as never) },
-      }) as unknown as CanvasFlowNode;
-    const note = {
-      ...{ id: 'note', type: 'sticky', position: { x: 0, y: 0 }, width: 220, height: 76 },
-      ...{ zIndex: 2, data: { item: { kind: 'sticky', text: 'Note', width: 220, height: 76 } } },
-    } as unknown as CanvasFlowNode;
+      nodeAt(title, 0, zIndex, 'card', { card: cardNamed(title) });
+    const item = { kind: 'sticky', text: 'Note', width: 220, height: 76 };
+    const note = nodeAt('note', 0, 2, 'sticky', { item });
     const footOf = () => ({ chips: [], due: '', people: [] });
     const look = { sight, zoom: 1, paint, font: { family: 'x' }, footOf, titleOf: vi.fn() };
     vi.stubGlobal(
@@ -443,16 +439,9 @@ describe('what is painted', () => {
       workspace: { users: [], userName: (id: string) => (id === 'u1' ? 'Hana' : undefined) },
     };
     const properties = { state: 'o1', day: { from: '2026-11-09', to: '2026-11-12' }, owner: 'u1' };
-    const nodes = ['Plan', 'Made'].map((title, at) => ({
-      id: title,
-      type: 'card',
-      position: { x: at * 250, y: 0 },
-      width: 220,
-      height: 76,
-      data: {
-        card: createCard({ id: title, title, type: 'card', fields: { properties } } as never),
-      },
-    })) as unknown as CanvasFlowNode[];
+    const nodes = ['Plan', 'Made'].map((title, at) =>
+      nodeAt(title, at * 250, 0, 'card', { card: cardNamed(title, { properties }) }),
+    );
     const now = Date.UTC(2026, 10, 1);
     const footOf = cardFeet(board as never, [], { locale: 'en', timeZone: 'UTC', now });
     const show = (zoom: number, font = { family: 'x' }) => {

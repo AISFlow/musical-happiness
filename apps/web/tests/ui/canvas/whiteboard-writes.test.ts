@@ -11,9 +11,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { CanvasState } from '$lib/features/canvas/canvas-state.svelte.ts';
 import { Whiteboard } from '$lib/features/canvas/whiteboard.svelte.ts';
 import type { CanvasItem } from '$lib/logic/canvas-items.ts';
-import type { BoardView } from '$lib/logic/wire.ts';
 
-import { openFirstBoard, settle } from '../../state/support.ts';
+import { settle } from '../../state/support.ts';
+import { openCanvasView } from './support.ts';
 
 const NOTE: CanvasItem = { kind: 'sticky', x: 10, y: 60, width: 200, height: 160, text: 'Idea' };
 const FRAME: CanvasItem = {
@@ -29,22 +29,13 @@ afterEach(() => {
 });
 
 async function openWhiteboard() {
-  const { board, backend, workspace, other, world } = await openFirstBoard();
+  const canvasItems = { note: NOTE, frame: FRAME };
+  const { board, backend, workspace, other, world, view } = await openCanvasView({ canvasItems });
   const members = world.members.get(board.boardId) ?? [];
   world.members.set(
     board.boardId,
     members.map((one) => (one.userId === other.userId ? { ...one, role: 'editor' } : one)),
   );
-  const canvasItems = { note: NOTE, frame: FRAME };
-  const made = await board.createView({
-    title: 'Plane',
-    fields: { ...board.views[0]?.fields, viewType: 'canvas', canvasItems } as BoardView['fields'],
-  });
-  const view = () => {
-    const now = made && board.view(made.id);
-    if (!now) throw new Error('the canvas view is not there');
-    return now;
-  };
   const canvas = new CanvasState(() => ({ board, view: view(), cards: [] }));
   const whiteboard = new Whiteboard(
     canvas,

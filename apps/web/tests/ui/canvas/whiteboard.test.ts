@@ -10,9 +10,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import CanvasView from '$lib/features/canvas/CanvasView.svelte';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { storedEdges, storedItems, type CanvasItem } from '$lib/logic/canvas-items.ts';
-import type { BoardView } from '$lib/logic/wire.ts';
 
-import { openFirstBoard, settle } from '../../state/support.ts';
+import { settle } from '../../state/support.ts';
+import { openCanvasView } from './support.ts';
 
 const NOTE: CanvasItem = { kind: 'sticky', x: 20, y: 400, width: 200, height: 160, text: '<b>x' };
 const FRAME: CanvasItem = {
@@ -27,33 +27,23 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  Reflect.deleteProperty(document, 'elementFromPoint');
 });
 
-/** The first board of the seed with a canvas view of `fields`, drawn; `stored` is what it holds. */
-async function openCanvas(fields: object = {}) {
-  const opened = await openFirstBoard();
-  const { board, workspace } = opened;
-  const made = await board.createView({
-    title: 'Plane',
-    fields: { ...board.views[0]?.fields, viewType: 'canvas', ...fields } as BoardView['fields'],
-  });
-  const view = () => {
-    const now = made && board.view(made.id);
-    if (!now) throw new Error('the canvas view is not there');
-    return now;
-  };
-  const props = { board, view: view(), cards: board.cards, onOpenCard: vi.fn() };
+/** A canvas view of `fields`, drawn; `stored` is what it holds. */
+async function openCanvas(fields: object = {}, canEdit = true) {
+  const opened = await openCanvasView(fields);
+  const { board, view } = opened;
+  if (!canEdit) vi.spyOn(board, 'canEdit', 'get').mockReturnValue(false);
+  const onOpenCard = vi.fn();
+  const props = { board, view: view(), cards: board.cards, onOpenCard };
   const { rerender } = render(CanvasView, { props });
   const stored = async () => {
     await rerender({ view: view() });
-    const { canvasItems, canvasEdges, canvasPositions = {} } = view().fields;
-    return {
-      items: storedItems(canvasItems),
-      edges: storedEdges(canvasEdges),
-      places: canvasPositions,
-    };
+    const { canvasItems, canvasEdges, canvasPositions: places = {} } = view().fields;
+    return { items: storedItems(canvasItems), edges: storedEdges(canvasEdges), places };
   };
-  return { ...opened, workspace, stored, onOpenCard: props.onOpenCard };
+  return { ...opened, stored, onOpenCard };
 }
 
 const focused = (testId: string, at = 0) => {
@@ -193,15 +183,7 @@ it('keeps the keys in the bar while the frames are shown, and the page behind ou
 });
 
 it('gives a reader who may not change the board nothing to change it with', async () => {
-  const { board, workspace } = await openFirstBoard();
-  const view = board.views[0];
-  if (!view) throw new Error('no view');
-  vi.spyOn(board, 'canEdit', 'get').mockReturnValue(false);
-  const fields = { ...view.fields, viewType: 'canvas', canvasItems: { note: NOTE } };
-  const onOpenCard = vi.fn();
-  render(CanvasView, {
-    props: { board, view: { ...view, fields } as BoardView, cards: board.cards, onOpenCard },
-  });
+  const { onOpenCard } = await openCanvas({ canvasItems: { note: NOTE } }, false);
   await fireEvent.keyDown(focused('canvas-sticky'), { key: 'Delete' });
   await fireEvent.keyDown(focused('canvas-sticky'), { key: ' ' });
   expect(screen.getByTestId('canvas-sticky').textContent).toContain('<b>x');
@@ -210,5 +192,55 @@ it('gives a reader who may not change the board nothing to change it with', asyn
   }
   await fireEvent.keyDown(focused('canvas-card'), { key: 'Enter' });
   expect(onOpenCard).toHaveBeenCalledOnce();
-  workspace.close();
+});
+
+/** Three notes in a row, far from the cards. */
+const PLACES = { a: 9000, b: 9400, c: 9800 };
+const Y = 80;
+
+const all = (selector: string) => [...document.querySelectorAll(selector)];
+const handle = (id: string, side: string) =>
+  all(`.svelte-flow__node[data-id="${id}"] .svelte-flow__handle[data-handleid=${side}]`)[0] ??
+  window;
+
+/** Presses the right side of `from`, moves to the left side of `to` where given: not let go of. */
+async function drag(from: keyof typeof PLACES, to?: keyof typeof PLACES) {
+  const at = { clientX: PLACES[from] + 200, clientY: Y, button: 0 };
+  const press = { ...at, pointerId: 1, isPrimary: true, bubbles: true };
+  handle(from, 'right').dispatchEvent(new PointerEvent('pointerdown', press));
+  await fireEvent.mouseDown(handle(from, 'right'), at);
+  const end = { clientX: to === undefined ? 0 : PLACES[to], clientY: Y };
+  if (to !== undefined) await fireEvent.mouseMove(document, end);
+  return end;
+}
+const cancel = (pointerId: number) =>
+  fireEvent(window, new PointerEvent('pointercancel', { pointerId }));
+
+it.each([
+  ['over the handle it was led to', 'b'],
+  ['before it moved', undefined],
+] as const)('leaves nothing of an arrow cut short %s', async (_, reached) => {
+  const note = { kind: 'sticky', y: 0, width: 200, height: 2 * Y, text: '' };
+  const canvasItems = Object.fromEntries(
+    Object.entries(PLACES).map(([id, x]) => [id, { ...note, x }]),
+  );
+  const { stored } = await openCanvas({ canvasItems });
+  document.elementFromPoint = () => all('.svelte-flow__pane')[0] ?? null;
+  const edges = async () =>
+    Object.values((await stored()).edges).map(({ from, to }) => `${from} ${to}`);
+  const drawn = () => [all('.svelte-flow__connection').length, all('.svelte-flow__edge').length];
+
+  await drag('a', reached);
+  // Another pointer's end is not this one's.
+  await cancel(2);
+  expect(drawn()).toEqual([reached ? 1 : 0, 0]);
+  await cancel(1);
+  await fireEvent.mouseMove(document, { clientX: 9500, clientY: 300 });
+  expect([...drawn(), ...(await edges())]).toEqual([0, 0]);
+
+  await fireEvent.mouseUp(document, await drag('b', 'c'));
+  await vi.waitFor(async () => {
+    expect(await edges()).toEqual(['b c']);
+  });
+  expect(drawn()).toEqual([0, 1]);
 });

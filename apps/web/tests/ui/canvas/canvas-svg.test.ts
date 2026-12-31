@@ -19,6 +19,7 @@ const PAINT: Paint = {
   inks: { ...COLORS, neutral: '#444' },
 };
 const HOSTILE = `</text><script>alert(1)</script> & "q" 'a' ]]>\u0001\uD800 <image href="https://x.test/a.png"/>`;
+const parsed = (svg: string) => new DOMParser().parseFromString(svg, 'image/svg+xml');
 const box = (x: number, y: number) => ({ x, y, width: 300, height: 200 });
 
 const ITEMS: CanvasItem[] = [
@@ -44,7 +45,7 @@ it('draws every kind of element, its words as words and nothing from elsewhere',
     },
     PAINT,
   );
-  const drawn = new DOMParser().parseFromString(svg, 'image/svg+xml');
+  const drawn = parsed(svg);
   expect(drawn.querySelector('parsererror')).toBeNull();
   expect([width, height]).toEqual([1230, 630]);
   expect(drawn.querySelectorAll('script, image, use, foreignObject, style, a')).toHaveLength(0);
@@ -84,12 +85,11 @@ it.each([
 });
 
 it('draws an empty canvas as an empty sheet', () => {
-  const { svg, width } = canvasSvg({ title: '', cards: [], items: [], lines: [] }, PAINT);
-  expect(
-    new DOMParser().parseFromString(svg, 'image/svg+xml').querySelectorAll('text'),
-  ).toHaveLength(0);
+  const nothing = { title: '', cards: [], items: [], lines: [] };
+  const { svg, width } = canvasSvg(nothing, PAINT);
+  expect(parsed(svg).querySelectorAll('text')).toHaveLength(0);
   expect(width).toBe(400);
   // Made into dots, it is as large as they are and shows the same.
-  const dots = canvasSvg({ title: '', cards: [], items: [], lines: [] }, PAINT, rasterOf);
+  const dots = canvasSvg(nothing, PAINT, rasterOf);
   expect(dots.svg).toContain('width="800" height="560" viewBox="-40 -40 400 280"');
 });
