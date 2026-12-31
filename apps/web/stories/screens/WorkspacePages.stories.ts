@@ -4,7 +4,7 @@
  * `PaperLibrary`, `PaperCompareMatrix`, `Catalog`, and `Reader`.
  */
 import type { Meta, StoryObj } from '@storybook/svelte';
-import { expect } from 'storybook/test';
+import { expect, waitFor } from 'storybook/test';
 
 import { m } from '$lib/i18n/paraglide/messages.js';
 
@@ -12,7 +12,13 @@ import { clickTrigger, storyLocale } from './actions.ts';
 import { seeForecast, seeHighlights } from './flow-steps.ts';
 import { bi, STORY_GOAL_ID, STORY_TEAM_WS_ID } from './ids.ts';
 import ScreenShell from './ScreenShell.svelte';
-import { shows, waitForScreenReady, waitForSelector, waitForTestId } from './wait.ts';
+import {
+  SCREEN_TIMEOUT,
+  shows,
+  waitForScreenReady,
+  waitForSelector,
+  waitForTestId,
+} from './wait.ts';
 
 async function selectFirstPaperOnSplitPane(root: HTMLElement, signal: AbortSignal): Promise<void> {
   const firstRow = await waitForTestId(root, 'library-item-row', signal);
@@ -56,10 +62,27 @@ export const Routines: Story = {
     route: { kind: 'routines', workspaceId: STORY_TEAM_WS_ID },
     workspaceId: STORY_TEAM_WS_ID,
   },
-  play: shows(
-    ['routines-page', 'routine-card', 'routine-team-row', 'routine-new', 'routine-consistency'],
-    ['routines-skeleton', 'routines-empty'],
-  ),
+  play: async (played) => {
+    await shows(
+      ['routines-page', 'routine-card', 'routine-team-row', 'routine-new', 'routine-consistency'],
+      ['routines-skeleton', 'routines-empty'],
+    )(played);
+    // The twelve weeks before the story's: how much of each routine was kept in them, and the
+    // run it is in. Without those weeks the days of this one alone are a few in a hundred.
+    const kept = (percent: number, run: number): string =>
+      [
+        m.routine_consistency_rate({ percent }),
+        m.routine_consistency_run({ count: run }),
+        m.routine_consistency_longest({ count: run }),
+      ].join(' · ');
+    const said = (): string[] =>
+      [...played.canvasElement.querySelectorAll('[data-testid="routine-consistency-summary"]')].map(
+        (summary) => summary.textContent.trim(),
+      );
+    await waitFor(() => expect(said()).toEqual([kept(90, 6), kept(56, 4), kept(91, 1)]), {
+      timeout: SCREEN_TIMEOUT,
+    });
+  },
 };
 
 /** Aligned workspace Goals & OKRs showing hierarchy, key-result progress bars, and check-in history. */

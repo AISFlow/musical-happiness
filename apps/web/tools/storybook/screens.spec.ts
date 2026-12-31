@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 
-import { expect, test, type Page, type Request } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 import { topBarFaults } from '../../e2e/top-bar.support.ts';
 import { STORY_VIEWPORTS, type StoryViewport } from '../../stories/screens/viewports.ts';
 
 import { assertNoBrowserErrors, browserErrors } from './browser-errors.ts';
+import { attachNetworkWatchers } from './network.ts';
 
 interface Entry {
   id: string;
@@ -88,6 +89,15 @@ const KEPT_IN_EACH_LANGUAGE: Readonly<Record<string, string>> = {
   '--document-studio': '[data-testid="studio-goal-progress"]',
   '--booking-page': '[data-testid="booking-slot-host"]',
   '--course-schedule-planner': '[data-testid="plan-runtime"]:has-text("1.4x")',
+  '--intake-form': '[data-testid="intake-progress"][aria-valuenow="2"]',
+};
+/**
+ * What a story takes away with the language it was drawn in, by the end of its id: not there in
+ * the next. The draft of the form is, which would be given back in the words of the first, and
+ * said to be back.
+ */
+const GONE_WITH_THE_LANGUAGE: Readonly<Record<string, string>> = {
+  '--intake-form': '[data-testid="intake-draft-clear"]',
 };
 /**
  * Chromium's word on the script Playwright puts in every new document for its trace, where the
@@ -100,9 +110,12 @@ const TRACE_KEPT_OUT: Readonly<Record<string, readonly string[]>> = {
     "Blocked script execution in 'about:srcdoc' because the document's frame is sandboxed and the 'allow-scripts' permission is not set.",
   ],
 };
-for (const ending of [SEEN_EVERYWHERE, KEPT_IN_EACH_LANGUAGE, TRACE_KEPT_OUT].flatMap(
-  Object.keys,
-)) {
+for (const ending of [
+  SEEN_EVERYWHERE,
+  KEPT_IN_EACH_LANGUAGE,
+  GONE_WITH_THE_LANGUAGE,
+  TRACE_KEPT_OUT,
+].flatMap(Object.keys)) {
   if (!screenStories.some((story) => story.id.endsWith(ending))) {
     throw new Error(`No screen story ends in ${ending}`);
   }
@@ -114,71 +127,50 @@ function expectedStageOf(viewport: StoryViewport): 'compact' | 'medium' | 'expan
 
 /**
  * Whether a reader gets to `part`, run in the page: nothing cuts it off, or what it is in can be
- * scrolled. `toBeVisible` holds as well for what lies past the edge of a frame that only clips.
+ * scrolled and has room to show it, and is itself not cut off. `toBeVisible` holds as well for
+ * what lies past the edge of a frame that only clips, or in a list squeezed to nothing.
  */
 function isReachable(part: Element): boolean {
-  const { top, bottom } = part.getBoundingClientRect();
-  const isWithin = (from: number, to: number): boolean => top >= from - 1 && bottom <= to + 1;
-  const { scrollHeight, clientHeight } = document.documentElement;
+  /** As much as a reader has to see at a time of what is brought by in pieces, in pixels. */
+  const ENOUGH = 48;
+  const whole = part.getBoundingClientRect();
+  // What has to show, from where to where, and how high: all of the part, until a scroller holds it.
+  let [top, bottom, needed] = [whole.top, whole.bottom, whole.height];
+  /** Cuts what shows to what lies from `from` to `to`; whether what is needed is left. */
+  const showsWithin = (from: number, to: number): boolean => {
+    [top, bottom] = [Math.max(top, from - 1), Math.min(bottom, to + 1)];
+    return bottom - top >= needed;
+  };
+  const page = document.documentElement;
   let at = part;
   // What is fixed is cut off by the window, and not by what it stands in.
   while (getComputedStyle(at).position !== 'fixed') {
     const box = at.parentElement;
-    if (!box) return scrollHeight > clientHeight || isWithin(0, clientHeight);
-    const { overflowY } = getComputedStyle(box);
-    if (/auto|scroll/.test(overflowY) && box.scrollHeight > box.clientHeight) return true;
+    if (!box) {
+      return page.scrollHeight > page.clientHeight
+        ? page.clientHeight >= Math.min(needed, ENOUGH)
+        : showsWithin(0, page.clientHeight);
+    }
+    const style = getComputedStyle(box);
     const edge = box.getBoundingClientRect();
-    if (overflowY !== 'visible' && !isWithin(edge.top, edge.bottom)) return false;
+    if (/auto|scroll/.test(style.overflowY) && box.scrollHeight > box.clientHeight) {
+      // It brings by what it holds in the room its padding leaves, and is from here on what has
+      // to show: a scroller with no height, or past the edge of a frame, brings nothing to see.
+      const room =
+        box.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      needed = Math.min(needed, ENOUGH);
+      if (room < needed) return false;
+      [top, bottom] = [edge.top, edge.bottom];
+    } else if (style.overflowY !== 'visible' && !showsWithin(edge.top, edge.bottom)) {
+      return false;
+    }
     at = box;
   }
-  return isWithin(0, clientHeight);
+  return showsWithin(0, page.clientHeight);
 }
 
 /** How long no request may begin or end before the network has settled, as long as `networkidle` asks. */
 const QUIET_MS = 500;
-
-interface NetworkWatchers {
-  readonly failedRequests: string[];
-  readonly badResponses: string[];
-  /**
-   * Waits until nothing loads. Playwright's own `networkidle` at times never comes on a slow
-   * machine when a frame joins the page late (the preview of a trip's passport), though every
-   * request ended and the browser calls each frame idle.
-   */
-  readonly settled: () => Promise<void>;
-}
-
-function attachNetworkWatchers(page: Page): NetworkWatchers {
-  const failedRequests: string[] = [];
-  const badResponses: string[] = [];
-  const inflight = new Set<Request>();
-  let changedAt = performance.now();
-  const ended = (request: Request): void => {
-    inflight.delete(request);
-    changedAt = performance.now();
-  };
-  page.on('request', (request) => {
-    inflight.add(request);
-    changedAt = performance.now();
-  });
-  page.on('requestfinished', ended);
-  page.on('requestfailed', (request) => {
-    ended(request);
-    failedRequests.push(`${request.url()} (${request.failure()?.errorText ?? 'failed'})`);
-  });
-  page.on('response', (response) => {
-    if (response.status() >= 400) badResponses.push(`${response.status()} ${response.url()}`);
-  });
-  const loading = (): string[] => {
-    if (inflight.size > 0) return [...inflight].map((request) => request.url());
-    return performance.now() - changedAt < QUIET_MS ? ['(a request ended just now)'] : [];
-  };
-  return {
-    failedRequests,
-    badResponses,
-    settled: () => expect.poll(loading, { message: 'still loading', timeout: 15_000 }).toEqual([]),
-  };
-}
 
 async function settleFrame(page: Page): Promise<void> {
   await page.evaluate(async () => {
@@ -193,10 +185,47 @@ async function settleFrame(page: Page): Promise<void> {
   });
 }
 
+test('the reach check tells a part a reader gets to from one that is cut off', async ({ page }) => {
+  const part = '<p id="part" style="height: 20px; margin: 0">part</p>';
+  const tall = '<div style="height: 2000px"></div>';
+  const frame = (inside: string): string =>
+    `<div style="height: 100px; overflow: hidden">${inside}</div>`;
+  const scroller = (inside: string, style = 'height: 200px'): string =>
+    `<div style="${style}; overflow: auto">${inside}</div>`;
+  const layouts: readonly [what: string, markup: string, reached: boolean][] = [
+    ['on a page with nothing over it', part, true],
+    ['far down a page that scrolls', tall + part, true],
+    ['past the edge of a frame that only clips', frame(tall + part), false],
+    ['far down a list that scrolls', scroller(tall + part), true],
+    [
+      'in a list squeezed to its padding',
+      scroller(tall + part, 'height: 0; padding: 8px 0'),
+      false,
+    ],
+    ['in a list past the edge of a frame', frame(tall + scroller(tall + part)), false],
+    ['in a list a frame cuts short', frame(scroller(tall + part)), true],
+    ['in a list far down a pane that scrolls', scroller(tall + scroller(tall + part)), true],
+    [
+      'fixed below the window',
+      part.replace('height', 'position: fixed; top: 5000px; height'),
+      false,
+    ],
+    [
+      'fixed in the window, in a frame it is not in',
+      frame(tall + part.replace('height', 'position: fixed; top: 0; height')),
+      true,
+    ],
+  ];
+  for (const [what, markup, reached] of layouts) {
+    await page.setContent(`<!doctype html><body style="margin: 0">${markup}</body>`);
+    expect(await page.locator('#part').evaluate(isReachable), what).toBe(reached);
+  }
+});
+
 for (const story of overviewStories) {
   test(`overview: ${story.id}`, async ({ page }, info) => {
     const errors = browserErrors(page);
-    const { failedRequests, badResponses, settled } = attachNetworkWatchers(page);
+    const { failedRequests, badResponses, settled } = attachNetworkWatchers(page, QUIET_MS);
 
     const korean = info.project.name === 'ko-dark-390';
     const globals = korean
@@ -225,7 +254,7 @@ for (const story of screenStories) {
   test(`6-viewports: ${story.id}`, async ({ page }, info) => {
     const ending = story.id.slice(story.id.indexOf('--'));
     const errors = browserErrors(page, TRACE_KEPT_OUT[ending]);
-    const { failedRequests, badResponses, settled } = attachNetworkWatchers(page);
+    const { failedRequests, badResponses, settled } = attachNetworkWatchers(page, QUIET_MS);
     const korean = info.project.name === 'ko-dark-390';
     const globals = korean
       ? 'locale:ko;theme:dark;density:comfortable'
@@ -327,6 +356,12 @@ for (const [ending, kept] of Object.entries(KEPT_IN_EACH_LANGUAGE)) {
     });
     await expect(page.locator('html')).toHaveAttribute('lang', second);
     await expect(page.locator(kept).first()).toBeVisible();
+    const gone = GONE_WITH_THE_LANGUAGE[ending];
+    if (gone) {
+      // Said a frame after the screen is drawn, where it is said at all.
+      await settleFrame(page);
+      await expect(page.locator(gone)).toHaveCount(0);
+    }
     await assertNoBrowserErrors(errors, id);
   });
 }
