@@ -332,6 +332,9 @@ describe('the page of the goals', () => {
       });
       await settle();
       expect(read.scrollTop).toBe(300);
+      await go('two');
+      await settle();
+      expect(read.scrollTop).toBe(0);
       await go();
       expect(listed.scrollTop).toBe(900);
     },

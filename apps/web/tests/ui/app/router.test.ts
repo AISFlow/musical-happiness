@@ -73,6 +73,12 @@ const forward = (): Promise<void> =>
   popped(() => {
     history.forward();
   });
+/** Closes a card by a step back: the card is gone at once, before the page has arrived. */
+const close = (router: Router): Promise<void> =>
+  popped(() => {
+    router.closeCard();
+    expect(cardIdOf(router.route)).toBeUndefined();
+  });
 
 describe('reading an address', () => {
   // Written again it is the same address, but for one given last.
@@ -252,7 +258,7 @@ describe('a secret in an address', () => {
 });
 
 describe('the address of a diary', () => {
-  it('builds entry search routes with ?year=YYYY and follows popstate across years', () => {
+  it('builds entry search routes with ?year=YYYY and follows popstate to another workspace, diary, day, and year', () => {
     const router = listening('/w/me/diaries/d/11-21');
     const [containerId, workspaceId] = ['d', 'me'];
     const hit = { kind: 'entry' as const, id: 'e1', containerId, workspaceId, title: '2024-11-21' };
@@ -265,9 +271,9 @@ describe('the address of a diary', () => {
     router.openDay('11-21');
     expect(shown()).toBe('/w/me/diaries/d/11-21');
     expect(router.route).toEqual({ ...diary, monthDay: '11-21' });
-    history.replaceState(null, '', '/w/me/diaries/d/11-21?year=2023');
+    history.replaceState(null, '', '/w/t2/diaries/x/11-20?year=2023');
     window.dispatchEvent(new PopStateEvent('popstate'));
-    expect(router.route).toMatchObject({ kind: 'diary', year: '2023' });
+    expect(router.href(router.route)).toBe('/w/t2/diaries/x/11-20?year=2023');
   });
 
   it('is the address of a diary in the sidebar, and its diary the container shown', () => {
@@ -275,13 +281,16 @@ describe('the address of a diary', () => {
     expect(shownContainerId(read('/w/me/diaries/d/11-21'))).toBe('d');
   });
 
-  it('goes from day to day, the diary kept', () => {
+  it('goes from day to day, the diary kept, and back to the day before', async () => {
     const router = listening('/w/me/diaries/d/11-21');
     const before = history.length;
     router.openDay('11-22');
     expect(router.route).toEqual({ ...diary, monthDay: '11-22' });
     expect(location.pathname).toBe('/w/me/diaries/d/11-22');
     expect(history.length).toBe(before + 1);
+    await back();
+    expect(router.route).toEqual({ ...diary, monthDay: '11-21' });
+    await forward();
     router.openDay('11-23', { replace: true });
     expect(history.length).toBe(before + 1);
   });
@@ -364,10 +373,7 @@ describe('moving about', () => {
     // Re-opening the same card is a no-op.
     router.openCard('c3');
     check('c3', 2);
-    await popped(() => {
-      router.closeCard();
-      expect(cardIdOf(router.route)).toBeUndefined();
-    });
+    await close(router);
     expect(location.pathname).toBe('/w/t/boards/b/v');
   });
 
@@ -377,10 +383,7 @@ describe('moving about', () => {
     const router = listening();
     router.openCard('c2');
     expect(location.pathname).toBe('/w/t/boards/b/v/c2');
-    await popped(() => {
-      router.closeCard();
-      expect(cardIdOf(router.route)).toBeUndefined();
-    });
+    await close(router);
     await Promise.resolve();
     expect(location.pathname).toBe('/w/t/boards/b/v');
 
@@ -421,8 +424,7 @@ describe('moving about', () => {
     const start = { kind: 'board', workspaceId: 'ws-a', boardId: 'b1', viewId: 'v1' };
     expect(router.route).toEqual(start);
     expect(searchOf(router)).toEqual(['needle', 'user-1']);
-    expect(kept().fvociBoardSearch).toBe('needle');
-    expect(kept().fvociBoardSearchUser).toBe('user-1');
+    expect(kept()).toMatchObject({ fvociBoardSearch: 'needle', fvociBoardSearchUser: 'user-1' });
   });
 
   it('coalesces board search replaceState writes, flushes on pagehide, and survives throttled SecurityError (SF-1)', () => {
@@ -472,17 +474,13 @@ describe('moving about', () => {
       expect(searchOf(router)).toEqual(['Alpha', 'user-1']);
       expect(kept().fvociBoardSearch).toBe('Alpha');
     };
-    const close = (): Promise<void> =>
-      popped(() => {
-        router.closeCard();
-      });
     router.setBoardSearch('Alpha');
     router.openCard('c1');
     const lengthWithCard = history.length;
 
     // Direct close from board-origin card steps back onto the original board entry without replaceState.
     const replaceSpy = vi.spyOn(history, 'replaceState');
-    await close();
+    await close(router);
     expect(replaceSpy).not.toHaveBeenCalled();
     replaceSpy.mockRestore();
     onTheBoard(lengthWithCard);
@@ -494,19 +492,21 @@ describe('moving about', () => {
     expect(router.boardSearch).toBe('Alpha');
     await forward();
     expect(cardIdOf(router.route)).toBe('c1');
-    await close();
+    await close(router);
     onTheBoard(lengthAfterReopen);
   });
 
   it.each(['t', 't2'])(
     'drops the view and the card when another board is opened, at its address in the workspace %s',
-    (workspaceId) => {
-      const router = new Router('');
+    async (workspaceId) => {
+      const router = listening();
       router.openCard('c');
-      expect(cardIdOf(router.route)).toBe('c');
       router.openContainer({ id: 'other', workspaceId, kind: 'board' });
       expect(location.pathname).toBe(`/w/${workspaceId}/boards/other`);
       expect(router.route).toEqual({ kind: 'board', workspaceId, boardId: 'other' });
+      await back();
+      expect(router.route).toEqual({ ...board, viewId: 'v', cardId: 'c' });
+      await forward();
     },
   );
 
@@ -547,10 +547,8 @@ describe('moving about', () => {
 
     // Same-path navigation (e.g. clicking Today or picking today from calendar) clears both.
     router.openDay('11-21');
-    expect(router.diaryOpenYear).toBeUndefined();
-    expect(router.diaryReach).toBeUndefined();
-    expect(kept().fvociDiaryOpenYear).toBeUndefined();
-    expect(kept().fvociDiaryReach).toBeUndefined();
+    expect([router.diaryReach, router.diaryOpenYear]).toEqual([undefined, undefined]);
+    expect([kept().fvociDiaryReach, kept().fvociDiaryOpenYear]).toEqual([undefined, undefined]);
   });
 
   it.each([
