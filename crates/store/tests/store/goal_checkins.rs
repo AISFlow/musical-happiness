@@ -418,10 +418,7 @@ async fn due_goal_checkins_sorts_never_checked_in_first_before_truncating() {
             .expect("posted");
         last_at = posted.checkin.created_at;
     }
-    let never = test
-        .create_goal(&workspace_id, &alice, &new_goal("Never checked in"))
-        .await
-        .expect("101st goal");
+    let never = goals.make(&alice, "Never checked in").await;
     let (due, more) = test
         .due_goal_checkins(&workspace_id, &meta, &alice, last_at + 10 * DAY)
         .await

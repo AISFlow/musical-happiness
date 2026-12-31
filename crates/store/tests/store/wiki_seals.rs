@@ -160,17 +160,17 @@ pub(crate) async fn seed_for_tenancy(store: &Store, workspace_id: &str, user_id:
 }
 
 async fn assert_seal_and_signoff_immutable(org_store: &Store, seal_id: &str, signoff_id: &str) {
-    let file = "a sealed file version's row must stay as it is";
+    let file_row_stays = "a sealed file version's row must stay as it is";
     for (refused, why) in [
         (
             format!(
                 "UPDATE wiki_revision_seal_files SET file_version = 2 WHERE seal_id = '{seal_id}'"
             ),
-            file,
+            file_row_stays,
         ),
         (
             format!("DELETE FROM wiki_revision_seal_files WHERE seal_id = '{seal_id}'"),
-            file,
+            file_row_stays,
         ),
         (
             format!("UPDATE wiki_revision_seals SET note = 'tampered' WHERE id = '{seal_id}'"),
@@ -194,7 +194,7 @@ async fn assert_seal_and_signoff_immutable(org_store: &Store, seal_id: &str, sig
         let error = org_store.execute_unchecked(&refused).await.expect_err(why);
         assert!(
             is_restrict_violation(&error),
-            "expected 23001, got {error:?}"
+            "{why}: expected 23001 from {refused}, got {error:?}"
         );
     }
 }
@@ -285,7 +285,8 @@ async fn trigger_matrix_blocks_update_and_delete_but_allows_pipa_org_cascade() {
 
     assert_seal_and_signoff_immutable(&org_store, &seal_id, &signoff_id).await;
 
-    // 5. PIPA statutory organization cascade erasure MUST succeed and remove both rows.
+    // 5. PIPA statutory organization cascade erasure MUST succeed and remove the rows of
+    // all three tables.
     erase_organization_for_pipa(&test, &org_id).await;
 
     for table in [

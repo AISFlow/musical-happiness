@@ -322,7 +322,6 @@ async fn the_links_touching_blocks_are_both_ways_held_to_the_containers_and_cut(
     };
     let wiki = container(store, &workspace_id, &user, ContainerKind::Wiki).await;
     let elsewhere = container(store, &workspace_id, &user, ContainerKind::Board).await;
-    let none = JsonMap::new;
     let page = make.plain(&wiki, BlockType::Page).await;
     let far = make.plain(&board, BlockType::Card).await;
     let hidden = make.plain(&elsewhere, BlockType::Card).await;
@@ -331,7 +330,7 @@ async fn the_links_touching_blocks_are_both_ways_held_to_the_containers_and_cut(
     ]}))
     .expect("the body may be stored");
     let card = make
-        .block(&board, "", BlockType::Card, shows_page, none())
+        .block(&board, "", BlockType::Card, shows_page, JsonMap::new())
         .await;
     make.naming(&board, &card, BlockType::Comment, &[&far])
         .await;
@@ -392,11 +391,16 @@ async fn links_among_constrains_both_ends_and_deduplicates_comments() {
         user_id: &user,
     };
     let wiki = container(store, &workspace_id, &user, ContainerKind::Wiki).await;
-    let none = JsonMap::new;
     let view = make.plain(&board, BlockType::View).await;
     let a = make.plain(&wiki, BlockType::Page).await;
     let b = make
-        .block(&wiki, "", BlockType::Page, body_showing(&view), none())
+        .block(
+            &wiki,
+            "",
+            BlockType::Page,
+            body_showing(&view),
+            JsonMap::new(),
+        )
         .await;
     let outside = make.plain(&wiki, BlockType::Page).await;
     let c = make

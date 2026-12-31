@@ -63,25 +63,27 @@ async fn issue_token(
     }
 }
 
-/// The live token of `token_hash`, if it names one.
-async fn live_token(store: &Store, token_hash: &str) -> Option<LiveCalendarFeedToken> {
+/// The live token of `token_hash`, if it names one; `step` names the lookup if it fails.
+async fn live_token(store: &Store, token_hash: &str, step: &str) -> Option<LiveCalendarFeedToken> {
     store
         .live_calendar_feed_token(token_hash)
         .await
-        .expect("the token is looked up")
+        .expect(step)
 }
 
-/// What the feed of `user_id` holds of the workspace within `window`.
+/// What the feed of `user_id` holds of the workspace within `window`; `step` names the
+/// query if it fails.
 async fn feed_items(
     store: &Store,
     ws_id: &str,
     user_id: &str,
     window: &CalendarFeedWindow<'_>,
+    step: &str,
 ) -> WorkspaceCalendarFeedItems {
     store
         .workspace_calendar_feed_items(ws_id, user_id, window)
         .await
-        .expect("the feed is read")
+        .expect(step)
 }
 
 #[tokio::test]
@@ -104,12 +106,12 @@ async fn token_lifecycle_rotation_monotonic_last_used_and_revocation() {
     assert_eq!(first.created_at, T0);
     assert_eq!(first.last_used_at, None);
 
-    let live = live_token(store, HASH_A)
+    let live = live_token(store, HASH_A, "lookup hash A")
         .await
         .expect("hash A must be live");
     assert_eq!(live.user_id, user_id);
     assert_eq!(live.last_used_at, None);
-    assert_eq!(live_token(store, HASH_B).await, None, "lookup unknown hash");
+    assert_eq!(live_token(store, HASH_B, "lookup unknown hash").await, None);
 
     // Record usage and ensure older timestamps do not move last_used_at backwards.
     store
@@ -139,7 +141,7 @@ async fn token_lifecycle_rotation_monotonic_last_used_and_revocation() {
     .await;
     assert_eq!(rotated.created_at, T0 + 10_000);
     assert_eq!(rotated.last_used_at, None);
-    assert_eq!(live_token(store, HASH_A).await, None, "old hash gone");
+    assert_eq!(live_token(store, HASH_A, "old hash gone").await, None);
     store
         .record_calendar_feed_use(&user_id, HASH_A, T0 + 20_000)
         .await
@@ -151,7 +153,7 @@ async fn token_lifecycle_rotation_monotonic_last_used_and_revocation() {
         .expect("active");
     assert_eq!(after_stale.last_used_at, None);
 
-    assert!(live_token(store, HASH_B).await.is_some(), "new hash live");
+    assert!(live_token(store, HASH_B, "new hash live").await.is_some());
 
     // Revoke token immediately.
     assert!(
@@ -166,7 +168,7 @@ async fn token_lifecycle_rotation_monotonic_last_used_and_revocation() {
             .await
             .expect("second delete returns false")
     );
-    assert_eq!(live_token(store, HASH_B).await, None, "revoked hash gone");
+    assert_eq!(live_token(store, HASH_B, "revoked hash gone").await, None);
 
     test.teardown().await;
 }
@@ -199,14 +201,13 @@ async fn user_row_cascade_delete_and_erasure_remove_calendar_feed_tokens() {
     )
     .await
     .expect("delete user row");
-    assert_eq!(live_token(store, HASH_A).await, None, "cascaded token gone");
+    assert_eq!(live_token(store, HASH_A, "cascaded token gone").await, None);
 
     // Account erasure removes calendar_feed_tokens even though users row stays as tombstone.
     crate::account_erasure::erase(&test, &user_erase, Erasing::AtOnce, T0).await;
     assert_eq!(
-        live_token(store, HASH_B).await,
-        None,
-        "erased user token gone"
+        live_token(store, HASH_B, "erased user token gone").await,
+        None
     );
     assert_eq!(
         store
@@ -237,7 +238,7 @@ async fn suspended_or_deactivated_user_token_is_never_live() {
     )
     .await
     .expect("suspend user");
-    assert_eq!(live_token(store, HASH_A).await, None, "suspended lookup");
+    assert_eq!(live_token(store, HASH_A, "suspended lookup").await, None);
 
     // Restore processing, then mark user deleted_at.
     common::try_execute_raw(
@@ -249,7 +250,7 @@ async fn suspended_or_deactivated_user_token_is_never_live() {
     )
     .await
     .expect("deactivate user");
-    assert_eq!(live_token(store, HASH_A).await, None, "deactivated lookup");
+    assert_eq!(live_token(store, HASH_A, "deactivated lookup").await, None);
 
     test.teardown().await;
 }
@@ -282,7 +283,7 @@ async fn seed_boards_and_cards(store: &Store, ws_id: &str, alice: &str, bob: &st
 }
 
 async fn seed_course_events(
-    store: &fvoci_store::Store,
+    store: &Store,
     ws_id: &str,
     alice: &str,
     bob: &str,
@@ -402,7 +403,7 @@ async fn workspace_feed_items_enforce_permissions_and_exclude_diaries() {
         now_millis: T0,
         limit: 500,
     };
-    let own_items = feed_items(&own_store, &own_ws_id, &bob, &window).await;
+    let own_items = feed_items(&own_store, &own_ws_id, &bob, &window, "query own space").await;
     assert_eq!(own_items.cards, [], "personal-space cards excluded in SQL");
     assert_eq!(
         own_items.meetings,
@@ -415,7 +416,7 @@ async fn workspace_feed_items_enforce_permissions_and_exclude_diaries() {
         [],
         "personal-space reviews excluded in SQL"
     );
-    let items = feed_items(store, &ws_id, &bob, &window).await;
+    let items = feed_items(store, &ws_id, &bob, &window, "query feed items").await;
     assert_eq!(items.cards.len(), 1);
     assert_eq!(items.cards[0].title, "Visible Open Card");
     assert_eq!(items.meetings.len(), 1);
@@ -435,7 +436,7 @@ async fn workspace_feed_items_enforce_permissions_and_exclude_diaries() {
         .delete_member(&course_id, &bob)
         .await
         .expect("remove bob from course");
-    let after_revoke = feed_items(store, &ws_id, &bob, &window).await;
+    let after_revoke = feed_items(store, &ws_id, &bob, &window, "query after revoke").await;
     assert_eq!(after_revoke.meetings, []);
     assert_eq!(after_revoke.exams, []);
     assert_eq!(after_revoke.reviews, []);
@@ -451,7 +452,7 @@ async fn workspace_feed_items_enforce_permissions_and_exclude_diaries() {
         )
         .await
         .expect("demote bob to guest");
-    let as_guest = feed_items(store, &ws_id, &bob, &window).await;
+    let as_guest = feed_items(store, &ws_id, &bob, &window, "query as guest").await;
     assert_eq!(as_guest.cards, []);
 
     test.teardown().await;
@@ -557,7 +558,7 @@ async fn query_cards_upcoming_first_limit_does_not_evict_tomorrow_for_500_overdu
         now_millis: now,
         limit: 500,
     };
-    let items = feed_items(store, &ws_id, &alice, &window).await;
+    let items = feed_items(store, &ws_id, &alice, &window, "query capped cards").await;
     assert_eq!(items.cards.len(), 500);
     assert_eq!(items.cards[0].title, "Upcoming All-Day Today");
     assert_eq!(items.cards[1].title, "Upcoming Later Today");
@@ -596,7 +597,7 @@ async fn a_timed_range_over_days_is_due_at_its_end_and_shown_from_its_start() {
         now_millis: T0,
         limit: 500,
     };
-    let items = feed_items(store, &ws_id, &alice, &window).await;
+    let items = feed_items(store, &ws_id, &alice, &window, "query the range").await;
     let [card] = &items.cards[..] else {
         panic!("one card: {:?}", items.cards);
     };

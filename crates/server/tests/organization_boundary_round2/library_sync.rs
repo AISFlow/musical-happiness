@@ -322,7 +322,7 @@ async fn assert_pinned_token_blocked_on_owner_sync(base_url: &str, pinned_token:
         "/library/sync/items?libraryId=users/1",
         "/library/sync/annotations?libraryId=users/1",
     ] {
-        let (st, _) = send_sync(base_url, Method::GET, path, Some(pinned_token), None, None).await;
+        let (st, _) = get_sync(base_url, path, pinned_token).await;
         assert_eq!(
             st,
             StatusCode::FORBIDDEN,

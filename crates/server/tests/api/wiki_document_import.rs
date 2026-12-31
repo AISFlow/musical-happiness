@@ -267,6 +267,12 @@ async fn imports_docx_hwpx_and_hwp_with_headings_paragraphs_and_tables() {
 async fn check_422(client: &Client, wiki_id: &str, files: Vec<(&str, Vec<u8>, &str)>) {
     for (filename, bytes, expected_reason) in files {
         let res = import(client, wiki_id, filename, bytes).await;
+        assert_eq!(
+            res.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{filename}: {}",
+            res.text()
+        );
         res.check_status(StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(
             res.error_reason(),
@@ -296,9 +302,9 @@ async fn rejects_encrypted_and_unsupported_files_with_422() {
             "document_encrypted",
         ),
         ("locked.hwpx", build_encrypted_hwpx(), "document_encrypted"),
-        ("locked.hwp", hwp(1 << 1), "document_encrypted"),
-        ("locked.hwp", hwp(1 << 2), "document_encrypted"),
-        ("locked.hwp", hwp(1 << 4), "document_encrypted"),
+        ("locked-password.hwp", hwp(1 << 1), "document_encrypted"),
+        ("locked-distribution.hwp", hwp(1 << 2), "document_encrypted"),
+        ("locked-drm.hwp", hwp(1 << 4), "document_encrypted"),
         // Unsupported formats.
         ("notes.txt", b"hello world".to_vec(), "document_unsupported"),
         (

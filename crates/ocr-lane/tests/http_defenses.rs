@@ -438,8 +438,8 @@ async fn runs_one_page_at_a_time_and_returns_429_with_retry_after_when_queue_is_
     let app = router(engine, limits);
     let png = encode_test_image(ImageFormat::Png, 16, 16);
 
-    let send_one = |router: axum::Router, body: Vec<u8>| async move {
-        answer(&router, page_request(Body::from(body))).await
+    let send_one = |app: axum::Router, body: Vec<u8>| async move {
+        answer(&app, page_request(Body::from(body))).await
     };
 
     // Request 1 enters execution and blocks at the gate.
