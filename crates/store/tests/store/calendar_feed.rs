@@ -10,7 +10,7 @@ use fvoci_model::{
 };
 use fvoci_store::{
     CalendarFeedIssuance, CalendarFeedTokenRecord, CalendarFeedWindow, Erasing,
-    NewCalendarFeedToken, Store,
+    LiveCalendarFeedToken, NewCalendarFeedToken, Store, WorkspaceCalendarFeedItems,
 };
 use serde_json::json;
 
@@ -63,6 +63,27 @@ async fn issue_token(
     }
 }
 
+/// The live token of `token_hash`, if it names one.
+async fn live_token(store: &Store, token_hash: &str) -> Option<LiveCalendarFeedToken> {
+    store
+        .live_calendar_feed_token(token_hash)
+        .await
+        .expect("the token is looked up")
+}
+
+/// What the feed of `user_id` holds of the workspace within `window`.
+async fn feed_items(
+    store: &Store,
+    ws_id: &str,
+    user_id: &str,
+    window: &CalendarFeedWindow<'_>,
+) -> WorkspaceCalendarFeedItems {
+    store
+        .workspace_calendar_feed_items(ws_id, user_id, window)
+        .await
+        .expect("the feed is read")
+}
+
 #[tokio::test]
 async fn token_lifecycle_rotation_monotonic_last_used_and_revocation() {
     let test = common::setup().await;
@@ -83,20 +104,12 @@ async fn token_lifecycle_rotation_monotonic_last_used_and_revocation() {
     assert_eq!(first.created_at, T0);
     assert_eq!(first.last_used_at, None);
 
-    let live = store
-        .live_calendar_feed_token(HASH_A)
+    let live = live_token(store, HASH_A)
         .await
-        .expect("lookup hash A")
         .expect("hash A must be live");
     assert_eq!(live.user_id, user_id);
     assert_eq!(live.last_used_at, None);
-    assert_eq!(
-        store
-            .live_calendar_feed_token(HASH_B)
-            .await
-            .expect("lookup unknown hash"),
-        None
-    );
+    assert_eq!(live_token(store, HASH_B).await, None, "lookup unknown hash");
 
     // Record usage and ensure older timestamps do not move last_used_at backwards.
     store
@@ -126,13 +139,7 @@ async fn token_lifecycle_rotation_monotonic_last_used_and_revocation() {
     .await;
     assert_eq!(rotated.created_at, T0 + 10_000);
     assert_eq!(rotated.last_used_at, None);
-    assert_eq!(
-        store
-            .live_calendar_feed_token(HASH_A)
-            .await
-            .expect("old hash gone"),
-        None
-    );
+    assert_eq!(live_token(store, HASH_A).await, None, "old hash gone");
     store
         .record_calendar_feed_use(&user_id, HASH_A, T0 + 20_000)
         .await
@@ -144,13 +151,7 @@ async fn token_lifecycle_rotation_monotonic_last_used_and_revocation() {
         .expect("active");
     assert_eq!(after_stale.last_used_at, None);
 
-    assert!(
-        store
-            .live_calendar_feed_token(HASH_B)
-            .await
-            .expect("new hash live")
-            .is_some()
-    );
+    assert!(live_token(store, HASH_B).await.is_some(), "new hash live");
 
     // Revoke token immediately.
     assert!(
@@ -165,13 +166,7 @@ async fn token_lifecycle_rotation_monotonic_last_used_and_revocation() {
             .await
             .expect("second delete returns false")
     );
-    assert_eq!(
-        store
-            .live_calendar_feed_token(HASH_B)
-            .await
-            .expect("revoked hash gone"),
-        None
-    );
+    assert_eq!(live_token(store, HASH_B).await, None, "revoked hash gone");
 
     test.teardown().await;
 }
@@ -204,22 +199,14 @@ async fn user_row_cascade_delete_and_erasure_remove_calendar_feed_tokens() {
     )
     .await
     .expect("delete user row");
-    assert_eq!(
-        store
-            .live_calendar_feed_token(HASH_A)
-            .await
-            .expect("cascaded token gone"),
-        None
-    );
+    assert_eq!(live_token(store, HASH_A).await, None, "cascaded token gone");
 
     // Account erasure removes calendar_feed_tokens even though users row stays as tombstone.
     crate::account_erasure::erase(&test, &user_erase, Erasing::AtOnce, T0).await;
     assert_eq!(
-        store
-            .live_calendar_feed_token(HASH_B)
-            .await
-            .expect("erased user token gone"),
-        None
+        live_token(store, HASH_B).await,
+        None,
+        "erased user token gone"
     );
     assert_eq!(
         store
@@ -250,13 +237,7 @@ async fn suspended_or_deactivated_user_token_is_never_live() {
     )
     .await
     .expect("suspend user");
-    assert_eq!(
-        store
-            .live_calendar_feed_token(HASH_A)
-            .await
-            .expect("suspended lookup"),
-        None
-    );
+    assert_eq!(live_token(store, HASH_A).await, None, "suspended lookup");
 
     // Restore processing, then mark user deleted_at.
     common::try_execute_raw(
@@ -268,78 +249,34 @@ async fn suspended_or_deactivated_user_token_is_never_live() {
     )
     .await
     .expect("deactivate user");
-    assert_eq!(
-        store
-            .live_calendar_feed_token(HASH_A)
-            .await
-            .expect("deactivated lookup"),
-        None
-    );
+    assert_eq!(live_token(store, HASH_A).await, None, "deactivated lookup");
 
     test.teardown().await;
 }
 
-async fn seed_boards_and_cards(store: &fvoci_store::Store, ws_id: &str, alice: &str, bob: &str) {
-    let props = vec![
-        CardPropertyDefinition::new(
-            "assignee".to_owned(),
-            "Assignee".to_owned(),
-            PropertyType::Person,
-        ),
-        CardPropertyDefinition::new("due".to_owned(), "Due".to_owned(), PropertyType::Date),
-    ];
-    let mut private_board = Container {
-        id: new_id(),
-        workspace_id: ws_id.to_owned(),
-        kind: ContainerKind::Board,
-        visibility: ContainerVisibility::Private,
-        title: "Secret Board".to_owned(),
-        card_properties: props.clone(),
-        due_date_property_id: Some("due".to_owned()),
-        ..Container::default()
-    };
-    store
-        .insert_container(&mut private_board, alice)
-        .await
-        .expect("private board");
-    let mut open_board = Container {
-        id: new_id(),
-        workspace_id: ws_id.to_owned(),
-        kind: ContainerKind::Board,
-        visibility: ContainerVisibility::Open,
-        title: "Team Board".to_owned(),
-        card_properties: props,
-        due_date_property_id: Some("due".to_owned()),
-        ..Container::default()
-    };
-    store
-        .insert_container(&mut open_board, alice)
-        .await
-        .expect("open board");
-
+async fn seed_boards_and_cards(store: &Store, ws_id: &str, alice: &str, bob: &str) {
+    let private_board = due_board(
+        store,
+        ws_id,
+        alice,
+        "Secret Board",
+        ContainerVisibility::Private,
+    )
+    .await;
+    let open_board = due_board(store, ws_id, alice, "Team Board", ContainerVisibility::Open).await;
     let mut cards = vec![
-        Block {
-            id: new_id(),
-            container_id: private_board.id.clone(),
-            block_type: BlockType::Card,
-            title: "Hidden Private Card".to_owned(),
-            fields: serde_json::from_value(
-                json!({"properties": {"assignee": bob, "due": {"from": "2026-12-05"}}}),
-            )
-            .expect("object"),
-            ..Block::default()
-        },
-        Block {
-            id: new_id(),
-            container_id: open_board.id.clone(),
-            block_type: BlockType::Card,
-            title: "Visible Open Card".to_owned(),
-            fields: serde_json::from_value(
-                json!({"properties": {"assignee": bob, "due": {"from": "2026-12-06"}}}),
-            )
-            .expect("object"),
-            ..Block::default()
-        },
+        make_due_card(
+            &private_board,
+            bob,
+            "Hidden Private Card".to_owned(),
+            &json!({"from": "2026-12-05"}),
+        ),
+        make_due_card(
+            &open_board,
+            bob,
+            "Visible Open Card".to_owned(),
+            &json!({"from": "2026-12-06"}),
+        ),
     ];
     common::insert_blocks(store, &mut cards, alice).await;
 }
@@ -465,10 +402,7 @@ async fn workspace_feed_items_enforce_permissions_and_exclude_diaries() {
         now_millis: T0,
         limit: 500,
     };
-    let own_items = own_store
-        .workspace_calendar_feed_items(&own_ws_id, &bob, &window)
-        .await
-        .expect("query own space");
+    let own_items = feed_items(&own_store, &own_ws_id, &bob, &window).await;
     assert_eq!(own_items.cards, [], "personal-space cards excluded in SQL");
     assert_eq!(
         own_items.meetings,
@@ -481,10 +415,7 @@ async fn workspace_feed_items_enforce_permissions_and_exclude_diaries() {
         [],
         "personal-space reviews excluded in SQL"
     );
-    let items = store
-        .workspace_calendar_feed_items(&ws_id, &bob, &window)
-        .await
-        .expect("query feed items");
+    let items = feed_items(store, &ws_id, &bob, &window).await;
     assert_eq!(items.cards.len(), 1);
     assert_eq!(items.cards[0].title, "Visible Open Card");
     assert_eq!(items.meetings.len(), 1);
@@ -504,10 +435,7 @@ async fn workspace_feed_items_enforce_permissions_and_exclude_diaries() {
         .delete_member(&course_id, &bob)
         .await
         .expect("remove bob from course");
-    let after_revoke = store
-        .workspace_calendar_feed_items(&ws_id, &bob, &window)
-        .await
-        .expect("query after revoke");
+    let after_revoke = feed_items(store, &ws_id, &bob, &window).await;
     assert_eq!(after_revoke.meetings, []);
     assert_eq!(after_revoke.exams, []);
     assert_eq!(after_revoke.reviews, []);
@@ -523,10 +451,7 @@ async fn workspace_feed_items_enforce_permissions_and_exclude_diaries() {
         )
         .await
         .expect("demote bob to guest");
-    let as_guest = store
-        .workspace_calendar_feed_items(&ws_id, &bob, &window)
-        .await
-        .expect("query as guest");
+    let as_guest = feed_items(store, &ws_id, &bob, &window).await;
     assert_eq!(as_guest.cards, []);
 
     test.teardown().await;
@@ -544,13 +469,24 @@ fn make_due_card(board_id: &str, assignee: &str, title: String, due: &serde_json
     }
 }
 
-async fn insert_due_board(store: &fvoci_store::Store, ws_id: &str, owner: &str) -> String {
+async fn insert_due_board(store: &Store, ws_id: &str, owner: &str) -> String {
+    due_board(store, ws_id, owner, "Cap Board", ContainerVisibility::Open).await
+}
+
+/// A board of `owner` whose cards have an assignee and a due date; its identifier.
+async fn due_board(
+    store: &Store,
+    ws_id: &str,
+    owner: &str,
+    title: &str,
+    visibility: ContainerVisibility,
+) -> String {
     let mut board = Container {
         id: new_id(),
         workspace_id: ws_id.to_owned(),
         kind: ContainerKind::Board,
-        visibility: ContainerVisibility::Open,
-        title: "Cap Board".to_owned(),
+        visibility,
+        title: title.to_owned(),
         card_properties: vec![
             CardPropertyDefinition::new(
                 "assignee".to_owned(),
@@ -565,7 +501,7 @@ async fn insert_due_board(store: &fvoci_store::Store, ws_id: &str, owner: &str) 
     store
         .insert_container(&mut board, owner)
         .await
-        .expect("insert cap board");
+        .expect("a board with due dates");
     board.id
 }
 
@@ -621,10 +557,7 @@ async fn query_cards_upcoming_first_limit_does_not_evict_tomorrow_for_500_overdu
         now_millis: now,
         limit: 500,
     };
-    let items = store
-        .workspace_calendar_feed_items(&ws_id, &alice, &window)
-        .await
-        .expect("query capped cards");
+    let items = feed_items(store, &ws_id, &alice, &window).await;
     assert_eq!(items.cards.len(), 500);
     assert_eq!(items.cards[0].title, "Upcoming All-Day Today");
     assert_eq!(items.cards[1].title, "Upcoming Later Today");
@@ -663,10 +596,7 @@ async fn a_timed_range_over_days_is_due_at_its_end_and_shown_from_its_start() {
         now_millis: T0,
         limit: 500,
     };
-    let items = store
-        .workspace_calendar_feed_items(&ws_id, &alice, &window)
-        .await
-        .expect("query the range");
+    let items = feed_items(store, &ws_id, &alice, &window).await;
     let [card] = &items.cards[..] else {
         panic!("one card: {:?}", items.cards);
     };

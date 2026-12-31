@@ -2,25 +2,58 @@
 //! light it gives its goal, the pages of the history, who removes one, the goals Today
 //! asks to check in, and what a removed workspace leaves.
 
-use fvoci_model::goal::{CheckinStatus, CreateGoalCheckin, GoalStatus, KeyResultSource};
+use fvoci_model::goal::{
+    CheckinStatus, CreateGoalCheckin, Goal, GoalStatus, KeyResultSource, PostedGoalCheckin,
+};
 use fvoci_model::{TodayWorkspaceMeta, WorkspaceRole};
-use fvoci_store::goals::{GoalActor, GoalRemoval};
+use fvoci_store::StoreError;
+use fvoci_store::goals::{GoalActor, GoalReader, GoalRemoval};
 
-use crate::common;
+use crate::common::{self, TestStore};
 use crate::goals::{board_kr, checkin, new_goal, reader_of};
 
 const DAY: i64 = 86_400_000;
+
+/// The goals of one workspace, as the tests ask the store for them.
+struct Goals<'a> {
+    test: &'a TestStore,
+    workspace_id: &'a str,
+}
+
+impl<'a> Goals<'a> {
+    fn of(test: &'a TestStore, workspace_id: &'a str) -> Self {
+        Self { test, workspace_id }
+    }
+
+    /// A goal that `creator_id` makes under `title`.
+    async fn make(&self, creator_id: &str, title: &str) -> Goal {
+        self.test
+            .create_goal(self.workspace_id, creator_id, &new_goal(title))
+            .await
+            .expect("goal")
+    }
+
+    /// What the store answers to a check-in of `status` on the goal by `author`.
+    async fn check_in(
+        &self,
+        goal_id: &str,
+        status: CheckinStatus,
+        author: &GoalReader,
+    ) -> Result<PostedGoalCheckin, StoreError> {
+        self.test
+            .post_goal_checkin(self.workspace_id, goal_id, &checkin(status), author)
+            .await
+    }
+}
 
 #[tokio::test]
 async fn a_check_in_snapshots_the_progress_and_lights_the_goal() {
     let test = common::setup().await;
     let alice = common::user(&test, "alice").await;
     let workspace_id = common::workspace_of(&test, &[&alice]).await;
+    let goals = Goals::of(&test, &workspace_id);
     let reader = reader_of(&alice, &[]);
-    let goal = test
-        .create_goal(&workspace_id, &alice, &new_goal("Manual"))
-        .await
-        .expect("goal");
+    let goal = goals.make(&alice, "Manual").await;
     let by_hand = CreateGoalCheckin {
         status: CheckinStatus::OffTrack,
         progress_note: "Half".to_owned(),
@@ -42,13 +75,8 @@ async fn a_check_in_snapshots_the_progress_and_lights_the_goal() {
         (posted.goal.progress_percent, posted.goal.needs_checkin),
         (50, false)
     );
-    let again = test
-        .post_goal_checkin(
-            &workspace_id,
-            &goal.id,
-            &checkin(CheckinStatus::Achieved),
-            &reader,
-        )
+    let again = goals
+        .check_in(&goal.id, CheckinStatus::Achieved, &reader)
         .await
         .expect("posted");
     assert_eq!(
@@ -75,12 +103,10 @@ async fn a_check_in_counts_the_board_as_its_author_reads_it() {
     let alice = common::user(&test, "alice").await;
     let bob = common::user(&test, "bob").await;
     let workspace_id = common::workspace_of(&test, &[&alice, &bob]).await;
+    let goals = Goals::of(&test, &workspace_id);
     let boards = common::create_test_boards(&test, &workspace_id, &alice, 1).await;
     let alice_reads = reader_of(&alice, &[&boards[0]]);
-    let goal = test
-        .create_goal(&workspace_id, &alice, &new_goal("Board"))
-        .await
-        .expect("goal");
+    let goal = goals.make(&alice, "Board").await;
     test.create_key_result(
         &workspace_id,
         &goal.id,
@@ -100,13 +126,8 @@ async fn a_check_in_counts_the_board_as_its_author_reads_it() {
     for done in ["true", "true", "false", "false"] {
         test.execute_unchecked(&sql(done)).await.expect("a card");
     }
-    let by_bob = test
-        .post_goal_checkin(
-            &workspace_id,
-            &goal.id,
-            &checkin(CheckinStatus::OnTrack),
-            &reader_of(&bob, &[]),
-        )
+    let by_bob = goals
+        .check_in(&goal.id, CheckinStatus::OnTrack, &reader_of(&bob, &[]))
         .await
         .expect("posted");
     assert_eq!(
@@ -115,23 +136,13 @@ async fn a_check_in_counts_the_board_as_its_author_reads_it() {
     );
     let kr = &by_bob.goal.key_results[0];
     assert!(!kr.source_readable && kr.source_container_id.is_none());
-    let by_alice = test
-        .post_goal_checkin(
-            &workspace_id,
-            &goal.id,
-            &checkin(CheckinStatus::OnTrack),
-            &alice_reads,
-        )
+    let by_alice = goals
+        .check_in(&goal.id, CheckinStatus::OnTrack, &alice_reads)
         .await
         .expect("posted");
     assert_eq!(by_alice.checkin.progress_percent, 50);
-    let now_bob = test
-        .post_goal_checkin(
-            &workspace_id,
-            &goal.id,
-            &checkin(CheckinStatus::OnTrack),
-            &reader_of(&bob, &[]),
-        )
+    let now_bob = goals
+        .check_in(&goal.id, CheckinStatus::OnTrack, &reader_of(&bob, &[]))
         .await
         .expect("posted");
     assert_eq!(now_bob.checkin.progress_percent, 50, "alice synced it");
@@ -148,20 +159,13 @@ async fn the_history_pages_newest_first_and_an_author_or_manager_removes_a_check
     let alice = common::user(&test, "alice").await;
     let bob = common::user(&test, "bob").await;
     let workspace_id = common::workspace_of(&test, &[&alice, &bob]).await;
+    let goals = Goals::of(&test, &workspace_id);
     let reader = reader_of(&alice, &[]);
-    let goal = test
-        .create_goal(&workspace_id, &alice, &new_goal("Pages"))
-        .await
-        .expect("goal");
+    let goal = goals.make(&alice, "Pages").await;
     let mut posted = Vec::new();
     for _ in 0..5 {
-        let one = test
-            .post_goal_checkin(
-                &workspace_id,
-                &goal.id,
-                &checkin(CheckinStatus::OnTrack),
-                &reader,
-            )
+        let one = goals
+            .check_in(&goal.id, CheckinStatus::OnTrack, &reader)
             .await
             .expect("posted");
         posted.push(one.checkin.id);
@@ -208,10 +212,7 @@ async fn the_history_pages_newest_first_and_an_author_or_manager_removes_a_check
         .delete_goal_checkin(&workspace_id, &goal.id, &posted[1], author)
         .await
         .expect_err("gone");
-    assert!(
-        matches!(gone, fvoci_store::StoreError::NotFound(_)),
-        "{gone:?}"
-    );
+    assert!(matches!(gone, StoreError::NotFound(_)), "{gone:?}");
     let not_theirs = test
         .delete_goal(&workspace_id, &goal.id, bob_asks)
         .await
@@ -227,6 +228,7 @@ async fn today_asks_the_owner_for_a_check_in_a_week_after_the_last() {
     let bob = common::user(&test, "bob").await;
     let guest = common::user(&test, "guest").await;
     let workspace_id = common::workspace_of(&test, &[&alice, &bob]).await;
+    let goals = Goals::of(&test, &workspace_id);
     test.add_workspace_member(&workspace_id, &guest, WorkspaceRole::Guest)
         .await
         .expect("guest");
@@ -235,10 +237,7 @@ async fn today_asks_the_owner_for_a_check_in_a_week_after_the_last() {
         ..TodayWorkspaceMeta::default()
     };
     let reader = reader_of(&alice, &[]);
-    let mine = test
-        .create_goal(&workspace_id, &alice, &new_goal("Mine"))
-        .await
-        .expect("goal");
+    let mine = goals.make(&alice, "Mine").await;
     let theirs = fvoci_model::goal::NewGoal {
         owner_user_id: Some(bob.clone()),
         ..new_goal("Bob's")
@@ -265,25 +264,15 @@ async fn today_asks_the_owner_for_a_check_in_a_week_after_the_last() {
             due.into_iter().map(|goal| goal.title).collect::<Vec<_>>()
         }
     };
-    let posted = test
-        .post_goal_checkin(
-            &workspace_id,
-            &mine.id,
-            &checkin(CheckinStatus::AtRisk),
-            &reader,
-        )
+    let posted = goals
+        .check_in(&mine.id, CheckinStatus::AtRisk, &reader)
         .await
         .expect("posted");
     let at = posted.checkin.created_at;
     assert!(due(at + DAY).await.is_empty(), "checked in a day ago");
     assert_eq!(due(at + 7 * DAY).await, ["Mine"], "a week on");
-    let achieved = test
-        .post_goal_checkin(
-            &workspace_id,
-            &mine.id,
-            &checkin(CheckinStatus::Achieved),
-            &reader,
-        )
+    let achieved = goals
+        .check_in(&mine.id, CheckinStatus::Achieved, &reader)
         .await
         .expect("posted");
     assert!(
@@ -298,11 +287,9 @@ async fn a_removed_workspace_takes_its_goals_and_an_archived_goal_takes_no_check
     let test = common::setup().await;
     let alice = common::user(&test, "alice").await;
     let workspace_id = common::workspace_of(&test, &[&alice]).await;
+    let goals = Goals::of(&test, &workspace_id);
     let reader = reader_of(&alice, &[]);
-    let goal = test
-        .create_goal(&workspace_id, &alice, &new_goal("Archived"))
-        .await
-        .expect("goal");
+    let goal = goals.make(&alice, "Archived").await;
     let archive = fvoci_model::goal::PatchGoal {
         archived: Some(true),
         ..Default::default()
@@ -320,19 +307,11 @@ async fn a_removed_workspace_takes_its_goals_and_an_archived_goal_takes_no_check
     )
     .await
     .expect("archived");
-    let refused = test
-        .post_goal_checkin(
-            &workspace_id,
-            &goal.id,
-            &checkin(CheckinStatus::OnTrack),
-            &reader,
-        )
+    let refused = goals
+        .check_in(&goal.id, CheckinStatus::OnTrack, &reader)
         .await
         .expect_err("archived");
-    assert!(
-        matches!(refused, fvoci_store::StoreError::Refused(_)),
-        "{refused:?}"
-    );
+    assert!(matches!(refused, StoreError::Refused(_)), "{refused:?}");
     let child = fvoci_model::goal::NewGoal {
         parent_goal_id: Some(goal.id.clone()),
         ..new_goal("Child")
@@ -341,14 +320,10 @@ async fn a_removed_workspace_takes_its_goals_and_an_archived_goal_takes_no_check
         .create_goal(&workspace_id, &alice, &child)
         .await
         .expect("child");
-    test.post_goal_checkin(
-        &workspace_id,
-        &child.id,
-        &checkin(CheckinStatus::OnTrack),
-        &reader,
-    )
-    .await
-    .expect("posted");
+    goals
+        .check_in(&child.id, CheckinStatus::OnTrack, &reader)
+        .await
+        .expect("posted");
     for statement in [
         format!("UPDATE organization_members SET role = 'admin' WHERE user_id = '{alice}'"),
         format!("UPDATE users SET is_admin = true WHERE id = '{alice}'"),
@@ -381,15 +356,13 @@ async fn a_dropped_goal_takes_no_check_in_until_it_is_taken_up_again() {
     let test = common::setup().await;
     let alice = common::user(&test, "alice").await;
     let workspace_id = common::workspace_of(&test, &[&alice]).await;
+    let goals = Goals::of(&test, &workspace_id);
     let reader = reader_of(&alice, &[]);
     let by = GoalActor {
         user_id: &alice,
         manages: false,
     };
-    let goal = test
-        .create_goal(&workspace_id, &alice, &new_goal("Dropped"))
-        .await
-        .expect("goal");
+    let goal = goals.make(&alice, "Dropped").await;
     let status = |status| {
         fvoci_model::goal::PatchGoal {
             status: Some(status),
@@ -401,19 +374,11 @@ async fn a_dropped_goal_takes_no_check_in_until_it_is_taken_up_again() {
     test.update_goal(&workspace_id, &goal.id, by, &status(GoalStatus::Dropped))
         .await
         .expect("dropped");
-    let refused = test
-        .post_goal_checkin(
-            &workspace_id,
-            &goal.id,
-            &checkin(CheckinStatus::OnTrack),
-            &reader,
-        )
+    let refused = goals
+        .check_in(&goal.id, CheckinStatus::OnTrack, &reader)
         .await
         .expect_err("a check-in would bring the dropped goal back");
-    assert!(
-        matches!(refused, fvoci_store::StoreError::Refused(_)),
-        "{refused:?}"
-    );
+    assert!(matches!(refused, StoreError::Refused(_)), "{refused:?}");
     let detail = test
         .get_goal(&workspace_id, &goal.id, &reader, goal.created_at)
         .await
@@ -425,13 +390,8 @@ async fn a_dropped_goal_takes_no_check_in_until_it_is_taken_up_again() {
     test.update_goal(&workspace_id, &goal.id, by, &status(GoalStatus::OnTrack))
         .await
         .expect("taken up again");
-    let posted = test
-        .post_goal_checkin(
-            &workspace_id,
-            &goal.id,
-            &checkin(CheckinStatus::AtRisk),
-            &reader,
-        )
+    let posted = goals
+        .check_in(&goal.id, CheckinStatus::AtRisk, &reader)
         .await
         .expect("posted");
     assert_eq!(posted.goal.goal.status, GoalStatus::AtRisk);
@@ -443,6 +403,7 @@ async fn due_goal_checkins_sorts_never_checked_in_first_before_truncating() {
     let test = common::setup().await;
     let alice = common::user(&test, "alice").await;
     let workspace_id = common::workspace_of(&test, &[&alice]).await;
+    let goals = Goals::of(&test, &workspace_id);
     let reader = reader_of(&alice, &[]);
     let meta = TodayWorkspaceMeta {
         workspace_id: workspace_id.clone(),
@@ -450,21 +411,9 @@ async fn due_goal_checkins_sorts_never_checked_in_first_before_truncating() {
     };
     let mut last_at = 0_i64;
     for index in 0..100 {
-        let goal = test
-            .create_goal(
-                &workspace_id,
-                &alice,
-                &new_goal(&format!("Checked {index}")),
-            )
-            .await
-            .expect("goal");
-        let posted = test
-            .post_goal_checkin(
-                &workspace_id,
-                &goal.id,
-                &checkin(CheckinStatus::OnTrack),
-                &reader,
-            )
+        let goal = goals.make(&alice, &format!("Checked {index}")).await;
+        let posted = goals
+            .check_in(&goal.id, CheckinStatus::OnTrack, &reader)
             .await
             .expect("posted");
         last_at = posted.checkin.created_at;

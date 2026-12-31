@@ -30,28 +30,76 @@ async fn container(
     made.id
 }
 
-/// A block of the container below `parent_id`, with the body and the fields.
-async fn block(
-    store: &Store,
-    on: &str,
-    parent_id: &str,
-    block_type: BlockType,
-    body: Option<Body>,
-    fields: JsonMap,
-    user_id: &str,
-) -> String {
-    let mut made = Block {
-        id: new_id(),
-        container_id: on.to_owned(),
-        parent_id: parent_id.to_owned(),
-        block_type,
-        title: format!("{block_type} title"),
-        body,
-        fields,
-        ..Block::default()
-    };
-    common::insert_blocks(store, std::slice::from_mut(&mut made), user_id).await;
-    made.id
+/// A board of the workspace whose cards relate to one another by the property `rel`.
+async fn relating_board(store: &Store, workspace_id: &str, user_id: &str) -> String {
+    let mut board = new_board(&new_id(), workspace_id, ContainerVisibility::Private);
+    board.card_properties.push(CardPropertyDefinition::new(
+        "rel".to_owned(),
+        "Related",
+        PropertyType::Relation,
+    ));
+    store
+        .insert_container_with_admin(&mut board, user_id)
+        .await
+        .expect("the board is stored");
+    board.id
+}
+
+/// Who makes the blocks of a test, and in which store.
+struct Maker<'a> {
+    store: &'a Store,
+    user_id: &'a str,
+}
+
+impl Maker<'_> {
+    /// A block of the container below `parent_id`, with the body and the fields.
+    async fn block(
+        &self,
+        on: &str,
+        parent_id: &str,
+        block_type: BlockType,
+        body: Option<Body>,
+        fields: JsonMap,
+    ) -> String {
+        let mut made = Block {
+            id: new_id(),
+            container_id: on.to_owned(),
+            parent_id: parent_id.to_owned(),
+            block_type,
+            title: format!("{block_type} title"),
+            body,
+            fields,
+            ..Block::default()
+        };
+        common::insert_blocks(self.store, std::slice::from_mut(&mut made), self.user_id).await;
+        made.id
+    }
+
+    /// A block at the top of the container, with no body and no fields.
+    async fn plain(&self, on: &str, block_type: BlockType) -> String {
+        self.block(on, "", block_type, None, JsonMap::new()).await
+    }
+
+    /// A block of `block_type` on `on`, under `parent_id`, whose body names `targets`.
+    async fn naming(
+        &self,
+        on: &str,
+        parent_id: &str,
+        block_type: BlockType,
+        targets: &[&str],
+    ) -> String {
+        let body = body_naming("see", targets);
+        self.block(on, parent_id, block_type, body, JsonMap::new())
+            .await
+    }
+}
+
+/// The links as `(source, target)`.
+fn ends(links: &[GraphLink]) -> Vec<(&str, &str)> {
+    links
+        .iter()
+        .map(|link| (link.source_id.as_str(), link.target_id.as_str()))
+        .collect()
 }
 
 /// A body that shows the view of a board.
@@ -103,65 +151,42 @@ async fn links_are_folded_held_to_their_containers_and_cut_at_the_limit() {
     let store = &test.store;
     let user = common::user(store, "kevin.malone").await;
     let workspace_id = common::workspace_of(store, &[&user]).await;
-    let mut board = new_board(&new_id(), &workspace_id, ContainerVisibility::Private);
-    board.card_properties.push(CardPropertyDefinition::new(
-        "rel".to_owned(),
-        "Related",
-        PropertyType::Relation,
-    ));
-    store
-        .insert_container_with_admin(&mut board, &user)
-        .await
-        .expect("the board is stored");
-    let board = board.id;
+    let board = relating_board(store, &workspace_id, &user).await;
+    let make = Maker {
+        store,
+        user_id: &user,
+    };
     let wiki = container(store, &workspace_id, &user, ContainerKind::Wiki).await;
     let elsewhere = container(store, &workspace_id, &user, ContainerKind::Board).await;
     let none = JsonMap::new;
-    let page = block(store, &wiki, "", BlockType::Page, None, none(), &user).await;
-    let other_page = block(store, &wiki, "", BlockType::Page, None, none(), &user).await;
-    let hidden = block(store, &elsewhere, "", BlockType::Card, None, none(), &user).await;
-    let view = block(store, &board, "", BlockType::View, None, none(), &user).await;
-    let model = block(store, &board, "", BlockType::Card, None, template(), &user).await;
-    let card = block(
-        store,
-        &board,
-        "",
-        BlockType::Card,
-        body_naming("see", &[&page, &hidden, &model]),
-        none(),
-        &user,
-    )
-    .await;
+    let page = make.plain(&wiki, BlockType::Page).await;
+    let other_page = make.plain(&wiki, BlockType::Page).await;
+    let hidden = make.plain(&elsewhere, BlockType::Card).await;
+    let view = make.plain(&board, BlockType::View).await;
+    let model = make
+        .block(&board, "", BlockType::Card, None, template())
+        .await;
+    let card = make
+        .naming(&board, "", BlockType::Card, &[&page, &hidden, &model])
+        .await;
     // Duplicate mention of `page` deduplicates with the card's own link; `other_page`
     // folds into its parent card.
-    block(
-        store,
+    make.block(
         &board,
         &card,
         BlockType::Comment,
         body_naming("said", &[&page, &other_page]),
         none(),
-        &user,
     )
     .await;
-    block(
-        store,
-        &wiki,
-        &page,
-        BlockType::Page,
-        body_showing(&view),
-        none(),
-        &user,
-    )
-    .await;
-    block(
-        store,
+    make.block(&wiki, &page, BlockType::Page, body_showing(&view), none())
+        .await;
+    make.block(
         &board,
         "",
         BlockType::Card,
         body_naming("a template names", &[&page]),
         template(),
-        &user,
     )
     .await;
 
@@ -200,24 +225,19 @@ async fn blocks_are_cards_pages_and_units_of_the_containers_and_no_template() {
     let store = &test.store;
     let user = common::user(store, "oscar.martinez").await;
     let workspace_id = common::workspace_of(store, &[&user]).await;
-    let mut board = new_board(&new_id(), &workspace_id, ContainerVisibility::Private);
-    board.card_properties.push(CardPropertyDefinition::new(
-        "rel".to_owned(),
-        "Related",
-        PropertyType::Relation,
-    ));
-    store
-        .insert_container_with_admin(&mut board, &user)
-        .await
-        .expect("the board is stored");
-    let board = board.id;
+    let board = relating_board(store, &workspace_id, &user).await;
+    let make = Maker {
+        store,
+        user_id: &user,
+    };
     let elsewhere = container(store, &workspace_id, &user, ContainerKind::Board).await;
-    let none = JsonMap::new;
-    let first = block(store, &board, "", BlockType::Card, None, none(), &user).await;
-    let second = block(store, &board, "", BlockType::Card, None, none(), &user).await;
-    let model = block(store, &board, "", BlockType::Card, None, template(), &user).await;
-    let view = block(store, &board, "", BlockType::View, None, none(), &user).await;
-    let hidden = block(store, &elsewhere, "", BlockType::Card, None, none(), &user).await;
+    let first = make.plain(&board, BlockType::Card).await;
+    let second = make.plain(&board, BlockType::Card).await;
+    let model = make
+        .block(&board, "", BlockType::Card, None, template())
+        .await;
+    let view = make.plain(&board, BlockType::View).await;
+    let hidden = make.plain(&elsewhere, BlockType::Card).await;
 
     let asked = [first.as_str(), &second, &model, &view, &hidden];
     let mut found: Vec<String> = store
@@ -286,28 +306,6 @@ async fn a_diary_a_template_and_another_workspace_are_no_container_of_a_graph() 
     test.teardown().await;
 }
 
-/// A block of `block_type` on `on`, under `parent_id`, whose body names `targets`.
-async fn naming_block(
-    store: &Store,
-    on: &str,
-    parent_id: &str,
-    block_type: BlockType,
-    targets: &[&str],
-    user_id: &str,
-) -> String {
-    let body = body_naming("see", targets);
-    block(
-        store,
-        on,
-        parent_id,
-        block_type,
-        body,
-        JsonMap::new(),
-        user_id,
-    )
-    .await
-}
-
 /// The links that touch some blocks, for a step of a local graph: those their bodies and
 /// the comments on them name, and those that name them, held to the containers given and
 /// cut at the limit; a transclusion is a link as a reference is.
@@ -317,41 +315,30 @@ async fn the_links_touching_blocks_are_both_ways_held_to_the_containers_and_cut(
     let store = &test.store;
     let user = common::user(store, "creed.bratton").await;
     let workspace_id = common::workspace_of(store, &[&user]).await;
-    let mut board = new_board(&new_id(), &workspace_id, ContainerVisibility::Private);
-    board.card_properties.push(CardPropertyDefinition::new(
-        "rel".to_owned(),
-        "Related",
-        PropertyType::Relation,
-    ));
-    store
-        .insert_container_with_admin(&mut board, &user)
-        .await
-        .expect("the board is stored");
-    let board = board.id;
+    let board = relating_board(store, &workspace_id, &user).await;
+    let make = Maker {
+        store,
+        user_id: &user,
+    };
     let wiki = container(store, &workspace_id, &user, ContainerKind::Wiki).await;
     let elsewhere = container(store, &workspace_id, &user, ContainerKind::Board).await;
     let none = JsonMap::new;
-    let page = block(store, &wiki, "", BlockType::Page, None, none(), &user).await;
-    let far = block(store, &board, "", BlockType::Card, None, none(), &user).await;
-    let hidden = block(store, &elsewhere, "", BlockType::Card, None, none(), &user).await;
+    let page = make.plain(&wiki, BlockType::Page).await;
+    let far = make.plain(&board, BlockType::Card).await;
+    let hidden = make.plain(&elsewhere, BlockType::Card).await;
     let shows_page = Body::parse(json!({"type": "doc", "content": [
         {"type": "transclusion", "attrs": {"id": page, "heading": "Plan"}},
     ]}))
     .expect("the body may be stored");
-    let card = block(
-        store,
-        &board,
-        "",
-        BlockType::Card,
-        shows_page,
-        none(),
-        &user,
-    )
-    .await;
-    naming_block(store, &board, &card, BlockType::Comment, &[&far], &user).await;
-    naming_block(store, &board, "", BlockType::Card, &[&card], &user).await;
-    naming_block(store, &elsewhere, "", BlockType::Card, &[&card], &user).await;
-    naming_block(store, &wiki, "", BlockType::Page, &[&far, &hidden], &user).await;
+    let card = make
+        .block(&board, "", BlockType::Card, shows_page, none())
+        .await;
+    make.naming(&board, &card, BlockType::Comment, &[&far])
+        .await;
+    make.naming(&board, "", BlockType::Card, &[&card]).await;
+    make.naming(&elsewhere, "", BlockType::Card, &[&card]).await;
+    make.naming(&wiki, "", BlockType::Page, &[&far, &hidden])
+        .await;
 
     let shown = [board.as_str(), &wiki];
     let read = store
@@ -359,11 +346,7 @@ async fn the_links_touching_blocks_are_both_ways_held_to_the_containers_and_cut(
         .await
         .expect("read");
     assert!(!read.more);
-    let mut pairs: Vec<(&str, &str)> = read
-        .links
-        .iter()
-        .map(|link| (link.source_id.as_str(), link.target_id.as_str()))
-        .collect();
+    let mut pairs = ends(&read.links);
     pairs.sort_unstable();
     assert_eq!(
         pairs.len(),
@@ -403,35 +386,25 @@ async fn links_among_constrains_both_ends_and_deduplicates_comments() {
     let store = &test.store;
     let user = common::user(store, "stanley.hudson").await;
     let workspace_id = common::workspace_of(store, &[&user]).await;
-    let mut board = new_board(&new_id(), &workspace_id, ContainerVisibility::Private);
-    board.card_properties.push(CardPropertyDefinition::new(
-        "rel".to_owned(),
-        "Related",
-        PropertyType::Relation,
-    ));
-    store
-        .insert_container_with_admin(&mut board, &user)
-        .await
-        .expect("the board is stored");
-    let board = board.id;
+    let board = relating_board(store, &workspace_id, &user).await;
+    let make = Maker {
+        store,
+        user_id: &user,
+    };
     let wiki = container(store, &workspace_id, &user, ContainerKind::Wiki).await;
     let none = JsonMap::new;
-    let view = block(store, &board, "", BlockType::View, None, none(), &user).await;
-    let a = block(store, &wiki, "", BlockType::Page, None, none(), &user).await;
-    let b = block(
-        store,
-        &wiki,
-        "",
-        BlockType::Page,
-        body_showing(&view),
-        none(),
-        &user,
-    )
-    .await;
-    let outside = block(store, &wiki, "", BlockType::Page, None, none(), &user).await;
-    let c = naming_block(store, &wiki, "", BlockType::Page, &[&a, &outside], &user).await;
+    let view = make.plain(&board, BlockType::View).await;
+    let a = make.plain(&wiki, BlockType::Page).await;
+    let b = make
+        .block(&wiki, "", BlockType::Page, body_showing(&view), none())
+        .await;
+    let outside = make.plain(&wiki, BlockType::Page).await;
+    let c = make
+        .naming(&wiki, "", BlockType::Page, &[&a, &outside])
+        .await;
     for _ in 0..5 {
-        naming_block(store, &wiki, &c, BlockType::Comment, &[&a, &outside], &user).await;
+        make.naming(&wiki, &c, BlockType::Comment, &[&a, &outside])
+            .await;
     }
 
     let shown = [board.as_str(), &wiki];
@@ -442,11 +415,7 @@ async fn links_among_constrains_both_ends_and_deduplicates_comments() {
         .expect("read");
     assert!(!without_board.more);
     assert_eq!(
-        without_board
-            .links
-            .iter()
-            .map(|l| (l.source_id.as_str(), l.target_id.as_str()))
-            .collect::<Vec<_>>(),
+        ends(&without_board.links),
         vec![(c.as_str(), a.as_str())],
         "deduplicated c -> a only, no outside, no view"
     );
@@ -456,11 +425,7 @@ async fn links_among_constrains_both_ends_and_deduplicates_comments() {
         .await
         .expect("read");
     assert!(!with_board.more);
-    let pairs: Vec<(&str, &str)> = with_board
-        .links
-        .iter()
-        .map(|l| (l.source_id.as_str(), l.target_id.as_str()))
-        .collect();
+    let pairs = ends(&with_board.links);
     assert_eq!(pairs.len(), 2, "{pairs:?}");
     assert!(pairs.contains(&(c.as_str(), a.as_str())));
     assert!(pairs.contains(&(b.as_str(), view.as_str())));
@@ -475,27 +440,12 @@ async fn cards_relating_to_finds_incoming_relations_without_templates() {
     let store = &test.store;
     let user = common::user(store, "phyllis.vance").await;
     let workspace_id = common::workspace_of(store, &[&user]).await;
-    let mut board = new_board(&new_id(), &workspace_id, ContainerVisibility::Private);
-    board.card_properties.push(CardPropertyDefinition::new(
-        "rel".to_owned(),
-        "Related",
-        PropertyType::Relation,
-    ));
-    store
-        .insert_container_with_admin(&mut board, &user)
-        .await
-        .expect("the board is stored");
-    let board = board.id;
-    let target = block(
+    let board = relating_board(store, &workspace_id, &user).await;
+    let make = Maker {
         store,
-        &board,
-        "",
-        BlockType::Card,
-        None,
-        JsonMap::new(),
-        &user,
-    )
-    .await;
+        user_id: &user,
+    };
+    let target = make.plain(&board, BlockType::Card).await;
     let rel_fields = |is_tpl: bool| -> JsonMap {
         let mut map: JsonMap = serde_json::from_value(json!({
             "properties": {"rel": [{"card": target, "kind": "fs"}]}
@@ -506,36 +456,12 @@ async fn cards_relating_to_finds_incoming_relations_without_templates() {
         }
         map
     };
-    let incoming = block(
-        store,
-        &board,
-        "",
-        BlockType::Card,
-        None,
-        rel_fields(false),
-        &user,
-    )
-    .await;
-    block(
-        store,
-        &board,
-        "",
-        BlockType::Card,
-        None,
-        rel_fields(true),
-        &user,
-    )
-    .await;
-    let unrelated = block(
-        store,
-        &board,
-        "",
-        BlockType::Card,
-        None,
-        JsonMap::new(),
-        &user,
-    )
-    .await;
+    let incoming = make
+        .block(&board, "", BlockType::Card, None, rel_fields(false))
+        .await;
+    make.block(&board, "", BlockType::Card, None, rel_fields(true))
+        .await;
+    let unrelated = make.plain(&board, BlockType::Card).await;
 
     let found = store
         .graph_cards_relating_to(

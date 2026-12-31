@@ -54,6 +54,19 @@ async fn import_doc(
     .await
 }
 
+/// Imports the file to the top of the wiki, under the title its name gives it.
+async fn import(client: &Client, wiki_id: &str, filename: &str, bytes: Vec<u8>) -> ApiResponse {
+    import_doc(client, wiki_id, filename, bytes, None, None).await
+}
+
+/// The pages of the wiki.
+async fn tree_of(client: &Client, wiki_id: &str) -> Vec<PageNode> {
+    client
+        .get(&format!("{TEST_WS}/wikis/{wiki_id}/pages"))
+        .await
+        .ok_json()
+}
+
 fn structured_docx_fixture() -> Vec<u8> {
     let styles = r#"<?xml version="1.0" encoding="UTF-8"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -162,13 +175,11 @@ async fn imports_docx_hwpx_and_hwp_with_headings_paragraphs_and_tables() {
     let wiki = create_wiki(&ts.client, ContainerVisibility::Private, "Docs Wiki").await;
 
     // 1. DOCX at top level with filename-derived title.
-    let docx_res = import_doc(
+    let docx_res = import(
         &ts.client,
         &wiki.id,
         "2026_운영_가이드.docx",
         structured_docx_fixture(),
-        None,
-        None,
     )
     .await;
     docx_res.check_created();
@@ -206,13 +217,11 @@ async fn imports_docx_hwpx_and_hwp_with_headings_paragraphs_and_tables() {
     assert_eq!(owpml_nodes[2]["type"], "table");
 
     // 3. HWP 5.0 at top level.
-    let binary_res = import_doc(
+    let binary_res = import(
         &ts.client,
         &wiki.id,
         "장비현황.hwp",
         structured_hwp_fixture(),
-        None,
-        None,
     )
     .await;
     binary_res.check_created();
@@ -226,11 +235,7 @@ async fn imports_docx_hwpx_and_hwp_with_headings_paragraphs_and_tables() {
     assert!(!binary_body.text().contains("머리말제외확인"));
 
     // Tree contains all 3 pages in expected parent-child layout.
-    let tree: Vec<PageNode> = ts
-        .client
-        .get(&format!("{TEST_WS}/wikis/{}/pages", wiki.id))
-        .await
-        .ok_json();
+    let tree = tree_of(&ts.client, &wiki.id).await;
     assert_eq!(tree.len(), 3);
 
     // Imported page is immediately editable via patchPage.
@@ -258,9 +263,18 @@ async fn imports_docx_hwpx_and_hwp_with_headings_paragraphs_and_tables() {
     }
 }
 
-fn check_422(res: &ApiResponse, expected_reason: &str) {
-    res.check_status(StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(res.error_reason(), expected_reason, "{}", res.text());
+/// Holds that the wiki refuses to import each file with 422, for the reason beside it.
+async fn check_422(client: &Client, wiki_id: &str, files: Vec<(&str, Vec<u8>, &str)>) {
+    for (filename, bytes, expected_reason) in files {
+        let res = import(client, wiki_id, filename, bytes).await;
+        res.check_status(StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            res.error_reason(),
+            expected_reason,
+            "{filename}: {}",
+            res.text()
+        );
+    }
 }
 
 #[tokio::test]
@@ -268,86 +282,35 @@ async fn rejects_encrypted_and_unsupported_files_with_422() {
     let ts = Setup::native().start().await.init_basic().await;
     let wiki = create_wiki(&ts.client, ContainerVisibility::Private, "Validation Wiki").await;
 
-    // Encrypted DOCX, HWPX, and HWP (password, distribution, DRM).
-    check_422(
-        &import_doc(
-            &ts.client,
-            &wiki.id,
+    let hwp = |flag: u32| build_hwp(1 | flag, &[b"secret"]);
+    let legacy = build_doc(
+        &[DocPiece::Cp1252(b"legacy")],
+        DocTable::Table0,
+        DocProtection::Plain,
+    );
+    let refused = vec![
+        // Encrypted DOCX, HWPX, and HWP (password, distribution, DRM).
+        (
             "locked.docx",
             build_encrypted_docx_cfb(),
-            None,
-            None,
-        )
-        .await,
-        "document_encrypted",
-    );
-    check_422(
-        &import_doc(
-            &ts.client,
-            &wiki.id,
-            "locked.hwpx",
-            build_encrypted_hwpx(),
-            None,
-            None,
-        )
-        .await,
-        "document_encrypted",
-    );
-    for flag in [1 << 1, 1 << 2, 1 << 4] {
-        let hwp = build_hwp(1 | flag, &[b"secret"]);
-        check_422(
-            &import_doc(&ts.client, &wiki.id, "locked.hwp", hwp, None, None).await,
             "document_encrypted",
-        );
-    }
-
-    // Unsupported formats.
-    check_422(
-        &import_doc(
-            &ts.client,
-            &wiki.id,
-            "notes.txt",
-            b"hello world".to_vec(),
-            None,
-            None,
-        )
-        .await,
-        "document_unsupported",
-    );
-    check_422(
-        &import_doc(
-            &ts.client,
-            &wiki.id,
+        ),
+        ("locked.hwpx", build_encrypted_hwpx(), "document_encrypted"),
+        ("locked.hwp", hwp(1 << 1), "document_encrypted"),
+        ("locked.hwp", hwp(1 << 2), "document_encrypted"),
+        ("locked.hwp", hwp(1 << 4), "document_encrypted"),
+        // Unsupported formats.
+        ("notes.txt", b"hello world".to_vec(), "document_unsupported"),
+        (
             "archive.zip",
             build_zip(&[("a.txt", b"hello")]),
-            None,
-            None,
-        )
-        .await,
-        "document_unsupported",
-    );
-    check_422(
-        &import_doc(
-            &ts.client,
-            &wiki.id,
-            "legacy.doc",
-            build_doc(
-                &[DocPiece::Cp1252(b"legacy")],
-                DocTable::Table0,
-                DocProtection::Plain,
-            ),
-            None,
-            None,
-        )
-        .await,
-        "document_unsupported",
-    );
+            "document_unsupported",
+        ),
+        ("legacy.doc", legacy, "document_unsupported"),
+    ];
+    check_422(&ts.client, &wiki.id, refused).await;
 
-    let tree: Vec<PageNode> = ts
-        .client
-        .get(&format!("{TEST_WS}/wikis/{}/pages", wiki.id))
-        .await
-        .ok_json();
+    let tree = tree_of(&ts.client, &wiki.id).await;
     assert!(tree.is_empty(), "failed imports must leave zero pages");
 }
 
@@ -358,10 +321,6 @@ async fn rejects_corrupt_and_bomb_files_with_422_and_serves_problem_docs() {
 
     // Corrupt DOCX, corrupt HWP, and decompression bomb.
     let broken_docx = build_docx("<w:document><w:body><w:p><w:r><w:t>truncated", &[]);
-    check_422(
-        &import_doc(&ts.client, &wiki.id, "broken.docx", broken_docx, None, None).await,
-        "document_unreadable",
-    );
     let mut bad_hwp_hdr = vec![0_u8; 256];
     bad_hwp_hdr[..17].copy_from_slice(b"HWP Document File");
     bad_hwp_hdr[36..40].copy_from_slice(&1_u32.to_le_bytes());
@@ -369,33 +328,23 @@ async fn rejects_corrupt_and_bomb_files_with_422_and_serves_problem_docs() {
         &[("FileHeader", bad_hwp_hdr.as_slice())],
         Some(("BodyText", &[("Section0", &[0xFF, 0xFE, 0xFD])])),
     );
-    check_422(
-        &import_doc(&ts.client, &wiki.id, "broken.hwp", broken_hwp, None, None).await,
-        "document_unreadable",
-    );
     let mut bomb_xml = String::from(
         r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>"#,
     );
     bomb_xml.push_str(&" ".repeat(34 * 1024 * 1024));
     bomb_xml.push_str("</w:t></w:r></w:p></w:body></w:document>");
-    check_422(
-        &import_doc(
-            &ts.client,
-            &wiki.id,
+    let refused = vec![
+        ("broken.docx", broken_docx, "document_unreadable"),
+        ("broken.hwp", broken_hwp, "document_unreadable"),
+        (
             "bomb.docx",
             build_docx(&bomb_xml, &[]),
-            None,
-            None,
-        )
-        .await,
-        "document_unreadable",
-    );
+            "document_unreadable",
+        ),
+    ];
+    check_422(&ts.client, &wiki.id, refused).await;
 
-    let tree: Vec<PageNode> = ts
-        .client
-        .get(&format!("{TEST_WS}/wikis/{}/pages", wiki.id))
-        .await
-        .ok_json();
+    let tree = tree_of(&ts.client, &wiki.id).await;
     assert!(tree.is_empty(), "failed imports must leave zero pages");
 
     // Problem documentation endpoints serve all new problem types.
@@ -417,19 +366,11 @@ async fn enforces_wiki_member_and_api_token_permissions() {
     let sample = build_simple_docx(&["권한 경계 테스트"]);
 
     // Unauthenticated -> 401.
-    let anon = import_doc(
-        &ts.anonymous(),
-        &wiki.id,
-        "a.docx",
-        sample.clone(),
-        None,
-        None,
-    )
-    .await;
+    let anon = import(&ts.anonymous(), &wiki.id, "a.docx", sample.clone()).await;
     anon.check_status(StatusCode::UNAUTHORIZED);
 
     // Non-member of private wiki -> 404.
-    let outsider = import_doc(&ts.client2, &wiki.id, "a.docx", sample.clone(), None, None).await;
+    let outsider = import(&ts.client2, &wiki.id, "a.docx", sample.clone()).await;
     outsider.check_status(StatusCode::NOT_FOUND);
 
     // Viewer & commenter -> 403.
@@ -441,7 +382,7 @@ async fn enforces_wiki_member_and_api_token_permissions() {
         )
         .await
         .check_ok();
-    let viewer = import_doc(&ts.client2, &wiki.id, "a.docx", sample.clone(), None, None).await;
+    let viewer = import(&ts.client2, &wiki.id, "a.docx", sample.clone()).await;
     viewer.check_status(StatusCode::FORBIDDEN);
 
     ts.client
@@ -451,7 +392,7 @@ async fn enforces_wiki_member_and_api_token_permissions() {
         )
         .await
         .check_ok();
-    let commenter = import_doc(&ts.client2, &wiki.id, "a.docx", sample.clone(), None, None).await;
+    let commenter = import(&ts.client2, &wiki.id, "a.docx", sample.clone()).await;
     commenter.check_status(StatusCode::FORBIDDEN);
 
     // Personal API token scopes: read -> 403, write -> 201.
@@ -464,7 +405,7 @@ async fn enforces_wiki_member_and_api_token_permissions() {
         .await
         .created_json();
     let read_client = ts.client_with_token(&read_token.token);
-    let pat_read = import_doc(&read_client, &wiki.id, "a.docx", sample.clone(), None, None).await;
+    let pat_read = import(&read_client, &wiki.id, "a.docx", sample.clone()).await;
     pat_read.check_status(StatusCode::FORBIDDEN);
     assert_eq!(pat_read.error_reason(), "token_scope_insufficient");
 
@@ -477,7 +418,7 @@ async fn enforces_wiki_member_and_api_token_permissions() {
         .await
         .created_json();
     let write_client = ts.client_with_token(&write_token.token);
-    let pat_write = import_doc(&write_client, &wiki.id, "pat-doc.docx", sample, None, None).await;
+    let pat_write = import(&write_client, &wiki.id, "pat-doc.docx", sample).await;
     pat_write.check_created();
 }
 
@@ -539,7 +480,7 @@ async fn enforces_parent_boundary_multipart_validation_and_size_limit() {
 
     // Oversized upload -> 413 file_too_large.
     let oversized = vec![b'x'; 300 * 1024];
-    let too_big = import_doc(&ts.client, &wiki.id, "huge.docx", oversized, None, None).await;
+    let too_big = import(&ts.client, &wiki.id, "huge.docx", oversized).await;
     too_big.check_status(StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(too_big.error_reason(), "file_too_large");
 }
@@ -555,55 +496,33 @@ async fn rejects_comment_bombs_row_floods_and_trailing_xml_with_422() {
     );
     comment_bomb.push_str(&"a".repeat(34 * 1024 * 1024));
     comment_bomb.push_str(" --><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>");
-    check_422(
-        &import_doc(
-            &ts.client,
-            &wiki.id,
-            "comment-bomb.docx",
-            build_docx(&comment_bomb, &[]),
-            None,
-            None,
-        )
-        .await,
-        "document_unreadable",
-    );
 
     let row_flood = format!(
         r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl>{}</w:tbl></w:body></w:document>"#,
         "<w:tr></w:tr>".repeat(20_001)
     );
-    check_422(
-        &import_doc(
-            &ts.client,
-            &wiki.id,
-            "row-flood.docx",
-            build_docx(&row_flood, &[]),
-            None,
-            None,
-        )
-        .await,
-        "document_unreadable",
-    );
 
     let trailing = r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>junk"#;
-    check_422(
-        &import_doc(
-            &ts.client,
-            &wiki.id,
+    let refused = vec![
+        (
+            "comment-bomb.docx",
+            build_docx(&comment_bomb, &[]),
+            "document_unreadable",
+        ),
+        (
+            "row-flood.docx",
+            build_docx(&row_flood, &[]),
+            "document_unreadable",
+        ),
+        (
             "trailing.docx",
             build_docx(trailing, &[]),
-            None,
-            None,
-        )
-        .await,
-        "document_unreadable",
-    );
+            "document_unreadable",
+        ),
+    ];
+    check_422(&ts.client, &wiki.id, refused).await;
 
-    let tree: Vec<PageNode> = ts
-        .client
-        .get(&format!("{TEST_WS}/wikis/{}/pages", wiki.id))
-        .await
-        .ok_json();
+    let tree = tree_of(&ts.client, &wiki.id).await;
     assert!(tree.is_empty(), "rejected imports must create zero pages");
 }
 
@@ -615,16 +534,9 @@ async fn imports_macos_nfd_filename_and_body_as_nfc() {
     let nfd_body = "\u{110E}\u{1169}\u{110B}\u{1161}\u{11AB} 본문입니다.";
     let payload = build_simple_hwpx(&[nfd_body]);
 
-    let imported: Page = import_doc(
-        &ts.client,
-        &wiki.id,
-        &format!("{nfd_title}.hwpx"),
-        payload,
-        None,
-        None,
-    )
-    .await
-    .created_json();
+    let imported: Page = import(&ts.client, &wiki.id, &format!("{nfd_title}.hwpx"), payload)
+        .await
+        .created_json();
 
     assert_eq!(imported.title, "회의록", "derived wiki page title is NFC");
     let text = imported

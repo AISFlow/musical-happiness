@@ -36,6 +36,15 @@ fn is_restrict_violation(err: &StoreError) -> bool {
     }
 }
 
+/// Holds that a seal was made.
+#[track_caller]
+fn check_created(outcome: &CreateSealOutcome) {
+    assert!(
+        matches!(outcome, CreateSealOutcome::Created(_)),
+        "expected Created, got {outcome:?}"
+    );
+}
+
 pub(crate) async fn create_wiki_page_v1(
     store: &Store,
     workspace_id: &str,
@@ -133,10 +142,7 @@ pub(crate) async fn seed_for_tenancy(store: &Store, workspace_id: &str, user_id:
         })
         .await
         .expect("seal stored");
-    assert!(
-        matches!(outcome, CreateSealOutcome::Created(_)),
-        "expected Created, got {outcome:?}"
-    );
+    check_created(&outcome);
     let signoff = store
         .add_wiki_revision_seal_signoff(&NewSealSignOff {
             id: &new_id(),
@@ -154,59 +160,43 @@ pub(crate) async fn seed_for_tenancy(store: &Store, workspace_id: &str, user_id:
 }
 
 async fn assert_seal_and_signoff_immutable(org_store: &Store, seal_id: &str, signoff_id: &str) {
-    for refused in [
-        format!("UPDATE wiki_revision_seal_files SET file_version = 2 WHERE seal_id = '{seal_id}'"),
-        format!("DELETE FROM wiki_revision_seal_files WHERE seal_id = '{seal_id}'"),
+    let file = "a sealed file version's row must stay as it is";
+    for (refused, why) in [
+        (
+            format!(
+                "UPDATE wiki_revision_seal_files SET file_version = 2 WHERE seal_id = '{seal_id}'"
+            ),
+            file,
+        ),
+        (
+            format!("DELETE FROM wiki_revision_seal_files WHERE seal_id = '{seal_id}'"),
+            file,
+        ),
+        (
+            format!("UPDATE wiki_revision_seals SET note = 'tampered' WHERE id = '{seal_id}'"),
+            "UPDATE on sealed row must be refused",
+        ),
+        (
+            format!("DELETE FROM wiki_revision_seals WHERE id = '{seal_id}'"),
+            "DELETE on sealed row while org exists must be refused",
+        ),
+        (
+            format!(
+                "UPDATE wiki_revision_seal_signoffs SET note = 'tampered' WHERE id = '{signoff_id}'"
+            ),
+            "UPDATE on sign-off row must be refused",
+        ),
+        (
+            format!("DELETE FROM wiki_revision_seal_signoffs WHERE id = '{signoff_id}'"),
+            "DELETE on sign-off row while org exists must be refused",
+        ),
     ] {
-        let error = org_store
-            .execute_unchecked(&refused)
-            .await
-            .expect_err("a sealed file version's row must stay as it is");
+        let error = org_store.execute_unchecked(&refused).await.expect_err(why);
         assert!(
             is_restrict_violation(&error),
             "expected 23001, got {error:?}"
         );
     }
-    let upd_seal = org_store
-        .execute_unchecked(&format!(
-            "UPDATE wiki_revision_seals SET note = 'tampered' WHERE id = '{seal_id}'"
-        ))
-        .await
-        .expect_err("UPDATE on sealed row must be refused");
-    assert!(
-        is_restrict_violation(&upd_seal),
-        "expected 23001, got {upd_seal:?}"
-    );
-    let del_seal = org_store
-        .execute_unchecked(&format!(
-            "DELETE FROM wiki_revision_seals WHERE id = '{seal_id}'"
-        ))
-        .await
-        .expect_err("DELETE on sealed row while org exists must be refused");
-    assert!(
-        is_restrict_violation(&del_seal),
-        "expected 23001, got {del_seal:?}"
-    );
-    let upd_sign = org_store
-        .execute_unchecked(&format!(
-            "UPDATE wiki_revision_seal_signoffs SET note = 'tampered' WHERE id = '{signoff_id}'"
-        ))
-        .await
-        .expect_err("UPDATE on sign-off row must be refused");
-    assert!(
-        is_restrict_violation(&upd_sign),
-        "expected 23001, got {upd_sign:?}"
-    );
-    let del_sign = org_store
-        .execute_unchecked(&format!(
-            "DELETE FROM wiki_revision_seal_signoffs WHERE id = '{signoff_id}'"
-        ))
-        .await
-        .expect_err("DELETE on sign-off row while org exists must be refused");
-    assert!(
-        is_restrict_violation(&del_sign),
-        "expected 23001, got {del_sign:?}"
-    );
 }
 
 async fn erase_organization_for_pipa(test: &common::TestStore, org_id: &str) {
@@ -259,10 +249,7 @@ async fn trigger_matrix_blocks_update_and_delete_but_allows_pipa_org_cascade() {
         })
         .await
         .expect("seal created");
-    assert!(
-        matches!(created, CreateSealOutcome::Created(_)),
-        "expected Created, got {created:?}"
-    );
+    check_created(&created);
 
     let dup = org_store
         .create_wiki_revision_seal(&NewRevisionSeal {
@@ -301,24 +288,18 @@ async fn trigger_matrix_blocks_update_and_delete_but_allows_pipa_org_cascade() {
     // 5. PIPA statutory organization cascade erasure MUST succeed and remove both rows.
     erase_organization_for_pipa(&test, &org_id).await;
 
-    let remaining_seals: i64 = test
-        .system()
-        .count_rows("wiki_revision_seals")
-        .await
-        .expect("count seals");
-    let remaining_signoffs: i64 = test
-        .system()
-        .count_rows("wiki_revision_seal_signoffs")
-        .await
-        .expect("count signoffs");
-    let remaining_files: i64 = test
-        .system()
-        .count_rows("wiki_revision_seal_files")
-        .await
-        .expect("count sealed file versions");
-    assert_eq!(remaining_seals, 0, "cascaded seal removed");
-    assert_eq!(remaining_signoffs, 0, "cascaded signoff removed");
-    assert_eq!(remaining_files, 0, "cascaded sealed file version removed");
+    for table in [
+        "wiki_revision_seals",
+        "wiki_revision_seal_signoffs",
+        "wiki_revision_seal_files",
+    ] {
+        let remaining: i64 = test
+            .system()
+            .count_rows(table)
+            .await
+            .expect("the rows are counted");
+        assert_eq!(remaining, 0, "the cascade removed the rows of {table}");
+    }
 
     test.teardown().await;
 }
@@ -329,37 +310,20 @@ async fn sealed_body_versions_are_never_pruned_by_count_or_byte_limits() {
     test.set_body_versions_kept(2);
     test.set_body_versions_max_bytes(200);
     let user_id = common::user(&test, "pruner").await;
-    let mut wiki = Container {
-        id: new_id(),
-        workspace_id: test.workspace_id.clone(),
-        visibility: ContainerVisibility::Private,
-        kind: ContainerKind::Wiki,
-        title: "ELN Prune Guard".to_owned(),
-        ..Container::default()
-    };
-    test.insert_container_with_admin(&mut wiki, &user_id)
-        .await
-        .expect("wiki");
-    let mut page = Block {
-        id: new_id(),
-        container_id: wiki.id.clone(),
-        block_type: BlockType::Page,
-        title: "Page".to_owned(),
-        body: Some(doc_body("v1 sealed content")),
-        ..Block::default()
-    };
-    common::insert_blocks(&test, std::slice::from_mut(&mut page), &user_id).await;
-    let v1 = test
-        .keep_body_version(&page.id)
-        .await
-        .expect("keep v1")
-        .expect("v1");
+    let (wiki_id, page_id, v1) = create_wiki_page_v1(
+        &test,
+        &test.workspace_id,
+        &user_id,
+        "ELN Prune Guard",
+        "v1 sealed content",
+    )
+    .await;
     let digest = sha256_hex(b"v1 sealed content");
     let sealed = test
         .create_wiki_revision_seal(&NewRevisionSeal {
             id: &new_id(),
-            wiki_id: &wiki.id,
-            block_id: &page.id,
+            wiki_id: &wiki_id,
+            block_id: &page_id,
             version: v1,
             content_sha256: &digest,
             attachments: &[],
@@ -369,16 +333,13 @@ async fn sealed_body_versions_are_never_pruned_by_count_or_byte_limits() {
         })
         .await
         .expect("seal v1");
-    assert!(
-        matches!(sealed, CreateSealOutcome::Created(_)),
-        "expected Created, got {sealed:?}"
-    );
+    check_created(&sealed);
 
     // Write 4 more large revisions to trigger both count (kept=2) and byte-budget pruning.
     for idx in 2..=5 {
         let big = format!("v{idx} {}", "x".repeat(300));
         test.patch_block(
-            &page.id,
+            &page_id,
             &BlockPatch {
                 body: BodyChange::Set(doc_body(&big)),
                 ..BlockPatch::default()
@@ -389,13 +350,13 @@ async fn sealed_body_versions_are_never_pruned_by_count_or_byte_limits() {
         .expect("patch body");
     }
 
-    let kept = test.body_versions(&page.id).await.expect("list versions");
+    let kept = test.body_versions(&page_id).await.expect("list versions");
     assert!(
         kept.iter().any(|v| v.version == v1),
         "sealed revision v1 must survive count and byte-budget pruning: {kept:?}"
     );
     assert!(
-        test.body_version(&page.id, v1)
+        test.body_version(&page_id, v1)
             .await
             .expect("read v1")
             .is_some(),
@@ -431,10 +392,7 @@ async fn a_prune_finds_a_sealed_file_version_by_its_key_behind_the_wall() {
         })
         .await
         .expect("the seal");
-    assert!(
-        matches!(outcome, CreateSealOutcome::Created(_)),
-        "expected Created, got {outcome:?}"
-    );
+    check_created(&outcome);
     for (base, upload) in [(1, "7assay-2.csv"), (2, "7assay-3.csv")] {
         test.save_file_record(&file_record(&wiki_id, upload))
             .await
@@ -564,10 +522,7 @@ async fn a_prune_waits_for_a_seal_being_made_and_keeps_its_version() {
         .await
         .expect("the blocker lets the key go");
     let outcome = seal.await.expect("the seal task").expect("the seal");
-    assert!(
-        matches!(outcome, CreateSealOutcome::Created(_)),
-        "expected Created, got {outcome:?}"
-    );
+    check_created(&outcome);
     keeper
         .await
         .expect("the keeper task")

@@ -49,27 +49,26 @@ async fn send_sync(
     (status, bytes)
 }
 
+/// What a GET of `path` is answered for the bearer of `token`.
+async fn get_sync(base_url: &str, path: &str, token: &str) -> (StatusCode, Vec<u8>) {
+    send_sync(base_url, Method::GET, path, Some(token), None, None).await
+}
+
 async fn assert_cross_org_isolated(base_url: &str, outsider: &Client, outsider_token: &str) {
-    let (st, body) = send_sync(
+    let (st, body) = get_sync(
         base_url,
-        Method::GET,
         "/library/sync/items?libraryId=users/1",
-        Some(outsider_token),
-        None,
-        None,
+        outsider_token,
     )
     .await;
     assert_eq!(st, StatusCode::OK, "Org B items call succeeds");
     let b_items: SyncedLibraryItemsPage = serde_json::from_slice(&body).expect("items page");
     assert!(b_items.items.is_empty(), "Org A items invisible to Org B");
 
-    let (st, body) = send_sync(
+    let (st, body) = get_sync(
         base_url,
-        Method::GET,
         "/library/sync/annotations?libraryId=users/1",
-        Some(outsider_token),
-        None,
-        None,
+        outsider_token,
     )
     .await;
     assert_eq!(st, StatusCode::OK, "Org B annotations call succeeds");
@@ -79,15 +78,7 @@ async fn assert_cross_org_isolated(base_url: &str, outsider: &Client, outsider_t
         "Org A annotations invisible to Org B"
     );
 
-    let (st, body) = send_sync(
-        base_url,
-        Method::GET,
-        "/library/sync/workspaces",
-        Some(outsider_token),
-        None,
-        None,
-    )
-    .await;
+    let (st, body) = get_sync(base_url, "/library/sync/workspaces", outsider_token).await;
     assert_eq!(st, StatusCode::OK, "Org B workspaces call succeeds");
     let b_ws: LibrarySyncWorkspacesResponse = serde_json::from_slice(&body).expect("ws");
     assert!(
@@ -95,13 +86,10 @@ async fn assert_cross_org_isolated(base_url: &str, outsider: &Client, outsider_t
         "Org B never lists Org A workspace"
     );
 
-    let (st, _) = send_sync(
+    let (st, _) = get_sync(
         base_url,
-        Method::GET,
         &format!("/w/{TEST_WORKSPACE_ID}/library/sync/cards?q=test"),
-        Some(outsider_token),
-        None,
-        None,
+        outsider_token,
     )
     .await;
     assert_eq!(st, StatusCode::NOT_FOUND, "Org B refused on Org A cards");
@@ -119,15 +107,7 @@ async fn assert_guest_and_cookies_refused(
     alice_cookie: &str,
     batch: &Value,
 ) {
-    let (st, body) = send_sync(
-        base_url,
-        Method::GET,
-        "/library/sync/workspaces",
-        Some(guest_token),
-        None,
-        None,
-    )
-    .await;
+    let (st, body) = get_sync(base_url, "/library/sync/workspaces", guest_token).await;
     assert_eq!(st, StatusCode::OK, "guest workspaces call succeeds");
     let g_ws: LibrarySyncWorkspacesResponse = serde_json::from_slice(&body).expect("guest ws");
     assert!(
@@ -135,13 +115,10 @@ async fn assert_guest_and_cookies_refused(
         "guest never sees guest workspace"
     );
 
-    let (st, _) = send_sync(
+    let (st, _) = get_sync(
         base_url,
-        Method::GET,
         &format!("/w/{TEST_WORKSPACE_ID}/library/sync/cards?q=test"),
-        Some(guest_token),
-        None,
-        None,
+        guest_token,
     )
     .await;
     assert_eq!(st, StatusCode::NOT_FOUND, "guest refused on sync cards");
@@ -394,15 +371,7 @@ async fn assert_workspace_pinning_refused(
 
     assert_pinned_token_blocked_on_owner_sync(&ts.base_url, &pinned_tok.token).await;
 
-    let (st, body) = send_sync(
-        &ts.base_url,
-        Method::GET,
-        "/library/sync/workspaces",
-        Some(&pinned_tok.token),
-        None,
-        None,
-    )
-    .await;
+    let (st, body) = get_sync(&ts.base_url, "/library/sync/workspaces", &pinned_tok.token).await;
     assert_eq!(
         st,
         StatusCode::OK,
@@ -420,13 +389,10 @@ async fn assert_workspace_pinning_refused(
         "pinned token reports its pin"
     );
 
-    let (st, _) = send_sync(
+    let (st, _) = get_sync(
         &ts.base_url,
-        Method::GET,
         &format!("/w/{TEST_WORKSPACE_ID}/library/sync/cards?q=test"),
-        Some(&pinned_tok.token),
-        None,
-        None,
+        &pinned_tok.token,
     )
     .await;
     assert_eq!(
@@ -435,13 +401,10 @@ async fn assert_workspace_pinning_refused(
         "pinned token allowed on pinned ws cards"
     );
 
-    let (st, _) = send_sync(
+    let (st, _) = get_sync(
         &ts.base_url,
-        Method::GET,
         &format!("/w/{ws_a2_id}/library/sync/cards?q=test"),
-        Some(&pinned_tok.token),
-        None,
-        None,
+        &pinned_tok.token,
     )
     .await;
     assert_eq!(
@@ -450,13 +413,10 @@ async fn assert_workspace_pinning_refused(
         "pinned token refused on other ws cards"
     );
 
-    let (st, body) = send_sync(
+    let (st, body) = get_sync(
         &ts.base_url,
-        Method::GET,
         "/library/sync/items?libraryId=users/1",
-        Some(alice_unpinned_token),
-        None,
-        None,
+        alice_unpinned_token,
     )
     .await;
     assert_eq!(st, StatusCode::OK, "unpinned token reads intact items");
