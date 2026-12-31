@@ -85,6 +85,9 @@ export class Router {
   /** Records the active signed-in user ID for history-state ownership checks. */
   setActiveUser(userId: string | undefined): void {
     this.#activeUserId = userId;
+    // `/today?ws=` asks for its workspace as a stamped entry does (`restorableWorkspace`).
+    const asked = this.route.kind === 'todayHub' ? this.route.workspaceId : undefined;
+    if (asked && userId) this.rememberHistoryWorkspace(asked, userId);
   }
 
   /** Subscribes to new `#token` arrivals on the active auth screen (`popstate` / `hashchange`). */
@@ -314,6 +317,10 @@ export class Router {
     this.#applySnapshot(
       routeHistory.transitionRouteHistoryState(previous, next, before, this.#activeUserId, options),
     );
+    if (next.kind === 'todayHub' && next.workspaceId) {
+      this.historyWorkspaceId = next.workspaceId;
+      this.historyWorkspaceUserId = this.#activeUserId;
+    }
     if (this.#memory) {
       this.route = next;
       return;

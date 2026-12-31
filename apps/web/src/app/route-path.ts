@@ -30,7 +30,7 @@ export type Route =
   | { readonly kind: 'org'; readonly orgId: string }
   | { readonly kind: 'operatorAdmin' }
   | { readonly kind: 'meTime' }
-  | { readonly kind: 'todayHub' }
+  | { readonly kind: 'todayHub'; readonly workspaceId?: string }
   | {
       readonly kind: 'shared';
       readonly boardId: string;
@@ -168,9 +168,9 @@ export function isSharedRoute(route: Route): boolean {
   return route.kind === 'shared' || (route.kind === 'unknown' && route.shared === true);
 }
 
-/** The workspace `route` is scoped to, if any. */
+/** The workspace `route` is scoped to, if any; `/today?ws=` only asks for one (`Router`). */
 export function workspaceIdOf(route: Route): string | undefined {
-  return 'workspaceId' in route ? route.workspaceId : undefined;
+  return 'workspaceId' in route && route.kind !== 'todayHub' ? route.workspaceId : undefined;
 }
 
 /** The board, wiki, diary or course `route` shows. */
@@ -198,6 +198,10 @@ export function shownContainerId(route: Route): string | undefined {
 export function cardIdOf(route: Route): string | undefined {
   return route.kind === 'board' || route.kind === 'shared' ? route.cardId : undefined;
 }
+
+/** The hub of today, asked for in the workspace `ws` where that can be an identifier at all. */
+const todayRoute = (ws: string | null | undefined): Route =>
+  ws && /^[\w-]{1,128}$/u.test(ws) ? { kind: 'todayHub', workspaceId: ws } : { kind: 'todayHub' };
 
 /** The part of a route on a board: a view of it, and a card only on a view. */
 function onBoard(boardId: string, viewId: string | undefined, cardId: string | undefined) {
@@ -236,6 +240,7 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
   if (segments.length === 0) return NOWHERE;
   const path = pathOf(segments);
   const alone = STANDALONE.find((kind) => ALONE[kind] === path);
+  if (alone === 'todayHub') return todayRoute(new URLSearchParams(search).get('ws'));
   if (alone) return { kind: alone };
   const token = tokenRoute(segments);
   if (token) return token;
@@ -257,6 +262,7 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
 export function settled(target: RouteTarget): Route {
   const route = target as RouteFields;
   const alone = STANDALONE.find((kind) => route.kind === kind || route[kind]);
+  if (alone === 'todayHub') return todayRoute(route.workspaceId);
   if (alone) return { kind: alone };
   if (route.formToken) return { kind: 'form', formToken: route.formToken };
   if (route.bookToken) return { kind: 'book', bookToken: route.bookToken };
@@ -411,6 +417,8 @@ function addressOf(
     case 'migrate':
     case 'library':
       return under(next.kind);
+    case 'todayHub':
+      return ALONE.todayHub + (next.workspaceId ? `?ws=${next.workspaceId}` : '');
     default:
       return ALONE[next.kind];
   }
