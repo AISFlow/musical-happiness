@@ -8,9 +8,9 @@ use super::{ask, close, limits, opened, paragraphs, refuse_as_too_large, take};
 
 /// Verifies lazy snapshot cadence (`SNAPSHOT_SINCE_GAP`) and bounded rollback: live fast-path
 /// takes defer `last_state` encoding until `SNAPSHOT_SINCE_GAP` entries accumulate, a first
-/// `Dirty` refusal replays only the short tail and caches `last_state` (`snapshot_since_start ==
-/// since.len()`), a second `Dirty` refusal restores in O(1), and `Request::State` encodes on
-/// demand and settles cleanly.
+/// `Dirty` refusal replays only the short tail and rebases onto the settled state (`since`
+/// cleared, no `last_state`), a second `Dirty` refusal restores from that base in O(1), and
+/// `Request::State` encodes on demand and settles cleanly.
 #[test]
 fn lazy_snapshot_and_repeated_dirty_refusals_preserve_exact_state_and_held_bytes() {
     let mut worker = Worker::new(limits(4096, 64 * 1024, 1, 1 << 20));
@@ -73,7 +73,7 @@ fn lazy_snapshot_and_repeated_dirty_refusals_preserve_exact_state_and_held_bytes
 }
 
 /// Verifies `Held::base` is released (`capacity == 0`) as soon as `last_state` is taken,
-/// and O(1) rollback + re-snapshotting work with an empty `base`.
+/// and O(1) rollback works with an empty `base`.
 #[test]
 fn snapshot_releases_base_and_rollback_works_without_base() {
     let mut worker = Worker::new(limits(16 * 1024, 8 * 1024 * 1024, 2, 16 * 1024 * 1024));

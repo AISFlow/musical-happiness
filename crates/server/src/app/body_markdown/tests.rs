@@ -82,9 +82,6 @@ fn normalized(node: &Value) -> Value {
     node
 }
 
-/// Writes the body in Markdown, reads it back, and asks that it is the same body and
-/// that the Markdown holds all of it; the Markdown, for the test to look at.
-#[track_caller]
 /// The blocks `written` names as what its Markdown does not hold, each by where it is.
 fn named(written: &Written) -> Vec<(&str, ComplexBlockReason)> {
     written
@@ -94,6 +91,9 @@ fn named(written: &Written) -> Vec<(&str, ComplexBlockReason)> {
         .collect()
 }
 
+/// Writes the body in Markdown, reads it back, and asks that it is the same body and
+/// that the Markdown holds all of it; the Markdown, for the test to look at.
+#[track_caller]
 fn check_round_trip(body: &Body) -> String {
     check_round_trip_with(body, &ContainerAttachments::default())
 }
