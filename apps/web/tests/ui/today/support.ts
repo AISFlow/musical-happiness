@@ -1,5 +1,5 @@
 /** A day of the hub of today to test its tools on, over the backend in memory. */
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 
 import { FocusSession } from '$lib/features/today/focus-session.svelte.ts';
 import type { FocusTarget } from '$lib/logic/today-plan-items.ts';
@@ -37,6 +37,34 @@ export function stopClock({ now = NOON_IN_SEOUL, ticks = false } = {}): void {
     now,
     toFake: ticks ? ['Date', 'setInterval', 'clearInterval'] : ['Date'],
   });
+}
+
+/**
+ * The locks a browser has for its tabs, which jsdom has not: one at a time by name, in the order
+ * asked for. `hold` is another tab with one of them; what it gives lets go of it, and waits until
+ * everyone who has asked for one has had it.
+ */
+export function browserLocks() {
+  const last = new Map<string, Promise<unknown>>();
+  const request = vi.fn((name: string, work: () => unknown): Promise<unknown> => {
+    const turn = Promise.allSettled([last.get(name)]).then(work);
+    last.set(name, turn);
+    return turn;
+  });
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+  onTestFinished(() => void Reflect.deleteProperty(navigator, 'locks'));
+  const hold = (name: string): (() => Promise<unknown>) => {
+    let letGo: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    void request(name, () => held);
+    return () => {
+      letGo();
+      return Promise.allSettled(last.values());
+    };
+  };
+  return { request, hold };
 }
 
 /** The first board with a due date, what done is, and the reader's cards, in `zone`. */

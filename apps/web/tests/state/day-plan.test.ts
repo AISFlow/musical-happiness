@@ -1,7 +1,7 @@
 /** The plan of a day while two tabs change it: neither writes over what the other has just kept. */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { DayPlan } from '$lib/features/today/day-plan.svelte.ts';
+import { DayPlan, putIn, type PlanChange } from '$lib/features/today/day-plan.svelte.ts';
 import { calendarDate } from '$lib/logic/dates.ts';
 import {
   blockKey,
@@ -12,7 +12,11 @@ import {
   type TimeBlock,
 } from '$lib/logic/today-time-blocks.ts';
 
+import { browserLocks } from '../ui/today/support.ts';
+import { settle } from './support.ts';
+
 const PLACE = { userId: 'u', workspaceId: 'w', date: calendarDate(2026, 12, 27) };
+const KEY = 'fvoci:day-plan:u:w:2026-12-27';
 
 const block = (refId: string, startMin: number): TimeBlock => ({
   kind: 'card',
@@ -174,5 +178,95 @@ describe('a plan the browser had no room for', () => {
     expect(here.kept).toBe(false);
     expect(planned(here)).toEqual(['paper', 'report']);
     expect(kept()).toEqual(['email']);
+  });
+});
+
+describe('changes made in turn', () => {
+  /** Adds at the first free half hour from nine on, once it is this tab's turn. */
+  const addInTurn = (plan: DayPlan, refId: string): Promise<PlanChange> =>
+    plan.changeInTurn(
+      putIn({ kind: 'card', refId, durationMin: 30 }, (blocks) => freeStart(blocks, 30, 540)),
+    );
+  const full = (): never => {
+    throw new DOMException('full', 'QuotaExceededError');
+  };
+
+  it.each([
+    ['the browser has locks', () => browserLocks()],
+    ['it has none, as over HTTP', () => undefined],
+    [
+      'it refuses them, as with its storage blocked',
+      () => browserLocks().request.mockRejectedValue(new DOMException('no', 'SecurityError')),
+    ],
+  ])('keep what two tabs add at once where %s, in the order asked for', async (_, prepare) => {
+    prepare();
+    const [here, there] = [new DayPlan(PLACE), new DayPlan(PLACE)];
+    const asked = ['a', 'b', 'c', 'd'].map((id, at) => addInTurn(at % 2 ? there : here, id));
+    expect(await Promise.all(asked)).toEqual(['kept', 'kept', 'kept', 'kept']);
+    const starts = new DayPlan(PLACE).blocks.map(({ refId, startMin }) => [refId, startMin]);
+    expect(starts).toEqual([
+      ['a', 540],
+      ['b', 570],
+      ['c', 600],
+      ['d', 630],
+    ]);
+  });
+
+  it('wait for the tab whose turn it is, and are made to what that one has kept', async () => {
+    const letGo = browserLocks().hold(KEY);
+    const here = new DayPlan(PLACE);
+    const edit = vi.fn((blocks: readonly TimeBlock[]) => placeBlock(blocks, block('email', 600)));
+    const made = here.changeInTurn(edit);
+    await settle();
+    expect(edit).not.toHaveBeenCalled();
+    add(new DayPlan(PLACE), 'paper', 540);
+    await letGo();
+    expect(await made).toBe('kept');
+    expect(edit).toHaveBeenCalledOnce();
+    expect(kept()).toEqual(['paper', 'email']);
+  });
+
+  it('hold their turn until the other tabs can read what was kept, and no longer for nothing', async () => {
+    const { request } = browserLocks();
+    // Each tab reads a copy of the storage that is some milliseconds behind, as Safari's is.
+    let copy: string | null = null;
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => copy);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation((_key, text) => {
+      setTimeout(() => (copy = text), 10);
+    });
+    const [here, there] = [new DayPlan(PLACE), new DayPlan(PLACE)];
+    await Promise.all([addInTurn(here, 'paper'), addInTurn(there, 'email')]);
+    expect(planned(there)).toEqual(['paper', 'email']);
+    await request.mock.results.at(-1)?.value;
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    expect(await here.changeInTurn((blocks) => blocks)).toBe('same');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ['is full', () => vi.spyOn(Storage.prototype, 'setItem').mockImplementation(full)],
+    ['lets nothing be read', () => vi.spyOn(Storage.prototype, 'getItem').mockImplementation(full)],
+  ])('are not made where the browser %s, and are once it is not', async (_, prepare) => {
+    const here = new DayPlan(PLACE);
+    expect(await addInTurn(here, 'paper')).toBe('kept');
+    const before = here.blocks;
+    const refusing = prepare();
+    expect(await addInTurn(here, 'email')).toBe('refused');
+    expect([here.blocks, here.kept]).toEqual([before, true]);
+    refusing.mockRestore();
+    expect(kept()).toEqual(['paper']);
+    expect(await addInTurn(here, 'email')).toBe('kept');
+    expect(kept()).toEqual(['paper', 'email']);
+  });
+
+  it('fail alone: the next one is made', async () => {
+    const here = new DayPlan(PLACE);
+    const broken = here.changeInTurn(() => {
+      throw new Error('a bug');
+    });
+    const next = addInTurn(here, 'paper');
+    await expect(broken).rejects.toThrow('a bug');
+    expect([await next, kept()]).toEqual(['kept', ['paper']]);
   });
 });

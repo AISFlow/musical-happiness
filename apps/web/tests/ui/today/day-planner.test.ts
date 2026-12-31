@@ -1,8 +1,8 @@
 /**
  * The plan of the day on the hub of today: opened from its button, filled from
  * today's list, changed on its rows, kept in this browser for one reader,
- * workspace and day, the same in every tab, and still there for the visit
- * where the browser keeps nothing.
+ * workspace and day, the same in every tab, and as it was where the browser
+ * does not keep a change.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,7 +12,8 @@ import TodayTools from '$lib/features/today/TodayTools.svelte';
 import { keptPlan, type TimeBlock } from '$lib/logic/today-time-blocks.ts';
 import { isOwnSpace, type AccountToday } from '$lib/state/backend.ts';
 
-import { makeToday, stopClock, type TodayMade } from './support.ts';
+import { settle } from '../../state/support.ts';
+import { browserLocks, makeToday, stopClock, type TodayMade } from './support.ts';
 
 beforeEach(() => {
   localStorage.clear();
@@ -49,10 +50,17 @@ const rows = (): string[] =>
     return `${title} ${start.selectedOptions[0]?.textContent.trim() ?? ''}`;
   });
 
+/** Presses what changes the plan, and waits for its turn to have come. */
+const press = async (button: HTMLElement): Promise<void> => {
+  await fireEvent.click(button);
+  await settle();
+};
 const add = (title: string) =>
-  fireEvent.click(screen.getByRole('button', { name: `Add ${title} to the plan` }));
-const choose = (field: HTMLElement, value: string) =>
-  fireEvent.change(field, { target: { value } });
+  press(screen.getByRole('button', { name: `Add ${title} to the plan` }));
+const choose = async (field: HTMLElement, value: string): Promise<void> => {
+  await fireEvent.change(field, { target: { value } });
+  await settle();
+};
 
 describe('the plan of the day', () => {
   it('stays closed until it is wanted, and opens by itself on a day that has one', async () => {
@@ -91,7 +99,7 @@ describe('the plan of the day', () => {
     await add('Paper');
     await add('Email');
     expect(rows()).toEqual(['Paper 12:00 PM', 'Email 12:30 PM']);
-    await fireEvent.click(screen.getByRole('button', { name: 'Move Email earlier' }));
+    await press(screen.getByRole('button', { name: 'Move Email earlier' }));
     expect(rows()).toEqual(['Email 12:00 PM', 'Paper 12:30 PM']);
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Move Email earlier' })).toHaveFocus();
@@ -105,7 +113,7 @@ describe('the plan of the day', () => {
       expect(screen.getByRole('combobox', { name: 'Start time of Email' })).toHaveFocus();
     });
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Take Email off the plan' }));
+    await press(screen.getByRole('button', { name: 'Take Email off the plan' }));
     expect(rows()).toEqual(['Paper 12:30 PM']);
     expect(screen.getByRole('button', { name: 'Add Email to the plan' })).toBeInTheDocument();
   });
@@ -119,7 +127,7 @@ describe('the plan of the day', () => {
     expect(said).toEqual(['Overlaps Email', 'Overlaps Paper']);
     const email = screen.getAllByTestId('plan-block')[1];
     if (!email) throw new Error('the second block is not shown');
-    await fireEvent.click(within(email).getByTestId('plan-settle'));
+    await press(within(email).getByTestId('plan-settle'));
     expect(rows()).toEqual(['Paper 12:00 PM', 'Email 1:00 PM']);
     expect(screen.queryByTestId('plan-overlap')).toBeNull();
   });
@@ -147,7 +155,7 @@ describe('the plan of the day', () => {
     }
     const [settle] = screen.getAllByTestId('plan-settle');
     if (!settle) throw new Error('nothing overlaps');
-    await fireEvent.click(settle);
+    await press(settle);
     expect(rows()).toEqual(before);
     expect(screen.getByTestId('plan-said')).toHaveTextContent('stays where it is');
   });
@@ -195,15 +203,67 @@ describe('the plan of the day', () => {
     expect(localStorage.getItem(keyOf(made, '2026-12-26'))).toBe('{}');
   });
 
-  it('keeps the plan for the visit where the browser is full, and says so', async () => {
-    const made = await planning();
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new DOMException('full', 'QuotaExceededError');
-    });
+  it('stays as it was where the browser is full, and says so until a change is kept', async () => {
+    await planning();
     await add('Paper');
-    expect(screen.getByTestId('plan-not-kept')).toBeInTheDocument();
-    window.dispatchEvent(new StorageEvent('storage', { key: keyOf(made) }));
-    expect(rows()).toEqual(['Paper 12:00 PM']);
+    const fill = () =>
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('full', 'QuotaExceededError');
+      });
+    const stays = (there: string[]): void => {
+      expect(rows()).toEqual(there);
+      expect(screen.getByTestId('plan-refused')).toHaveTextContent('your plan is as it was before');
+      expect(screen.getByTestId('plan-said').textContent).toBe('');
+    };
+    const full = fill();
+    await add('Email');
+    stays(['Paper 12:00 PM']);
+    full.mockRestore();
+    await add('Email');
+    expect(screen.queryByTestId('plan-refused')).toBeNull();
+    fill();
+    // Nor does the field go on showing a time that was not taken.
+    await choose(screen.getByRole('combobox', { name: 'Start time of Email' }), String(9 * 60));
+    stays(['Paper 12:00 PM', 'Email 12:30 PM']);
+    await press(screen.getByRole('button', { name: 'Take Email off the plan' }));
+    stays(['Paper 12:00 PM', 'Email 12:30 PM']);
+  });
+
+  it('waits for its turn while another tab changes the plan, and loses nothing of either', async () => {
+    const locks = browserLocks();
+    const made = await planning();
+    const letGo = locks.hold(keyOf(made));
+    await add('Email');
+    expect(rows()).toEqual([]);
+    const block: TimeBlock = {
+      ...{ kind: 'card', refId: made.paper.id },
+      ...{ startMin: 12 * 60, durationMin: 60 },
+    };
+    localStorage.setItem(keyOf(made), JSON.stringify(keptPlan([block])));
+    await letGo();
+    await settle();
+    expect(rows()).toEqual(['Paper 12:00 PM', 'Email 1:00 PM']);
+    expect(screen.getByTestId('plan-said')).toHaveTextContent('Email added at 1:00 PM');
+  });
+
+  it('says nothing of a change once the plan of another workspace is shown in its place', async () => {
+    const locks = browserLocks();
+    const made = await planning();
+    const { workspace } = made;
+    await add('Paper');
+    const letGo = locks.hold(keyOf(made));
+    await press(screen.getByRole('button', { name: 'Take Paper off the plan' }));
+    workspace.info = workspace.workspaces.find(isOwnSpace);
+    await settle();
+    const focused = document.activeElement;
+    await letGo();
+    await settle();
+    expect(screen.getByTestId('day-planner')).toBeInTheDocument();
+    expect([rows(), screen.getByTestId('plan-said').textContent]).toEqual([[], '']);
+    expect(focused).toHaveFocus();
+    // It is made to the plan it was asked of, and to no other.
+    const plans = Object.keys(localStorage).filter((key) => key.startsWith('fvoci:day-plan:'));
+    expect(plans).toEqual([]);
   });
 
   /** Today's list as it is read, but for what it says of there being more. */

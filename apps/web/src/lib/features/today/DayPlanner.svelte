@@ -3,7 +3,8 @@
   the workspace put into blocks of time between 06:00 and 23:00, in the morning,
   the afternoon and the evening. A thing is added at the next free time, now or
   later (a meeting at its own), and its time, its length and its place among
-  the others are changed on its row. Two that share time are said to.
+  the others are changed on its row. Two that share time are said to. A change the
+  browser does not keep is not made, and that is said.
 
   The plan is the reader's own and stays in this browser (`day-plan.svelte.ts`).
 -->
@@ -38,7 +39,7 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import type { DayPlan } from './day-plan.svelte.ts';
+  import { putIn, type DayPlan, type PlanChange } from './day-plan.svelte.ts';
   import { itemTitle, kindName, minutesText, partName, SELECT_CLASS } from './plan-text.ts';
   import PlanBlockRow, { type PlanControl } from './PlanBlockRow.svelte';
   import type { TodayItems } from './today-items.svelte.ts';
@@ -59,8 +60,11 @@
   let now = $state(Date.now());
   /** Where the next thing added goes: the next free time, or one of a part of the day. */
   let into = $state<DayPart | 'next'>('next');
-  /** What the last change came to, for a screen reader. */
-  let said = $state('');
+  const nothingOf = (_plan: DayPlan): string => '';
+  /** What the last change of the plan shown came to, for a screen reader. */
+  let said = $derived(nothingOf(plan));
+  /** The plan whose last change the browser did not keep. */
+  let refused = $state.raw<DayPlan>();
 
   $effect(() => {
     const clock = setInterval(() => {
@@ -130,40 +134,59 @@
     return items.listed(block.kind) === 'loading' ? m.app_loading() : kindName(block.kind);
   }
 
-  function add(item: PlanItem): void {
+  /**
+   * Makes a change in its turn among the tabs. Undefined where the plan shown by then is of
+   * another day or workspace: nothing is said there of this one, and no focus is moved.
+   */
+  async function make(
+    change: (blocks: readonly TimeBlock[]) => readonly TimeBlock[],
+  ): Promise<PlanChange | undefined> {
+    const at = plan;
+    const came = await at.changeInTurn(change);
+    if (plan !== at) return undefined;
+    refused = came === 'refused' ? at : undefined;
+    if (came === 'refused') said = '';
+    return came;
+  }
+
+  async function add(item: PlanItem): Promise<void> {
     const title = itemTitle(item);
-    const startMin = plan.add(item, (blocks) => startFor(item, blocks));
-    said =
-      startMin === undefined
-        ? m.today_plan_no_room({ title })
-        : m.today_plan_added({ title, time: timeText(startMin) });
+    const came = await make(putIn(item, (blocks) => startFor(item, blocks)));
+    const startMin = plan.startOf(item);
+    if (came === 'kept' && startMin !== undefined)
+      said = m.today_plan_added({ title, time: timeText(startMin) });
+    else if (came === 'same') said = m.today_plan_no_room({ title });
   }
 
   /**
    * Changes the plan at a control of a block's row, and leaves the focus on it: the row may
-   * have gone to another place, or to another part of the day, where it is drawn anew.
+   * have gone to another place, or to another part of the day, where it is drawn anew. Whether
+   * the plan has the change.
    */
   async function edit(
     key: string,
     control: PlanControl,
     change: (blocks: readonly TimeBlock[]) => readonly TimeBlock[],
-  ): Promise<void> {
-    const before = plan.blocks;
-    plan.change(change);
+  ): Promise<boolean> {
+    const came = await make(change);
+    if (!came) return false;
     const title = titleOf(key);
     const block = plan.blocks.find((one) => blockKey(one) === key);
-    if (plan.blocks === before) said = m.today_plan_stays({ title });
-    else if (block) said = m.today_plan_moved({ title, time: timeText(block.startMin) });
+    if (came === 'same') said = m.today_plan_stays({ title });
+    else if (came === 'kept' && block)
+      said = m.today_plan_moved({ title, time: timeText(block.startMin) });
     await tick();
     const row = Array.from(root?.querySelectorAll<HTMLElement>('[data-plan-key]') ?? []).find(
       (one) => one.dataset.planKey === key,
     );
     row?.querySelector<HTMLElement>(`[data-control="${control}"]`)?.focus();
+    return came === 'kept';
   }
 
   async function remove(key: string): Promise<void> {
-    said = m.today_plan_removed({ title: titleOf(key) });
-    plan.change((blocks) => removeBlock(blocks, key));
+    const title = titleOf(key);
+    if ((await make((blocks) => removeBlock(blocks, key))) !== 'kept') return;
+    said = m.today_plan_removed({ title });
     await tick();
     root?.querySelector<HTMLElement>('h3')?.focus();
   }
@@ -195,9 +218,9 @@
       {m.today_plan_over({ over: minutesText(totals.overMin) })}
     </p>
   {/if}
-  {#if !plan.kept}
-    <p class="text-xs text-destructive" role="alert" data-testid="plan-not-kept">
-      {m.today_plan_not_kept()}
+  {#if refused === plan}
+    <p class="text-xs text-destructive" role="alert" data-testid="plan-refused">
+      {m.today_plan_not_saved()}
     </p>
   {/if}
   <p class="sr-only" role="status" data-testid="plan-said">{said}</p>
@@ -236,7 +259,7 @@
                   {starts}
                   {timeText}
                   onChange={(control: PlanControl, change: Partial<TimeBlock>) =>
-                    void edit(key, control, (all) => changeBlock(all, key, change))}
+                    edit(key, control, (all) => changeBlock(all, key, change))}
                   onSwap={(control: PlanControl, direction: -1 | 1) =>
                     void edit(key, control, (all) => swapBlock(all, key, direction))}
                   onSettle={() => {
@@ -298,9 +321,7 @@
                 title={room ? undefined : m.today_plan_no_room({ title })}
                 aria-label={m.today_plan_add({ title })}
                 data-testid="plan-add"
-                onclick={() => {
-                  add(item);
-                }}
+                onclick={() => void add(item)}
               >
                 <PlusIcon class="size-4" aria-hidden="true" />
                 {minutesText(item.durationMin)}
