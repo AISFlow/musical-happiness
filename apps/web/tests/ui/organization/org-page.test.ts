@@ -80,7 +80,7 @@ function sampleUsage(memberCount: number): OrgUsage {
 }
 
 /** The organization `o1` of a server that has nothing else, but for the `parts` a test gives it. */
-function apiOf(parts: object): Organizations {
+function apiOf(parts: Partial<Record<keyof Organizations, unknown>>): Organizations {
   return {
     organization: () =>
       Promise.resolve({ id: 'o1', name: 'Acme', publicLinks: true, defaultWorkspaceId: 'w1' }),

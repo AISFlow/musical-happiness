@@ -43,6 +43,7 @@ const minute = (group = 'Time'): HTMLSelectElement =>
   within(times(group)).getByRole('combobox', { name: 'Minute' });
 const period = (group = 'Time'): HTMLSelectElement =>
   within(times(group)).getByRole('combobox', { name: 'AM or PM' });
+
 /** A range of days, from the 5th of March 2026 to the 9th. */
 const FIVE_DAYS = { from: '2026-03-05', to: '2026-03-09' };
 

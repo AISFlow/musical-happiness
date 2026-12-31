@@ -270,8 +270,8 @@ describe('Gantt Auto-shift rollback and concurrent edits', () => {
       const dc = shifting(built);
       drag(dc, 'a', 15, 17);
       await written(dc);
-      expect(dues(built, 'ab')).toEqual([A, nov(from, to)]);
-      expect(built.undo.canUndo).toBe(false);
+      expect(dues(built, 'ab'), `b moved to ${from}..${to}`).toEqual([A, nov(from, to)]);
+      expect(built.undo.canUndo, `b moved to ${from}..${to}`).toBe(false);
     }
   });
 

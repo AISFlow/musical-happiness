@@ -131,8 +131,8 @@ test.describe('document studio: what is kept', () => {
     await openStudio(page, studioPath(workspaceId, boardId, fileId));
     await expect(page.getByTestId('studio-draft-offer')).toBeVisible();
     await page.getByTestId('studio-mode-edit').click();
-    // The clock is the test's from here: the time after which a change is kept (`DRAFT_DELAY`,
-    // half a second) passes, and more, as the test says so.
+    // The clock is the test's from here: `runFor` takes it at once past the time after which a
+    // change is kept (`DRAFT_DELAY`, half a second), and more.
     await page.clock.install();
     await page.getByTestId('studio-text-field').fill('# Offer\n\nx\n');
     await page.clock.runFor(800);
