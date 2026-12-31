@@ -14,7 +14,7 @@ export class ArrowDrag {
   readonly #root: () => Element | undefined;
   /** The element shown at a place, made or painted; `hit` is what lies topmost there. */
   readonly #shownAt: (place: Place, hit: Element) => string | undefined;
-  /** The pointer pressed on a handle last. */
+  /** The pointer pressed on a handle last, until it is lifted. */
   #by: number | undefined;
   /** What Svelte Flow joined, until it says in its next call whether by a drag or by clicks. */
   #joined: Connection | undefined;
@@ -32,7 +32,14 @@ export class ArrowDrag {
   pressed({ pointerId, target }: PointerEvent): void {
     const onHandle = target instanceof Element && target.closest('.svelte-flow__handle');
     this.#by = onHandle ? pointerId : undefined;
+    if (onHandle) window.addEventListener('pointerup', this.#lifted, true);
   }
+
+  /** A press that began no arrow is told of nowhere else: once lifted, none of it can be cancelled. */
+  readonly #lifted = ({ pointerId }: PointerEvent): void => {
+    if (pointerId === this.#by) this.#by = undefined;
+    if (this.#by === undefined) window.removeEventListener('pointerup', this.#lifted, true);
+  };
 
   readonly #clicked = (): void => {
     const joined = this.#joined;
