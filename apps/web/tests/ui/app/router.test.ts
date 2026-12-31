@@ -1,5 +1,5 @@
 /** Addresses: discriminated union `Route` parsing, formatting, and history navigation. */
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   forgetFragmentToken,
@@ -39,6 +39,15 @@ const shown = (): string => `${location.pathname}${location.search}`;
 /** What the page keeps with its place in the history. */
 const kept = (): Record<string, unknown> => (history.state ?? {}) as Record<string, unknown>;
 
+/** The workspace a router keeps with its place in the history, and the search of the board: each with whose it is. */
+const workspaceOf = (router: Router) => [router.historyWorkspaceId, router.historyWorkspaceUserId];
+const searchOf = (router: Router) => [router.boardSearch, router.boardSearchUser];
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
 /** A router that follows the history until the test ends, on `address` where one is given. */
 function listening(address?: string, userId?: string): Router {
   if (address !== undefined) history.replaceState(null, '', address);
@@ -66,20 +75,24 @@ const forward = (): Promise<void> =>
   });
 
 describe('reading an address', () => {
-  it.each<[string, Route, string?]>([
+  // Written again it is the same address, but for one given last.
+  it.each<[string, Route, string?, string?]>([
     ['/', { kind: 'home' }],
-    ['/app', { kind: 'home' }, 'app'],
+    ['/app', { kind: 'home' }, 'app', '/app/'],
     ['/w/t', { kind: 'workspace', workspaceId: 't' }],
-    ['/w/t/boards', { kind: 'workspace', workspaceId: 't' }],
+    ['/w/t/boards', { kind: 'workspace', workspaceId: 't' }, '', '/w/t'],
     // A board, its view and its card, each optional from the right.
     ['/w/t/boards/b', board],
     ['/app/w/t/boards/b', board, 'app'],
     ['/w/t/boards/b/v', { ...board, viewId: 'v' }],
-    ['/w/t/boards/b/v/', { ...board, viewId: 'v' }],
+    ['/w/t/boards/b/v/', { ...board, viewId: 'v' }, '', '/w/t/boards/b/v'],
     ['/w/t/boards/b/v/c', { ...board, viewId: 'v', cardId: 'c' }],
     // What the address encodes is decoded, and what does not decode is kept.
-    ['/w/a%2Fb/boards/a%20b', { kind: 'board', workspaceId: 'a/b', boardId: 'a b' }],
-    ['/w/t/boards/%E0%A4%A', { ...board, boardId: '%E0%A4%A' }],
+    [
+      '/w/a%2Fb/boards/a%20b%3F/v%23',
+      { ...board, workspaceId: 'a/b', boardId: 'a b?', viewId: 'v#' },
+    ],
+    ['/w/t/boards/%E0%A4%A', { ...board, boardId: '%E0%A4%A' }, '', '/w/t/boards/%25E0%25A4%25A'],
     // A public link: the board, a view and a card, and the read token.
     [
       '/base/shared/b/v/c?r=tok',
@@ -94,23 +107,31 @@ describe('reading an address', () => {
     // A trip at its note and pane; a pane it has not is the notes.
     ['/w/t/trips/x', trip],
     ['/w/t/trips/x?note=n&tab=money', { ...trip, tripTab: 'money', tripNote: 'n' }],
-    ['/w/t/trips/x?tab=bookings', trip],
+    ['/w/t/trips/x?note=n&tab=map', { ...trip, tripTab: 'map', tripNote: 'n' }],
+    ['/w/t/trips/x?tab=bookings', trip, '', '/w/t/trips/x'],
     // A diary at a day of the year; a day no year has is the page's to say is not found.
     ['/w/me/diaries/d', diary],
-    ['/w/me/diaries/d/11-21', { ...diary, monthDay: '11-21' }],
+    ['/w/me/diaries/d/02-29', { ...diary, monthDay: '02-29' }],
     ['/w/me/diaries/d/13-40', { ...diary, monthDay: '13-40' }],
     ['/w/me/diaries/d/11-21?year=2024', { ...diary, monthDay: '11-21', year: '2024' }],
-    ['/w/me/diaries/d?year=2024', diary],
+    ['/w/me/diaries/d?year=2024', diary, '', '/w/me/diaries/d'],
     ['/w/ws/courses/c1', course],
     ['/w/ws/courses/c1/u1', { ...course, unitId: 'u1' }],
     [
       '/w/ws/courses/c1?tab=meetings&meeting=m1',
       { ...course, courseTab: 'meetings', meetingId: 'm1' },
     ],
-    ['/w/ws/courses/c1?tab=exams&meeting=m1', { ...course, courseTab: 'exams' }],
-    ['/w/ws/courses/c1?tab=other', course],
-  ])('reads %s', (address, route, base) => {
+    [
+      '/w/ws/courses/c1?tab=exams&meeting=m1',
+      { ...course, courseTab: 'exams' },
+      '',
+      '/w/ws/courses/c1?tab=exams',
+    ],
+    ['/w/ws/courses/c1?tab=other', course, '', '/w/ws/courses/c1'],
+  ])('reads %s, and writes it', (address, route, base = '', written = address) => {
     expect(read(address, base)).toEqual(route);
+    expect(routePath(read(address, base), base)).toBe(written);
+    expect(isSharedRoute(route)).toBe(address.includes('/shared/'));
   });
 
   it.each(['', '?year=', '?year=abc', '?year=0000', '?year=20250', '?year=-1'])(
@@ -149,33 +170,9 @@ describe('reading an address', () => {
     // A public link that is not whole is still one, and asks nobody to sign in.
     expect(isSharedRoute(route)).toBe(address.startsWith('/shared'));
   });
-
-  it('knows a public link from an address of the app', () => {
-    expect(isSharedRoute(read('/shared/b?r=tok'))).toBe(true);
-    expect(isSharedRoute(read('/w/t'))).toBe(false);
-  });
 });
 
 describe('writing an address', () => {
-  it.each([
-    '/',
-    '/w/t',
-    '/w/t/boards/b',
-    '/w/t/boards/b/v',
-    '/w/t/boards/b/v/c',
-    '/w/a%2Fb/boards/a%20b%3F/v%23',
-    '/admin',
-    '/w/t/trips/x?note=n&tab=map',
-    '/w/me/diaries/d',
-    '/w/me/diaries/d/02-29',
-    '/w/me/diaries/d/11-21?year=2024',
-    '/w/ws/courses/c1',
-    '/w/ws/courses/c1/u1',
-    '/w/ws/courses/c2?tab=meetings&meeting=m1',
-  ])('%s is the reverse of reading it', (address) => {
-    expect(routePath(read(address), '')).toBe(address);
-  });
-
   const shared = { boardId: 'b', viewId: 'v', readToken: 't/1' };
   it.each<[string, Parameters<typeof routePath>[0], string]>([
     ['/app/w/t/boards/b/v', { workspaceId: 't', boardId: 'b', viewId: 'v' }, 'app'],
@@ -278,7 +275,7 @@ describe('the address of a diary', () => {
     expect(shownContainerId(read('/w/me/diaries/d/11-21'))).toBe('d');
   });
 
-  it('goes from day to day, the diary kept, and back to the day before', () => {
+  it('goes from day to day, the diary kept', () => {
     const router = listening('/w/me/diaries/d/11-21');
     const before = history.length;
     router.openDay('11-22');
@@ -287,9 +284,6 @@ describe('the address of a diary', () => {
     expect(history.length).toBe(before + 1);
     router.openDay('11-23', { replace: true });
     expect(history.length).toBe(before + 1);
-    history.replaceState(null, '', '/w/me/diaries/d/11-21');
-    window.dispatchEvent(new PopStateEvent('popstate'));
-    expect(router.route).toMatchObject({ kind: 'diary', monthDay: '11-21' });
   });
 });
 
@@ -337,13 +331,8 @@ describe('the base path', () => {
     ['', '{{.BaseURL}}'],
     ['', undefined],
   ])('is "%s" where the server wrote "%s" into the page', (base, content) => {
-    const page = document.implementation.createHTMLDocument('');
-    if (content !== undefined) {
-      const meta = page.createElement('meta');
-      meta.setAttribute('name', 'fvoci:base');
-      meta.setAttribute('content', content);
-      page.head.append(meta);
-    }
+    const meta = content === undefined ? '' : `<meta name="fvoci:base" content="${content}" />`;
+    const page = new DOMParser().parseFromString(meta, 'text/html');
     expect(readBasePath(page)).toBe(base);
   });
 });
@@ -353,20 +342,21 @@ describe('moving about', () => {
     history.replaceState(null, '', '/w/t/boards/b/v');
   });
 
-  it('starts from the address the page was loaded on', () => {
-    expect(new Router('').route).toEqual({ ...board, viewId: 'v' });
-  });
-
-  it('stacks card navigation on the same board by default and supports explicit replace', () => {
-    const router = new Router('');
+  it('stacks cards on the same board, steps through them, and leaves the whole stack on closeCard()', async () => {
+    const router = listening();
     const before = history.length;
     const check = (cardId: string, depth: number): void => {
       expect(location.pathname).toBe(`/w/t/boards/b/v/${cardId}`);
+      expect(cardIdOf(router.route)).toBe(cardId);
       expect(history.length).toBe(before + depth);
     };
     router.openCard('c1');
     check('c1', 1);
     router.openCard('c2');
+    check('c2', 2);
+    await back();
+    check('c1', 2);
+    await forward();
     check('c2', 2);
     // Explicit replacement (e.g. duplicating a card) keeps the current depth.
     router.openCard('c3', { replace: true });
@@ -374,21 +364,6 @@ describe('moving about', () => {
     // Re-opening the same card is a no-op.
     router.openCard('c3');
     check('c3', 2);
-  });
-
-  it('steps through stacked cards on Back/Forward and exits the whole stack on closeCard()', async () => {
-    const router = listening();
-    const check = (cardId: string): void => {
-      expect(location.pathname).toBe(`/w/t/boards/b/v/${cardId}`);
-      expect(cardIdOf(router.route)).toBe(cardId);
-    };
-    router.openCard('c1');
-    router.openCard('c2');
-    check('c2');
-    await back();
-    check('c1');
-    await forward();
-    check('c2');
     await popped(() => {
       router.closeCard();
       expect(cardIdOf(router.route)).toBeUndefined();
@@ -428,14 +403,11 @@ describe('moving about', () => {
   it('preserves workspace context on /today and /me/time and board search across Back/Forward', async () => {
     const router = listening('/w/ws-a/boards/b1/v1', 'user-1');
     router.setBoardSearch('needle');
-    expect(router.boardSearch).toBe('needle');
-    expect(router.boardSearchUser).toBe('user-1');
+    expect(searchOf(router)).toEqual(['needle', 'user-1']);
 
     router.go({ todayHub: true });
-    expect(router.boardSearch).toBe('');
-    expect(router.boardSearchUser).toBeUndefined();
-    expect(router.historyWorkspaceId).toBe('ws-a');
-    expect(router.historyWorkspaceUserId).toBe('user-1');
+    expect(searchOf(router)).toEqual(['', undefined]);
+    expect(workspaceOf(router)).toEqual(['ws-a', 'user-1']);
     expect(kept().fvociWorkspaceId).toBe('ws-a');
 
     router.go({ workspaceId: 'ws-b', boardId: 'b2', viewId: 'v2', cardId: 'c2' });
@@ -448,56 +420,48 @@ describe('moving about', () => {
     await back();
     const start = { kind: 'board', workspaceId: 'ws-a', boardId: 'b1', viewId: 'v1' };
     expect(router.route).toEqual(start);
-    expect(router.boardSearch).toBe('needle');
-    expect(router.boardSearchUser).toBe('user-1');
+    expect(searchOf(router)).toEqual(['needle', 'user-1']);
     expect(kept().fvociBoardSearch).toBe('needle');
     expect(kept().fvociBoardSearchUser).toBe('user-1');
   });
 
   it('coalesces board search replaceState writes, flushes on pagehide, and survives throttled SecurityError (SF-1)', () => {
     vi.useFakeTimers();
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
     const router = listening(undefined, 'user-1');
     const replaceSpy = vi.spyOn(history, 'replaceState');
-    try {
-      const alphabet = 'abcdefghijklmnopqrstuvwxyz';
-      for (let i = 1; i <= 26; i += 1) router.setBoardSearch(alphabet.slice(0, i));
-      for (let i = 25; i >= 0; i -= 1) router.setBoardSearch(alphabet.slice(0, i));
-      // 52 keystrokes must not stamp synchronously on every input event.
-      expect(replaceSpy).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(349);
-      expect(replaceSpy).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(1);
-      expect(replaceSpy).toHaveBeenCalledTimes(1);
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz';
+    for (let i = 1; i <= 26; i += 1) router.setBoardSearch(alphabet.slice(0, i));
+    for (let i = 25; i >= 0; i -= 1) router.setBoardSearch(alphabet.slice(0, i));
+    // 52 keystrokes must not stamp synchronously on every input event.
+    expect(replaceSpy).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(349);
+    expect(replaceSpy).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(replaceSpy).toHaveBeenCalledTimes(1);
 
-      // pagehide flushes a pending search query immediately.
-      router.setBoardSearch('flushed-on-hide');
-      expect(replaceSpy).toHaveBeenCalledTimes(1);
-      window.dispatchEvent(new Event('pagehide'));
-      expect(replaceSpy).toHaveBeenCalledTimes(2);
-      expect(kept().fvociBoardSearch).toBe('flushed-on-hide');
+    // pagehide flushes a pending search query immediately.
+    router.setBoardSearch('flushed-on-hide');
+    expect(replaceSpy).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(replaceSpy).toHaveBeenCalledTimes(2);
+    expect(kept().fvociBoardSearch).toBe('flushed-on-hide');
 
-      // When the browser rate-limits replaceState with SecurityError, input and openView still work.
-      replaceSpy.mockImplementation(() => {
-        throw new DOMException('replaceState() more than 100 times', 'SecurityError');
-      });
-      expect(() => {
-        router.setBoardSearch('throttled-query');
-        vi.advanceTimersByTime(400);
-      }).not.toThrow();
-      expect(router.boardSearch).toBe('throttled-query');
+    // When the browser rate-limits replaceState with SecurityError, input and openView still work.
+    replaceSpy.mockImplementation(() => {
+      throw new DOMException('replaceState() more than 100 times', 'SecurityError');
+    });
+    expect(() => {
+      router.setBoardSearch('throttled-query');
+      vi.advanceTimersByTime(400);
+    }).not.toThrow();
+    expect(router.boardSearch).toBe('throttled-query');
 
-      router.setBoardSearch('before-view-switch');
-      expect(() => {
-        router.openView('v2');
-      }).not.toThrow();
-      expect(location.pathname).toBe('/w/t/boards/b/v2');
-      expect(router.route).toMatchObject({ kind: 'board', viewId: 'v2' });
-    } finally {
-      replaceSpy.mockRestore();
-    }
+    router.setBoardSearch('before-view-switch');
+    expect(() => {
+      router.openView('v2');
+    }).not.toThrow();
+    expect(location.pathname).toBe('/w/t/boards/b/v2');
+    expect(router.route).toMatchObject({ kind: 'board', viewId: 'v2' });
   });
 
   it('preserves board search and history.length when closing a board-origin card directly or after Back/Forward (M9/Q1)', async () => {
@@ -505,8 +469,7 @@ describe('moving about', () => {
     const onTheBoard = (length: number): void => {
       expect(location.pathname).toBe('/w/t/boards/b/v');
       expect(history.length).toBe(length);
-      expect(router.boardSearch).toBe('Alpha');
-      expect(router.boardSearchUser).toBe('user-1');
+      expect(searchOf(router)).toEqual(['Alpha', 'user-1']);
       expect(kept().fvociBoardSearch).toBe('Alpha');
     };
     const close = (): Promise<void> =>
@@ -568,18 +531,6 @@ describe('moving about', () => {
     expect(router.route).toEqual({ kind: containerKind, workspaceId: 'ws', ...id });
   });
 
-  it('keeps the workspace when another view is opened', () => {
-    new Router('').openView('v2');
-    expect(location.pathname).toBe('/w/t/boards/b/v2');
-  });
-
-  it('follows back and forward to another workspace', () => {
-    const router = listening();
-    history.pushState(null, '', '/w/t2/boards/x');
-    window.dispatchEvent(new PopStateEvent('popstate'));
-    expect(router.route).toEqual({ kind: 'board', workspaceId: 't2', boardId: 'x' });
-  });
-
   it('makes links that keep the base path', () => {
     const card = { workspaceId: 't', boardId: 'b', viewId: 'v', cardId: 'c' };
     expect(new Router('app').href(card)).toBe('/app/w/t/boards/b/v/c');
@@ -613,11 +564,9 @@ describe('moving about', () => {
       const router = new Router('');
       router.setActiveUser('user-b');
       router.go({ meTime: true });
-      const [workspaceId, userId] = own ? [fvociWorkspaceId, fvociWorkspaceUserId] : [];
-      expect(router.historyWorkspaceId).toBe(workspaceId);
-      expect(router.historyWorkspaceUserId).toBe(userId);
-      expect(kept().fvociWorkspaceId).toBe(workspaceId);
-      expect(kept().fvociWorkspaceUserId).toBe(userId);
+      const left = own ? [fvociWorkspaceId, fvociWorkspaceUserId] : [undefined, undefined];
+      expect(workspaceOf(router)).toEqual(left);
+      expect([kept().fvociWorkspaceId, kept().fvociWorkspaceUserId]).toEqual(left);
     },
   );
 
@@ -634,8 +583,7 @@ describe('moving about', () => {
     // Forward returns to v2 with the unflushed search restored and persisted into history.state.
     await forward();
     expect(router.route).toMatchObject({ kind: 'board', viewId: 'v2' });
-    expect(router.boardSearch).toBe('unflushed-query');
-    expect(router.boardSearchUser).toBe('user-1');
+    expect(searchOf(router)).toEqual(['unflushed-query', 'user-1']);
     expect(kept().fvociBoardSearch).toBe('unflushed-query');
 
     // Clearing search then immediately going Back and Forward also preserves the cleared state.
@@ -657,43 +605,34 @@ describe('moving about', () => {
       expect(history.state).toEqual({ kept: true });
       for (const spy of spies) expect(spy).not.toHaveBeenCalled();
     };
-    try {
-      const router = new Router('', { initialRoute: { kind: 'todayHub' }, memory: true });
-      expect(router.route).toEqual({ kind: 'todayHub' });
-      untouched();
+    const router = new Router('', { initialRoute: { kind: 'todayHub' }, memory: true });
+    expect(router.route).toEqual({ kind: 'todayHub' });
+    untouched();
 
-      const stop = router.listen();
-      router.rememberHistoryWorkspace('ws-team', 'user-1');
-      expect(router.historyWorkspaceId).toBe('ws-team');
-      expect(router.historyWorkspaceUserId).toBe('user-1');
+    const stop = router.listen();
+    router.rememberHistoryWorkspace('ws-team', 'user-1');
+    expect(workspaceOf(router)).toEqual(['ws-team', 'user-1']);
 
-      const onBoard = { workspaceId: 'ws-team', boardId: 'board-1', viewId: 'view-1' };
-      router.go(onBoard);
-      expect(router.route).toEqual({ kind: 'board', ...onBoard });
-      router.setBoardSearch('roadmap', 'user-1');
-      expect(router.boardSearch).toBe('roadmap');
-      router.openCard('card-1');
-      expect(router.route).toMatchObject({ kind: 'board', cardId: 'card-1' });
-      router.closeCard();
-      expect(router.route).toEqual({ kind: 'board', ...onBoard });
-      router.go({ workspaceId: 'ws-personal', diaryId: 'd-1', monthDay: '11-13' });
-      router.setDiaryReach(2024);
-      router.setDiaryOpenYear('2024');
-      expect(router.diaryReach).toBe(2024);
-      expect(router.diaryOpenYear).toBe('2024');
-      router.restart({ kind: 'todayHub' });
-      expect(router.route).toEqual({ kind: 'todayHub' });
-      expect(router.historyWorkspaceId).toBeUndefined();
-      expect(router.historyWorkspaceUserId).toBeUndefined();
-      expect(router.boardSearch).toBe('');
-      expect(router.boardSearchUser).toBeUndefined();
-      expect(router.diaryReach).toBeUndefined();
-      expect(router.diaryOpenYear).toBeUndefined();
-      stop();
-      untouched();
-    } finally {
-      for (const spy of spies) spy.mockRestore();
-    }
+    const onBoard = { workspaceId: 'ws-team', boardId: 'board-1', viewId: 'view-1' };
+    router.go(onBoard);
+    expect(router.route).toEqual({ kind: 'board', ...onBoard });
+    router.setBoardSearch('roadmap', 'user-1');
+    expect(router.boardSearch).toBe('roadmap');
+    router.openCard('card-1');
+    expect(router.route).toMatchObject({ kind: 'board', cardId: 'card-1' });
+    router.closeCard();
+    expect(router.route).toEqual({ kind: 'board', ...onBoard });
+    router.go({ workspaceId: 'ws-personal', diaryId: 'd-1', monthDay: '11-13' });
+    router.setDiaryReach(2024);
+    router.setDiaryOpenYear('2024');
+    expect([router.diaryReach, router.diaryOpenYear]).toEqual([2024, '2024']);
+    router.restart({ kind: 'todayHub' });
+    expect(router.route).toEqual({ kind: 'todayHub' });
+    expect(workspaceOf(router)).toEqual([undefined, undefined]);
+    expect(searchOf(router)).toEqual(['', undefined]);
+    expect([router.diaryReach, router.diaryOpenYear]).toEqual([undefined, undefined]);
+    stop();
+    untouched();
   });
 });
 

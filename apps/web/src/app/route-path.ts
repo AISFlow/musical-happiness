@@ -140,6 +140,22 @@ export type RouteTarget = Route | RouteFields;
 
 export const NOWHERE: Route = { kind: 'home' };
 
+/** The screens that stand alone, each at the path of an address of its own. */
+const ALONE = {
+  passwordForgot: '/forgot-password',
+  passwordReset: '/reset-password',
+  emailVerify: '/verify-email',
+  emailConfirm: '/confirm-email',
+  emailRevert: '/revert-email',
+  operatorAdmin: '/admin',
+  meTime: '/me/time',
+  todayHub: '/today',
+} as const;
+const STANDALONE = Object.keys(ALONE) as (keyof typeof ALONE)[];
+
+/** What a workspace has one of, at `/w/{workspace}/{kind}`. */
+const SECTIONS = ['graph', 'my-work', 'catalog', 'routines', 'migrate', 'library'] as const;
+
 /**
  * In the place of a view in an address, where the view is not known (a card
  * of a board that is not open): the page shows the board's first view, as
@@ -154,30 +170,7 @@ export function isSharedRoute(route: Route): boolean {
 
 /** The workspace `route` is scoped to, if any. */
 export function workspaceIdOf(route: Route): string | undefined {
-  switch (route.kind) {
-    case 'workspace':
-    case 'board':
-    case 'wiki':
-    case 'diary':
-    case 'journal':
-    case 'course':
-    case 'trip':
-    case 'learningToday':
-    case 'reviewsToday':
-    case 'studio':
-    case 'graph':
-    case 'my-work':
-    case 'routines':
-    case 'migrate':
-    case 'goals':
-    case 'catalog':
-    case 'workspaceModule':
-    case 'reader':
-    case 'library':
-      return route.workspaceId;
-    default:
-      return undefined;
-  }
+  return 'workspaceId' in route ? route.workspaceId : undefined;
 }
 
 /** The board, wiki, diary or course `route` shows. */
@@ -206,20 +199,18 @@ export function cardIdOf(route: Route): string | undefined {
   return route.kind === 'board' || route.kind === 'shared' ? route.cardId : undefined;
 }
 
+/** The part of a route on a board: a view of it, and a card only on a view. */
+function onBoard(boardId: string, viewId: string | undefined, cardId: string | undefined) {
+  if (!viewId) return { boardId };
+  return cardId ? { boardId, viewId, cardId } : { boardId, viewId };
+}
+
 /** The route of a public link: a board, then a view and a card, and the read token. */
 function sharedRoute(segments: string[], search: string): Route {
   const [boardId, viewId, cardId, ...rest] = segments;
   const readToken = new URLSearchParams(search).get('r');
-  if (boardId === undefined || readToken === null || readToken === '' || rest.length > 0) {
-    return { kind: 'unknown', shared: true };
-  }
-  return {
-    kind: 'shared',
-    boardId,
-    ...(viewId !== undefined ? { viewId } : {}),
-    ...(cardId !== undefined ? { cardId } : {}),
-    readToken,
-  };
+  if (!boardId || !readToken || rest.length > 0) return { kind: 'unknown', shared: true };
+  return { kind: 'shared', ...onBoard(boardId, viewId, cardId), readToken };
 }
 
 /**
@@ -243,30 +234,18 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
       }
     });
   if (segments.length === 0) return NOWHERE;
-  if (segments[0] === 'forgot-password' && segments.length === 1) return { kind: 'passwordForgot' };
-  if (segments[0] === 'reset-password' && segments.length === 1) return { kind: 'passwordReset' };
-  if (segments[0] === 'verify-email' && segments.length === 1) return { kind: 'emailVerify' };
-  if (segments[0] === 'confirm-email' && segments.length === 1) return { kind: 'emailConfirm' };
-  if (segments[0] === 'revert-email' && segments.length === 1) return { kind: 'emailRevert' };
+  const path = pathOf(segments);
+  const alone = STANDALONE.find((kind) => ALONE[kind] === path);
+  if (alone) return { kind: alone };
   const token = tokenRoute(segments);
   if (token) return token;
-  if (segments[0] === 's') return siteRouteOf(segments);
-  if (segments[0] === 'invite') {
-    if (segments.length === 1) return { kind: 'invite' };
-    if (segments.length === 2) return { kind: 'invite', invitation: segments[1] };
-    return { kind: 'unknown' };
+  const [first, second, ...rest] = segments;
+  if (first === 's') return siteRouteOf(segments);
+  if (first === 'shared') return sharedRoute(segments.slice(1), search);
+  if (first === 'invite' && rest.length === 0) {
+    return second ? { kind: 'invite', invitation: second } : { kind: 'invite' };
   }
-  if (segments[0] === 'shared') return sharedRoute(segments.slice(1), search);
-  if (segments[0] === 'org') {
-    return segments.length === 2 ? { kind: 'org', orgId: segments[1] ?? '' } : { kind: 'unknown' };
-  }
-  if (segments[0] === 'admin') {
-    return segments.length === 1 ? { kind: 'operatorAdmin' } : { kind: 'unknown' };
-  }
-  if (segments[0] === 'me' && segments[1] === 'time' && segments.length === 2) {
-    return { kind: 'meTime' };
-  }
-  if (segments[0] === 'today' && segments.length === 1) return { kind: 'todayHub' };
+  if (first === 'org' && second && rest.length === 0) return { kind: 'org', orgId: second };
   return workspaceRoute(segments, search);
 }
 
@@ -277,11 +256,8 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
  */
 export function settled(target: RouteTarget): Route {
   const route = target as RouteFields;
-  if (route.kind === 'passwordForgot' || route.passwordForgot) return { kind: 'passwordForgot' };
-  if (route.kind === 'passwordReset' || route.passwordReset) return { kind: 'passwordReset' };
-  if (route.kind === 'emailVerify' || route.emailVerify) return { kind: 'emailVerify' };
-  if (route.kind === 'emailConfirm' || route.emailConfirm) return { kind: 'emailConfirm' };
-  if (route.kind === 'emailRevert' || route.emailRevert) return { kind: 'emailRevert' };
+  const alone = STANDALONE.find((kind) => route.kind === kind || route[kind]);
+  if (alone) return { kind: alone };
   if (route.formToken) return { kind: 'form', formToken: route.formToken };
   if (route.bookToken) return { kind: 'book', bookToken: route.bookToken };
   if (route.kind === 'site') return target as Route;
@@ -289,21 +265,10 @@ export function settled(target: RouteTarget): Route {
     return route.invitation ? { kind: 'invite', invitation: route.invitation } : { kind: 'invite' };
   }
   if (route.orgId) return { kind: 'org', orgId: route.orgId };
-  if (route.kind === 'operatorAdmin' || route.operatorAdmin) return { kind: 'operatorAdmin' };
-  if (route.kind === 'meTime' || route.meTime) return { kind: 'meTime' };
-  if (route.kind === 'todayHub' || route.todayHub) return { kind: 'todayHub' };
-  const readToken = route.readToken || undefined;
-  if (readToken) {
+  if (route.readToken) {
     if (!route.boardId) return NOWHERE;
-    const viewId = route.viewId || undefined;
-    const cardId = viewId ? route.cardId || undefined : undefined;
-    return {
-      kind: 'shared',
-      boardId: route.boardId,
-      ...(viewId ? { viewId } : {}),
-      ...(cardId ? { cardId } : {}),
-      readToken,
-    };
+    const { boardId, viewId, cardId, readToken } = route;
+    return { kind: 'shared', ...onBoard(boardId, viewId, cardId), readToken };
   }
   const workspaceId = route.workspaceId || undefined;
   if (!workspaceId) return NOWHERE;
@@ -334,16 +299,8 @@ export function settled(target: RouteTarget): Route {
   if (route.kind === 'learningToday' || route.learningToday) {
     return { kind: 'learningToday', workspaceId };
   }
-  if (
-    route.kind === 'graph' ||
-    route.kind === 'my-work' ||
-    route.kind === 'catalog' ||
-    route.kind === 'routines' ||
-    route.kind === 'migrate' ||
-    route.kind === 'library'
-  ) {
-    return { kind: route.kind, workspaceId };
-  }
+  const section = SECTIONS.find((kind) => kind === route.kind);
+  if (section) return { kind: section, workspaceId };
   if (route.kind === 'workspaceModule' && route.slug) {
     return { kind: 'workspaceModule', workspaceId, slug: route.slug };
   }
@@ -356,15 +313,7 @@ export function settled(target: RouteTarget): Route {
     return { kind: 'reader', workspaceId, ...(readerItemId ? { readerItemId } : {}) };
   }
   if (route.boardId) {
-    const viewId = route.viewId || undefined;
-    const cardId = viewId ? route.cardId || undefined : undefined;
-    return {
-      kind: 'board',
-      workspaceId,
-      boardId: route.boardId,
-      ...(viewId ? { viewId } : {}),
-      ...(cardId ? { cardId } : {}),
-    };
+    return { kind: 'board', workspaceId, ...onBoard(route.boardId, route.viewId, route.cardId) };
   }
   return { kind: 'workspace', workspaceId };
 }
@@ -390,105 +339,80 @@ export function placeRoute(container: ContainerPlace): Route {
   }
 }
 
-function encodeParts(parts: readonly (string | undefined)[]): string[] {
-  return parts.filter((part): part is string => part !== undefined).map(encodeURIComponent);
+/** A path of `parts`, those that are there. */
+function pathOf(parts: readonly (string | undefined)[]): string {
+  return `/${parts.flatMap((part) => (part === undefined ? [] : [encodeURIComponent(part)])).join('/')}`;
 }
 
 /** The address of a route, from the root of the site. */
 export function routePath(target: RouteTarget, basePath: string): string {
   const next = settled(target);
-  if (next.kind === 'form' || next.kind === 'book') return tokenPath(next, basePath);
+  switch (next.kind) {
+    case 'form':
+    case 'book':
+      return tokenPath(next, basePath);
+    case 'trip':
+      return tripPath(next, basePath);
+    case 'journal':
+      return journalPath(next, basePath);
+    case 'course':
+      return coursePath(next, basePath);
+    default:
+      return buildUrl(addressOf(next), basePath);
+  }
+}
+
+/** The path of a route under the base path, and its query. */
+function addressOf(
+  next: Exclude<Route, TokenRoute | TripRoute | JournalRoute | CourseRoute>,
+): string {
+  const under = (...parts: (string | undefined)[]): string =>
+    pathOf(['w', workspaceIdOf(next), ...parts]);
   switch (next.kind) {
     case 'home':
     case 'unknown':
-      return buildUrl('/', basePath);
-    case 'passwordForgot':
-      return buildUrl('/forgot-password', basePath);
-    case 'passwordReset':
-      return buildUrl('/reset-password', basePath);
-    case 'emailVerify':
-      return buildUrl('/verify-email', basePath);
-    case 'emailConfirm':
-      return buildUrl('/confirm-email', basePath);
-    case 'emailRevert':
-      return buildUrl('/revert-email', basePath);
+      return '/';
     case 'site':
-      return buildUrl(sitePath(next), basePath);
+      return sitePath(next);
     case 'invite':
-      return buildUrl(
-        next.invitation ? `/invite/${encodeURIComponent(next.invitation)}` : '/invite',
-        basePath,
-      );
+      return pathOf(['invite', next.invitation]);
     case 'org':
-      return buildUrl(`/org/${encodeURIComponent(next.orgId)}`, basePath);
-    case 'operatorAdmin':
-      return buildUrl('/admin', basePath);
-    case 'meTime':
-      return buildUrl('/me/time', basePath);
-    case 'todayHub':
-      return buildUrl('/today', basePath);
-    case 'shared': {
-      const path = ['shared', ...encodeParts([next.boardId, next.viewId, next.cardId])].join('/');
-      return `${buildUrl(`/${path}`, basePath)}?r=${encodeURIComponent(next.readToken)}`;
-    }
+      return pathOf(['org', next.orgId]);
+    case 'shared':
+      return `${pathOf(['shared', next.boardId, next.viewId, next.cardId])}?r=${encodeURIComponent(next.readToken)}`;
     case 'workspace':
-      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}`, basePath);
+      return under();
     case 'reviewsToday':
-    case 'learningToday': {
-      const today = next.kind === 'reviewsToday' ? 'reviews/today' : 'today';
-      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/learning/${today}`, basePath);
+      return under('learning', 'reviews', 'today');
+    case 'learningToday':
+      return under('learning', 'today');
+    case 'studio':
+      return under('containers', next.containerId, 'files', next.fileId, 'studio');
+    case 'workspaceModule':
+      return under(next.slug);
+    case 'goals':
+      return under('goals', next.goalId);
+    case 'reader': {
+      const { readerItemId: item } = next;
+      return under('reader') + (item ? `?item=${encodeURIComponent(item)}` : '');
     }
-    case 'trip':
-      return tripPath(next, basePath);
-    case 'studio': {
-      const [containerId, fileId] = encodeParts([next.containerId, next.fileId]);
-      const container = `/w/${encodeURIComponent(next.workspaceId)}/containers/${containerId}`;
-      return buildUrl(`${container}/files/${fileId}/studio`, basePath);
-    }
+    case 'board':
+      return under('boards', next.boardId, next.viewId, next.cardId);
+    case 'wiki':
+      return under('wikis', next.wikiId, next.pageId);
+    case 'diary':
+      return (
+        under('diaries', next.diaryId, next.monthDay) + (next.year ? `?year=${next.year}` : '')
+      );
     case 'graph':
     case 'my-work':
     case 'catalog':
     case 'routines':
     case 'migrate':
     case 'library':
-    case 'workspaceModule': {
-      const section = next.kind === 'workspaceModule' ? encodeURIComponent(next.slug) : next.kind;
-      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/${section}`, basePath);
-    }
-    case 'goals': {
-      const rest = next.goalId ? `/${encodeURIComponent(next.goalId)}` : '';
-      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/goals${rest}`, basePath);
-    }
-    case 'reader': {
-      const item = next.readerItemId ? `?item=${encodeURIComponent(next.readerItemId)}` : '';
-      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/reader`, basePath) + item;
-    }
-    case 'board': {
-      const rest = encodeParts([next.boardId, next.viewId, next.cardId]);
-      return buildUrl(
-        `/w/${encodeURIComponent(next.workspaceId)}/boards/${rest.join('/')}`,
-        basePath,
-      );
-    }
-    case 'wiki': {
-      const rest = encodeParts([next.wikiId, next.pageId]);
-      return buildUrl(
-        `/w/${encodeURIComponent(next.workspaceId)}/wikis/${rest.join('/')}`,
-        basePath,
-      );
-    }
-    case 'diary': {
-      const rest = encodeParts([next.diaryId, next.monthDay]);
-      const url = buildUrl(
-        `/w/${encodeURIComponent(next.workspaceId)}/diaries/${rest.join('/')}`,
-        basePath,
-      );
-      return next.monthDay && next.year ? `${url}?year=${encodeURIComponent(next.year)}` : url;
-    }
-    case 'journal':
-      return journalPath(next, basePath);
-    case 'course':
-      return coursePath(next, basePath);
+      return under(next.kind);
+    default:
+      return ALONE[next.kind];
   }
 }
 
