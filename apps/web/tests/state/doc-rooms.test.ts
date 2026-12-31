@@ -313,17 +313,23 @@ describe('a room on the page connection', () => {
     vi.unstubAllGlobals();
   });
 
-  function server(): { live: LiveChanges; socket: () => FakeSocket } {
+  function server(): {
+    live: LiveChanges;
+    socket: () => FakeSocket;
+    /** The server says the room of `c1` is joined: as its document `doc` of an epoch, to write or to read. */
+    joined: (doc: number, epoch?: number, mode?: 'write' | 'read') => void;
+  } {
     const live = new LiveChanges('ws://test/ws', { members: () => Promise.resolve([]) });
     live.enter('w1');
-    return {
-      live,
-      socket: () => {
-        const socket = FakeSocket.made.at(-1);
-        if (!socket) throw new Error('no socket');
-        return socket;
-      },
+    const socket = (): FakeSocket => {
+      const made = FakeSocket.made.at(-1);
+      if (!made) throw new Error('no socket');
+      return made;
     };
+    const joined = (doc: number, epoch = 2, mode: 'write' | 'read' = 'write'): void => {
+      socket().message({ type: 'docJoined', workspaceId: 'w1', cardId: 'c1', doc, epoch, mode });
+    };
+    return { live, socket, joined };
   }
 
   /** The server's document of a body with one paragraph. */
@@ -334,19 +340,12 @@ describe('a room on the page connection', () => {
   }
 
   it('opens the connection for a room, joins, takes the whole, and sends a change as a frame', () => {
-    const { live, socket } = server();
+    const { live, socket, joined } = server();
     const told = listener();
     const body = openRoom(live.rooms.line('w1', 'c1'), told);
     socket().open();
     expect(socket().texts).toContainEqual({ type: 'joinDoc', workspaceId: 'w1', cardId: 'c1' });
-    socket().message({
-      type: 'docJoined',
-      workspaceId: 'w1',
-      cardId: 'c1',
-      doc: 5,
-      epoch: 2,
-      mode: 'write',
-    });
+    joined(5);
     // A message of the subscription comes between the join and the whole: no harm.
     socket().message({ type: 'containerChanged', workspaceId: 'w1', container: { id: 'b' } });
     socket().binary(encodeDocFrame({ doc: 5, epoch: 2, sync: SYNC_STEP_2, payload: whole() }));
@@ -381,18 +380,11 @@ describe('a room on the page connection', () => {
   });
 
   it('is read only while the connection is away, and joins again when it is back', () => {
-    const { live, socket } = server();
+    const { live, socket, joined } = server();
     const stored = whole();
     const body = openRoom(live.rooms.line('w1', 'c1'), listener());
     socket().open();
-    socket().message({
-      type: 'docJoined',
-      workspaceId: 'w1',
-      cardId: 'c1',
-      doc: 1,
-      epoch: 2,
-      mode: 'write',
-    });
+    joined(1);
     socket().binary(encodeDocFrame({ doc: 1, epoch: 2, sync: SYNC_STEP_2, payload: stored }));
     const first = socket();
     first.drop();
@@ -412,14 +404,7 @@ describe('a room on the page connection', () => {
       stateVector,
     });
     expect(body.state.status).toBe('receiving');
-    socket().message({
-      type: 'docJoined',
-      workspaceId: 'w1',
-      cardId: 'c1',
-      doc: 1,
-      epoch: 2,
-      mode: 'write',
-    });
+    joined(1);
     socket().binary(encodeDocFrame({ doc: 1, epoch: 2, sync: SYNC_STEP_2, payload: stored }));
     expect(body.state).toMatchObject({ status: 'joined', writable: true });
     // The same epoch: the document held goes on, nothing doubled.
@@ -428,19 +413,9 @@ describe('a room on the page connection', () => {
   });
 
   it('back after a drop, takes what it lacks, sends what the server lacks, and tells its caret again', () => {
-    const { live, socket } = server();
+    const { live, socket, joined } = server();
     const told = listener();
     const body = openRoom(live.rooms.line('w1', 'c1'), told);
-    const joined = (doc: number): void => {
-      socket().message({
-        type: 'docJoined',
-        workspaceId: 'w1',
-        cardId: 'c1',
-        doc,
-        epoch: 2,
-        mode: 'write',
-      });
-    };
     const theirs = new Y.Doc();
     Y.applyUpdate(theirs, whole());
     socket().open();
@@ -512,19 +487,12 @@ describe('a room on the page connection', () => {
 
   it('tells the page it may go only once the server has all that was written', async () => {
     const registered = vi.spyOn(chunkReload, 'registerActiveBodySettler');
-    const { live, socket } = server();
+    const { live, socket, joined } = server();
     const body = openRoom(live.rooms.line('w1', 'c1'), listener());
     const [settled, holdsWriting] = registered.mock.calls.at(-1) ?? [];
     if (!settled || !holdsWriting) throw new Error('the room registered no settler');
     socket().open();
-    socket().message({
-      type: 'docJoined',
-      workspaceId: 'w1',
-      cardId: 'c1',
-      doc: 5,
-      epoch: 2,
-      mode: 'write',
-    });
+    joined(5);
     socket().binary(encodeDocFrame({ doc: 5, epoch: 2, sync: SYNC_STEP_2, payload: whole() }));
     const doc = body.state.doc;
     if (!doc) throw new Error('no document');
@@ -548,18 +516,8 @@ describe('a room on the page connection', () => {
   });
 
   it('sends all it holds when the state vector of the server cannot be read', () => {
-    const { live, socket } = server();
+    const { live, socket, joined } = server();
     const body = openRoom(live.rooms.line('w1', 'c1'), listener());
-    const joined = (doc: number): void => {
-      socket().message({
-        type: 'docJoined',
-        workspaceId: 'w1',
-        cardId: 'c1',
-        doc,
-        epoch: 2,
-        mode: 'write',
-      });
-    };
     socket().open();
     joined(1);
     socket().binary(encodeDocFrame({ doc: 1, epoch: 2, sync: SYNC_STEP_2, payload: whole() }));
@@ -590,7 +548,7 @@ describe('a room on the page connection', () => {
   });
 
   it('gives each of two cards its answer, in the order they were asked', () => {
-    const { live, socket } = server();
+    const { live, socket, joined } = server();
     const one = openRoom(live.rooms.line('w1', 'c1'), listener());
     const two = openRoom(live.rooms.line('w1', 'c2'), listener());
     socket().open();
@@ -600,14 +558,7 @@ describe('a room on the page connection', () => {
       cardId: 'c2',
       reason: 'not_found',
     });
-    socket().message({
-      type: 'docJoined',
-      workspaceId: 'w1',
-      cardId: 'c1',
-      doc: 3,
-      epoch: 1,
-      mode: 'read',
-    });
+    joined(3, 1, 'read');
     expect(two.state).toMatchObject({ status: 'out', reason: 'not_found' });
     expect(one.state.status).toBe('joining');
     one.close();
@@ -629,21 +580,14 @@ describe('a room on the page connection', () => {
   });
 
   it('leaves the room of a card closed before its answer when the join after it is refused', () => {
-    const { live, socket } = server();
+    const { live, socket, joined } = server();
     // A listener keeps the connection while no room is open.
     live.watch(undefined, () => undefined);
     socket().open();
     const first = openRoom(live.rooms.line('w1', 'c1'), listener());
     first.close();
     const second = openRoom(live.rooms.line('w1', 'c1'), listener());
-    socket().message({
-      type: 'docJoined',
-      workspaceId: 'w1',
-      cardId: 'c1',
-      doc: 4,
-      epoch: 1,
-      mode: 'write',
-    });
+    joined(4, 1);
     expect(socket().texts.some((text) => text.type === 'leaveDoc')).toBe(false);
     socket().message({
       type: 'docRefused',

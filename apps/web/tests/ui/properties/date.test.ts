@@ -43,6 +43,21 @@ const minute = (group = 'Time'): HTMLSelectElement =>
   within(times(group)).getByRole('combobox', { name: 'Minute' });
 const period = (group = 'Time'): HTMLSelectElement =>
   within(times(group)).getByRole('combobox', { name: 'AM or PM' });
+/** A range of days, from the 5th of March 2026 to the 9th. */
+const FIVE_DAYS = { from: '2026-03-05', to: '2026-03-09' };
+
+/** The moment the clocks of a zone show a day of March 2026, at an hour and a minute. */
+const march =
+  (timeZone: string) =>
+  (day: number, hour: number, minute: number): number =>
+    at(timeZone, 2026, 3, day, hour, minute);
+const inSeoul = march('Asia/Seoul');
+const inNewYork = march('America/New_York');
+
+/** The hour, the minute and the half of the day the picker shows. */
+const clock = (): string[] => [hour().value, minute().value, period().value];
+
+type Mounted = ReturnType<typeof mount>;
 
 async function open(): Promise<void> {
   await fireEvent.click(button());
@@ -52,9 +67,33 @@ async function pick(date: string): Promise<void> {
   await fireEvent.click(dayCell(date));
 }
 
+/** Turns the end date on and picks its day. */
+async function pickEnd(date: string): Promise<void> {
+  await fireEvent.click(toggle('End date'));
+  await pick(date);
+}
+
 async function choose(select: HTMLSelectElement, value: string | number): Promise<void> {
   await fireEvent.change(select, { target: { value: String(value) } });
   await tick();
+}
+
+/** Types a date into a field and settles it with Enter. */
+async function enter(field: HTMLInputElement, text: string): Promise<void> {
+  await type(field, text);
+  await press(field, 'Enter');
+}
+
+/** Closes the picker, which stores `value`, and no more than once. */
+async function closeStoring(onChange: Mounted['onChange'], value: unknown): Promise<void> {
+  await closePicker();
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(value);
+}
+
+/** Closes the picker, which stores nothing. */
+async function closeStoringNothing(onChange: Mounted['onChange']): Promise<void> {
+  await closePicker();
+  expect(onChange).not.toHaveBeenCalled();
 }
 
 /** Opens the picker of a value, for a reader, and gives back what was mounted. */
@@ -62,7 +101,7 @@ async function edit(
   value: PropertyValueProps['value'],
   regional: Regional = SEOUL,
   overrides: Partial<PropertyValueProps> = {},
-): Promise<ReturnType<typeof mount>> {
+): Promise<Mounted> {
   const mounted = mount('date', value, { regional, ...overrides });
   await open();
   return mounted;
@@ -76,38 +115,35 @@ describe('a date property, closed', () => {
     expect(shownText()).toBe('');
   });
 
-  it('shows a day of this year without the year', () => {
-    mount('date', { from: '2026-03-05' });
-    expect(shownText()).toBe('March 05');
-  });
-
-  it('shows the year of a day in another year', () => {
-    mount('date', { from: '2021-06-15' });
-    expect(shownText()).toBe('June 15, 2021');
-  });
-
-  it('shows a day in the language of the reader', () => {
-    mount('date', { from: '2026-06-15' }, { locale: 'es' });
-    expect(shownText()).toBe('15 de junio');
-  });
-
-  it('shows a range from its first to its last day', () => {
-    mount('date', { from: '2026-03-05', to: '2026-03-09' });
-    expect(shownText()).toBe('March 05 → March 09');
+  it.each<[string, PropertyValueProps['value'], Partial<PropertyValueProps>, string]>([
+    ['shows a day of this year without the year', { from: '2026-03-05' }, {}, 'March 05'],
+    ['shows the year of a day in another year', { from: '2021-06-15' }, {}, 'June 15, 2021'],
+    [
+      'shows a day in the language of the reader',
+      { from: '2026-06-15' },
+      { locale: 'es' },
+      '15 de junio',
+    ],
+    ['shows a range from its first to its last day', FIVE_DAYS, {}, 'March 05 → March 09'],
+    [
+      // The machine's time zone plays no part: this is 19:00 the evening before in New York.
+      'shows the same moment as another day and time to a reader whose account is elsewhere',
+      { from: inSeoul(5, 9, 0) },
+      { regional: NEW_YORK },
+      'March 04 at 7:00 PM',
+    ],
+    ['treats what is not a date value as no value', 'next week', {}, 'Empty'],
+  ])('%s', (_, value, overrides, text) => {
+    mount('date', value, overrides);
+    expect(shownText()).toBe(text);
   });
 
   it('shows a moment on the clock of the account, twelve hours or twenty-four', async () => {
-    const moment = at('Asia/Seoul', 2026, 3, 5, 15, 20);
+    const moment = inSeoul(5, 15, 20);
     const mounted = mount('date', { from: moment });
     expect(shownText()).toBe('March 05 at 3:20 PM');
     await mounted.setProps({ regional: { ...SEOUL, hourCycle: 'h23' } });
     expect(shownText()).toBe('March 05 at 15:20');
-  });
-
-  it('shows the same moment as another day and time to a reader whose account is elsewhere', () => {
-    mount('date', { from: at('Asia/Seoul', 2026, 3, 5, 9, 0) }, { regional: NEW_YORK });
-    // The machine's time zone plays no part: this is 19:00 the evening before in New York.
-    expect(shownText()).toBe('March 04 at 7:00 PM');
   });
 
   it('shows a day without a time as the same day to every reader', () => {
@@ -122,11 +158,6 @@ describe('a date property, closed', () => {
     const mounted = mount('date', undefined);
     await mounted.setValue({ from: '2026-06-15' });
     expect(shownText()).toBe('June 15');
-  });
-
-  it('treats what is not a date value as no value', () => {
-    mount('date', 'next week');
-    expect(shownText()).toBe('Empty');
   });
 });
 
@@ -143,23 +174,20 @@ describe('picking a day', () => {
 
   it('stores nothing when nothing was changed', async () => {
     const { onChange } = await edit({ from: '2026-03-05' });
-    await closePicker();
-    expect(onChange).not.toHaveBeenCalled();
+    await closeStoringNothing(onChange);
   });
 
   it('stores nothing when the same day is pressed again', async () => {
     const { onChange } = await edit({ from: '2026-03-05' });
     await pick('2026-03-05');
-    await closePicker();
-    expect(onChange).not.toHaveBeenCalled();
+    await closeStoringNothing(onChange);
   });
 
   it('replaces a day by the next one pressed', async () => {
     const { onChange } = await edit({ from: '2026-03-05' });
     await pick('2026-03-15');
     await pick('2026-03-20');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-03-20' });
+    await closeStoring(onChange, { from: '2026-03-20' });
   });
 
   it('opens on the month of the value, and on this month without one', async () => {
@@ -174,8 +202,7 @@ describe('picking a day', () => {
     for (const regional of [SEOUL, NEW_YORK, BERLIN]) {
       const mounted = await edit({ from: '2026-03-05' }, regional);
       await pick('2026-03-20');
-      await closePicker();
-      expect(mounted.onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-03-20' });
+      await closeStoring(mounted.onChange, { from: '2026-03-20' });
       mounted.unmount();
     }
   });
@@ -203,15 +230,13 @@ describe('today', () => {
   it('is stored by the Today button', async () => {
     const { onChange } = await edit(undefined, SEOUL);
     await fireEvent.click(screen.getByRole('button', { name: 'Today' }));
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-03-10' });
+    await closeStoring(onChange, { from: '2026-03-10' });
   });
 
   it('is another day for a reader whose account is in another time zone', async () => {
     const { onChange } = await edit(undefined, NEW_YORK);
     await fireEvent.click(screen.getByRole('button', { name: 'Today' }));
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-03-09' });
+    await closeStoring(onChange, { from: '2026-03-09' });
   });
 
   it('brings the calendar back to this month', async () => {
@@ -242,7 +267,7 @@ describe('a range', () => {
     expect(toggle('End date')).not.toBeChecked();
     expect(screen.queryByRole('textbox', { name: 'End date' })).toBeNull();
     single.unmount();
-    await edit({ from: '2026-03-05', to: '2026-03-09' });
+    await edit(FIVE_DAYS);
     expect(toggle('End date')).toBeChecked();
     expect(endField()).toHaveValue('03/09/2026');
   });
@@ -250,51 +275,43 @@ describe('a range', () => {
   it('is made by picking a day, turning the end date on and picking the end', async () => {
     const { onChange } = await edit(undefined);
     await pick('2026-03-15');
-    await fireEvent.click(toggle('End date'));
-    await pick('2026-03-20');
+    await pickEnd('2026-03-20');
     expect(shownText()).toBe('March 15 → March 20');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-03-15', to: '2026-03-20' });
+    await closeStoring(onChange, { from: '2026-03-15', to: '2026-03-20' });
   });
 
   it('runs forwards when the second day pressed is before the first', async () => {
     const { onChange } = await edit({ from: '2026-03-15' });
-    await fireEvent.click(toggle('End date'));
-    await pick('2026-03-11');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-03-11', to: '2026-03-15' });
+    await pickEnd('2026-03-11');
+    await closeStoring(onChange, { from: '2026-03-11', to: '2026-03-15' });
   });
 
   it('is the one day when the end date is turned on and no end is picked', async () => {
     const { onChange } = await edit({ from: '2026-03-15' });
     await fireEvent.click(toggle('End date'));
-    await closePicker();
-    expect(onChange).not.toHaveBeenCalled();
+    await closeStoringNothing(onChange);
   });
 
   it('starts over with the next day pressed once it has both ends', async () => {
-    const { onChange } = await edit({ from: '2026-03-05', to: '2026-03-09' });
+    const { onChange } = await edit(FIVE_DAYS);
     await pick('2026-03-16');
     expect(shownText()).toBe('March 16');
     await pick('2026-03-18');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-03-16', to: '2026-03-18' });
+    await closeStoring(onChange, { from: '2026-03-16', to: '2026-03-18' });
   });
 
   it('loses its end when the end date is turned off', async () => {
-    const { onChange } = await edit({ from: '2026-03-05', to: '2026-03-09' });
+    const { onChange } = await edit(FIVE_DAYS);
     await fireEvent.click(toggle('End date'));
     expect(shownText()).toBe('March 05');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-03-05' });
+    await closeStoring(onChange, { from: '2026-03-05' });
   });
 
   it('is completed by the Today button when only its start is picked', async () => {
     const { onChange } = await edit({ from: '2026-03-05' });
     await fireEvent.click(toggle('End date'));
     await fireEvent.click(screen.getByRole('button', { name: 'Today' }));
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-03-05', to: '2026-03-10' });
+    await closeStoring(onChange, { from: '2026-03-05', to: '2026-03-10' });
   });
 });
 
@@ -304,27 +321,21 @@ describe('clearing', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(shownText()).toBe('Empty');
     expect(isOpen()).toBe(true);
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith(undefined);
+    await closeStoring(onChange, undefined);
   });
 
   it('clears a range with times, and turns both off', async () => {
-    const { onChange } = await edit({
-      from: at('Asia/Seoul', 2026, 3, 5, 9, 0),
-      to: at('Asia/Seoul', 2026, 3, 9, 18, 0),
-    });
+    const { onChange } = await edit({ from: inSeoul(5, 9, 0), to: inSeoul(9, 18, 0) });
     await fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(toggle('End date')).not.toBeChecked();
     expect(toggle('Include time')).not.toBeChecked();
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith(undefined);
+    await closeStoring(onChange, undefined);
   });
 
   it('has nothing to clear without a value', async () => {
     const { onChange } = await edit(undefined);
     expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled();
-    await closePicker();
-    expect(onChange).not.toHaveBeenCalled();
+    await closeStoringNothing(onChange);
   });
 });
 
@@ -339,24 +350,18 @@ describe('typing a date', () => {
 
   it('sets both ends of a range on Enter', async () => {
     const { onChange } = await edit(range);
-    await type(startField(), '07/15/2021');
-    await press(startField(), 'Enter');
-    await type(endField(), '07/20/2021');
-    await press(endField(), 'Enter');
+    await enter(startField(), '07/15/2021');
+    await enter(endField(), '07/20/2021');
     expect(shownText()).toBe('July 15, 2021 → July 20, 2021');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: '2021-07-15', to: '2021-07-20' });
+    await closeStoring(onChange, { from: '2021-07-15', to: '2021-07-20' });
   });
 
   it('reads the numbers in the order of the reader’s language', async () => {
     const { onChange } = await edit(range, SEOUL, { locale: 'es' });
     expect(startField()).toHaveValue('15/06/2021');
-    await type(startField(), '15/07/2021');
-    await press(startField(), 'Enter');
-    await type(endField(), '20/07/2021');
-    await press(endField(), 'Enter');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: '2021-07-15', to: '2021-07-20' });
+    await enter(startField(), '15/07/2021');
+    await enter(endField(), '20/07/2021');
+    await closeStoring(onChange, { from: '2021-07-15', to: '2021-07-20' });
   });
 
   it('puts the date back on Escape, keeps the picker open, and stores nothing', async () => {
@@ -368,8 +373,7 @@ describe('typing a date', () => {
     expect(startField()).toHaveValue('06/15/2021');
     expect(endField()).toHaveValue('06/20/2021');
     expect(isOpen()).toBe(true);
-    await closePicker();
-    expect(onChange).not.toHaveBeenCalled();
+    await closeStoringNothing(onChange);
   });
 
   it('settles a typed date on leaving the field', async () => {
@@ -378,8 +382,7 @@ describe('typing a date', () => {
     startField().blur();
     await tick();
     expect(startField()).toHaveValue('03/20/2026');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-03-20' });
+    await closeStoring(onChange, { from: '2026-03-20' });
   });
 
   it('counts a date still being typed when the picker closes', async () => {
@@ -392,39 +395,30 @@ describe('typing a date', () => {
 
   it('puts back the date when what was typed is not one', async () => {
     const { onChange } = await edit({ from: '2026-03-05' });
-    await type(startField(), '02/30/2026');
-    await press(startField(), 'Enter');
+    await enter(startField(), '02/30/2026');
     expect(startField()).toHaveValue('03/05/2026');
-    await type(startField(), 'soon');
-    await press(startField(), 'Enter');
+    await enter(startField(), 'soon');
     expect(startField()).toHaveValue('03/05/2026');
-    await closePicker();
-    expect(onChange).not.toHaveBeenCalled();
+    await closeStoringNothing(onChange);
   });
 
   it('gives an empty value its first day', async () => {
     const { onChange } = await edit(undefined);
-    await type(startField(), '12/25/2026');
-    await press(startField(), 'Enter');
+    await enter(startField(), '12/25/2026');
     expect(dayCell('2026-12-25')).toHaveAttribute('data-selected');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-12-25' });
+    await closeStoring(onChange, { from: '2026-12-25' });
   });
 
   it('moves the start along when the end is typed before it', async () => {
-    const { onChange } = await edit({ from: '2026-03-05', to: '2026-03-09' });
-    await type(endField(), '03/01/2026');
-    await press(endField(), 'Enter');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-03-01' });
+    const { onChange } = await edit(FIVE_DAYS);
+    await enter(endField(), '03/01/2026');
+    await closeStoring(onChange, { from: '2026-03-01' });
   });
 
   it('moves the end along when the start is typed after it', async () => {
-    const { onChange } = await edit({ from: '2026-03-05', to: '2026-03-09' });
-    await type(startField(), '03/12/2026');
-    await press(startField(), 'Enter');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-03-12' });
+    const { onChange } = await edit(FIVE_DAYS);
+    await enter(startField(), '03/12/2026');
+    await closeStoring(onChange, { from: '2026-03-12' });
   });
 });
 
@@ -434,55 +428,47 @@ describe('including a time', () => {
     expect(toggle('Include time')).not.toBeChecked();
     expect(screen.queryByRole('group', { name: 'Time' })).toBeNull();
     day.unmount();
-    await edit({ from: at('Asia/Seoul', 2026, 3, 5, 15, 20) });
+    await edit({ from: inSeoul(5, 15, 20) });
     expect(toggle('Include time')).toBeChecked();
-    expect(hour()).toHaveValue('3');
-    expect(minute()).toHaveValue('20');
-    expect(period()).toHaveValue('pm');
+    expect(clock()).toEqual(['3', '20', 'pm']);
   });
 
   it('turns a day into nine in the morning of that day on the account’s clock', async () => {
     const { onChange } = await edit({ from: '2026-03-05' }, SEOUL);
     await fireEvent.click(toggle('Include time'));
     expect(shownText()).toBe('March 05 at 9:00 AM');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: at('Asia/Seoul', 2026, 3, 5, 9, 0) });
+    await closeStoring(onChange, { from: inSeoul(5, 9, 0) });
   });
 
   it('means nine in New York for a reader whose account is set to New York', async () => {
     const { onChange } = await edit({ from: '2026-03-05' }, NEW_YORK);
     await fireEvent.click(toggle('Include time'));
-    await closePicker();
-    const stored = at('America/New_York', 2026, 3, 5, 9, 0);
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: stored });
+    const stored = inNewYork(5, 9, 0);
+    await closeStoring(onChange, { from: stored });
     // Fourteen hours after nine in Seoul: not the same moment.
-    expect(stored - at('Asia/Seoul', 2026, 3, 5, 9, 0)).toBe(14 * 3_600_000);
+    expect(stored - inSeoul(5, 9, 0)).toBe(14 * 3_600_000);
   });
 
   it('says which time zone the times are in', async () => {
-    await edit({ from: at('Asia/Seoul', 2026, 3, 5, 9, 0) }, NEW_YORK);
+    await edit({ from: inSeoul(5, 9, 0) }, NEW_YORK);
     expect(screen.getByText('Times are in America/New_York')).toBeInTheDocument();
   });
 
   it('stores the hour, minute and half of the day that are chosen', async () => {
-    const { onChange } = await edit({ from: at('Asia/Seoul', 2026, 3, 5, 9, 0) });
+    const { onChange } = await edit({ from: inSeoul(5, 9, 0) });
     await choose(hour(), 3);
     await choose(minute(), 45);
     await choose(period(), 'pm');
     expect(shownText()).toBe('March 05 at 3:45 PM');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({
-      from: at('Asia/Seoul', 2026, 3, 5, 15, 45),
-    });
+    await closeStoring(onChange, { from: inSeoul(5, 15, 45) });
   });
 
   it('reads twelve at night and twelve at noon the way a twelve-hour clock does', async () => {
-    const { onChange } = await edit({ from: at('Asia/Seoul', 2026, 3, 5, 0, 5) });
+    const { onChange } = await edit({ from: inSeoul(5, 0, 5) });
     expect(hour()).toHaveValue('12');
     expect(period()).toHaveValue('am');
     await choose(period(), 'pm');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: at('Asia/Seoul', 2026, 3, 5, 12, 5) });
+    await closeStoring(onChange, { from: inSeoul(5, 12, 5) });
   });
 
   it('offers the hours 0 to 23, and no halves of the day, to a reader who counts to 23', async () => {
@@ -491,14 +477,13 @@ describe('including a time', () => {
     expect(hour()).toHaveValue('15');
     expect(within(times('Time')).queryByRole('combobox', { name: 'AM or PM' })).toBeNull();
     await choose(hour(), 23);
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({
+    await closeStoring(onChange, {
       from: at('Europe/Berlin', 2026, 3, 5, 23, 20),
     });
   });
 
   it('names the halves of the day in the reader’s language, before the hour where that is the order', async () => {
-    await edit({ from: at('Asia/Seoul', 2026, 3, 5, 15, 20) }, SEOUL, { locale: 'ko' });
+    await edit({ from: inSeoul(5, 15, 20) }, SEOUL, { locale: 'ko' });
     const group = document.querySelector('[data-slot="time-fields"]');
     const selects = [...(group?.querySelectorAll('select') ?? [])];
     expect(selects).toHaveLength(3);
@@ -509,59 +494,49 @@ describe('including a time', () => {
   });
 
   it('shows and edits the same moment on the clock of each reader’s account', async () => {
-    const moment = at('Asia/Seoul', 2026, 3, 5, 9, 0);
+    const moment = inSeoul(5, 9, 0);
     const seoul = await edit({ from: moment }, SEOUL);
-    expect([hour().value, minute().value, period().value]).toEqual(['9', '0', 'am']);
+    expect(clock()).toEqual(['9', '0', 'am']);
     seoul.unmount();
 
     // In New York that moment is 19:00 on the 4th.
     const { onChange } = await edit({ from: moment }, NEW_YORK);
     expect(dayCell('2026-03-04')).toHaveAttribute('data-selected');
-    expect([hour().value, minute().value, period().value]).toEqual(['7', '0', 'pm']);
+    expect(clock()).toEqual(['7', '0', 'pm']);
     await choose(hour(), 8);
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({
-      from: at('America/New_York', 2026, 3, 4, 20, 0),
-    });
+    await closeStoring(onChange, { from: inNewYork(4, 20, 0) });
   });
 
   it('keeps the time of day when another day is picked', async () => {
-    const { onChange } = await edit({ from: at('America/New_York', 2026, 3, 5, 14, 30) }, NEW_YORK);
+    const { onChange } = await edit({ from: inNewYork(5, 14, 30) }, NEW_YORK);
     await pick('2026-03-20');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({
-      from: at('America/New_York', 2026, 3, 20, 14, 30),
-    });
+    await closeStoring(onChange, { from: inNewYork(20, 14, 30) });
   });
 
   it('gives a day picked after turning the time on its nine in the morning', async () => {
     const { onChange } = await edit(undefined, NEW_YORK);
     await fireEvent.click(toggle('Include time'));
     await pick('2026-03-20');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({
-      from: at('America/New_York', 2026, 3, 20, 9, 0),
-    });
+    await closeStoring(onChange, { from: inNewYork(20, 9, 0) });
   });
 
   it('turns a moment back into the day it falls on for the reader', async () => {
-    const moment = at('Asia/Seoul', 2026, 3, 5, 9, 0);
+    const moment = inSeoul(5, 9, 0);
     const seoul = await edit({ from: moment }, SEOUL);
     await fireEvent.click(toggle('Include time'));
-    await closePicker();
-    expect(seoul.onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-03-05' });
+    await closeStoring(seoul.onChange, { from: '2026-03-05' });
     seoul.unmount();
 
     const newYork = await edit({ from: moment }, NEW_YORK);
     await fireEvent.click(toggle('Include time'));
-    await closePicker();
-    expect(newYork.onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-03-04' });
+    await closeStoring(newYork.onChange, { from: '2026-03-04' });
   });
 });
 
 describe('a range with times', () => {
-  const morning = at('Asia/Seoul', 2026, 3, 5, 9, 0);
-  const evening = at('Asia/Seoul', 2026, 3, 9, 18, 0);
+  const morning = inSeoul(5, 9, 0);
+  const anHourOn = inSeoul(5, 10, 0);
+  const evening = inSeoul(9, 18, 0);
 
   it('shows a time for each end', async () => {
     await edit({ from: morning, to: evening });
@@ -573,108 +548,79 @@ describe('a range with times', () => {
   it('stores two moments', async () => {
     const { onChange } = await edit({ from: morning, to: evening });
     await choose(hour('End time'), 7);
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({
-      from: morning,
-      to: at('Asia/Seoul', 2026, 3, 9, 19, 0),
-    });
+    await closeStoring(onChange, { from: morning, to: inSeoul(9, 19, 0) });
   });
 
   it('gets nine in the morning on both ends when the time is turned on for a range of days', async () => {
-    const { onChange } = await edit({ from: '2026-03-05', to: '2026-03-09' }, NEW_YORK);
+    const { onChange } = await edit(FIVE_DAYS, NEW_YORK);
     await fireEvent.click(toggle('Include time'));
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({
-      from: at('America/New_York', 2026, 3, 5, 9, 0),
-      to: at('America/New_York', 2026, 3, 9, 9, 0),
-    });
+    await closeStoring(onChange, { from: inNewYork(5, 9, 0), to: inNewYork(9, 9, 0) });
   });
 
   it('cannot end before it starts: the end pulls the start along', async () => {
-    const start = at('Asia/Seoul', 2026, 3, 5, 9, 0);
-    const end = at('Asia/Seoul', 2026, 3, 5, 10, 0);
-    const { onChange } = await edit({ from: start, to: end });
+    const { onChange } = await edit({ from: morning, to: anHourOn });
     await choose(hour('End time'), 8);
     expect([hour('Start time').value, hour('End time').value]).toEqual(['8', '8']);
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: at('Asia/Seoul', 2026, 3, 5, 8, 0) });
+    await closeStoring(onChange, { from: inSeoul(5, 8, 0) });
   });
 
   it('cannot start after it ends: the start pulls the end along', async () => {
-    const start = at('Asia/Seoul', 2026, 3, 5, 9, 0);
-    const end = at('Asia/Seoul', 2026, 3, 5, 10, 0);
-    const { onChange } = await edit({ from: start, to: end });
+    const { onChange } = await edit({ from: morning, to: anHourOn });
     await choose(hour('Start time'), 11);
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: at('Asia/Seoul', 2026, 3, 5, 11, 0) });
+    await closeStoring(onChange, { from: inSeoul(5, 11, 0) });
   });
 
   it('gives a newly picked end the time of day of the start', async () => {
     const { onChange } = await edit({ from: morning });
-    await fireEvent.click(toggle('End date'));
-    await pick('2026-03-12');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({
-      from: morning,
-      to: at('Asia/Seoul', 2026, 3, 12, 9, 0),
-    });
+    await pickEnd('2026-03-12');
+    await closeStoring(onChange, { from: morning, to: inSeoul(12, 9, 0) });
   });
 
   it('becomes a range of days on the reader’s calendar when the time is turned off', async () => {
     const { onChange } = await edit({ from: morning, to: evening }, NEW_YORK);
     await fireEvent.click(toggle('Include time'));
-    await closePicker();
     // 09:00 on the 5th and 18:00 on the 9th in Seoul are the 4th and the 9th in New York.
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-03-04', to: '2026-03-09' });
+    await closeStoring(onChange, { from: '2026-03-04', to: '2026-03-09' });
   });
 });
 
 describe('times that clocks which change make special', () => {
   it('turns a time the clocks skip into the time it becomes, and shows that', async () => {
     // New York, 8 March 2026: 02:00 to 03:00 does not exist.
-    const { onChange } = await edit({ from: at('America/New_York', 2026, 3, 8, 1, 30) }, NEW_YORK);
+    const { onChange } = await edit({ from: inNewYork(8, 1, 30) }, NEW_YORK);
     await choose(hour(), 2);
     expect(hour()).toHaveValue('3');
     expect(shownText()).toBe('March 08 at 3:30 AM');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({
-      from: at('America/New_York', 2026, 3, 8, 3, 30),
-    });
+    await closeStoring(onChange, { from: inNewYork(8, 3, 30) });
   });
 
   it('shows the stored time again when the skipped time becomes the time it already was', async () => {
-    const stored = at('America/New_York', 2026, 3, 8, 3, 30);
+    const stored = inNewYork(8, 3, 30);
     const { onChange } = await edit({ from: stored }, NEW_YORK);
     await choose(hour(), 2);
     expect(hour()).toHaveValue('3');
-    await closePicker();
-    expect(onChange).not.toHaveBeenCalled();
+    await closeStoringNothing(onChange);
   });
 
   it('takes the first of two moments for a time that happens twice', async () => {
     // New York, 1 November 2026: 01:00 to 02:00 happens twice.
     const { onChange } = await edit({ from: at('America/New_York', 2026, 11, 1, 0, 30) }, NEW_YORK);
     await choose(hour(), 1);
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: Date.UTC(2026, 10, 1, 5, 30) });
+    await closeStoring(onChange, { from: Date.UTC(2026, 10, 1, 5, 30) });
   });
 
   it('keeps a stored second moment the second while its minute changes', async () => {
     const second = Date.UTC(2026, 10, 1, 6, 30);
     const { onChange } = await edit({ from: second }, NEW_YORK);
-    expect([hour().value, minute().value, period().value]).toEqual(['1', '30', 'am']);
+    expect(clock()).toEqual(['1', '30', 'am']);
     await choose(minute(), 45);
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: second + 15 * 60_000 });
+    await closeStoring(onChange, { from: second + 15 * 60_000 });
   });
 
   it('puts a day at nine even on the day the clocks change', async () => {
     const { onChange } = await edit({ from: '2026-03-08' }, NEW_YORK);
     await fireEvent.click(toggle('Include time'));
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({
-      from: at('America/New_York', 2026, 3, 8, 9, 0),
-    });
+    await closeStoring(onChange, { from: inNewYork(8, 9, 0) });
   });
 });
 
@@ -692,11 +638,7 @@ describe('the picker of a date property on a narrow screen', () => {
 
 describe('a date property that may not be edited', () => {
   it('shows the value as text and cannot be opened', () => {
-    const { container, onChange } = mount(
-      'date',
-      { from: '2026-03-05', to: '2026-03-09' },
-      { readOnly: true },
-    );
+    const { container, onChange } = mount('date', FIVE_DAYS, { readOnly: true });
     expect(screen.queryByRole('button')).toBeNull();
     expect(container).toHaveTextContent('March 05 → March 09');
     expect(onChange).not.toHaveBeenCalled();
@@ -705,7 +647,7 @@ describe('a date property that may not be edited', () => {
   it('is the same in display mode, also for a moment in the reader’s time zone', () => {
     const { container } = mount(
       'date',
-      { from: at('Asia/Seoul', 2026, 3, 5, 9, 0) },
+      { from: inSeoul(5, 9, 0) },
       { mode: 'display', regional: NEW_YORK },
     );
     expect(screen.queryByRole('button')).toBeNull();
@@ -730,7 +672,6 @@ describe('a date property that starts in the editing state', () => {
     const { onChange } = mount('date', { from: '2026-03-05' }, { startOpen: true });
     expect(dayCell('2026-03-05')).toHaveAttribute('data-selected');
     await pick('2026-03-06');
-    await closePicker();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-03-06' });
+    await closeStoring(onChange, { from: '2026-03-06' });
   });
 });

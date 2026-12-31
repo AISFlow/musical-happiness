@@ -42,7 +42,27 @@ afterEach(() => {
 const GiB = 1024 ** 3;
 const MiB = 1024 ** 2;
 
+/** What every tier lets, and what none does. */
+const EVERY_TIER = {
+  canUseByokEmbeddings: true,
+  canUseHwpRag: true,
+  canIngestDoiArxiv: true,
+  canUseFsrs: true,
+  canManageEnterprisePolicies: false,
+};
+
+/** What every tier that is paid for has over the free one. */
+const PAID_TIER = {
+  ...EVERY_TIER,
+  maxMembers: null,
+  canHideFormBadge: true,
+  canUseHostedEmbeddings: true,
+  canUseBoardAutomations: true,
+  canUseOrgWebhooks: true,
+};
+
 const FREE_ENTS: EntitlementsView = {
+  ...EVERY_TIER,
   maxMembers: 3,
   maxStorageBytes: 2 * GiB,
   maxFileBytes: 50 * MiB,
@@ -54,21 +74,16 @@ const FREE_ENTS: EntitlementsView = {
   canHideFormBadge: false,
   canExportAuditLog: false,
   trashRetentionDays: 7,
-  canUseByokEmbeddings: true,
   canUseHostedEmbeddings: false,
   canEnforcePrivateEmbeddings: false,
-  canUseHwpRag: true,
   canEditHwpStudio: false,
-  canIngestDoiArxiv: true,
-  canUseFsrs: true,
   canSealRevisions: false,
   canUseBoardAutomations: false,
   canUseOrgWebhooks: false,
-  canManageEnterprisePolicies: false,
 };
 
 const EDU_PRO_ENTS: EntitlementsView = {
-  maxMembers: null,
+  ...PAID_TIER,
   maxStorageBytes: 300 * GiB,
   maxFileBytes: 5 * GiB,
   formSubmissionsPerMonth: 10_000,
@@ -76,24 +91,15 @@ const EDU_PRO_ENTS: EntitlementsView = {
   canRequireSso: false,
   maxApiTokensPerMember: 10,
   maxOrgWebhooks: 10,
-  canHideFormBadge: true,
   canExportAuditLog: true,
   trashRetentionDays: 180,
-  canUseByokEmbeddings: true,
-  canUseHostedEmbeddings: true,
   canEnforcePrivateEmbeddings: false,
-  canUseHwpRag: true,
   canEditHwpStudio: true,
-  canIngestDoiArxiv: true,
-  canUseFsrs: true,
   canSealRevisions: true,
-  canUseBoardAutomations: true,
-  canUseOrgWebhooks: true,
-  canManageEnterprisePolicies: false,
 };
 
 const TEAM_ENTS: EntitlementsView = {
-  maxMembers: null,
+  ...PAID_TIER,
   maxStorageBytes: 250 * GiB,
   maxFileBytes: 5 * GiB,
   formSubmissionsPerMonth: 12_500,
@@ -101,24 +107,15 @@ const TEAM_ENTS: EntitlementsView = {
   canRequireSso: false,
   maxApiTokensPerMember: 10,
   maxOrgWebhooks: 10,
-  canHideFormBadge: true,
   canExportAuditLog: false,
   trashRetentionDays: 90,
-  canUseByokEmbeddings: true,
-  canUseHostedEmbeddings: true,
   canEnforcePrivateEmbeddings: false,
-  canUseHwpRag: true,
   canEditHwpStudio: false,
-  canIngestDoiArxiv: true,
-  canUseFsrs: true,
   canSealRevisions: false,
-  canUseBoardAutomations: true,
-  canUseOrgWebhooks: true,
-  canManageEnterprisePolicies: false,
 };
 
 const TEAM_PRO_ENTS: EntitlementsView = {
-  maxMembers: null,
+  ...PAID_TIER,
   maxStorageBytes: 1024 * GiB,
   maxFileBytes: 10 * GiB,
   formSubmissionsPerMonth: 40_000,
@@ -126,20 +123,11 @@ const TEAM_PRO_ENTS: EntitlementsView = {
   canRequireSso: true,
   maxApiTokensPerMember: 25,
   maxOrgWebhooks: 25,
-  canHideFormBadge: true,
   canExportAuditLog: true,
   trashRetentionDays: 365,
-  canUseByokEmbeddings: true,
-  canUseHostedEmbeddings: true,
   canEnforcePrivateEmbeddings: true,
-  canUseHwpRag: true,
   canEditHwpStudio: true,
-  canIngestDoiArxiv: true,
-  canUseFsrs: true,
   canSealRevisions: true,
-  canUseBoardAutomations: true,
-  canUseOrgWebhooks: true,
-  canManageEnterprisePolicies: false,
 };
 
 const SAMPLE_METERS_INPUT = {
@@ -208,6 +196,19 @@ const SAMPLE_USAGE: OrgUsageData = {
 
 const sampleQuote = (request: PlanQuoteRequest) => Promise.resolve(quoteMemoryPlan(request));
 
+/** What the usage panel is given to ask for EDU with. */
+const EDU = { requestEdu: () => Promise.resolve() };
+
+/** The usage panel, the server giving `SAMPLE_USAGE` but for `over`: with `props` beside it. */
+const usagePanel = (over: Partial<OrgUsageData>, props: Partial<typeof EDU> = {}) =>
+  render(OrgUsage, {
+    props: {
+      read: () => Promise.resolve({ ...SAMPLE_USAGE, ...over }),
+      quote: sampleQuote,
+      ...props,
+    },
+  });
+
 describe('OrgUsage meters, API tier table, and EDU self-service', () => {
   it('renders progress meters, API tier rows, and EDU verification flow', async () => {
     const requestEdu = vi
@@ -250,19 +251,7 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
     const historicalTs = Date.UTC(2026, 10, 1);
 
     // Requestable on free with historical eduVerifiedAt: hides EDU badge, shows form.
-    render(OrgUsage, {
-      props: {
-        read: () =>
-          Promise.resolve({
-            ...SAMPLE_USAGE,
-            tier: 'free',
-            eduVerifiedAt: historicalTs,
-            eduStatus: 'requestable',
-          }),
-        quote: sampleQuote,
-        requestEdu: () => Promise.resolve(),
-      },
-    });
+    usagePanel({ tier: 'free', eduVerifiedAt: historicalTs, eduStatus: 'requestable' }, EDU);
     await waitFor(() => {
       expect(screen.getByTestId('org-usage-tier')).toHaveTextContent('Plan: Free');
     });
@@ -272,38 +261,22 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
     cleanup();
 
     // Pending EDU request on free: shows pending notice alongside form.
-    render(OrgUsage, {
-      props: {
-        read: () =>
-          Promise.resolve({
-            ...SAMPLE_USAGE,
-            tier: 'free',
-            eduStatus: 'pending',
-          }),
-        quote: sampleQuote,
-        requestEdu: () => Promise.resolve(),
-      },
-    });
+    usagePanel({ tier: 'free', eduStatus: 'pending' }, EDU);
     expect(await screen.findByTestId('org-edu-pending')).toBeInTheDocument();
     expect(screen.getByTestId('org-edu-form')).toBeInTheDocument();
     cleanup();
 
     // None on team with historical eduVerifiedAt: hides both badge and form.
-    render(OrgUsage, {
-      props: {
-        read: () =>
-          Promise.resolve({
-            ...SAMPLE_USAGE,
-            tier: 'team',
-            entitlements: TEAM_ENTS,
-            canRequestEdu: false,
-            eduVerifiedAt: historicalTs,
-            eduStatus: 'none',
-          }),
-        quote: sampleQuote,
-        requestEdu: () => Promise.resolve(),
+    usagePanel(
+      {
+        tier: 'team',
+        entitlements: TEAM_ENTS,
+        canRequestEdu: false,
+        eduVerifiedAt: historicalTs,
+        eduStatus: 'none',
       },
-    });
+      EDU,
+    );
     await waitFor(() => {
       expect(screen.getByTestId('org-usage-tier')).toHaveTextContent('Plan: Team');
     });
@@ -312,36 +285,16 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
     cleanup();
 
     // Verified EDU status: displays EDU verified timestamp.
-    render(OrgUsage, {
-      props: {
-        read: () =>
-          Promise.resolve({
-            ...SAMPLE_USAGE,
-            tier: 'edu',
-            canRequestEdu: false,
-            eduVerifiedAt: historicalTs,
-            eduStatus: 'verified',
-          }),
-        quote: sampleQuote,
-        requestEdu: () => Promise.resolve(),
-      },
-    });
+    usagePanel(
+      { tier: 'edu', canRequestEdu: false, eduVerifiedAt: historicalTs, eduStatus: 'verified' },
+      EDU,
+    );
     expect(await screen.findByTestId('org-edu-verified')).toBeInTheDocument();
   });
 
   it('renders server-computed forms meter inside form_grace as near (not over/destructive)', async () => {
     const inGraceUsage = { ...SAMPLE_METERS_INPUT, formSubmissions: 210 };
-    render(OrgUsage, {
-      props: {
-        read: () =>
-          Promise.resolve({
-            ...SAMPLE_USAGE,
-            usage: inGraceUsage,
-            meters: computeMemoryMeters(FREE_ENTS, inGraceUsage),
-          }),
-        quote: sampleQuote,
-      },
-    });
+    usagePanel({ usage: inGraceUsage, meters: computeMemoryMeters(FREE_ENTS, inGraceUsage) });
     const formsMeter = await screen.findByTestId('org-usage-meter-forms');
     expect(formsMeter).toHaveTextContent('210 of 200');
     expect(formsMeter).toHaveAttribute('data-state', 'near');
@@ -357,17 +310,7 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
 
     // At cap + form_grace (220): server reports over -> destructive bar and visible status text.
     const overUsage = { ...SAMPLE_METERS_INPUT, formSubmissions: 220 };
-    render(OrgUsage, {
-      props: {
-        read: () =>
-          Promise.resolve({
-            ...SAMPLE_USAGE,
-            usage: overUsage,
-            meters: computeMemoryMeters(FREE_ENTS, overUsage),
-          }),
-        quote: sampleQuote,
-      },
-    });
+    usagePanel({ usage: overUsage, meters: computeMemoryMeters(FREE_ENTS, overUsage) });
     const overBar = await screen.findByTestId('org-usage-meter-forms-bar');
     expect(overBar).toHaveAttribute('data-state', 'over');
     expect(overBar.className).toContain('bg-destructive');
