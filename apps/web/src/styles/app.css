@@ -598,12 +598,22 @@
    * the UA fill while composing cleanly with Tailwind's `focus-visible:ring-3`
    * and `aria-invalid:ring-3` box-shadow rings.
    *
-   * Not by `:-webkit-autofill`: every engine that reads the theme's `oklch()`
-   * knows the plain name, and the build writes a whole rule out again for each
-   * selector of a list with a vendor's name in it, on every page. A field
-   * pointed at or focused is filled by the same rule: no other of this layer
-   * sets these properties for it.
+   * The vendor's name and the plain one have a rule each: an engine that does
+   * not know one drops the whole rule. The vendor's stands alone, as nothing but
+   * a field is ever filled: of a list with it the build writes the whole rule
+   * out for every selector, and beside an `:is()` it takes the two names for
+   * one and leaves the vendor's out. A field pointed at or focused is filled by
+   * the same rule: no other of this layer sets these properties for it.
    */
+  :-webkit-autofill {
+    --tw-inset-shadow: 0 0 0 1000px var(--background) inset;
+    box-shadow: var(--tw-inset-shadow);
+    background-color: var(--background);
+    -webkit-text-fill-color: var(--foreground);
+    color: var(--foreground);
+    caret-color: var(--foreground);
+  }
+
   :is(input, textarea, select):autofill {
     --tw-inset-shadow: 0 0 0 1000px var(--background) inset;
     box-shadow: var(--tw-inset-shadow);
@@ -611,6 +621,11 @@
     -webkit-text-fill-color: var(--foreground);
     color: var(--foreground);
     caret-color: var(--foreground);
+  }
+
+  .dark :-webkit-autofill {
+    --tw-inset-shadow: 0 0 0 1000px var(--card) inset;
+    background-color: var(--card);
   }
 
   .dark :is(input, textarea, select):autofill {
@@ -625,6 +640,15 @@
    * yield back to system colours too.
    */
   @media (forced-colors: active) {
+    :-webkit-autofill,
+    .dark :-webkit-autofill {
+      --tw-inset-shadow: 0 0 transparent;
+      box-shadow: none;
+      background-color: transparent;
+      -webkit-text-fill-color: unset;
+      caret-color: auto;
+    }
+
     :is(input, textarea, select):autofill,
     .dark :is(input, textarea, select):autofill {
       --tw-inset-shadow: 0 0 transparent;
