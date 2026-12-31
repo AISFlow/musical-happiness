@@ -121,6 +121,22 @@ impl Seek for SpySeekReader {
     }
 }
 
+/// Checks that the entries of `bytes` are refused as `refused` says, read as a slice and
+/// from a reader alike.
+#[track_caller]
+fn check_refused(bytes: &[u8], refused: impl Fn(&ZipGuardError) -> bool, why: &str) {
+    let slice = check_zip_entries_slice(bytes, MAX_ZIP_ENTRIES);
+    assert!(
+        slice.as_ref().is_err_and(&refused),
+        "as a slice: {why}: {slice:?}"
+    );
+    let reader = check_zip_entries_reader(&mut Cursor::new(bytes), MAX_ZIP_ENTRIES);
+    assert!(
+        reader.as_ref().is_err_and(&refused),
+        "from a reader: {why}: {reader:?}"
+    );
+}
+
 #[test]
 fn crafted_zip64_eocd_inflated_entry_count_is_rejected_before_zip_archive_new() {
     let declared = 500_000_u64;
@@ -214,19 +230,15 @@ fn decoy_zip64_eocd_inside_outer_eocd_comment_with_trailing_byte_is_rejected() {
     comment.push(0xFF); // 1 trailing byte so inner EOCD has pos + 22 < file_len
 
     let crafted = build_stored_zip(&[("hello.txt", b"world")], Some(&comment));
-    assert!(
-        matches!(
-            check_zip_entries_slice(&crafted, MAX_ZIP_ENTRIES),
-            Err(ZipGuardError::TooManyEntries { count: 500_000, .. })
-        ),
-        "decoy inflated Zip64 EOCD inside outer comment must fail preflight"
-    );
-    assert!(
-        matches!(
-            check_zip_entries_reader(&mut Cursor::new(&crafted), MAX_ZIP_ENTRIES),
-            Err(ZipGuardError::TooManyEntries { count: 500_000, .. })
-        ),
-        "reader preflight must also reject decoy Zip64 EOCD inside outer comment"
+    check_refused(
+        &crafted,
+        |refusal| {
+            matches!(
+                refusal,
+                ZipGuardError::TooManyEntries { count: 500_000, .. }
+            )
+        },
+        "decoy inflated Zip64 EOCD inside outer comment must fail preflight",
     );
 }
 
@@ -243,19 +255,15 @@ fn shifted_zip64_fallback_record_ending_at_locator_is_rejected() {
     push_zip64_locator(&mut shifted_bomb, benign_offset);
     push_zip32_eocd_sentinels(&mut shifted_bomb, b"");
 
-    assert!(
-        matches!(
-            check_zip_entries_slice(&shifted_bomb, MAX_ZIP_ENTRIES),
-            Err(ZipGuardError::TooManyEntries { count: 500_000, .. })
-        ),
-        "shifted Zip64 fallback bomb ending at locator must fail preflight"
-    );
-    assert!(
-        matches!(
-            check_zip_entries_reader(&mut Cursor::new(&shifted_bomb), MAX_ZIP_ENTRIES),
-            Err(ZipGuardError::TooManyEntries { count: 500_000, .. })
-        ),
-        "reader preflight must reject shifted Zip64 fallback bomb"
+    check_refused(
+        &shifted_bomb,
+        |refusal| {
+            matches!(
+                refusal,
+                ZipGuardError::TooManyEntries { count: 500_000, .. }
+            )
+        },
+        "shifted Zip64 fallback bomb ending at locator must fail preflight",
     );
 
     // Even when the shifted fallback record claims n=1, locator mismatch must be refused.
@@ -302,19 +310,10 @@ fn oversized_zip64_extensible_data_sector_is_rejected_before_zip_archive_new() {
     push_zip64_locator(&mut out, z64_offset);
     push_zip32_eocd_sentinels(&mut out, b"");
 
-    assert!(
-        matches!(
-            check_zip_entries_slice(&out, MAX_ZIP_ENTRIES),
-            Err(ZipGuardError::InvalidArchive)
-        ),
-        "Zip64 record_size > 44 + 64 KiB must be rejected before ZipArchive::new"
-    );
-    assert!(
-        matches!(
-            check_zip_entries_reader(&mut Cursor::new(&out), MAX_ZIP_ENTRIES),
-            Err(ZipGuardError::InvalidArchive)
-        ),
-        "reader preflight must also reject oversized Zip64 extensible sector"
+    check_refused(
+        &out,
+        |refusal| matches!(refusal, ZipGuardError::InvalidArchive),
+        "Zip64 record_size > 44 + 64 KiB must be rejected before ZipArchive::new",
     );
 }
 
@@ -702,18 +701,9 @@ fn embedded_eocd_signature_inside_zip64_extensible_sector_is_refused() {
     push_zip64_locator(&mut out, r_off);
     push_zip32_eocd_sentinels(&mut out, b"");
 
-    assert!(
-        matches!(
-            check_zip_entries_slice(&out, MAX_ZIP_ENTRIES),
-            Err(ZipGuardError::InvalidArchive)
-        ),
-        "Zip64 extensible data sector containing PK\\x05\\x06 must be refused"
-    );
-    assert!(
-        matches!(
-            check_zip_entries_reader(&mut Cursor::new(&out), MAX_ZIP_ENTRIES),
-            Err(ZipGuardError::InvalidArchive)
-        ),
-        "reader guard must also refuse Zip64 extensible sector containing PK\\x05\\x06"
+    check_refused(
+        &out,
+        |refusal| matches!(refusal, ZipGuardError::InvalidArchive),
+        "Zip64 extensible data sector containing PK\\x05\\x06 must be refused",
     );
 }

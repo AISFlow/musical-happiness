@@ -33,22 +33,56 @@ pub(super) fn quoted(digest: &[u8]) -> String {
 /// among them: where its tags begin and end is a guess, and what the condition guards is
 /// refused.
 pub(super) fn if_match_matches(headers: &HeaderMap, current_etag: &str) -> bool {
+    let field = if_match_field(headers);
+    is_any(&field) || strong_tags(&field).contains(&current_etag.as_bytes())
+}
+
+/// Whether the request's `If-Match` lets it through to what has `current_etag`: one without
+/// the header is, and one whose header [`if_match_matches`].
+pub(super) fn if_match_allows(headers: &HeaderMap, current_etag: &str) -> bool {
+    !headers.contains_key(IF_MATCH) || if_match_matches(headers, current_etag)
+}
+
+/// Whether the request's `If-Match` is `*` and nothing else: what is there with no entity
+/// tag to name, a collection, meets that alone.
+pub(super) fn if_match_is_any(headers: &HeaderMap) -> bool {
+    is_any(&if_match_field(headers))
+}
+
+/// The strong tags the request's `If-Match` names, each with its quotes: what
+/// [`if_match_matches`] compares, for a caller that compares again later, with what is
+/// there by then. None for `*` ([`if_match_is_any`] tells that) and none for a list that
+/// is not well made. A tag that is no text is left out: no tag of this server is one.
+pub(super) fn if_match_tags(headers: &HeaderMap) -> Vec<String> {
+    let field = if_match_field(headers);
+    let named = strong_tags(&field).into_iter();
+    named
+        .filter_map(|tag| str::from_utf8(tag).ok().map(str::to_owned))
+        .collect()
+}
+
+/// The strong tags of the `If-Match` value `field`, each with its quotes. A list that is
+/// not well made has none.
+fn strong_tags(field: &[u8]) -> Vec<&[u8]> {
+    let mut strong = Vec::new();
+    for tag in tags(field) {
+        if !tag.is_whole {
+            return Vec::new();
+        }
+        if !tag.is_weak {
+            strong.push(tag.quoted);
+        }
+    }
+    strong
+}
+
+/// The request's `If-Match` as one field value: its lines, a comma between them (§5.3).
+fn if_match_field(headers: &HeaderMap) -> Vec<u8> {
     let lines = headers.get_all(IF_MATCH).iter();
-    let field = lines
+    lines
         .map(HeaderValue::as_bytes)
         .collect::<Vec<_>>()
-        .join(b", ".as_slice());
-    if is_any(&field) {
-        return true;
-    }
-    let mut is_named = false;
-    for tag in tags(&field) {
-        if !tag.is_whole {
-            return false;
-        }
-        is_named |= !tag.is_weak && tag.quoted == current_etag.as_bytes();
-    }
-    is_named
+        .join(b", ".as_slice())
 }
 
 /// Whether a line of the request's `If-None-Match` names `current_etag`, or is `*`, compared
@@ -123,6 +157,59 @@ fn tags(list: &[u8]) -> impl Iterator<Item = ListedTag<'_>> {
     })
 }
 
+/// `If-Match` fields and whether each names `TAG`, which stands for the current tag, for
+/// the tests of all that read the header, here and where a request is refused by it. A
+/// field is one list however many lines it is sent in (`|` parts them here), a `*` is all
+/// of it or nothing, a tag ends with its closing quote, and a weak one names nothing.
+#[cfg(test)]
+pub(super) const IF_MATCH_FIELDS: [(&str, bool); 33] = [
+    ("TAG", true),
+    ("*", true),
+    (" \t*\t ", true),
+    ("\"stale\", TAG", true),
+    ("\"stale\"|TAG", true),
+    ("TAG \t, \"stale\"", true),
+    ("TAG,\"stale\"", true),
+    (", ,TAG,,", true),
+    ("|TAG|", true),
+    ("\"a,b\", TAG", true),
+    ("\"caf\u{e9}\", TAG", true),
+    ("\"a b\", TAG", false),
+    ("TAG, \"a\tb\"", false),
+    ("\"stale\", *", false),
+    ("*, \"stale\"", false),
+    ("\"stale\"|*", false),
+    ("*|\"stale\"", false),
+    ("*|*", false),
+    ("**", false),
+    ("TAGjunk", false),
+    ("TAG junk", false),
+    ("TAGTAG", false),
+    ("TAG, \"stale\"junk", false),
+    ("\"stale\"junk, TAG", false),
+    ("junkTAG", false),
+    ("junk, TAG", false),
+    ("TAG, junk", false),
+    ("W/, TAG", false),
+    ("TAG, \"open", false),
+    ("\"a, TAG", false),
+    ("W/TAG", false),
+    ("", false),
+    (",", false),
+];
+
+/// The headers of a request whose `If-Match` is `field` of [`IF_MATCH_FIELDS`], `tag`
+/// being the current one.
+#[cfg(test)]
+pub(super) fn if_match_headers(field: &str, tag: &str) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    for line in field.replace("TAG", tag).split('|') {
+        // As bytes: `obs-text` is no visible ASCII, which is all a `str` may bring.
+        headers.append(IF_MATCH, HeaderValue::from_bytes(line.as_bytes()).unwrap());
+    }
+    headers
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,54 +264,28 @@ mod tests {
         assert!(!asked(&quoted_inside));
     }
 
-    /// A field is one list however many lines it is sent in (`|` parts them here), a `*` is
-    /// all of it or nothing, and a tag ends with its closing quote.
     #[test]
     fn if_match_is_one_list_of_whole_tags_or_a_star_alone() {
         let tag = strong(&[b"x"]);
-        for (value, matches) in [
-            ("TAG", true),
-            ("*", true),
-            (" \t*\t ", true),
-            ("\"stale\", TAG", true),
-            ("\"stale\"|TAG", true),
-            ("TAG \t, \"stale\"", true),
-            ("TAG,\"stale\"", true),
-            (", ,TAG,,", true),
-            ("|TAG|", true),
-            ("\"a,b\", TAG", true),
-            ("\"caf\u{e9}\", TAG", true),
-            ("\"a b\", TAG", false),
-            ("TAG, \"a\tb\"", false),
-            ("\"stale\", *", false),
-            ("*, \"stale\"", false),
-            ("\"stale\"|*", false),
-            ("*|\"stale\"", false),
-            ("*|*", false),
-            ("**", false),
-            ("TAGjunk", false),
-            ("TAG junk", false),
-            ("TAGTAG", false),
-            ("TAG, \"stale\"junk", false),
-            ("\"stale\"junk, TAG", false),
-            ("junkTAG", false),
-            ("junk, TAG", false),
-            ("TAG, junk", false),
-            ("W/, TAG", false),
-            ("TAG, \"open", false),
-            ("\"a, TAG", false),
-            ("W/TAG", false),
-            ("", false),
-            (",", false),
-        ] {
-            let mut headers = HeaderMap::new();
-            for line in value.replace("TAG", &tag).split('|') {
-                // As bytes: `obs-text` is no visible ASCII, which is all a `str` may bring.
-                headers.append(IF_MATCH, HeaderValue::from_bytes(line.as_bytes()).unwrap());
-            }
-            assert_eq!(if_match_matches(&headers, &tag), matches, "{value:?}");
+        for (field, matches) in IF_MATCH_FIELDS {
+            let headers = if_match_headers(field, &tag);
+            assert_eq!(if_match_matches(&headers, &tag), matches, "{field:?}");
+            assert_eq!(if_match_allows(&headers, &tag), matches, "{field:?}");
+            assert_eq!(if_match_is_any(&headers), field.trim() == "*", "{field:?}");
+            // Who compares later is given the tag where it is named, and nothing for `*`.
+            let is_listed = matches && field.trim() != "*";
+            assert_eq!(
+                if_match_tags(&headers).contains(&tag),
+                is_listed,
+                "{field:?}"
+            );
         }
-        assert!(!if_match_matches(&HeaderMap::new(), &tag), "no field");
+        let none = HeaderMap::new();
+        assert!(
+            !if_match_matches(&none, &tag) && !if_match_is_any(&none),
+            "no field"
+        );
+        assert!(if_match_allows(&none, &tag), "no field lets through");
     }
 
     /// `If-None-Match` refuses a write by what it names, so a tag, or a `*` on a line of its

@@ -8,8 +8,13 @@ use fvoci_model::paper::passages::PieceKind;
 use fvoci_model::paper::{IngestStatus, SkipReason, is_os_junk_filename};
 
 use crate::Store;
-use crate::db::{FromRow, Id, OptTime, Param, Row, RowLock, Scope, Sql, Time};
+use crate::db::{Id, Param, RowLock, Scope, Sql, Time};
 use crate::error::StoreError;
+
+mod rows;
+
+pub use rows::{ClaimedIngestJob, NodeIngestInfo};
+pub(crate) use rows::{decode_piece_kind, parse_text_column};
 
 /// Default maximum attempts before dead-lettering a failing extraction job.
 pub const DEFAULT_INGEST_MAX_ATTEMPTS: i32 = 5;
@@ -32,73 +37,6 @@ impl IngestJobKind {
             Self::Reindex => "reindex",
         }
     }
-}
-
-/// One job row leased by [`Store::claim_library_ingest_jobs`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClaimedIngestJob {
-    /// Job UUID.
-    pub id: String,
-    /// Owning organization UUID.
-    pub org_id: String,
-    /// Target WebDAV node UUID.
-    pub dav_node_id: String,
-    /// `dav_nodes.etag` when the job was queued.
-    pub node_etag: String,
-    /// `extract` or `reindex`.
-    pub job_kind: IngestJobKind,
-    /// Attempt count after incrementing for this claim (`1` on first run).
-    pub attempts: i32,
-    /// Configured maximum retry count.
-    pub max_attempts: i32,
-}
-
-impl FromRow for ClaimedIngestJob {
-    fn from_row(row: &Row) -> Result<Self, StoreError> {
-        let kind_str = row.text(4)?;
-        let job_kind = match kind_str.as_str() {
-            "extract" => IngestJobKind::Extract,
-            "reindex" => IngestJobKind::Reindex,
-            other => {
-                return Err(StoreError::Corrupt {
-                    column: "job_kind",
-                    reason: format!("unknown job_kind {other:?}"),
-                });
-            }
-        };
-        let attempts = i32::try_from(row.int(5)?).map_err(|_| StoreError::Corrupt {
-            column: "attempts",
-            reason: "attempts out of i32 range".to_owned(),
-        })?;
-        let max_attempts = i32::try_from(row.int(6)?).map_err(|_| StoreError::Corrupt {
-            column: "max_attempts",
-            reason: "max_attempts out of i32 range".to_owned(),
-        })?;
-        Ok(Self {
-            id: row.id(0)?,
-            org_id: row.id(1)?,
-            dav_node_id: row.id(2)?,
-            node_etag: row.text(3)?,
-            job_kind,
-            attempts,
-            max_attempts,
-        })
-    }
-}
-
-/// Summary of extraction state for a WebDAV node, joined into [`fvoci_model::paper::LibraryItemView`].
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct NodeIngestInfo {
-    /// Current job status.
-    pub status: IngestStatus,
-    /// Optional skip reason.
-    pub skip_reason: Option<SkipReason>,
-    /// Number of indexed pages (`0` if not yet extracted).
-    pub page_count: u32,
-    /// What the pieces read are, once a file was read.
-    pub piece_kind: Option<PieceKind>,
-    /// Whether a bound cut the text kept.
-    pub truncated: bool,
 }
 
 /// What an extraction read: the kind of its pieces, and whether a bound cut its text.
@@ -163,28 +101,24 @@ pub(crate) async fn upsert_job_in_tx(
     skip_reason: Option<SkipReason>,
     now: i64,
 ) -> Result<(), StoreError> {
-    let id = new_id();
     let mut sql = scope.sql(
         "INSERT INTO library_ingest_jobs \
          (id, dav_node_id, node_etag, job_kind, status, attempts, max_attempts, \
           next_attempt_at, leased_until, skip_reason, dead_letter_reason, page_count, \
           created_at, updated_at) VALUES (",
     );
-    sql.bind(Id(&id))
+    sql.bind(Id(&new_id()))
         .push_bind(", ", Id(dav_node_id))
         .push_bind(", ", node_etag)
         .push_bind(", ", kind.as_str())
         .push_bind(", ", status.as_str())
         .push_bind(", 0, ", i64::from(DEFAULT_INGEST_MAX_ATTEMPTS))
         .push_bind(", ", Time(now))
-        .push_bind(", ", OptTime(None))
         .push_bind(
-            ", ",
+            ", NULL, ",
             Param::OptText(skip_reason.map(|r| r.as_str().to_owned())),
         )
-        .push_bind(", ", Param::OptText(None))
-        .push_bind(", ", Param::OptInt(None))
-        .push_bind(", ", Time(now))
+        .push_bind(", NULL, NULL, ", Time(now))
         .push_bind(", ", Time(now))
         .push(
             ") ON CONFLICT (org_id, dav_node_id) DO UPDATE SET \
@@ -207,17 +141,6 @@ pub(crate) async fn upsert_job_in_tx(
 /// Ends `sql` (an `UPDATE` of `library_ingest_jobs`) with the rows of `job` as it was
 /// claimed: the same etag, still `running`, and the same attempt. A worker whose lease ran
 /// out and whose job another claimed changes nothing.
-/// The kind of piece a row's `piece_kind` names, if any.
-pub(crate) fn decode_piece_kind(text: Option<String>) -> Result<Option<PieceKind>, StoreError> {
-    text.map(|kind| {
-        kind.parse().map_err(|_| StoreError::Corrupt {
-            column: "piece_kind",
-            reason: format!("unknown piece_kind {kind:?}"),
-        })
-    })
-    .transpose()
-}
-
 fn claimed(sql: &mut Sql, job: &ClaimedIngestJob) {
     sql.push_bind(" WHERE id = ", Id(&job.id))
         .push_bind(" AND node_etag = ", job.node_etag.as_str())
@@ -316,7 +239,7 @@ impl Store {
                 .push(
                     " FROM picked WHERE j.org_id = picked.org_id AND j.id = picked.id \
                      RETURNING j.id, j.org_id, j.dav_node_id, j.node_etag, j.job_kind, \
-                     j.attempts::bigint, j.max_attempts::bigint",
+                     j.attempts, j.max_attempts",
                 );
             scope.all(sql).await
         })
@@ -469,30 +392,7 @@ impl Store {
                  truncated FROM library_ingest_jobs WHERE dav_node_id = ",
             );
             sql.bind(Id(dav_node_id));
-            let Some(row) = scope.fetch_optional(sql).await? else {
-                return Ok(NodeIngestInfo::default());
-            };
-            let status: IngestStatus = row.text(0)?.parse().map_err(|_| StoreError::Corrupt {
-                column: "status",
-                reason: "unknown ingest status".to_owned(),
-            })?;
-            let skip_reason = row
-                .opt_text(1)?
-                .map(|s| {
-                    s.parse::<SkipReason>().map_err(|_| StoreError::Corrupt {
-                        column: "skip_reason",
-                        reason: format!("unknown skip_reason {s:?}"),
-                    })
-                })
-                .transpose()?;
-            let page_count = u32::try_from(row.int(2)?.max(0)).unwrap_or(u32::MAX);
-            Ok(NodeIngestInfo {
-                status,
-                skip_reason,
-                page_count,
-                piece_kind: decode_piece_kind(row.opt_text(3)?)?,
-                truncated: row.bool(4)?,
-            })
+            Ok(scope.first(sql).await?.unwrap_or_default())
         })
         .await
     }

@@ -106,13 +106,18 @@ async fn as_account(State(scene): State<Scene>, request: Request, next: Next) ->
     limit_account_body(large, BodyLimit(LIMIT), request, next).await
 }
 
+/// `length` bytes of a body.
+fn bytes(length: usize) -> Bytes {
+    Bytes::from(vec![b'x'; length])
+}
+
 /// A request of `account` with a body of `length` bytes that says its length, and
 /// the headers `marks` with it.
 fn request(account: &str, length: usize, marks: &[&'static str]) -> Request {
     let mut request = Request::post("/")
         .header("x-account", account)
         .header(CONTENT_LENGTH, length)
-        .body(Body::from(vec![b'x'; length]))
+        .body(Body::from(bytes(length)))
         .expect("a request");
     for mark in marks {
         request
@@ -233,10 +238,7 @@ async fn a_body_without_a_length_takes_a_permit_once_it_is_large() {
     let scene = Scene::new(8, 2);
     let (chunks, receiver) = mpsc::channel(1);
     let streaming = scene.spawn(streamed("a", receiver));
-    chunks
-        .send(Bytes::from(vec![b'x'; SMALL]))
-        .await
-        .expect("taken");
+    chunks.send(bytes(SMALL)).await.expect("taken");
     until_read(&chunks).await;
     assert_eq!(scene.bodies.held(), 0, "64 KiB take no permit");
     chunks.send(Bytes::from_static(b"x")).await.expect("taken");
@@ -249,10 +251,7 @@ async fn a_body_without_a_length_takes_a_permit_once_it_is_large() {
     let (chunks, receiver) = mpsc::channel(4);
     let small = scene.spawn(streamed("a", receiver));
     for _ in 0..4 {
-        chunks
-            .send(Bytes::from(vec![b'x'; SMALL / 4]))
-            .await
-            .expect("taken");
+        chunks.send(bytes(SMALL / 4)).await.expect("taken");
         until_read(&chunks).await;
         assert_eq!(scene.bodies.held(), 0, "a small body takes no permit");
     }
@@ -278,7 +277,7 @@ async fn a_permit_comes_back_however_the_request_ends() {
 
     let (chunks, receiver) = mpsc::channel(1);
     let too_large = scene.spawn(streamed("a", receiver));
-    let chunk = Bytes::from(vec![b'x'; 2 * SMALL]);
+    let chunk = bytes(2 * SMALL);
     while chunks.send(chunk.clone()).await.is_ok() {}
     let (status, _, _) = too_large.await.expect("the request ends");
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
@@ -293,10 +292,7 @@ async fn a_permit_comes_back_however_the_request_ends() {
         scene.spawn(streamed("a", receiver)),
         scene.spawn(request("a", 2 * SMALL, &["x-hold"])),
     ];
-    chunks
-        .send(Bytes::from(vec![b'x'; 2 * SMALL]))
-        .await
-        .expect("taken");
+    chunks.send(bytes(2 * SMALL)).await.expect("taken");
     scene.until_held(2).await;
     for request in dropped {
         request.abort();
@@ -347,10 +343,7 @@ fn check_too_slow((status, _, body): &(StatusCode, HeaderMap, String)) {
 async fn dripping(scene: &Scene, account: &str) -> JoinHandle<(StatusCode, HeaderMap, String)> {
     let (chunks, receiver) = mpsc::channel(1);
     let request = scene.spawn(declared(account, receiver));
-    chunks
-        .send(Bytes::from(vec![b'x'; SMALL + 1]))
-        .await
-        .expect("taken");
+    chunks.send(bytes(SMALL + 1)).await.expect("taken");
     drip(chunks);
     request
 }
@@ -431,10 +424,7 @@ async fn a_large_body_that_stops_coming_gives_its_permit_back_at_once() {
         for _ in 0..2 {
             let (chunks, receiver) = mpsc::channel(1);
             stalled.push(scene.spawn(declared(account, receiver)));
-            chunks
-                .send(Bytes::from(vec![b'x'; SMALL + 1]))
-                .await
-                .expect("taken");
+            chunks.send(bytes(SMALL + 1)).await.expect("taken");
             senders.push(chunks);
         }
     }
@@ -479,10 +469,7 @@ async fn a_large_body_that_keeps_coming_is_read_however_long_it_takes() {
     let steady = scene.spawn(steady);
     let started = Instant::now();
     for _ in 0..pieces {
-        chunks
-            .send(Bytes::from(vec![b'x'; piece]))
-            .await
-            .expect("taken");
+        chunks.send(bytes(piece)).await.expect("taken");
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
     drop(chunks);
@@ -505,10 +492,7 @@ async fn a_large_body_whose_client_is_gone_gives_its_permit_back_at_once() {
     let mut left = declared("a", receiver);
     left.extensions_mut().insert(ClientGone(gone.clone()));
     let left = scene.spawn(left);
-    chunks
-        .send(Bytes::from(vec![b'x'; SMALL + 1]))
-        .await
-        .expect("taken");
+    chunks.send(bytes(SMALL + 1)).await.expect("taken");
     scene.until_held(1).await;
     let went = Instant::now();
     gone.cancel();
@@ -598,18 +582,12 @@ async fn a_body_that_comes_whole_behind_its_floor_spends_its_account_s_grace() {
     let scene = Scene::new(8, 2);
     let (chunks, receiver) = mpsc::channel(1);
     let late = scene.spawn(declared("a", receiver));
-    chunks
-        .send(Bytes::from(vec![b'x'; SMALL + 1]))
-        .await
-        .expect("taken");
+    chunks.send(bytes(SMALL + 1)).await.expect("taken");
     for _ in 0..9 {
         tokio::time::sleep(LINE).await;
         chunks.send(Bytes::from_static(b"x")).await.expect("taken");
     }
-    chunks
-        .send(Bytes::from(vec![b'x'; 3 * SMALL - 10]))
-        .await
-        .expect("taken");
+    chunks.send(bytes(3 * SMALL - 10)).await.expect("taken");
     drop(chunks);
     let (status, _, body) = late.await.expect("the request ends");
     assert_eq!((status, body), (StatusCode::OK, (4 * SMALL).to_string()));
@@ -635,10 +613,7 @@ async fn an_account_whose_bodies_keep_the_floor_keeps_its_grace() {
     let (chunks, receiver) = mpsc::channel(1);
     let steady = scene.spawn(declared("a", receiver));
     for _ in 0..4 {
-        chunks
-            .send(Bytes::from(vec![b'x'; piece]))
-            .await
-            .expect("taken");
+        chunks.send(bytes(piece)).await.expect("taken");
         tokio::time::sleep(LINE).await;
     }
     drop(chunks);
@@ -707,10 +682,7 @@ async fn a_body_parked_at_the_line_is_cut_off() {
     let scene = Scene::new(8, 2);
     let (chunks, receiver) = mpsc::channel(1);
     let parked = scene.spawn(declared("a", receiver));
-    chunks
-        .send(Bytes::from(vec![b'x'; SMALL]))
-        .await
-        .expect("taken");
+    chunks.send(bytes(SMALL)).await.expect("taken");
     until_read(&chunks).await;
     let sent = Instant::now();
     let answer = tokio::time::timeout(Duration::from_secs(60), parked)
@@ -750,10 +722,7 @@ async fn a_body_cut_off_for_its_pace_is_answered_at_once_and_the_rest_read_behin
     let scene = Scene::new(8, 2);
     let (chunks, receiver) = mpsc::channel(1);
     let slow = scene.spawn(declared("a", receiver));
-    chunks
-        .send(Bytes::from(vec![b'x'; SMALL + 1]))
-        .await
-        .expect("taken");
+    chunks.send(bytes(SMALL + 1)).await.expect("taken");
     scene.until_held(1).await;
     let taken = Instant::now();
     let answer = slow.await.expect("the request ends");
@@ -764,7 +733,7 @@ async fn a_body_cut_off_for_its_pace_is_answered_at_once_and_the_rest_read_behin
     let answered = Instant::now();
     for _ in 0..3 {
         chunks
-            .send(Bytes::from(vec![b'x'; SMALL]))
+            .send(bytes(SMALL))
             .await
             .expect("the rest is read behind the answer");
         until_read(&chunks).await;
@@ -785,10 +754,7 @@ async fn a_body_refused_for_a_permit_is_answered_while_the_rest_still_comes() {
     let (chunks, receiver) = mpsc::channel(1);
     let refused = scene.spawn(declared("b", receiver));
     let sent = Instant::now();
-    chunks
-        .send(Bytes::from(vec![b'x'; SMALL + 1]))
-        .await
-        .expect("taken");
+    chunks.send(bytes(SMALL + 1)).await.expect("taken");
     let answer = refused.await.expect("the request ends");
     check_busy(&answer);
     assert_eq!(
@@ -798,7 +764,7 @@ async fn a_body_refused_for_a_permit_is_answered_while_the_rest_still_comes() {
     );
     assert!(closes(&answer), "the connection closes after it");
     chunks
-        .send(Bytes::from(vec![b'x'; SMALL]))
+        .send(bytes(SMALL))
         .await
         .expect("the rest is read behind the answer");
     until_read(&chunks).await;

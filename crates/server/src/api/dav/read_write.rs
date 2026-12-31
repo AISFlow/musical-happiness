@@ -18,7 +18,7 @@ use super::if_guard::{LockTarget, Taken, check_if_and_locks, evaluate_if_only};
 use super::propfind::millis_to_http_time;
 use super::{DavContext, DavReject, ancestor_href_map, dav_error_response, href_for_node, reject};
 use crate::api::disposition::{Disposition, content_disposition};
-use crate::api::etag::if_none_match_matches;
+use crate::api::etag::{if_match_allows, if_none_match_matches};
 use crate::app::dav::{DavEmptyResource, DavPutResult};
 use crate::app::{BlobCapture, DavPutTarget, StreamingBlobSink};
 use crate::error::AppError;
@@ -55,7 +55,7 @@ pub(super) async fn handle_get_or_head(
     };
     let modtime_str = millis_to_http_time(node.updated_at).to_string();
 
-    if !check_if_match(req_headers, &etag) {
+    if !if_match_allows(req_headers, &etag) {
         return StatusCode::PRECONDITION_FAILED.into_response();
     }
     if let Some(since) = req_headers
@@ -265,7 +265,7 @@ fn put_refusal(req_headers: &HeaderMap, existing: Option<&DavNode>) -> Option<St
         return Some(StatusCode::METHOD_NOT_ALLOWED);
     }
     let tag = EntityTag::strong(&existing.etag).ok()?.to_string();
-    (!check_if_match(req_headers, &tag) || if_none_match_matches(req_headers, &tag))
+    (!if_match_allows(req_headers, &tag) || if_none_match_matches(req_headers, &tag))
         .then_some(StatusCode::PRECONDITION_FAILED)
 }
 
@@ -436,20 +436,6 @@ fn parse_single_range(header: &str, size: u64) -> ByteRange {
     }
 }
 
-fn check_if_match(headers: &HeaderMap, current_etag: &str) -> bool {
-    let mut vals = headers.get_all(IF_MATCH).iter();
-    let Some(first) = vals.next() else {
-        return true;
-    };
-    std::iter::once(first)
-        .chain(vals)
-        .filter_map(|v| v.to_str().ok())
-        .any(|list| {
-            let trimmed = list.trim();
-            trimmed == "*" || trimmed.split(',').map(str::trim).any(|t| t == current_etag)
-        })
-}
-
 fn if_range_matches(headers: &HeaderMap, current_etag: &str, updated_at: i64) -> bool {
     let mut vals = headers.get_all(IF_RANGE).iter();
     let Some(first) = vals.next() else {
@@ -488,3 +474,6 @@ fn system_time_secs(t: std::time::SystemTime) -> u64 {
     t.duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
 }
+
+#[cfg(test)]
+mod tests;

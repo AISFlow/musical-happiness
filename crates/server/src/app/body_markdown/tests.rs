@@ -6,10 +6,9 @@ mod attachments;
 use fvoci_model::{Body, ComplexBlockReason, FileRecord};
 use serde_json::{Value, json};
 
-use super::attachments::{ContainerAttachments, ContainerTargets, format_relative_link};
-use super::write::{Names, body_to_markdown};
+use super::attachments::ContainerAttachments;
+use super::write::{Names, Written, body_to_markdown};
 use super::{markdown_body, markdown_nodes};
-use crate::app::import::markdown::{AssetResolver, ResolvedTarget};
 
 const PERSON: &str = "0190a5b4-0000-7000-8000-000000000001";
 const CARD: &str = "0190a5b4-0000-7000-8000-000000000002";
@@ -81,6 +80,15 @@ fn normalized(node: &Value) -> Value {
         node["content"] = Value::Array(merged);
     }
     node
+}
+
+/// The blocks `written` names as what its Markdown does not hold, each by where it is.
+fn named(written: &Written) -> Vec<(&str, ComplexBlockReason)> {
+    written
+        .complex
+        .iter()
+        .map(|block| (block.path.as_str(), block.reason))
+        .collect()
 }
 
 /// Writes the body in Markdown, reads it back, and asks that it is the same body and
@@ -255,11 +263,7 @@ fn what_markdown_does_not_hold_is_named() {
         paragraph(&[json!({"type": "inlineMath", "attrs": {"latex": "a$b"}})]),
     ]));
     let written = body_to_markdown(&body, &Names::default());
-    let named: Vec<(&str, ComplexBlockReason)> = written
-        .complex
-        .iter()
-        .map(|block| (block.path.as_str(), block.reason))
-        .collect();
+    let named = named(&written);
     assert_eq!(
         named,
         [
@@ -339,11 +343,7 @@ fn a_heading_with_a_line_break_is_written_on_one_line_and_named() {
     ]));
     let written = body_to_markdown(&body, &Names::default());
     assert_eq!(written.markdown, "## one two\n\nafter");
-    let named: Vec<(&str, ComplexBlockReason)> = written
-        .complex
-        .iter()
-        .map(|block| (block.path.as_str(), block.reason))
-        .collect();
+    let named = named(&written);
     assert_eq!(
         named,
         [("/content/0", ComplexBlockReason::HeadingWithBreak)]
@@ -716,11 +716,7 @@ fn a_transclusion_of_a_heading_markdown_cannot_hold_is_named() {
     ]));
     let written = body_to_markdown(&body, &Names::default());
     assert_eq!(written.markdown, format!("![[{CARD}]]"));
-    let named: Vec<(&str, ComplexBlockReason)> = written
-        .complex
-        .iter()
-        .map(|block| (block.path.as_str(), block.reason))
-        .collect();
+    let named = named(&written);
     assert_eq!(
         named,
         [("/content/0", ComplexBlockReason::TransclusionHeading)]
@@ -815,11 +811,7 @@ fn columns_and_a_bookmark_card_are_named_and_keep_the_body_whole() {
         written.markdown,
         ":::columns\n\nLeft\n\n:::column\n\nRight\n\n:::\n\n[A page](https://example.com/a)"
     );
-    let named: Vec<(&str, ComplexBlockReason)> = written
-        .complex
-        .iter()
-        .map(|block| (block.path.as_str(), block.reason))
-        .collect();
+    let named = named(&written);
     assert_eq!(
         named,
         [
@@ -828,112 +820,4 @@ fn columns_and_a_bookmark_card_are_named_and_keep_the_body_whole() {
         ]
     );
     assert!(super::body_of_markdown(Some(&body), &written.markdown).is_err());
-}
-
-#[test]
-fn format_relative_link_and_container_attachments_follow_commonmark() {
-    assert_eq!(
-        format_relative_link("attachments/photo.jpg"),
-        "attachments/photo.jpg"
-    );
-    assert_eq!(
-        format_relative_link("../attachments/회의록.pdf"),
-        "../attachments/회의록.pdf"
-    );
-    assert_eq!(
-        format_relative_link("attachments/오사카 첫날.jpg"),
-        "<attachments/오사카 첫날.jpg>"
-    );
-    assert_eq!(
-        format_relative_link("attachments/photo (2).jpg"),
-        "<attachments/photo (2).jpg>"
-    );
-
-    let records = [
-        file_record("s1.jpg", "photo.jpg"),
-        file_record("s2.jpg", "photo.jpg"),
-        file_record("s3.png", "오사카 첫날.png"),
-        file_record("s4.pdf", "report.pdf"),
-    ];
-    let attachments = ContainerAttachments::from_records(&records);
-    assert_eq!(attachments.len(), 4);
-    assert!(!attachments.is_empty());
-    assert_eq!(attachments.relative_link("s1.jpg"), "attachments/photo.jpg");
-    assert_eq!(
-        attachments.relative_link("s2.jpg"),
-        "<attachments/photo (2).jpg>"
-    );
-    assert_eq!(
-        attachments.relative_link("s3.png"),
-        "<attachments/오사카 첫날.png>"
-    );
-
-    let mut targets = ContainerTargets::new(&attachments);
-    // NFD Korean percent-encoded and plain paths resolve to NFC keys.
-    let nfd = "\u{110B}\u{1169}\u{1109}\u{1161}\u{110F}\u{1161} \u{110E}\u{1165}\u{11BA}\u{1102}\u{1161}\u{11AF}.png";
-    for (input, expected) in [
-        ("attachments/photo.jpg", "s1.jpg"),
-        ("./attachments/photo.jpg", "s1.jpg"),
-        ("../attachments/photo.jpg", "s1.jpg"),
-        ("../../attachments/photo.jpg", "s1.jpg"),
-        ("photo.jpg", "s1.jpg"),
-        ("./photo.jpg", "s1.jpg"),
-        ("<attachments/photo (2).jpg>", "s2.jpg"),
-        ("attachments/photo%20(2).jpg", "s2.jpg"),
-        ("<attachments/오사카 첫날.png>", "s3.png"),
-        (
-            "attachments/%EC%98%A4%EC%82%AC%EC%B9%B4%20%EC%B2%AB%EB%82%A0.png",
-            "s3.png",
-        ),
-        (&format!("attachments/{nfd}"), "s3.png"),
-    ] {
-        assert_eq!(
-            targets.resolve_image(input),
-            ResolvedTarget::LocalImage {
-                file_id: expected.to_owned()
-            },
-            "{input}"
-        );
-    }
-    assert_eq!(
-        targets.resolve_link("attachments/report.pdf"),
-        ResolvedTarget::LocalFile {
-            file_id: "s4.pdf".to_owned()
-        }
-    );
-    assert_eq!(
-        targets.resolve_link("report.pdf"),
-        ResolvedTarget::LocalFile {
-            file_id: "s4.pdf".to_owned()
-        }
-    );
-    assert_eq!(
-        targets.resolve_link("attachments/elsewhere.pdf"),
-        ResolvedTarget::LocalFile {
-            file_id: "__missing__".to_owned()
-        }
-    );
-    assert_eq!(
-        targets.resolve_image("elsewhere.png"),
-        ResolvedTarget::LocalImage {
-            file_id: "__missing__".to_owned()
-        }
-    );
-    assert_eq!(
-        targets.resolve_link("missing.md"),
-        ResolvedTarget::MissingLocal
-    );
-    assert_eq!(
-        targets.resolve_link("#section"),
-        ResolvedTarget::MissingLocal
-    );
-    // Proprietary fvoci-file:// scheme is retired.
-    assert_eq!(
-        targets.resolve_image("fvoci-file://s1.jpg"),
-        ResolvedTarget::ExternalUrl
-    );
-    assert_eq!(
-        targets.resolve_link("fvoci-file://s4.pdf"),
-        ResolvedTarget::ExternalUrl
-    );
 }

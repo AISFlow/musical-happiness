@@ -1,3 +1,4 @@
+mod snapshots;
 mod source_body;
 mod total_changes;
 
@@ -178,6 +179,18 @@ fn opened(worker: &mut Worker, doc: DocNumber, body: Option<Vec<u8>>) -> Vec<u8>
     }
 }
 
+/// Has the worker refuse `update` to document 1 once it is applied, as a body past what a
+/// document may hold: the refusal after which the document is restored from its checkpoint.
+#[track_caller]
+fn refuse_as_too_large(worker: &mut Worker, update: Vec<u8>) {
+    let body_bytes = std::mem::replace(&mut worker.update_limits.body_bytes, 5);
+    assert_eq!(
+        refusal(ask(worker, take(1, update))),
+        Some(Refusal::BodyTooLarge)
+    );
+    worker.update_limits.body_bytes = body_bytes;
+}
+
 /// Closes the documents, after which the worker holds nothing.
 #[track_caller]
 fn close(worker: &mut Worker, docs: &[DocNumber]) {
@@ -197,37 +210,35 @@ fn a_document_marked_for_remake_allows_only_body_and_close() {
     );
     worker.docs.get_mut(&1).expect("held").must_remake = true;
 
-    assert_eq!(
-        refusal(ask(&mut worker, take(1, Vec::new()))),
-        Some(Refusal::OutOfOrder),
-        "Take is blocked until remade"
-    );
-    assert_eq!(
-        refusal(ask(&mut worker, retake(1, Vec::new()))),
-        Some(Refusal::Unappliable),
-        "Retake is refused cleanly so replay falls back to the card"
-    );
-    assert_eq!(
-        refusal(ask(&mut worker, Request::State(1))),
-        Some(Refusal::OutOfOrder),
-        "State is blocked so unsettled state cannot be folded"
-    );
-    assert_eq!(
-        refusal(ask(&mut worker, Request::StateVector(1))),
-        Some(Refusal::OutOfOrder),
-        "StateVector is blocked until remade"
-    );
-    assert_eq!(
-        refusal(ask(
-            &mut worker,
-            Request::Diff {
-                doc: 1,
-                state_vector: vec![0],
-            }
-        )),
-        Some(Refusal::OutOfOrder),
-        "Diff is blocked until remade"
-    );
+    let diff = Request::Diff {
+        doc: 1,
+        state_vector: vec![0],
+    };
+    for (request, refused, why) in [
+        (
+            take(1, Vec::new()),
+            Refusal::OutOfOrder,
+            "Take is blocked until remade",
+        ),
+        (
+            retake(1, Vec::new()),
+            Refusal::Unappliable,
+            "Retake is refused cleanly so replay falls back to the card",
+        ),
+        (
+            Request::State(1),
+            Refusal::OutOfOrder,
+            "State is blocked so unsettled state cannot be folded",
+        ),
+        (
+            Request::StateVector(1),
+            Refusal::OutOfOrder,
+            "StateVector is blocked until remade",
+        ),
+        (diff, Refusal::OutOfOrder, "Diff is blocked until remade"),
+    ] {
+        assert_eq!(refusal(ask(&mut worker, request)), Some(refused), "{why}");
+    }
     assert!(
         matches!(ask(&mut worker, Request::Body(1)), Ok(Answer::Body(None))),
         "Body is allowed for projection"
@@ -342,13 +353,7 @@ fn refused_in_place_take_preserves_state_and_held_bytes() {
 
     // Post-apply refusal (Dirty: body_bytes exceeded) rebuilds byte-for-byte from the
     // checkpoint, rebasing onto `base` and reclaiming `since_bytes`.
-    let huge = editor.append_paragraph(&"x".repeat(3000));
-    worker.update_limits.body_bytes = 10;
-    let refused = ask(&mut worker, take(1, huge));
-    assert_eq!(
-        refused.err().map(|r| r.refusal),
-        Some(Refusal::BodyTooLarge)
-    );
+    refuse_as_too_large(&mut worker, editor.append_paragraph(&"x".repeat(3000)));
     let held = &worker.docs[&1];
     assert_eq!(
         held.doc.state(),
@@ -736,92 +741,13 @@ fn dirty_refusal_restores_non_canonical_unsettled_state_in_o1() {
 
     // Trigger a Dirty refusal (`body_bytes` tight): worker settles the non-canonical
     // `last_state` in O(1) without dying or losing `"abcd"`.
-    worker.update_limits.body_bytes = 5;
-    let rejected = editor.append_paragraph("rejected update");
-    assert_eq!(
-        refusal(ask(&mut worker, take(1, rejected))),
-        Some(Refusal::BodyTooLarge),
-        "body_bytes refused"
-    );
+    refuse_as_too_large(&mut worker, editor.append_paragraph("rejected update"));
     assert_eq!(
         ask(&mut worker, Request::Body(1)).expect("body preserved"),
         expected_body
     );
     let held = &worker.docs[&1];
     assert_eq!(worker.held_bytes, held.accounted_bytes());
-    close(&mut worker, &[1]);
-}
-
-/// Verifies lazy snapshot cadence (`SNAPSHOT_SINCE_GAP`) and bounded rollback: live fast-path
-/// takes defer `last_state` encoding until `SNAPSHOT_SINCE_GAP` entries accumulate, a first
-/// `Dirty` refusal replays only the short tail and caches `last_state` (`snapshot_since_start ==
-/// since.len()`), a second `Dirty` refusal restores in O(1), and `Request::State` encodes on
-/// demand and settles cleanly.
-#[test]
-fn lazy_snapshot_and_repeated_dirty_refusals_preserve_exact_state_and_held_bytes() {
-    let mut worker = Worker::new(limits(4096, 64 * 1024, 1, 1 << 20));
-    let initial = opened(&mut worker, 1, None);
-    let editor = Editor::join(801, &initial);
-    for i in 0..5_usize {
-        let u = editor.append_paragraph(&format!("lazy-{i}"));
-        assert!(ask(&mut worker, take(1, u)).is_ok());
-    }
-    let held = &worker.docs[&1];
-    assert_eq!((held.since.len(), held.snapshot_since_start), (5, 0));
-    assert!(held.last_state.is_none());
-    let expected_state = held.doc.state();
-    let expected_held_bytes = worker.held_bytes;
-
-    // Two consecutive Dirty refusals: 1st replays only the 5-entry tail and rebases onto
-    // `base: settled_state` (`since` cleared, `settled == true`); 2nd restores from `base`
-    // in O(1).
-    let saved_body_limit = worker.update_limits.body_bytes;
-    worker.update_limits.body_bytes = 5;
-    for attempt in 0..2 {
-        let rejected = Editor::join(810 + attempt, &expected_state).append_paragraph("rejected");
-        assert_eq!(
-            refusal(ask(&mut worker, take(1, rejected))),
-            Some(Refusal::BodyTooLarge),
-            "refused"
-        );
-        let held = &worker.docs[&1];
-        assert_eq!(held.doc.state(), expected_state);
-        assert!(held.settled && held.since.is_empty() && held.last_state.is_none());
-        assert_eq!(held.base, expected_state);
-        assert_eq!(worker.held_bytes, held.state_bytes);
-    }
-    assert!(worker.held_bytes < expected_held_bytes);
-    worker.update_limits.body_bytes = saved_body_limit;
-
-    // Apply `SNAPSHOT_SINCE_GAP` more fast edits: lazy snapshot defers and advances automatically.
-    let mut peer_state = expected_state;
-    let (mut saw_deferred, mut saw_advanced) = (false, false);
-    for i in 0..checkpoint::SNAPSHOT_SINCE_GAP {
-        let client = 820 + u64::try_from(i).expect("small index");
-        let u = Editor::join(client, &peer_state).append_paragraph(&format!("gap-{i}"));
-        assert!(ask(&mut worker, take(1, u)).is_ok());
-        let held = &worker.docs[&1];
-        let gap = held.since.len() - held.snapshot_since_start;
-        assert!(gap < checkpoint::SNAPSHOT_SINCE_GAP);
-        saw_deferred |= gap > 0;
-        saw_advanced |= held.snapshot_since_start > 5;
-        peer_state = held.doc.state();
-    }
-    assert!(saw_deferred && saw_advanced);
-
-    // One more edit leaves an unsnapshotted tail; `Request::State` encodes on demand and settles.
-    let tail_u = Editor::join(999, &peer_state).append_paragraph("tail");
-    assert!(ask(&mut worker, take(1, tail_u)).is_ok());
-    let pre_state = worker.docs[&1].doc.state();
-    let held = &worker.docs[&1];
-    assert!(held.snapshot_since_start < held.since.len());
-    let Ok(Answer::Bytes(settled_state)) = ask(&mut worker, Request::State(1)) else {
-        panic!("state settled");
-    };
-    assert_eq!(settled_state, pre_state);
-    let held = &worker.docs[&1];
-    assert!(held.settled && held.since.is_empty() && held.snapshot_since_start == 0);
-    assert_eq!(worker.held_bytes, held.state_bytes);
     close(&mut worker, &[1]);
 }
 
@@ -870,87 +796,4 @@ fn oversized_table_update_returns_table_too_large_and_preserves_document() {
         );
     }
     close(&mut worker, &[1, 2]);
-}
-
-/// Verifies `Held::base` is released (`capacity == 0`) as soon as `last_state` is taken,
-/// and O(1) rollback + re-snapshotting work with an empty `base`.
-#[test]
-fn snapshot_releases_base_and_rollback_works_without_base() {
-    let mut worker = Worker::new(limits(16 * 1024, 8 * 1024 * 1024, 2, 16 * 1024 * 1024));
-    let initial_body = paragraphs(&["seed-base"]);
-    let mut state = opened(&mut worker, 1, Some(initial_body));
-    assert_ne!(worker.docs[&1].base, Vec::<u8>::new());
-    assert!(worker.docs[&1].last_state.is_none());
-
-    // 1. Advance edits until `take_snapshot` populates `last_state` and frees `Held::base`
-    //    (`capacity() == 0`) with an empty tail (`snapshot_since_start == since.len()`).
-    for i in 0..checkpoint::SNAPSHOT_SINCE_GAP {
-        let client = 1_100 + u64::try_from(i).expect("idx");
-        let u = Editor::join(client, &state).append_paragraph(&format!("snap1-{i}"));
-        assert!(ask(&mut worker, take(1, u)).is_ok());
-        state = worker.docs[&1].doc.state();
-        if worker.docs[&1].last_state.is_some() {
-            break;
-        }
-    }
-    let held = &worker.docs[&1];
-    assert!(
-        held.base.is_empty() && held.base.capacity() == 0,
-        "base freed once last_state is populated"
-    );
-    assert!(held.last_state.is_some());
-    assert_eq!(held.snapshot_since_start, held.since.len());
-
-    // 2. O(1) rollback (`tail.is_empty()`) when `base` is empty preserves `last_state` and
-    //    keeps `base` empty.
-    let saved_body = worker.update_limits.body_bytes;
-    worker.update_limits.body_bytes = 5;
-    let refused = Editor::join(1_300, &state).append_paragraph("refused");
-    assert_eq!(
-        refusal(ask(&mut worker, take(1, refused))),
-        Some(Refusal::BodyTooLarge)
-    );
-    worker.update_limits.body_bytes = saved_body;
-    let held = &worker.docs[&1];
-    assert!(held.base.is_empty() && held.base.capacity() == 0 && held.last_state.is_some());
-    assert_eq!(held.doc.state(), state);
-    close(&mut worker, &[1]);
-}
-
-/// Equal-size `Dirty` restores after re-snapshotting (`new_state_bytes == checkpoint.state_bytes`
-/// with non-empty tail and empty `base`) always rebase cleanly (`base: settled_state,
-/// since: empty, last_state: None, settled: true`).
-#[test]
-fn equal_size_dirty_restore_always_rebases_onto_settled_state() {
-    let mut worker = Worker::new(limits(16 * 1024, 8 * 1024 * 1024, 1, 16 * 1024 * 1024));
-    let mut state = opened(&mut worker, 1, None);
-    let editor = Editor::join(1_400, &state);
-    for i in 0..=(2 * checkpoint::SNAPSHOT_SINCE_GAP) {
-        let u = editor.append_paragraph(&format!("snap-{i}"));
-        assert!(ask(&mut worker, take(1, u)).is_ok());
-    }
-    state = worker.docs[&1].doc.state();
-    let held = &worker.docs[&1];
-    assert!(held.base.is_empty() && held.last_state.is_some());
-    assert!(
-        held.since.len() > held.snapshot_since_start,
-        "non-empty tail after re-snapshot"
-    );
-    let expected_state_bytes = held.state_bytes;
-
-    let saved_body = worker.update_limits.body_bytes;
-    worker.update_limits.body_bytes = 5;
-    let refused_tail = Editor::join(1_900, &state).append_paragraph("refused-tail");
-    assert_eq!(
-        refusal(ask(&mut worker, take(1, refused_tail))),
-        Some(Refusal::BodyTooLarge)
-    );
-    worker.update_limits.body_bytes = saved_body;
-    let held = &worker.docs[&1];
-    assert_eq!(held.state_bytes, expected_state_bytes, "equal-size restore");
-    assert_eq!(held.base, state, "rebased onto settled_state");
-    assert!(held.since.is_empty() && held.since_bytes == 0);
-    assert!(held.last_state.is_none() && held.settled);
-    assert_eq!(worker.held_bytes, held.state_bytes);
-    close(&mut worker, &[1]);
 }
