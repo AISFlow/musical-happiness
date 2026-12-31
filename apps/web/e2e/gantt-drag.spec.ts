@@ -438,7 +438,7 @@ test('nothing is dragged by a reader, nor where the bars are placed by when card
   if (touch(info)) {
     const finger = await Finger.on(page);
     await finger.down(at);
-    await page.waitForTimeout(500);
+    await page.clock.runFor(500); // past the rest a finger takes before it drags (`touchDelay`)
     await finger.move({ x: at.x + 40, y: at.y });
     await finger.up();
   } else {

@@ -2,8 +2,11 @@
  * The waits of the browser tests (`e2e`, `e2e-live`) that watch nothing of the page: a while
  * (`page.waitForTimeout`), and the network gone quiet (`networkidle`). A busy machine is
  * slower than any while that was chosen, and a page that polls is never quiet, so a test
- * waits for what it needs instead: an `expect` that retries, or a helper such as `atRest`
- * in `e2e/shell.support.ts`.
+ * waits for what it needs instead: an `expect` that retries, or a helper of
+ * `e2e/shell.support.ts` such as `atRest`, `untilRead` (all a page set out to read has been
+ * read) and `heardOut` (what a page shows has asked for what it shows). A timer of the app's is
+ * moved by the test's clock (`page.clock.runFor`), and what is to be shown not to come is
+ * waited out by something that comes after it.
  *
  * Those there are stay under two ceilings, which are only ever lowered. They are read from
  * the syntax tree: a comment, or a string that names one, is no wait. A state or an option
@@ -21,9 +24,9 @@ import ts from 'typescript';
 import { measuredFiles } from './lengths.ts';
 
 /** The most calls of `waitForTimeout`: only ever lowered. */
-export const MAX_WAIT_FOR_TIMEOUT = 12;
+export const MAX_WAIT_FOR_TIMEOUT = 6;
 /** The most waits for `networkidle`: only ever lowered. */
-export const MAX_NETWORKIDLE = 7;
+export const MAX_NETWORKIDLE = 3;
 
 const FOLDERS = ['e2e', 'e2e-live'];
 

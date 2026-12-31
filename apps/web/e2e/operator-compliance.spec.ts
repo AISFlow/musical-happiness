@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 
 import { expect, test, type Download, type Page } from '@playwright/test';
 
-import { openApp, showSidebar, sidebar } from './shell.support.ts';
+import { openApp, showSidebar, sidebar, untilRead } from './shell.support.ts';
 
 async function openSettings(page: Page): Promise<void> {
   await showSidebar(page);
@@ -45,10 +45,11 @@ test('non-admin hides service administration links, gets NotFound on /admin, and
   await expect(page.getByTestId('settings-operator-admin')).toHaveCount(0);
   await page.getByTestId('close-settings').click();
 
-  await page.goto('/admin?admin=0');
-  await expect(page.getByTestId('not-found')).toBeVisible();
-  await expect(page.getByTestId('operator-admin-page')).toHaveCount(0);
-  await page.waitForLoadState('networkidle');
+  await untilRead(page, async () => {
+    await page.goto('/admin?admin=0');
+    await expect(page.getByTestId('not-found')).toBeVisible();
+    await expect(page.getByTestId('operator-admin-page')).toHaveCount(0);
+  });
 
   const operatorChunks = loadedUrls.filter((url) =>
     /OperatorAdmin|operator-admin|\/operator[-.]/i.test(url),

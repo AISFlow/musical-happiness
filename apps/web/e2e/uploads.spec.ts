@@ -449,7 +449,10 @@ if (process.env.FVOCI_SCREENS) {
       await latency(page, 1200);
       await page.getByTestId('attach-input').setInputFiles([file('회의록 2026-11.hwp', 9 * MIB)]);
       await expect(cardOf(page, '회의록 2026-11.hwp').getByRole('progressbar')).toBeVisible();
-      await page.waitForTimeout(1500);
+      await expect(cardOf(page, '회의록 2026-11.hwp').locator('progress')).toHaveJSProperty(
+        'value',
+        8 * MIB,
+      );
       await shot('progress');
       await latency(page, 40);
       await expect(cardOf(page, '회의록 2026-11.hwp')).toHaveAttribute('data-finished', '');

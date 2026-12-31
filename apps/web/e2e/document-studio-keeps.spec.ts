@@ -43,6 +43,19 @@ import {
 import { attach, openCard, viewer } from './file-viewer.support.ts';
 import { goInside } from './wiki.support.ts';
 
+/** Leaves a draft of a minute ago of a file's first version, as the studio keeps one. */
+async function leaveDraft(page: Page, key: string, text: string): Promise<string> {
+  const body = { kind: 'text', text };
+  const draft = JSON.stringify({ base: 1, savedAt: Date.now() - 60_000, body });
+  await page.evaluate(
+    ({ key, draft }) => {
+      localStorage.setItem(key, draft);
+    },
+    { key, draft },
+  );
+  return draft;
+}
+
 test.describe('document studio: what is kept', () => {
   test('a session that ends at Save keeps the draft; drafts of anyone else go', async ({
     page,
@@ -114,22 +127,15 @@ test.describe('document studio: what is kept', () => {
       () => (window as unknown as { fvociDev: Dev }).fvociDev.backend.userId,
     );
     const key = `${DRAFTS}${userId}:${boardId}:${fileId}:1`;
-    const draft = JSON.stringify({
-      base: 1,
-      savedAt: Date.now() - 60_000,
-      body: { kind: 'text', text: '# Offer\n\nyesterday\n' },
-    });
-    await page.evaluate(
-      ({ key, draft }) => {
-        localStorage.setItem(key, draft);
-      },
-      { key, draft },
-    );
+    const draft = await leaveDraft(page, key, '# Offer\n\nyesterday\n');
     await openStudio(page, studioPath(workspaceId, boardId, fileId));
     await expect(page.getByTestId('studio-draft-offer')).toBeVisible();
     await page.getByTestId('studio-mode-edit').click();
+    // The clock is the test's from here: the time after which a change is kept (`DRAFT_DELAY`,
+    // half a second) passes, and more, as the test says so.
+    await page.clock.install();
     await page.getByTestId('studio-text-field').fill('# Offer\n\nx\n');
-    await page.waitForTimeout(800);
+    await page.clock.runFor(800);
     expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBe(draft);
     await page.getByTestId('studio-draft-restore').click();
     await expect(page.getByTestId('studio-text-field')).toHaveValue('# Offer\n\nyesterday\n');
@@ -377,17 +383,7 @@ test.describe('document studio: tabs, Back and versions before a draft is kept',
     await expect(studio(page)).toBeHidden();
     // B by its address, a draft of yesterday offered back and not answered, typed in.
     const key = `${DRAFTS}${userId}:${boardId}:${b}:1`;
-    const draft = JSON.stringify({
-      base: 1,
-      savedAt: Date.now() - 60_000,
-      body: { kind: 'text', text: '# B\n\nyesterday\n' },
-    });
-    await page.evaluate(
-      ({ key, draft }) => {
-        localStorage.setItem(key, draft);
-      },
-      { key, draft },
-    );
+    const draft = await leaveDraft(page, key, '# B\n\nyesterday\n');
     await openStudio(page, studioPath(workspaceId, boardId, b));
     await expect(page.getByTestId('studio-draft-offer')).toBeVisible();
     await page.getByTestId('studio-mode-edit').click();
