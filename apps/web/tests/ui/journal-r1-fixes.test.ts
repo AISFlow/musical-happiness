@@ -42,13 +42,23 @@ import {
   type SharedJournalApi,
 } from '$lib/state/backend.ts';
 import { newJournal } from '$lib/state/journal-create.ts';
-import { monthBounds } from '$lib/state/journal-types.ts';
+import { monthBounds, type JournalDraft } from '$lib/state/journal-types.ts';
 import { JournalStore } from '$lib/state/journal.svelte.ts';
 import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
 
 import { setup } from '../state/support.ts';
 
 afterEach(cleanup);
+
+/** A world that is loaded, with a journal made in its workspace. */
+async function withJournal(draft: JournalDraft) {
+  const made = setup();
+  await made.workspace.load();
+  const api = await made.workspace.backend.journals?.();
+  if (!api) throw new Error('expected journals api');
+  const journal = await api.createJournal(made.world.workspace.id, draft);
+  return { ...made, api, journal };
+}
 
 function stubRouter(overrides: Partial<Router> = {}): Router {
   const base = {
@@ -64,11 +74,7 @@ function stubRouter(overrides: Partial<Router> = {}): Router {
 
 describe('P1-2: workspace admin unjoined private journal ManagedContainer flow', () => {
   it('sets missing=true without load-error toast on 403 entries, exposes writable container, and renders journal-managed', async () => {
-    const { workspace, world } = setup();
-    await workspace.load();
-    const api = await workspace.backend.journals?.();
-    if (!api) throw new Error('expected MemoryJournals');
-    const journal = await api.createJournal(world.workspace.id, {
+    const { workspace, journal } = await withJournal({
       title: 'Private Bench Log',
       visibility: 'private',
     });
@@ -207,11 +213,7 @@ describe('P2-2: joinsOnWrite gating on Trash, Keep/Restore Version, and ELN Seal
 
 describe('P2-3 & P2-4: WS live sync, filter compliance, and #refreshTags sequencing', () => {
   it('refreshes permissions on members/workspaceRole/container, closes openEntry on containerDeleted/private self-removal, and refreshes tags on blocksDeleted', async () => {
-    const { workspace, world } = setup();
-    await workspace.load();
-    const api = await workspace.backend.journals?.();
-    if (!api) throw new Error('expected journals api');
-    const journal = await api.createJournal(world.workspace.id, {
+    const { workspace, world, api, journal } = await withJournal({
       title: 'Live Journal',
       visibility: 'private',
     });
@@ -276,11 +278,7 @@ describe('P2-3 & P2-4: WS live sync, filter compliance, and #refreshTags sequenc
   });
 
   it('evicts non-matching entries in receiveEntryDetail and guards #refreshTags against stale responses', async () => {
-    const { workspace, world } = setup();
-    await workspace.load();
-    const api = await workspace.backend.journals?.();
-    if (!api) throw new Error('expected journals api');
-    const journal = await api.createJournal(world.workspace.id, { title: 'Filtered Journal' });
+    const { workspace, journal } = await withJournal({ title: 'Filtered Journal' });
 
     const store = new JournalStore(workspace, journal.id);
     await store.load();
@@ -456,11 +454,7 @@ describe('P2-5: SharedJournalPage races, intra-journal references, and single h2
 
 describe('P2-6 & P2-7: JournalEntryView deleted-entry destroy guard and TopBar journal handling', () => {
   it('does not PATCH title on unmount when the entry was just deleted', async () => {
-    const { workspace, world } = setup();
-    await workspace.load();
-    const api = await workspace.backend.journals?.();
-    if (!api) throw new Error('expected journals api');
-    const journal = await api.createJournal(world.workspace.id, { title: 'Lab' });
+    const { workspace, journal } = await withJournal({ title: 'Lab' });
     const store = new JournalStore(workspace, journal.id);
     await store.load();
     const created = await store.createEntry({ title: 'Draft' });
@@ -490,11 +484,7 @@ describe('P2-6 & P2-7: JournalEntryView deleted-entry destroy guard and TopBar j
   });
 
   it('omits TopBar h1 when JournalStore has an open entry to prevent duplicate h1 landmarks', async () => {
-    const { workspace, world } = setup();
-    await workspace.load();
-    const api = await workspace.backend.journals?.();
-    if (!api) throw new Error('expected journals api');
-    const journal = await api.createJournal(world.workspace.id, { title: 'Bench Journal' });
+    const { workspace, journal } = await withJournal({ title: 'Bench Journal' });
     const store = new JournalStore(workspace, journal.id);
     await store.load();
     const created = await store.createEntry({ title: 'Entry 1' });
@@ -690,11 +680,7 @@ describe('P2-8, P3-1, P3-2, P3-4, P3-5: Graph, ReferenceTitles, Recents, sealCou
 
 describe('P2-1: non-admin journal member ShareDialog uses membersOnly + readOnly', () => {
   it('opens read-only members dialog without requesting public link for non-admin journal editor', async () => {
-    const { workspace, world } = setup();
-    await workspace.load();
-    const api = await workspace.backend.journals?.();
-    if (!api) throw new Error('expected journals api');
-    const journal = await api.createJournal(world.workspace.id, { title: 'Team Journal' });
+    const { workspace, world, journal } = await withJournal({ title: 'Team Journal' });
     const publicLinkSpy = vi.spyOn(workspace.backend, 'publicLink');
     const editorPermissions = {
       canEdit: true,
