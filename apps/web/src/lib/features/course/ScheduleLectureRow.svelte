@@ -24,6 +24,7 @@
   import { Input } from '$lib/ui/input/index.js';
 
   import { lengthText } from './course-schedule-export.ts';
+  import { openLink } from './open-link.ts';
 
   interface Props {
     course: CourseStore;
@@ -69,14 +70,6 @@
    */
   let dateDraft = $derived(saved);
   let refused = $state(false);
-
-  function openLink(event: MouseEvent): void {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-      return;
-    }
-    event.preventDefault();
-    onOpen(unit.unitId);
-  }
 
   async function toggle(): Promise<void> {
     const { unitId, completed } = unit;
@@ -234,7 +227,11 @@
       {href}
       class="flex min-w-0 items-center text-sm font-medium text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring roomy:min-h-touch"
       data-testid="plan-lecture-title"
-      onclick={openLink}
+      onclick={(event) => {
+        openLink(event, () => {
+          onOpen(unit.unitId);
+        });
+      }}
     >
       <span class="min-w-0 break-words">{title}</span>
     </a>

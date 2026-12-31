@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { focusSession } from '$lib/features/today/focus-session.svelte.ts';
 import TodayTools from '$lib/features/today/TodayTools.svelte';
 import { keptPlan, type TimeBlock } from '$lib/logic/today-time-blocks.ts';
-import { isOwnSpace } from '$lib/state/backend.ts';
+import { isOwnSpace, type AccountToday } from '$lib/state/backend.ts';
 
 import { makeToday, stopClock, type TodayMade } from './support.ts';
 
@@ -206,17 +206,55 @@ describe('the plan of the day', () => {
     expect(rows()).toEqual(['Paper 12:00 PM']);
   });
 
-  it('still names a block whose card left today’s list, and offers no focus on it', async () => {
-    const made = await planning();
-    await add('Paper');
-    await made.backend.patchCard(made.boardId, made.paper.id, {
-      updatedProperties: { status: 'done' },
-    });
+  /** Today's list as it is read, but for what it says of there being more. */
+  function listsPart({ backend }: TodayMade, more: Partial<AccountToday>): void {
+    const read = backend.accountToday.bind(backend);
+    vi.spyOn(backend, 'accountToday').mockImplementation(async () => ({
+      ...(await read()),
+      ...more,
+    }));
+  }
+
+  it.each([false, true])(
+    'still names a block whose card left today’s list, and offers no focus on it (more: %s)',
+    async (hasMoreCards) => {
+      const made = await planning();
+      listsPart(made, { hasMoreCards });
+      await add('Paper');
+      await add('Email');
+      await made.backend.patchCard(made.boardId, made.paper.id, {
+        updatedProperties: { status: 'done' },
+      });
+      await made.store.load();
+      await waitFor(() => {
+        expect(screen.getAllByTestId('plan-focus')).toHaveLength(1);
+      });
+      expect(rows()).toEqual(['Paper 12:00 PM', 'Email 12:30 PM']);
+      const done = screen.getAllByTestId('plan-block').map((row) => 'done' in row.dataset);
+      expect(done).toEqual([true, false]);
+      // Nothing is left to plan of the list there is, which is no list still to come.
+      expect(screen.getByTestId('plan-waiting')).toHaveTextContent('Everything on today');
+    },
+  );
+
+  const KINDS = ['card', 'unit', 'review', 'meeting'] as const;
+  it.each([
+    ['card', 'hasMoreCards'],
+    ['unit', 'hasMoreUnits'],
+    ['review', 'hasMoreReviews'],
+    ['meeting', 'hasMoreMeetings'],
+  ])('says a %s not on the list is gone, but where there are more', async (kind, more) => {
+    const made = await makeToday();
+    const at = { refId: 'x', startMin: 15 * 60, durationMin: 30 };
+    const blocks = KINDS.map((one): TimeBlock => ({ kind: one, ...at }));
+    localStorage.setItem(keyOf(made), JSON.stringify(keptPlan(blocks)));
+    listsPart(made, { [more]: true });
     await made.store.load();
-    await waitFor(() => {
-      expect(screen.queryByTestId('plan-focus')).toBeNull();
-    });
-    expect(rows()).toEqual(['Paper 12:00 PM']);
+    showTools(made);
+    await screen.findByTestId('day-planner');
+    const gone = screen.getAllByTestId('plan-block').map((row) => 'done' in row.dataset);
+    expect(gone).toEqual(KINDS.map((one) => one !== kind));
+    expect(screen.getAllByTitle("No longer on today's list")).toHaveLength(3);
   });
 
   it('says nothing of what is on today’s list until it is there', async () => {

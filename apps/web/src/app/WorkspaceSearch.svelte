@@ -358,7 +358,9 @@
     const workspaceId = workspace.info?.id;
     if (!('hub' in goal)) return { workspaceId, ...goal };
     if (goal.hub === 'today') return { todayHub: true };
-    return goal.hub === 'time' ? { meTime: true } : { kind: goal.hub, workspaceId };
+    if (goal.hub === 'time') return { meTime: true };
+    if (goal.hub === 'learning-today') return { kind: 'learningToday', workspaceId };
+    return { kind: goal.hub === 'reviews-today' ? 'reviewsToday' : goal.hub, workspaceId };
   }
 
   /** What the commands of the palette reach of the app, each going as a hit does. */
@@ -368,7 +370,15 @@
     },
     get shownId() {
       const at: RouteFields = router.route;
-      return at.boardId ?? at.wikiId ?? at.journalId ?? at.tripId;
+      return at.boardId ?? at.wikiId ?? at.courseId ?? at.journalId ?? at.tripId;
+    },
+    get shownPart() {
+      const at: RouteFields = router.route;
+      return at.unitId ?? at.tripNote;
+    },
+    get shownTab() {
+      const at: RouteFields = router.route;
+      return at.courseTab;
     },
     titleOf: shownTitle,
     href: (goal) => router.href(routeOf(goal)),

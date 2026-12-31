@@ -13,6 +13,14 @@ import type { TodayHubStore } from '$lib/state/today-hub.svelte.ts';
 /** The pauses before the reads after a tap: its log is on its way, and nobody says when it is there. */
 const LOOK_AGAIN_MS = [400, 1500, 5000, 15_000] as const;
 
+/** What says that there is more of a kind than today's list holds. */
+const HAS_MORE = {
+  card: 'hasMoreCards',
+  unit: 'hasMoreUnits',
+  review: 'hasMoreReviews',
+  meeting: 'hasMoreMeetings',
+} as const;
+
 const pause = (milliseconds: number, signal: AbortSignal): Promise<void> =>
   new Promise((resolve, reject) => {
     const timer = setTimeout(resolve, milliseconds);
@@ -55,10 +63,15 @@ export class TodayItems {
     this.#today = today;
   }
 
-  /** Whether today's things of `kind` are known: until then nothing can be said of one not there. */
-  listed(kind: PlanItem['kind']): 'yes' | 'loading' | 'failed' {
-    if (!this.#store.data) return this.#store.status === 'failed' ? 'failed' : 'loading';
-    if (kind !== 'routine' || this.#routinesRead) return 'yes';
+  /**
+   * Whether today's things of `kind` are known: until then nothing can be said of one not there.
+   * Nor where the list holds a part of them alone, as it does past its limit (`partial`).
+   */
+  listed(kind: PlanItem['kind']): 'yes' | 'partial' | 'loading' | 'failed' {
+    const { data } = this.#store;
+    if (!data) return this.#store.status === 'failed' ? 'failed' : 'loading';
+    if (kind !== 'routine') return data[HAS_MORE[kind]] ? 'partial' : 'yes';
+    if (this.#routinesRead) return 'yes';
     return this.routinesFailed ? 'failed' : 'loading';
   }
 
