@@ -90,11 +90,11 @@
   }
 
   const boxes = (): MapBoxes => ({ host: canvasHost, tools: toolsHost });
-  /** A fit made while the map knew no size (its pane not shown) is made again once it has one. */
+  /** Of the map made last: a fit made where it had no size (a pane not shown) is made again. */
   let owed = new FitOwed(boxes());
 
   function fitToContent(instance: maplibregl.Map, immediate = false): void {
-    owed.fitted();
+    owed.fitted(boxes());
     fitContent(instance, computeBounds(pins, routes), boxes(), immediate);
   }
 

@@ -147,6 +147,19 @@ describe('a pin of the vector map in clear view', () => {
       { ...eased, duration: 250 },
       { ...low, duration: 0 },
     ]);
+
+    // Put away once more, and another day shown before the map is told so: owed all the same.
+    rec.fitBounds.mockClear();
+    lay(0, 0);
+    await rendered.rerender({ fitKey: 'day 3' });
+    resized();
+    expect(fits()).toEqual([{ ...eased, duration: 250 }]);
+    lay(176, 96);
+    resized();
+    expect(fits(), 'fitted between the pane going and the map being told').toEqual([
+      { ...eased, duration: 250 },
+      { ...low, duration: 0 },
+    ]);
   });
 
   it('fits alone when what it shows and the pin selected change together', async () => {

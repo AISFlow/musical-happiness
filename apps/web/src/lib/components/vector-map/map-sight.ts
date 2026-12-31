@@ -71,30 +71,38 @@ export function fitContent(
   instance.fitBounds(bounds, { padding: fitPadding(boxes), maxZoom: 15, duration });
 }
 
+/** Whether the map's box has a size: MapLibre takes 400 for a width of none and 300 for a height. */
+const sized = (boxes: MapBoxes): boolean =>
+  (boxes.host?.clientWidth ?? 0) > 0 && (boxes.host?.clientHeight ?? 0) > 0;
+
 /**
  * Whether a fit is owed the map. MapLibre draws a map whose box has no size (in a pane that is
  * not shown) 400 by 300, and what was fitted to that is out of sight in the box that comes. So
- * a fit made while the map knows no size is owed, and made again once it is told of one.
+ * a fit made while the map knows no size, or its box has none, is owed, and made again once the
+ * map is told of one.
  */
 export class FitOwed {
   /** The map was made in a box with a size, or last told of one. */
-  #sized: boolean;
+  #told: boolean;
   #owed = false;
 
   /** For a map made in `boxes`. */
   constructor(boxes: MapBoxes) {
-    this.#sized = (boxes.host?.clientHeight ?? 0) > 0;
+    this.#told = sized(boxes);
   }
 
-  /** A fit is made: owed again where the map knows no size. */
-  fitted(): void {
-    this.#owed = !this.#sized;
+  /**
+   * A fit is made in `boxes`: owed again unless the map knows a size and its box has one still
+   * (a pane is put away, and shown, a moment before the map is told so).
+   */
+  fitted(boxes: MapBoxes): void {
+    this.#owed = !(this.#told && sized(boxes));
   }
 
   /** The map was told the size of its box: whether a fit is owed it there. */
   resized(boxes: MapBoxes): boolean {
-    this.#sized = (boxes.host?.clientHeight ?? 0) > 0;
-    return this.#sized && this.#owed;
+    this.#told = sized(boxes);
+    return this.#told && this.#owed;
   }
 }
 
