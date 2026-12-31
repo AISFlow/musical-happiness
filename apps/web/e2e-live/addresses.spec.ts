@@ -7,7 +7,13 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { addressOf, ON_A_VIEW } from '../e2e/address.ts';
-import { boardLink, searchFromSidebar, searchPlace, sidebar } from '../e2e/shell.support.ts';
+import {
+  boardLink,
+  heardOut,
+  searchFromSidebar,
+  searchPlace,
+  sidebar,
+} from '../e2e/shell.support.ts';
 
 import {
   addWorkspace,
@@ -298,9 +304,16 @@ test('a board made in a workspace that was left meanwhile does not take the read
     await expect(page.getByTestId('board-page')).toBeVisible();
 
     const answered = page.waitForResponse(madeABoard);
+    // Told of the board, the page asks for its views in the workspace it was made in, and
+    // only with them decides where the reader goes: nowhere.
+    const views = new RegExp(`^/api/v1/w/${home.workspaceId}/boards/[^/]+/views$`);
+    const viewsRead = page.waitForResponse(
+      (answer) => answer.request().method() === 'GET' && views.test(new URL(answer.url()).pathname),
+    );
     release();
     await answered;
-    await page.waitForLoadState('networkidle');
+    await viewsRead;
+    await heardOut(page);
     await expect(page).toHaveURL(new RegExp(`${boardPath(away, away.viewId)}$`));
     await expect(boardLink(page, 'Home board')).toHaveCount(0);
   } finally {

@@ -419,10 +419,13 @@ test('what the reader may not see, their own diary’s entry or a colleague’s 
   await expect(body).not.toContainText('Their secret plan');
   const chips = body.locator('[data-reference]');
   await expect(chips).toHaveCount(2);
+  // A preview opens once the pointer has rested a quarter of a second, by a timer of the
+  // page's: set from here on the test's clock, which is moved past it. None opens.
+  await page.clock.install();
   for (const chip of await chips.all()) {
     await expect(chip).toHaveAttribute('data-state', 'unseen');
     await chip.hover();
-    await page.waitForTimeout(600);
+    await page.clock.runFor(600);
     await expect(page.getByTestId('reference-preview')).toHaveCount(0);
   }
   // The local graph is the page alone, one link out and two: it says nothing links here.

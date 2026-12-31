@@ -5,6 +5,8 @@
  */
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
+import { untilRead } from '../e2e/shell.support.ts';
+
 import { person, register, signedIn, signInOnPage, watchErrors, type Schemas } from './support.ts';
 
 async function language(api: APIRequestContext): Promise<string> {
@@ -51,14 +53,16 @@ test('the account keeps the language: another device signs in to it, and auto fo
   await page.getByTestId('open-settings').click();
   await languageSetting(page).getByRole('button').click();
   await page.getByRole('combobox', { name: 'Search languages' }).fill('ko');
-  await page.getByRole('option', { name: '한국어' }).click();
-  await expect.poll(() => language(api)).toBe('ko');
-  await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
-  // The page that loaded again for it is up, and reads nothing any more, before it is
-  // loaded once more: what a load cuts off on its way (the test's own doing here) is
-  // told as errors by Safari's engine.
-  await expect(page.getByTestId('app-shell')).toBeVisible();
-  await page.waitForLoadState('networkidle');
+  // The page that loads again for it is up, and has an answer to all it asked for since the
+  // choice, before it is loaded once more: what a load cuts off on its way (the test's own
+  // doing here) is told as errors by Safari's engine. The live connection is no request of
+  // the page's that waits for an answer, and is not waited for.
+  await untilRead(page, async () => {
+    await page.getByRole('option', { name: '한국어' }).click();
+    await expect.poll(() => language(api)).toBe('ko');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
+    await expect(page.getByTestId('app-shell')).toBeVisible();
+  });
   await page.reload();
   await expect(page.getByTestId('app-shell')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('lang', 'ko');

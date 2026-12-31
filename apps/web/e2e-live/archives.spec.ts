@@ -367,6 +367,9 @@ test('an import whose answer is lost once the server holds it stays, as one that
   baseURL,
 }) => {
   const errors = watchErrors(page);
+  // The page's timers are set on the test's clock: the one that takes a finished card away
+  // (`TRANSFER_STAYS`, six seconds) would be among them.
+  await page.clock.install();
   // The server imports it; its answer never reaches the page.
   const { api, seed, title, card, answer, unroute } = await heldImport(
     page,
@@ -384,7 +387,7 @@ test('an import whose answer is lost once the server holds it stays, as one that
   await expect.poll(async () => (await boardsTitled(api, seed.workspaceId, title)).length).toBe(1);
 
   // It stays past the moment a finished one goes, until dismissed.
-  await page.waitForTimeout(7000);
+  await page.clock.runFor(7000);
   await expect(card).toHaveAttribute('data-unanswered', '');
   await card.getByRole('button', { name: 'Dismiss held.json' }).click();
   await expect(card).toHaveCount(0);

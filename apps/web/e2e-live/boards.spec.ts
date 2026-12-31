@@ -6,7 +6,7 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
 
 import { ON_A_VIEW } from '../e2e/address.ts';
-import { boardLink, boardMenu, chooseFromMenu, sidebar } from '../e2e/shell.support.ts';
+import { boardLink, boardMenu, chooseFromMenu, heardOut, sidebar } from '../e2e/shell.support.ts';
 
 import {
   madeABoard,
@@ -21,6 +21,22 @@ import {
 } from './support.ts';
 
 test.use({ locale: 'en-US' });
+
+/** Where a workspace's entry files a board, and whether hidden: nothing where it files it nowhere. */
+function filed({ categories }: Schemas['WorkspaceEntry'], boardId: string) {
+  return categories
+    .flatMap((one) => one.containerMetadata)
+    .find((entry) => entry.containerId === boardId);
+}
+
+async function entryOf(
+  api: APIRequestContext,
+  workspaceId: string,
+): Promise<Schemas['WorkspaceEntry']> {
+  return (await (
+    await api.get(`/api/v1/w/${workspaceId}/entry`)
+  ).json()) as Schemas['WorkspaceEntry'];
+}
 
 async function views(
   api: APIRequestContext,
@@ -64,12 +80,7 @@ test('a board is made with its first view, changed, deleted and brought back', a
   expect(first).toMatchObject({ id: viewId, title: 'Board view' });
   expect(first?.fields).toMatchObject({ viewType: 'board', groupBy: status?.id });
   // Filed under the reader's default category by the server.
-  const { categories } = (await (
-    await api.get(`/api/v1/w/${board.workspaceId}/entry`)
-  ).json()) as Schemas['WorkspaceEntry'];
-  expect(
-    categories.flatMap((one) => one.containerMetadata.map((entry) => entry.containerId)),
-  ).toContain(boardId);
+  expect(filed(await entryOf(api, workspaceId), boardId)).toBeDefined();
 
   // Its title.
   const title = page.getByTestId('top-bar').getByTestId('board-title');
@@ -120,18 +131,21 @@ test('a board is made with its first view, changed, deleted and brought back', a
   expect(await views(api, { workspaceId, boardId })).toHaveLength(2);
 
   // Brought back, it is filed nowhere; hidden, it is filed first and stays hidden.
+  // The page, told of its own change by the server, reads its list again: once that
+  // reading says the board is hidden, the list shows what the server holds.
+  const readAgain = page.waitForResponse(
+    async (answer) =>
+      answer.request().method() === 'GET' &&
+      new URL(answer.url()).pathname === `/api/v1/w/${workspaceId}/entry` &&
+      filed((await answer.json()) as Schemas['WorkspaceEntry'], boardId)?.hidden === true,
+    { timeout: 20_000 },
+  );
   await chooseFromMenu(page, boardMenu(page, 'Launch plan'), 'hide');
   await expect
-    .poll(async () => {
-      const { categories } = (await (
-        await api.get(`/api/v1/w/${board.workspaceId}/entry`)
-      ).json()) as Schemas['WorkspaceEntry'];
-      return categories
-        .flatMap((one) => one.containerMetadata)
-        .find((entry) => entry.containerId === boardId);
-    })
+    .poll(async () => filed(await entryOf(api, workspaceId), boardId))
     .toEqual({ containerId: boardId, hidden: true });
-  await page.waitForTimeout(500);
+  await readAgain;
+  await heardOut(page);
   await expect(boardLink(page, 'Launch plan')).toHaveCount(0);
   await expect(page.locator('[data-problem]')).toHaveCount(0);
 

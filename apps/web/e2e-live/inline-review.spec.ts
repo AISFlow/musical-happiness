@@ -118,7 +118,13 @@ async function setupWikiWithColleague(
     return p;
   };
 
-  return { api, board, owner, colleague, pageUrl, openPage };
+  /** The page's body as the server holds it. */
+  const stored = async (): Promise<string> =>
+    JSON.stringify(
+      ((await (await api.get(`${pages}/${created.id}`)).json()) as Schemas['Page']).body,
+    );
+
+  return { api, board, owner, colleague, pageUrl, openPage, stored };
 }
 
 async function createBoardCard(
@@ -237,7 +243,7 @@ test('Suggest Edits mode: tracked inserts/deletes, popover Accept/Reject, bulk a
   baseURL,
 }) => {
   const base = baseURL ?? '';
-  const { api, owner, openPage } = await setupWikiWithColleague(
+  const { api, owner, openPage, stored } = await setupWikiWithColleague(
     browser,
     base,
     'ir-suggest',
@@ -275,8 +281,11 @@ test('Suggest Edits mode: tracked inserts/deletes, popover Accept/Reject, bulk a
   await expect(prose.locator('del[data-suggestion-delete]')).toHaveCount(1);
   await expect(prose.locator('ins[data-suggestion-insert]')).toHaveCount(1);
 
-  // Wait briefly for Yjs sync flush, reload, and verify tracked marks survived reload!
-  await page.waitForTimeout(800);
+  // The server holds both tracked marks (the room's document, written to the page); then a
+  // reload, which reads them from there, shows that they survived it.
+  for (const mark of ['suggestionDelete', 'suggestionInsert']) {
+    await expect.poll(stored, { timeout: 20_000 }).toContain(`"type":"${mark}"`);
+  }
   await page.reload();
   await expect(page.getByTestId('page-body')).toHaveAttribute('data-editor', 'ready');
   await expect(prose.locator('del[data-suggestion-delete]')).toHaveCount(1);
