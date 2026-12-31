@@ -1,173 +1,21 @@
-//! Natural-language, RRULE, and structured JSON recurrence + date-time parsing for
-//! Todoist, `TickTick`, and Microsoft To Do imports.
+//! Natural-language, RRULE, and structured JSON recurrence parsing for Todoist,
+//! `TickTick`, and Microsoft To Do imports, and the dates of their tasks ([`dates`]).
 
 use fvoci_model::{
-    JsonMap, MOST_PERIODS, Recurrence, RecurrenceAnchor, RecurrenceMode, RecurrenceUnit,
-    RecurrenceWeekday, check_date_value,
+    MOST_PERIODS, Recurrence, RecurrenceAnchor, RecurrenceMode, RecurrenceUnit, RecurrenceWeekday,
 };
-use jiff::Timestamp;
-use jiff::civil::{Date, DateTime};
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde::Deserialize;
-use serde_json::Value;
 
 use super::TaskPriority;
 use super::ics_rrule::{count_until, parse_rrule};
-use super::ics_time::{parse_ics_date, resolve_iana_tz};
 use super::tasks_wire::{Kept, Loose, Shape};
 
-/// Parses task start/due date strings (with optional IANA/Windows `tz_hint` and `all_day`
-/// flag) into a validated fvoci `Date` property [`JsonMap`].
-pub(super) fn build_task_date_value(
-    start_raw: Option<&str>,
-    due_raw: Option<&str>,
-    tz_hint: Option<&str>,
-    all_day: Option<bool>,
-) -> Option<JsonMap> {
-    let row_tz = tz_hint.and_then(resolve_iana_tz);
-    let tz = row_tz.clone().unwrap_or(TimeZone::UTC);
-    let primary = due_raw.map(str::trim).filter(|s| !s.is_empty());
-    let secondary = start_raw.map(str::trim).filter(|s| !s.is_empty());
-    let (first, second) = match (secondary, primary) {
-        (Some(s), Some(d)) => (s, Some(d)),
-        (None, Some(d)) | (Some(d), None) => (d, None),
-        (None, None) => return None,
-    };
+mod dates;
 
-    let kind = if all_day == Some(true) {
-        DateKind::AllDayIn(row_tz.as_ref())
-    } else {
-        DateKind::Flexible
-    };
-    let first_parsed = parse_single_task_point(first, &tz, kind)?;
-    let second_parsed = second.and_then(|d| parse_single_task_point(d, &tz, kind));
-
-    let mut map = JsonMap::new();
-    match (first_parsed, second_parsed) {
-        (TaskPoint::Day(d1), Some(TaskPoint::Day(d2))) if d2 > d1 => {
-            map.insert("from".to_owned(), Value::String(d1.to_string()));
-            map.insert("to".to_owned(), Value::String(d2.to_string()));
-        }
-        (_, Some(TaskPoint::Day(d2))) => {
-            map.insert("from".to_owned(), Value::String(d2.to_string()));
-        }
-        (TaskPoint::Day(d1), None) => {
-            map.insert("from".to_owned(), Value::String(d1.to_string()));
-        }
-        (TaskPoint::Millis(m1), Some(TaskPoint::Millis(m2))) if m2 > m1 => {
-            map.insert("from".to_owned(), Value::from(m1));
-            map.insert("to".to_owned(), Value::from(m2));
-        }
-        (TaskPoint::Day(d1), Some(TaskPoint::Millis(m2))) => {
-            let m1 = tz
-                .to_timestamp(DateTime::from(d1))
-                .ok()
-                .map(Timestamp::as_millisecond);
-            if let Some(start_ms) = m1
-                && m2 > start_ms
-            {
-                map.insert("from".to_owned(), Value::from(start_ms));
-                map.insert("to".to_owned(), Value::from(m2));
-            } else {
-                map.insert("from".to_owned(), Value::from(m2));
-            }
-        }
-        (_, Some(TaskPoint::Millis(m2))) => {
-            map.insert("from".to_owned(), Value::from(m2));
-        }
-        (TaskPoint::Millis(m1), None) => {
-            map.insert("from".to_owned(), Value::from(m1));
-        }
-    }
-    check_date_value(&map).ok()?;
-    Some(map)
-}
-
-#[derive(Debug, Clone, Copy)]
-enum TaskPoint {
-    Day(Date),
-    Millis(i64),
-}
-
-#[derive(Debug, Clone, Copy)]
-enum DateKind<'zone> {
-    Flexible,
-    /// A day, not a time: in the time zone the row names, when it names one.
-    AllDayIn(Option<&'zone TimeZone>),
-}
-
-fn parse_single_task_point(raw: &str, tz: &TimeZone, kind: DateKind<'_>) -> Option<TaskPoint> {
-    let trimmed = raw.trim();
-    if let DateKind::AllDayIn(row_tz) = kind {
-        // An instant with its offset, as TickTick writes in UTC (`+0000`), is the start of
-        // the day where the task is: its date there, not the date written before `T`.
-        if let Some(zone) = row_tz
-            && let Ok(ts) = normalize_offset_timestamp(trimmed).parse::<Timestamp>()
-        {
-            return Some(TaskPoint::Day(zone.to_datetime(ts).date()));
-        }
-        return parse_flexible_date(trimmed).map(TaskPoint::Day);
-    }
-    if !trimmed.contains(['T', 't', ':']) {
-        return parse_flexible_date(trimmed).map(TaskPoint::Day);
-    }
-    if let Ok(ts) = normalize_offset_timestamp(trimmed).parse::<Timestamp>() {
-        return Some(TaskPoint::Millis(ts.as_millisecond()));
-    }
-    let normalized = trimmed.replace(' ', "T");
-    let core = normalized.trim_end_matches(['Z', 'z']);
-    let dt: DateTime = core.parse().ok()?;
-    if !(1..=9999).contains(&dt.year()) {
-        return None;
-    }
-    let effective_tz = if normalized.ends_with(['Z', 'z']) {
-        &TimeZone::UTC
-    } else {
-        tz
-    };
-    let ts = effective_tz.to_timestamp(dt).ok()?;
-    Some(TaskPoint::Millis(ts.as_millisecond()))
-}
-
-fn normalize_offset_timestamp(raw: &str) -> String {
-    let s = raw.trim().replace(' ', "T");
-    // TickTick exports `+0000` / `+0900` without a colon before minutes; RFC 3339 requires `+09:00`.
-    // `get`, not indexing: the last five bytes of non-ASCII text need not start on a char.
-    let offset_at = s.len().saturating_sub(5);
-    if s.len() >= 24
-        && let Some(tail) = s.get(offset_at..)
-        && let [b'+' | b'-', digits @ ..] = tail.as_bytes()
-        && digits.iter().all(u8::is_ascii_digit)
-    {
-        let (head, minutes) = s.split_at(s.len() - 2);
-        return format!("{head}:{minutes}");
-    }
-    s
-}
-
-/// Parses `YYYY-MM-DD`, `YYYY/MM/DD`, `YYYYMMDD`, or `MM/DD/YYYY` into a [`Date`].
-pub(super) fn parse_flexible_date(raw: &str) -> Option<Date> {
-    let head = raw.split(['T', 't', ' ']).next()?.trim();
-    if let Some(d) = parse_ics_date(head) {
-        return Some(d);
-    }
-    let parts: Vec<&str> = head.split('/').collect();
-    if parts.len() == 3 {
-        if parts[0].len() == 4 {
-            let y: i16 = parts[0].parse().ok()?;
-            let m: i8 = parts[1].parse().ok()?;
-            let d: i8 = parts[2].parse().ok()?;
-            return (1..=9999).contains(&y).then(|| Date::new(y, m, d).ok())?;
-        }
-        if parts[2].len() == 4 {
-            let m: i8 = parts[0].parse().ok()?;
-            let d: i8 = parts[1].parse().ok()?;
-            let y: i16 = parts[2].parse().ok()?;
-            return (1..=9999).contains(&y).then(|| Date::new(y, m, d).ok())?;
-        }
-    }
-    None
-}
+use dates::parse_flexible_date;
+pub(super) use dates::{build_task_date_value, start_day};
 
 /// Parses the repeat rule of a task that begins on `start`: an `RRULE` (its `COUNT`
 /// counted from `start`) or a Todoist phrase. What of it a card cannot keep is answered
@@ -177,23 +25,16 @@ pub(crate) fn parse_task_recurrence(
     start: Option<Date>,
 ) -> (Option<Recurrence>, Option<String>) {
     let trimmed = raw.trim();
-    let upper = trimmed.to_ascii_uppercase();
-    if upper.starts_with("RRULE:") || upper.contains("FREQ=") {
+    if is_rrule(trimmed) {
         return parse_rrule(trimmed, &TimeZone::UTC, start);
     }
     (parse_task_recurrence_str(trimmed), None)
 }
 
-/// The day a task's date value begins on: its `from` day, or the UTC day of its instant.
-pub(super) fn start_day(date_value: Option<&JsonMap>) -> Option<Date> {
-    match date_value?.0.get("from")? {
-        Value::String(day) => day.parse::<Date>().ok(),
-        Value::Number(millis) => {
-            let instant = Timestamp::from_millisecond(millis.as_i64()?).ok()?;
-            Some(instant.to_zoned_datetime(TimeZone::UTC).date())
-        }
-        _ => None,
-    }
+/// Whether `text` is an `RRULE`, and no phrase.
+fn is_rrule(text: &str) -> bool {
+    let upper = text.to_ascii_uppercase();
+    upper.starts_with("RRULE:") || upper.contains("FREQ=")
 }
 
 /// Parses a Todoist / `TickTick` / MS To Do recurring string or `RRULE:...` into a [`Recurrence`].
@@ -202,20 +43,19 @@ pub(crate) fn parse_task_recurrence_str(raw: &str) -> Option<Recurrence> {
     if trimmed.is_empty() {
         return None;
     }
-    let upper = trimmed.to_ascii_uppercase();
-    if upper.starts_with("RRULE:") || upper.contains("FREQ=") {
+    if is_rrule(trimmed) {
         return parse_rrule(trimmed, &TimeZone::UTC, None).0;
     }
     let lower = trimmed.to_lowercase();
-    let (anchor, body) = if let Some(rest) = lower.strip_prefix("every!") {
-        (RecurrenceAnchor::Done, rest.trim())
-    } else if let Some(rest) = lower.strip_prefix("after ") {
-        (RecurrenceAnchor::Done, rest.trim())
-    } else if let Some(rest) = lower.strip_prefix("every ") {
-        (RecurrenceAnchor::Due, rest.trim())
-    } else {
-        (RecurrenceAnchor::Due, lower.as_str())
-    };
+    // What a phrase opens with says what the next is counted from.
+    let (anchor, body) = [
+        ("every!", RecurrenceAnchor::Done),
+        ("after ", RecurrenceAnchor::Done),
+        ("every ", RecurrenceAnchor::Due),
+    ]
+    .into_iter()
+    .find_map(|(opens, anchor)| Some((anchor, lower.strip_prefix(opens)?.trim())))
+    .unwrap_or((RecurrenceAnchor::Due, lower.as_str()));
 
     let (phrase, until) = split_until_clause(body);
     let (every, unit, by_weekday) = parse_phrase_core(phrase)?;
@@ -240,64 +80,49 @@ fn split_until_clause(body: &str) -> (&str, Option<Date>) {
 }
 
 fn parse_phrase_core(phrase: &str) -> Option<(u16, RecurrenceUnit, Vec<RecurrenceWeekday>)> {
-    match phrase {
-        "day" | "daily" | "매일" => return Some((1, RecurrenceUnit::Day, Vec::new())),
-        "other day" => return Some((2, RecurrenceUnit::Day, Vec::new())),
-        "week" | "weekly" | "매주" => return Some((1, RecurrenceUnit::Week, Vec::new())),
-        "other week" | "biweekly" | "fortnight" | "격주" => {
-            return Some((2, RecurrenceUnit::Week, Vec::new()));
-        }
-        "month" | "monthly" | "매월" | "매달" => {
-            return Some((1, RecurrenceUnit::Month, Vec::new()));
-        }
-        "other month" => return Some((2, RecurrenceUnit::Month, Vec::new())),
-        "quarter" | "quarterly" => return Some((3, RecurrenceUnit::Month, Vec::new())),
-        "year" | "yearly" | "annually" | "매년" => {
-            return Some((1, RecurrenceUnit::Year, Vec::new()));
-        }
-        "weekday" | "weekdays" | "workday" | "workdays" | "평일" => {
-            return Some((
-                1,
-                RecurrenceUnit::Week,
-                vec![
-                    RecurrenceWeekday::Mon,
-                    RecurrenceWeekday::Tue,
-                    RecurrenceWeekday::Wed,
-                    RecurrenceWeekday::Thu,
-                    RecurrenceWeekday::Fri,
-                ],
-            ));
-        }
+    let every = |every, unit| (every, unit, Vec::new());
+    let weekly = |days: &[RecurrenceWeekday]| (1, RecurrenceUnit::Week, days.to_vec());
+    Some(match phrase {
+        "day" | "daily" | "매일" => every(1, RecurrenceUnit::Day),
+        "other day" => every(2, RecurrenceUnit::Day),
+        "week" | "weekly" | "매주" => every(1, RecurrenceUnit::Week),
+        "other week" | "biweekly" | "fortnight" | "격주" => every(2, RecurrenceUnit::Week),
+        "month" | "monthly" | "매월" | "매달" => every(1, RecurrenceUnit::Month),
+        "other month" => every(2, RecurrenceUnit::Month),
+        "quarter" | "quarterly" => every(3, RecurrenceUnit::Month),
+        "year" | "yearly" | "annually" | "매년" => every(1, RecurrenceUnit::Year),
+        "weekday" | "weekdays" | "workday" | "workdays" | "평일" => weekly(&[
+            RecurrenceWeekday::Mon,
+            RecurrenceWeekday::Tue,
+            RecurrenceWeekday::Wed,
+            RecurrenceWeekday::Thu,
+            RecurrenceWeekday::Fri,
+        ]),
         "weekend" | "weekends" | "주말" => {
-            return Some((
-                1,
-                RecurrenceUnit::Week,
-                vec![RecurrenceWeekday::Sat, RecurrenceWeekday::Sun],
-            ));
+            weekly(&[RecurrenceWeekday::Sat, RecurrenceWeekday::Sun])
         }
-        _ => {}
-    }
+        _ => return parse_counted_phrase(phrase),
+    })
+}
 
+/// A phrase that counts its unit (`2 weeks`, `other month`), with the days of a week it
+/// may name after it, or that names days of the week alone (`mon, wed`).
+fn parse_counted_phrase(phrase: &str) -> Option<(u16, RecurrenceUnit, Vec<RecurrenceWeekday>)> {
     let cleaned = phrase.replace(',', " ");
     let tokens: Vec<&str> = cleaned.split_whitespace().collect();
-    if tokens.is_empty() {
-        return None;
-    }
-    let mut idx = 0_usize;
-    let mut every: u16 = 1;
-    if tokens[0] == "other" {
-        every = 2;
-        idx = 1;
-    } else if let Ok(n) = tokens[0].parse::<u32>() {
-        if n == 0 {
-            return None;
-        }
-        every = u16::try_from(n.min(u32::from(MOST_PERIODS))).unwrap_or(MOST_PERIODS);
-        idx = 1;
-    }
-    let unit_tok = *tokens.get(idx)?;
-    if let Some(unit) = parse_unit_token(unit_tok) {
-        let weekdays = collect_weekdays(&tokens[idx + 1..]);
+    let (every, rest) = match *tokens.first()? {
+        "other" => (2, &tokens[1..]),
+        first => match first.parse::<u32>() {
+            Ok(0) => return None,
+            Ok(n) => (
+                u16::try_from(n.min(u32::from(MOST_PERIODS))).unwrap_or(MOST_PERIODS),
+                &tokens[1..],
+            ),
+            Err(_) => (1, &tokens[..]),
+        },
+    };
+    if let Some(unit) = parse_unit_token(rest.first()?) {
+        let weekdays = collect_weekdays(rest[1..].iter().copied());
         let keep_days = if unit == RecurrenceUnit::Week {
             weekdays
         } else {
@@ -305,11 +130,8 @@ fn parse_phrase_core(phrase: &str) -> Option<(u16, RecurrenceUnit, Vec<Recurrenc
         };
         return Some((every, unit, keep_days));
     }
-    let weekdays = collect_weekdays(&tokens[idx..]);
-    if !weekdays.is_empty() {
-        return Some((every, RecurrenceUnit::Week, weekdays));
-    }
-    None
+    let weekdays = collect_weekdays(rest.iter().copied());
+    (!weekdays.is_empty()).then_some((every, RecurrenceUnit::Week, weekdays))
 }
 
 fn parse_unit_token(tok: &str) -> Option<RecurrenceUnit> {
@@ -322,19 +144,15 @@ fn parse_unit_token(tok: &str) -> Option<RecurrenceUnit> {
     }
 }
 
-fn collect_weekdays(tokens: &[&str]) -> Vec<RecurrenceWeekday> {
-    let mut out = Vec::new();
-    for tok in tokens {
-        if let Some(wd) = parse_weekday_name(tok) {
-            out.push(wd);
-        }
-    }
-    out.sort_unstable();
-    out.dedup();
-    out
+/// The days of the week among `names`, each once, in the order of a week.
+fn collect_weekdays<'a>(names: impl Iterator<Item = &'a str>) -> Vec<RecurrenceWeekday> {
+    let mut days: Vec<_> = names.filter_map(parse_weekday_name).collect();
+    days.sort_unstable();
+    days.dedup();
+    days
 }
 
-pub(super) fn parse_weekday_name(tok: &str) -> Option<RecurrenceWeekday> {
+fn parse_weekday_name(tok: &str) -> Option<RecurrenceWeekday> {
     match tok.trim_matches('.').to_lowercase().as_str() {
         "mon" | "monday" | "mo" | "월" | "월요일" => Some(RecurrenceWeekday::Mon),
         "tue" | "tues" | "tuesday" | "tu" | "화" | "화요일" => Some(RecurrenceWeekday::Tue),
@@ -398,17 +216,11 @@ pub(super) fn convert_ms_todo_recurrence(
     };
     let interval = pat.interval.int().filter(|n| *n > 0).unwrap_or(1);
     let every = u16::try_from(interval.min(i64::from(MOST_PERIODS))).unwrap_or(MOST_PERIODS);
-    let mut by_weekday = Vec::new();
-    if unit == RecurrenceUnit::Week {
-        by_weekday.extend(
-            pat.days_of_week
-                .items
-                .iter()
-                .filter_map(|day| day.text().and_then(parse_weekday_name)),
-        );
-        by_weekday.sort_unstable();
-        by_weekday.dedup();
-    }
+    let by_weekday = if unit == RecurrenceUnit::Week {
+        collect_weekdays(pat.days_of_week.items.iter().filter_map(Loose::text))
+    } else {
+        Vec::new()
+    };
     let mut note = None;
     let range = raw.range.object();
     let range_kind = range.and_then(|r| r.kind.text()).unwrap_or_default();
