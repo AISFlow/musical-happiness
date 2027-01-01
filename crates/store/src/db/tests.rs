@@ -19,6 +19,29 @@ fn only_a_statement_that_begins_with_select_is_taken_for_a_read() {
     }
 }
 
+#[test]
+fn a_corrupt_text_is_told_once_ahead_of_words_that_do_not_quote_it() {
+    use fvoci_model::paper::IngestStatus;
+    use fvoci_model::search::embedding::ModelName;
+
+    use super::parse_text_column;
+    use crate::error::StoreError;
+
+    let corrupt = |parsed: Result<(), StoreError>| match parsed {
+        Err(StoreError::Corrupt { column, reason }) => (column, reason),
+        other => panic!("a text that names nothing is a corrupt row: {other:?}"),
+    };
+    // The words of a status quote the text themselves: it is not told twice.
+    let status = parse_text_column::<IngestStatus>("bad", "status").map(drop);
+    let told = ("status", r#"unknown ingest status "bad""#.to_owned());
+    assert_eq!(corrupt(status), told);
+    // Those of a model's name quote nothing: the text goes ahead of them.
+    let model = parse_text_column::<ModelName>("no model!", "model").map(drop);
+    let why = "no model!".parse::<ModelName>().expect_err("it is no name");
+    let told = ("model", format!(r#""no model!": {why}"#));
+    assert_eq!(corrupt(model), told);
+}
+
 #[tokio::test]
 #[ignore = "needs PostgreSQL: cargo xtask test runs it"]
 async fn a_statement_that_runs_past_its_time_is_stopped_and_the_connection_serves_on() {

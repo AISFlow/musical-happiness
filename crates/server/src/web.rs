@@ -373,14 +373,14 @@ fn has_content_hash(file_name: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// The base path is the path of `server_url` without its query: none where the URL has
-    /// no path, and none for what is no URL.
+    /// The base path is the path of `server_url` without its query or its fragment: none
+    /// where the URL has no path, and none for what is no URL.
     #[test]
     fn base_url_is_the_path_of_the_server_url() {
         for (server_url, want) in [
             ("https://some-fake-server.com/fake-url", "/fake-url"),
             ("https://localhost:8080/fake-url", "/fake-url"),
-            // "should return '/' as base url is not good!"
+            // The path is `/` alone: a fragment is no part of the path.
             ("https://localhost:8080/#!@$@#@", "/"),
             ("http://localhost:8000", ""),
             ("http://localhost:8000/", "/"),
