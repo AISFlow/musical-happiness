@@ -86,6 +86,13 @@ function cards(options: Partial<SortableOptions> = {}): {
   return { sortable, drops };
 }
 
+/** The move a drop reports of an item carried alone. */
+const moveOf = (
+  itemId: string,
+  from: SortableMove['from'],
+  to: SortableMove['to'],
+): SortableMove => ({ itemId, itemIds: [itemId], from, to });
+
 /** A sortable for the groups, attached, and the drops it reported. */
 function groups(): { sortable: Sortable; drops: SortableMove[] } {
   const drops: SortableMove[] = [];
@@ -147,6 +154,12 @@ function release(x: number, y: number): void {
   pointer(window, 'pointerup', x, y);
 }
 
+/** Gives the drag up with Escape, and lets the mouse go where it is. */
+function giveUp(x: number, y: number): void {
+  key(window, 'Escape');
+  release(x, y);
+}
+
 beforeAll(() => {
   // What the simulated page lacks. Layout comes from the data-rect attributes.
   Element.prototype.getBoundingClientRect = function (this: Element): DOMRect {
@@ -194,15 +207,13 @@ describe('two sortables on one root', () => {
     press(item('a'), 50, 60);
     expect(inner.sortable.active?.itemId).toBe('a');
     expect(outer.sortable.active).toBeUndefined();
-    key(window, 'Escape');
-    release(50, 60);
+    giveUp(50, 60);
     expect(inner.sortable.active).toBeUndefined();
 
     press(handle('g1'), 50, 20);
     expect(outer.sortable.active?.itemId).toBe('g1');
     expect(inner.sortable.active).toBeUndefined();
-    key(window, 'Escape');
-    release(50, 20);
+    giveUp(50, 20);
   });
 
   test('a group is held by its heading only', () => {
@@ -222,15 +233,13 @@ describe('two sortables on one root', () => {
     // The group is still held by its own heading, and the card now only by its grip.
     press(handle('g1'), 50, 20);
     expect(outer.sortable.active?.itemId).toBe('g1');
-    key(window, 'Escape');
-    release(50, 20);
+    giveUp(50, 20);
     press(item('a'), 50, 60);
     expect(inner.sortable.active).toBeUndefined();
     release(60, 60);
     press(element('[data-drag-item="a"] > [data-drag-handle]'), 50, 60);
     expect(inner.sortable.active?.itemId).toBe('a');
-    key(window, 'Escape');
-    release(50, 60);
+    giveUp(50, 60);
   });
 
   test('Space on a card picks up the card, Space on a heading the group', () => {
@@ -256,12 +265,7 @@ describe('two sortables on one root', () => {
     dragTo(350, 20);
     release(350, 20);
     expect(outer.drops).toEqual([
-      {
-        itemId: 'g1',
-        itemIds: ['g1'],
-        from: { listId: 'row', index: 0 },
-        to: { kind: 'index', listId: 'row', index: 1 },
-      },
+      moveOf('g1', { listId: 'row', index: 0 }, { kind: 'index', listId: 'row', index: 1 }),
     ]);
     expect(inner.drops).toEqual([]);
   });
@@ -293,8 +297,7 @@ describe('two sortables on one root', () => {
     expect(outer.sortable.active?.gap).toEqual({ listId: 'row', index: 1 });
     dragTo(150, 20);
     expect(outer.sortable.active?.gap).toEqual({ listId: 'row', index: 0 });
-    key(window, 'Escape');
-    release(150, 20);
+    giveUp(150, 20);
 
     key(handle('g1'), ' ');
     key(window, 'ArrowLeft');
@@ -324,12 +327,7 @@ describe('the items of a list', () => {
     expect(sortable.active?.gap).toEqual({ listId: 'g1', index: 2 });
     release(100, 105);
     expect(drops).toEqual([
-      {
-        itemId: 'd',
-        itemIds: ['d'],
-        from: { listId: 'g2', index: 0 },
-        to: { kind: 'index', listId: 'g1', index: 2 },
-      },
+      moveOf('d', { listId: 'g2', index: 0 }, { kind: 'index', listId: 'g1', index: 2 }),
     ]);
   });
 });
@@ -373,8 +371,7 @@ describe('outside the root', () => {
     press(item('a'), 50, 60);
     dragTo(350, 100);
     expect(sortable.active?.outside).toBe(true);
-    key(window, 'Escape');
-    release(350, 100);
+    giveUp(350, 100);
   });
 });
 
@@ -402,12 +399,7 @@ describe('a view whose lists place items themselves', () => {
 
     // The move names the list and has no index to read.
     expect(drops).toEqual([
-      {
-        itemId: 'd',
-        itemIds: ['d'],
-        from: { listId: 'g2', index: 0 },
-        to: { kind: 'list', listId: 'g1' },
-      },
+      moveOf('d', { listId: 'g2', index: 0 }, { kind: 'list', listId: 'g1' }),
     ]);
     expect(drops[0]?.to).not.toHaveProperty('index');
   });
@@ -417,8 +409,7 @@ describe('a view whose lists place items themselves', () => {
     press(item('d'), 250, 60);
     dragTo(100, 45);
     expect(sortable.active?.gap).toEqual({ listId: 'g1', index: 3 });
-    key(window, 'Escape');
-    release(100, 45);
+    giveUp(100, 45);
   });
 
   test('within its own list a card does not move, and a drop reports nothing', () => {
@@ -480,12 +471,7 @@ describe('a zone', () => {
     expect(sortable.active?.outside).toBe(false);
     release(500, 200);
     expect(drops).toEqual([
-      {
-        itemId: 'a',
-        itemIds: ['a'],
-        from: { listId: 'g1', index: 0 },
-        to: { kind: 'zone', zoneId: 'bin' },
-      },
+      moveOf('a', { listId: 'g1', index: 0 }, { kind: 'zone', zoneId: 'bin' }),
     ]);
     expect(sortable.announcement).toBe('down a x1 on bin');
   });
@@ -496,8 +482,7 @@ describe('a zone', () => {
     press(item('a'), 50, 60);
     dragTo(500, 200);
     expect(sortable.active?.to).toMatchObject({ kind: 'index', listId: 'g2' });
-    key(window, 'Escape');
-    release(500, 200);
+    giveUp(500, 200);
   });
 
   test('the keyboard reaches the zones the caller names, past the last list, and comes back', () => {
@@ -551,8 +536,7 @@ describe('a selection', () => {
     // Below c: with a and b on their way, c is the only card left before the place.
     dragTo(100, 300);
     expect(sortable.active?.gap).toEqual({ listId: 'g1', index: 1 });
-    key(window, 'Escape');
-    release(100, 300);
+    giveUp(100, 300);
   });
 
   test('grabbing a card that is not selected carries it alone', () => {
@@ -602,6 +586,13 @@ describe('the focus after a keyboard drop', () => {
     return list;
   }
 
+  /** Draws the card again in its list and lets a frame pass: `focused` has the focus then. */
+  function drawnAgain(list: HTMLElement, card: HTMLElement, focused: Element): void {
+    list.append(card);
+    runFrame();
+    expect(document.activeElement).toBe(focused);
+  }
+
   test('a card the page draws a frame after the drop gets the focus then', async () => {
     const { drops } = cards();
     const card = item('a');
@@ -609,9 +600,7 @@ describe('the focus after a keyboard drop', () => {
     expect(drops.map((move) => move.to)).toEqual([{ kind: 'index', listId: 'g1', index: 1 }]);
     expect(document.activeElement).toBe(document.body);
 
-    list.append(card);
-    runFrame();
-    expect(document.activeElement).toBe(card);
+    drawnAgain(list, card, card);
   });
 
   test('a card drawn anew frames later, which takes the focus with it, gets it back', async () => {
@@ -652,9 +641,7 @@ describe('the focus after a keyboard drop', () => {
     const other = item('c');
     other.focus();
 
-    list.append(card);
-    runFrame();
-    expect(document.activeElement).toBe(other);
+    drawnAgain(list, card, other);
     expect(frames.size).toBe(0);
   });
 
@@ -666,9 +653,7 @@ describe('the focus after a keyboard drop', () => {
     detach = [];
     expect(frames.size).toBe(0);
 
-    list.append(card);
-    runFrame();
-    expect(document.activeElement).toBe(document.body);
+    drawnAgain(list, card, document.body);
   });
 
   test('the wait ends when another card is picked up', async () => {
@@ -682,9 +667,7 @@ describe('the focus after a keyboard drop', () => {
     const carried = element('[data-drag-carried]');
     expect(document.activeElement).toBe(carried);
 
-    list.append(card);
-    runFrame();
-    expect(document.activeElement).toBe(carried);
+    drawnAgain(list, card, carried);
     key(window, 'Escape');
   });
 
@@ -695,8 +678,6 @@ describe('the focus after a keyboard drop', () => {
     for (let frame = 0; frame < 30 && frames.size > 0; frame += 1) runFrame();
     expect(frames.size).toBe(0);
 
-    list.append(card);
-    runFrame();
-    expect(document.activeElement).toBe(document.body);
+    drawnAgain(list, card, document.body);
   });
 });

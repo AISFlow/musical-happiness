@@ -58,6 +58,12 @@ const annotation = (itemKey: string): Partial<LibraryAnnotation> => ({
   itemKey,
 });
 
+/** A page of annotations, one on each of the papers `itemKeys`, and where the next page begins. */
+const notesOn = (itemKeys: string[], nextCursor: string | null = null) => ({
+  annotations: itemKeys.map((itemKey) => annotation(itemKey)) as LibraryAnnotation[],
+  nextCursor,
+});
+
 type ListItems = LibraryApi['listItems'];
 type ListAnnotations = NonNullable<LibraryApi['listAnnotations']>;
 
@@ -99,6 +105,12 @@ const listed = (wanted: string[]) =>
 const exported = (text: string) =>
   waitFor(() => {
     expect(screen.getByTestId('library-export-notice')).toHaveTextContent(text);
+  });
+
+/** Waits until the count of the papers shown says `text`. */
+const counted = (text: string | RegExp) =>
+  waitFor(() => {
+    expect(screen.getByTestId('library-shown-count')).toHaveTextContent(text);
   });
 
 const choose = (testId: string, value: string) =>
@@ -226,9 +238,7 @@ describe('the list of the library', () => {
     );
     listItems.mockRejectedValueOnce(new Error('offline'));
     await fireEvent.click(screen.getByTestId('library-filter-cited'));
-    await waitFor(() => {
-      expect(screen.getByTestId('library-shown-count')).toHaveTextContent('Only 100 of 150');
-    });
+    await counted('Only 100 of 150');
     expect(titles()).toEqual([]);
     await fireEvent.click(screen.getByTestId('library-filter-retry'));
     await listed(['Paper 140']);
@@ -279,9 +289,7 @@ describe('the list of the library', () => {
       return Promise.resolve({ items: [paper(1000 + turn)], total: 150 });
     });
     await choose('library-sort', 'title');
-    await waitFor(() => {
-      expect(screen.getByTestId('library-shown-count')).toHaveTextContent('Only 100 of 150');
-    });
+    await counted('Only 100 of 150');
     expect(titles()).toHaveLength(100);
     expect(screen.getByTestId('library-filter-retry')).toBeVisible();
     expect(screen.getByTestId('library-export-filtered')).toBeDisabled();
@@ -312,14 +320,8 @@ describe('the list of the library', () => {
   it('tells the papers with notes from all their annotations, page after page, and hides that from a guest', async () => {
     const { listAnnotations } = await opened(few);
     listAnnotations
-      .mockResolvedValueOnce({
-        annotations: [annotation('PAPER1'), annotation('GONE')] as LibraryAnnotation[],
-        nextCursor: 'next',
-      })
-      .mockResolvedValueOnce({
-        annotations: [annotation('PAPER3')] as LibraryAnnotation[],
-        nextCursor: null,
-      });
+      .mockResolvedValueOnce(notesOn(['PAPER1', 'GONE'], 'next'))
+      .mockResolvedValueOnce(notesOn(['PAPER3']));
     expect(listAnnotations).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByTestId('library-filter-notes'));
     await listed(['Zeta', 'Mu']);
@@ -415,14 +417,8 @@ describe('the list of the library', () => {
     const items = [paper(1, { title: 'First' }), paper(2, { title: 'Second' })];
     const { listAnnotations } = await opened(items);
     listAnnotations
-      .mockResolvedValueOnce({
-        annotations: [annotation('PAPER1')] as LibraryAnnotation[],
-        nextCursor: null,
-      })
-      .mockResolvedValueOnce({
-        annotations: [annotation('PAPER1'), annotation('PAPER2')] as LibraryAnnotation[],
-        nextCursor: null,
-      });
+      .mockResolvedValueOnce(notesOn(['PAPER1']))
+      .mockResolvedValueOnce(notesOn(['PAPER1', 'PAPER2']));
     await fireEvent.click(screen.getByTestId('library-filter-notes'));
     await listed(['First']);
     expect(listAnnotations).toHaveBeenCalledTimes(1);
@@ -488,11 +484,7 @@ describe('the bound of fifty requests', () => {
     const { listItems } = await opened(papers);
     listItems.mockClear().mockImplementation(inPagesOf(3, papers));
     await fireEvent.click(screen.getByTestId('library-export-filtered'));
-    await waitFor(() => {
-      expect(screen.getByTestId('library-shown-count')).toHaveTextContent(
-        'Only 101 of 130 papers were read. Export is off',
-      );
-    });
+    await counted('Only 101 of 130 papers were read. Export is off');
     expect(listItems).toHaveBeenCalledTimes(50);
     expect(screen.getByTestId('library-export-filtered')).toBeDisabled();
     // Read again it would end at the same place.
@@ -518,10 +510,7 @@ describe('the bound of fifty requests', () => {
 
   it('leaves the papers with notes without an export too, where there are more notes', async () => {
     const { listAnnotations } = await opened([paper(1), paper(2)]);
-    listAnnotations.mockResolvedValue({
-      annotations: [annotation('PAPER1')] as LibraryAnnotation[],
-      nextCursor: 'next',
-    });
+    listAnnotations.mockResolvedValue(notesOn(['PAPER1'], 'next'));
     await fireEvent.click(screen.getByTestId('library-filter-notes'));
     await listed(['Paper 1']);
     expect(listAnnotations).toHaveBeenCalledTimes(50);
@@ -561,10 +550,7 @@ describe('the export of the papers with notes', () => {
   }
 
   it('waits for the notes where they are asked for while it is made', async () => {
-    const saved = await changedToNotes({
-      annotations: [annotation('PAPER120')] as LibraryAnnotation[],
-      nextCursor: null,
-    });
+    const saved = await changedToNotes(notesOn(['PAPER120']));
     await waitFor(() => {
       expect(saved.names).toHaveLength(1);
     });
@@ -579,11 +565,9 @@ describe('the export of the papers with notes', () => {
     });
     expect(unread.names).toEqual([]);
     cleanup();
-    const none = await changedToNotes({ annotations: [], nextCursor: null });
+    const none = await changedToNotes(notesOn([]));
     expect(await screen.findByTestId('library-filter-empty')).toBeVisible();
-    await waitFor(() => {
-      expect(screen.getByTestId('library-shown-count')).toHaveTextContent(/^0 of 130 papers$/);
-    });
+    await counted(/^0 of 130 papers$/);
     expect(none.names).toEqual([]);
     expect(screen.getByTestId('library-export-notice')).toHaveTextContent('');
   });
@@ -591,20 +575,14 @@ describe('the export of the papers with notes', () => {
   it('waits for all the notes, where reading them failed too', async () => {
     const { listAnnotations } = await opened([paper(1), paper(2)]);
     listAnnotations
-      .mockResolvedValueOnce({
-        annotations: [annotation('PAPER1')] as LibraryAnnotation[],
-        nextCursor: 'next',
-      })
+      .mockResolvedValueOnce(notesOn(['PAPER1'], 'next'))
       .mockRejectedValueOnce(new Error('offline'));
     await fireEvent.click(screen.getByTestId('library-filter-notes'));
     const retry = await screen.findByTestId('library-filter-retry');
     expect(titles()).toEqual(['Paper 1']);
     expect(screen.getByTestId('library-export-filtered')).toBeDisabled();
 
-    listAnnotations.mockResolvedValueOnce({
-      annotations: [annotation('PAPER1'), annotation('PAPER2')] as LibraryAnnotation[],
-      nextCursor: null,
-    });
+    listAnnotations.mockResolvedValueOnce(notesOn(['PAPER1', 'PAPER2']));
     await fireEvent.click(retry);
     await listed(['Paper 1', 'Paper 2']);
     expect(screen.getByTestId('library-export-filtered')).toBeEnabled();

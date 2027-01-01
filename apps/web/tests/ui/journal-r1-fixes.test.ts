@@ -47,6 +47,7 @@ import { JournalStore } from '$lib/state/journal.svelte.ts';
 import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
 
 import { setup } from '../state/support.ts';
+import { doc, paragraph, reference } from '../support/body-docs.ts';
 
 afterEach(cleanup);
 
@@ -349,15 +350,7 @@ describe('P2-5: SharedJournalPage races, intra-journal references, and single h2
       title: 'Entry A',
       recordedAt: ts,
       tags: ['pcr'],
-      body: {
-        type: 'doc',
-        content: [
-          {
-            type: 'paragraph',
-            content: [{ type: 'reference', attrs: { id: entryBId } }],
-          },
-        ],
-      },
+      body: doc(paragraph(reference(entryBId))),
       createdBy: '',
       modifiedBy: '',
       createdAt: ts,
