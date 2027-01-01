@@ -7,8 +7,6 @@
   import { onDestroy } from 'svelte';
 
   import CheckIcon from '@lucide/svelte/icons/check';
-  import FolderUpIcon from '@lucide/svelte/icons/folder-up';
-  import UploadIcon from '@lucide/svelte/icons/upload';
 
   import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -22,12 +20,12 @@
     PreparedMigrationUpload,
   } from '$lib/state/migration-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
-  import { Button } from '$lib/ui/button/index.js';
 
   import { filterAuthorMap, initialAuthorMap } from './author-map.ts';
   import { bridgeGuideOf, pillForBridgeKey } from './concept-bridge.ts';
   import { academicFormatOf, takeMigrationFocus } from './migration-focus.ts';
   import { commitProblem, inspectProblem, keepsStagedUpload } from './migration-problem.ts';
+  import MigrationFileStep from './MigrationFileStep.svelte';
   import MigrationPreviewStep from './MigrationPreviewStep.svelte';
   import SoftLandingBridge from './SoftLandingBridge.svelte';
   import SoftLandingLaunchpad from './SoftLandingLaunchpad.svelte';
@@ -45,16 +43,12 @@
 
   let { workspace, workspaceId, containerHref, onOpenContainer, packFolder }: Props = $props();
 
-  const ACCEPT_FILES =
-    '.fvoci,.zip,.json,.hwp,.hwpx,.docx,.xlsx,.csv,.tsv,.apkg,.imscc,.xml,.enw,.bib,.ris,application/zip,application/json,text/csv';
-
   const room = new Room();
   nameWindow(() => [m.migrate_page_title()]);
 
   // A quick-import link (a course's, the library's, the flashcards') names a format.
   const linkedFocus = takeMigrationFocus();
   let selectedPill = $state<BridgeSourcePillKey>(linkedFocus ? 'academic_lms' : 'notion');
-  let dragActive = $state(false);
   let inspectingName = $state<string | undefined>(undefined);
   let uploadProgress = $state<{ sent: number; total: number } | undefined>(undefined);
   let packingFolder = $state(false);
@@ -67,8 +61,6 @@
   let committed = $state.raw<{ result: CommitMigrationResponse; from: PreparedMigrationUpload }>();
   let errorMessage = $state<string | undefined>(undefined);
 
-  let fileField: HTMLInputElement | null = null;
-  let folderField: HTMLInputElement | null = null;
   let activeAbort: AbortController | undefined;
   /** Gives up the commit: its waits for the server's room, and every send after them. */
   let commitAbort: AbortController | undefined;
@@ -93,20 +85,6 @@
         ? 'minmax(0, 1.12fr) minmax(0, 0.94fr)'
         : 'minmax(0, 1fr)',
   );
-
-  function attachFileField(node: HTMLInputElement): () => void {
-    fileField = node;
-    return () => {
-      if (fileField === node) fileField = null;
-    };
-  }
-
-  function attachFolderField(node: HTMLInputElement): () => void {
-    folderField = node;
-    return () => {
-      if (folderField === node) folderField = null;
-    };
-  }
 
   function discardStaged(uploadId: string | undefined, targetWorkspace = workspaceId): void {
     if (!uploadId || !workspace.backend.migrations) return;
@@ -337,117 +315,17 @@
 
       <div class="grid min-w-0 gap-4">
         {#if step === 1}
-          <section
-            class="migration-dropzone grid gap-4 rounded-lg border p-6 text-center {dragActive
-              ? 'border-primary bg-muted/40'
-              : 'bg-card'}"
-            aria-label={m.migrate_step_1()}
-            data-testid="migration-dropzone"
-            ondragover={(event) => {
-              event.preventDefault();
-              dragActive = true;
-            }}
-            ondragleave={(event) => {
-              const next = event.relatedTarget;
-              if (next instanceof Node && event.currentTarget.contains(next)) return;
-              dragActive = false;
-            }}
-            ondrop={(event) => {
-              event.preventDefault();
-              dragActive = false;
-              const dropped = event.dataTransfer?.files[0];
-              if (dropped && !inspectingName && !packingFolder) void inspectFile(dropped);
-            }}
-          >
-            <div class="grid justify-items-center gap-2">
-              <UploadIcon class="size-8 text-muted-foreground" aria-hidden="true" />
-              <p class="text-sm font-medium text-foreground">{m.migrate_drop_title()}</p>
-              <p class="text-xs text-muted-foreground">{m.migrate_drop_formats()}</p>
-            </div>
-
-            {#if inspectingName}
-              <div
-                class="grid gap-2 rounded-md border bg-muted/30 p-3 text-left text-xs"
-                role="status"
-              >
-                <div class="flex items-center justify-between gap-2">
-                  <span class="truncate font-medium text-foreground">
-                    {m.migrate_inspecting_status({ name: inspectingName })}
-                  </span>
-                  {#if uploadProgress && uploadProgress.total > 0}
-                    <span class="shrink-0 text-muted-foreground tabular-nums">
-                      {Math.min(
-                        100,
-                        Math.round((uploadProgress.sent / uploadProgress.total) * 100),
-                      )}%
-                    </span>
-                  {/if}
-                </div>
-                <progress
-                  class="h-1.5 w-full accent-primary"
-                  aria-label={m.migrate_inspecting_status({ name: inspectingName })}
-                  max={uploadProgress?.total || undefined}
-                  value={uploadProgress?.total ? uploadProgress.sent : undefined}
-                ></progress>
-                <div>
-                  <Button
-                    variant="outline"
-                    class="min-h-touch"
-                    data-testid="migration-cancel-upload"
-                    onclick={resetToUpload}
-                  >
-                    {m.migrate_cancel_upload()}
-                  </Button>
-                </div>
-              </div>
-            {:else}
-              <div class="flex flex-wrap justify-center gap-2">
-                <Button
-                  class="min-h-touch"
-                  disabled={packingFolder}
-                  data-testid="migration-choose-file"
-                  onclick={() => fileField?.click()}
-                >
-                  <UploadIcon aria-hidden="true" />
-                  {m.migrate_choose_file()}
-                </Button>
-                <input
-                  {@attach attachFileField}
-                  type="file"
-                  accept={ACCEPT_FILES}
-                  hidden
-                  data-testid="migration-file-input"
-                  onchange={(event) => {
-                    const chosen = event.currentTarget.files?.[0];
-                    event.currentTarget.value = '';
-                    if (chosen) void inspectFile(chosen);
-                  }}
-                />
-
-                {#if packFolder && activeGuide.supportsFolder}
-                  <Button
-                    variant="outline"
-                    class="min-h-touch"
-                    disabled={packingFolder}
-                    data-testid="migration-choose-folder"
-                    onclick={() => folderField?.click()}
-                  >
-                    <FolderUpIcon aria-hidden="true" />
-                    {packingFolder ? m.migrate_packing_folder() : m.migrate_choose_folder()}
-                  </Button>
-                  <input
-                    {@attach attachFolderField}
-                    type="file"
-                    webkitdirectory
-                    multiple
-                    hidden
-                    data-testid="migration-folder-input"
-                    onchange={(event) => void handleFolderInput(event)}
-                  />
-                {/if}
-              </div>
-            {/if}
-          </section>
+          <MigrationFileStep
+            {inspectingName}
+            progress={uploadProgress}
+            packing={packingFolder}
+            onFile={(file: File) => void inspectFile(file)}
+            onFolder={packFolder && activeGuide.supportsFolder
+              ? (event: Event & { currentTarget: HTMLInputElement }) =>
+                  void handleFolderInput(event)
+              : undefined}
+            onCancel={resetToUpload}
+          />
         {:else if step === 2 && prepared}
           <MigrationPreviewStep
             {prepared}
