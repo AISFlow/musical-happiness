@@ -20,6 +20,49 @@ import configFactory from '../../vite.config.ts';
 
 import { linkPageBundle, linkPageChunks, WEB_ROOT } from './link-pages.ts';
 
+/** The pages of a build that keeps every lazy feature out, each with the module it is built of. */
+const PAGE_MODULES = [
+  ['index', 'src/app/main.ts'],
+  ['App', 'src/app/App.svelte'],
+  ['SignInPage', 'src/app/SignInPage.svelte'],
+  ['InvitePage', 'src/app/InvitePage.svelte'],
+  ['AccountLeaving', 'src/app/AccountLeaving.svelte'],
+  ['WorkspaceShellHost', 'src/app/WorkspaceShellHost.svelte'],
+  ['BoardPage', 'src/app/BoardPage.svelte'],
+  ['WikiPage', 'src/app/WikiPage.svelte'],
+  ['FileViewer', 'src/lib/components/file-viewer/FileViewer.svelte'],
+] as const;
+
+/**
+ * The chunks of such a build as the bundle hands them to the plugin, the pages a mailed
+ * link opens among them, with `inApp` bundled into `App` beside its own module.
+ */
+function bundleOf(inApp: readonly string[] = []) {
+  const chunks = PAGE_MODULES.map(([stem, module], at) => {
+    const fileName = `static/${stem}-000000000000000${String(at + 1)}.js`;
+    const moduleIds = [`/repo/apps/web/${module}`, ...(stem === 'App' ? inApp : [])];
+    return [fileName, { type: 'chunk' as const, fileName, imports: [], moduleIds }] as const;
+  });
+  return { ...Object.fromEntries(chunks), ...linkPageBundle(0x20) };
+}
+
+/**
+ * A graph of one chunk a page, and the name of each chunk: `graph(extra)` bundles the
+ * modules `extra` names into the pages it names them for, and `imports` are what a page
+ * imports.
+ */
+function pagesOf(stems: readonly string[], imports: Record<string, string[]> = {}) {
+  const chunkOf = (stem: string): string =>
+    `static/${stem}-000000000000000${String(stems.indexOf(stem))}.js`;
+  const graph = (extra: Record<string, readonly string[]>): ChunkGraphNode[] =>
+    stems.map((stem) => ({
+      fileName: chunkOf(stem),
+      imports: imports[stem] ?? [],
+      moduleIds: [`/repo/apps/web/src/app/${stem}.svelte`, ...(extra[stem] ?? [])],
+    }));
+  return { chunkOf, graph };
+}
+
 describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
   it('pins the exact ordered codeSplitting groups with includeDependenciesRecursively: false and minShareCount >= 2', () => {
     const resolved =
@@ -206,6 +249,11 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       },
       ...linkPageChunks(0x20),
     ];
+    /** The clean graph with `added` among what the chunk whose file begins with `prefix` holds under `key`. */
+    const leaking = (prefix: string, key: 'imports' | 'moduleIds', added: string) =>
+      cleanGraph.map((node) =>
+        node.fileName.startsWith(prefix) ? { ...node, [key]: [...node[key], added] } : node,
+      );
     const validHtml =
       '<link rel="modulepreload" crossorigin href="{{.BaseURL}}/static/svelte-0000000000000002.js">';
     expect(verifyChunkIsolation(cleanGraph, validHtml)).toEqual([]);
@@ -243,28 +291,16 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     );
 
     // (c) Pre-auth static closure (`index` or `App`) reaching the strings after sign-in
-    const indexLeak = cleanGraph.map((node) =>
-      node.fileName.startsWith('static/index-')
-        ? { ...node, imports: [...node.imports, 'static/i18n-0000000000000006.js'] }
-        : node,
-    );
+    const indexLeak = leaking('static/index-', 'imports', 'static/i18n-0000000000000006.js');
     expect(verifyChunkIsolation(indexLeak)[0]).toContain('pre-auth chunk "index"');
 
-    const preAuthLeak = cleanGraph.map((node) =>
-      node.fileName.startsWith('static/App-')
-        ? { ...node, imports: [...node.imports, 'static/i18n-0000000000000006.js'] }
-        : node,
-    );
+    const preAuthLeak = leaking('static/App-', 'imports', 'static/i18n-0000000000000006.js');
     expect(verifyChunkIsolation(preAuthLeak)[0]).toContain('pre-auth chunk "App"');
 
     // The R&R studio's words are the board's: the sign-in page reaches none of them.
     const rnrWords = 'static/i18n-rnr-0000000000000031.js';
     const rnrLeak = [
-      ...cleanGraph.map((node) =>
-        node.fileName.startsWith('static/SignInPage-')
-          ? { ...node, imports: [...node.imports, rnrWords] }
-          : node,
-      ),
+      ...leaking('static/SignInPage-', 'imports', rnrWords),
       { fileName: rnrWords, imports: [], moduleIds: [] },
     ];
     expect(verifyChunkIsolation(rnrLeak)).toContainEqual(
@@ -294,137 +330,87 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     ).toContain('missing expected host chunk stem "BoardPage"');
 
     // (d) Lazy-split module leaking into BoardPage or WorkspaceShellHost static closure
-    const lazyLeak = cleanGraph.map((node) =>
-      node.fileName.startsWith('static/BoardPage-')
-        ? {
-            ...node,
-            moduleIds: [
-              ...node.moduleIds,
-              '/repo/apps/web/src/lib/features/view-header/FilterEditor.svelte',
-            ],
-          }
-        : node,
+    const lazyLeak = leaking(
+      'static/BoardPage-',
+      'moduleIds',
+      '/repo/apps/web/src/lib/features/view-header/FilterEditor.svelte',
     );
     expect(verifyChunkIsolation(lazyLeak)[0]).toContain('FilterEditor.svelte');
 
-    // (f) OperatorAdminHost, operator modules, and memory admin/org stubs must never leak into
-    // pre-auth entries, WorkspaceShellHost, or BoardPage static closures.
-    for (const mod of [
-      '/repo/apps/web/src/app/OperatorAdminHost.svelte',
-      '/repo/apps/web/src/lib/features/operator-admin/OperatorAdminPage.svelte',
-      '/repo/apps/web/src/lib/features/operator-admin/SecretModulesForm.svelte',
-      '/repo/apps/web/src/lib/features/operator-admin/operator-export.ts',
-      '/repo/apps/web/src/lib/state/operator-admin.svelte.ts',
-      '/repo/apps/web/src/lib/api/operator.ts',
-      '/repo/apps/web/src/lib/state/memory/organizations.ts',
-      '/repo/apps/web/src/lib/state/memory/operator.ts',
-      '/repo/apps/web/src/lib/state/memory/secret-modules.ts',
-    ]) {
-      const preAuthModLeak = cleanGraph.map((node) =>
-        node.fileName.startsWith('static/App-')
-          ? { ...node, moduleIds: [...node.moduleIds, mod] }
-          : node,
-      );
-      expect(verifyChunkIsolation(preAuthModLeak)[0]).toContain(path.posix.basename(mod));
-
-      const shellModLeak = cleanGraph.map((node) =>
-        node.fileName.startsWith('static/WorkspaceShellHost-')
-          ? { ...node, moduleIds: [...node.moduleIds, mod] }
-          : node,
-      );
-      expect(verifyChunkIsolation(shellModLeak)[0]).toContain(path.posix.basename(mod));
-
-      const boardModLeak = cleanGraph.map((node) =>
-        node.fileName.startsWith('static/BoardPage-')
-          ? { ...node, moduleIds: [...node.moduleIds, mod] }
-          : node,
-      );
-      expect(verifyChunkIsolation(boardModLeak)[0]).toContain(path.posix.basename(mod));
-    }
-
-    // (g) ImportDocumentDialog must remain lazy-split out of App, WorkspaceShellHost, BoardPage, and WikiPage.
-    const importDialogMod = '/repo/apps/web/src/lib/features/wiki/ImportDocumentDialog.svelte';
-    for (const prefix of [
-      'static/App-',
-      'static/WorkspaceShellHost-',
-      'static/BoardPage-',
-      'static/WikiPage-',
-    ]) {
-      const leaked = cleanGraph.map((node) =>
-        node.fileName.startsWith(prefix)
-          ? { ...node, moduleIds: [...node.moduleIds, importDialogMod] }
-          : node,
-      );
-      expect(verifyChunkIsolation(leaked)[0]).toContain('ImportDocumentDialog.svelte');
-    }
-
-    // (g2) The spreadsheet import, dialog and mapping, stays out of App, WorkspaceShellHost
-    // and BoardPage: a board's "…" loads it on first open.
-    for (const mod of [
-      '/repo/apps/web/src/lib/features/board-import/ImportSpreadsheetDialog.svelte',
-      '/repo/apps/web/src/lib/features/board-import/spreadsheet-mapping.ts',
-    ]) {
-      for (const prefix of ['static/App-', 'static/WorkspaceShellHost-', 'static/BoardPage-']) {
-        const leaked = cleanGraph.map((node) =>
-          node.fileName.startsWith(prefix)
-            ? { ...node, moduleIds: [...node.moduleIds, mod] }
-            : node,
-        );
-        expect(verifyChunkIsolation(leaked)[0]).toContain(path.posix.basename(mod));
+    // What is split off to load on demand, and the chunks whose static closure each stays
+    // out of: bundled into any of those, the module is named.
+    const splitOff: [modules: string[], prefixes: string[]][] = [
+      // (f) OperatorAdminHost, operator modules, and memory admin/org stubs must never leak into
+      // pre-auth entries, WorkspaceShellHost, or BoardPage static closures.
+      [
+        [
+          '/repo/apps/web/src/app/OperatorAdminHost.svelte',
+          '/repo/apps/web/src/lib/features/operator-admin/OperatorAdminPage.svelte',
+          '/repo/apps/web/src/lib/features/operator-admin/SecretModulesForm.svelte',
+          '/repo/apps/web/src/lib/features/operator-admin/operator-export.ts',
+          '/repo/apps/web/src/lib/state/operator-admin.svelte.ts',
+          '/repo/apps/web/src/lib/api/operator.ts',
+          '/repo/apps/web/src/lib/state/memory/organizations.ts',
+          '/repo/apps/web/src/lib/state/memory/operator.ts',
+          '/repo/apps/web/src/lib/state/memory/secret-modules.ts',
+        ],
+        ['static/App-', 'static/WorkspaceShellHost-', 'static/BoardPage-'],
+      ],
+      // (g) ImportDocumentDialog must remain lazy-split out of App, WorkspaceShellHost, BoardPage, and WikiPage.
+      [
+        ['/repo/apps/web/src/lib/features/wiki/ImportDocumentDialog.svelte'],
+        ['static/App-', 'static/WorkspaceShellHost-', 'static/BoardPage-', 'static/WikiPage-'],
+      ],
+      // (g2) The spreadsheet import, dialog and mapping, stays out of App, WorkspaceShellHost
+      // and BoardPage: a board's "…" loads it on first open.
+      [
+        [
+          '/repo/apps/web/src/lib/features/board-import/ImportSpreadsheetDialog.svelte',
+          '/repo/apps/web/src/lib/features/board-import/spreadsheet-mapping.ts',
+        ],
+        ['static/App-', 'static/WorkspaceShellHost-', 'static/BoardPage-'],
+      ],
+      // (g3) The citations' previews are fetched apart: out of the shell and the pages that
+      // fetch them, the library's host out of every page.
+      [
+        [
+          '/repo/apps/web/src/app/CitationPreviews.svelte',
+          '/repo/apps/web/src/lib/editor/citation-intent.ts',
+          '/repo/apps/web/src/lib/features/library/CitationPreviewHost.svelte',
+        ],
+        ['static/WorkspaceShellHost-', 'static/WikiPage-', 'static/BoardPage-'],
+      ],
+      // (h) FileVersionDiffDialog must remain lazy-split out of App, WorkspaceShellHost,
+      // BoardPage, WikiPage, and FileViewer static closures.
+      [
+        ['/repo/apps/web/src/lib/components/file-viewer/FileVersionDiffDialog.svelte'],
+        [
+          'static/App-',
+          'static/WorkspaceShellHost-',
+          'static/BoardPage-',
+          'static/WikiPage-',
+          'static/FileViewer-',
+        ],
+      ],
+    ];
+    for (const [modules, prefixes] of splitOff) {
+      for (const mod of modules) {
+        for (const prefix of prefixes) {
+          const leaked = leaking(prefix, 'moduleIds', mod);
+          expect(verifyChunkIsolation(leaked)[0], `${mod} in ${prefix}`).toContain(
+            path.posix.basename(mod),
+          );
+        }
       }
-    }
-
-    // (g3) The citations' previews are fetched apart: out of the shell and the pages that
-    // fetch them, the library's host out of every page.
-    for (const mod of [
-      '/repo/apps/web/src/app/CitationPreviews.svelte',
-      '/repo/apps/web/src/lib/editor/citation-intent.ts',
-      '/repo/apps/web/src/lib/features/library/CitationPreviewHost.svelte',
-    ]) {
-      for (const prefix of [
-        'static/WorkspaceShellHost-',
-        'static/WikiPage-',
-        'static/BoardPage-',
-      ]) {
-        const leaked = cleanGraph.map((node) =>
-          node.fileName.startsWith(prefix)
-            ? { ...node, moduleIds: [...node.moduleIds, mod] }
-            : node,
-        );
-        expect(verifyChunkIsolation(leaked)[0]).toContain(path.posix.basename(mod));
-      }
-    }
-
-    // (h) FileVersionDiffDialog must remain lazy-split out of App, WorkspaceShellHost,
-    // BoardPage, WikiPage, and FileViewer static closures.
-    const diffDialogMod =
-      '/repo/apps/web/src/lib/components/file-viewer/FileVersionDiffDialog.svelte';
-    for (const prefix of [
-      'static/App-',
-      'static/WorkspaceShellHost-',
-      'static/BoardPage-',
-      'static/WikiPage-',
-      'static/FileViewer-',
-    ]) {
-      const leaked = cleanGraph.map((node) =>
-        node.fileName.startsWith(prefix)
-          ? { ...node, moduleIds: [...node.moduleIds, diffDialogMod] }
-          : node,
-      );
-      expect(verifyChunkIsolation(leaked)[0]).toContain('FileVersionDiffDialog.svelte');
     }
   });
 
   it('keeps the filing comparison studio out of the boot, pre-auth and shell closures, and all but its opener out of the pages', () => {
     const feature = '/repo/apps/web/src/lib/features/filing-compare/';
-    const graph = (extra: Record<string, readonly string[]>): ChunkGraphNode[] =>
-      ['index', 'App', 'WorkspaceShellHost', 'BoardPage', 'WikiPage', 'FileViewer'].map(
-        (stem, at) => ({
-          fileName: `static/${stem}-000000000000000${String(at)}.js`,
-          imports: stem === 'BoardPage' ? ['static/shared-00000000000000aa.js'] : [],
-          moduleIds: [`/repo/apps/web/src/app/${stem}.svelte`, ...(extra[stem] ?? [])],
-        }),
-      );
+    const { graph } = pagesOf(
+      ['index', 'App', 'WorkspaceShellHost', 'BoardPage', 'WikiPage', 'FileViewer'],
+      { BoardPage: ['static/shared-00000000000000aa.js'] },
+    );
     const opener = [`${feature}FilingCompareHost.svelte`, `${feature}opener.svelte.ts`];
     expect(
       lazyFeatureLeaks(graph({ BoardPage: opener, WikiPage: opener, FileViewer: opener })),
@@ -469,14 +455,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
   it('keeps the board insights out of the boot, pre-auth and shell closures, and out of the board page that loads them', () => {
     const feature = 'src/lib/features/board-insights/';
     const stems = ['index', 'App', 'WorkspaceShellHost', 'BoardPage'];
-    const chunkOf = (stem: string): string =>
-      `static/${stem}-000000000000000${String(stems.indexOf(stem))}.js`;
-    const graph = (extra: Record<string, readonly string[]>): ChunkGraphNode[] =>
-      stems.map((stem) => ({
-        fileName: chunkOf(stem),
-        imports: [],
-        moduleIds: [`/repo/apps/web/src/app/${stem}.svelte`, ...(extra[stem] ?? [])],
-      }));
+    const { chunkOf, graph } = pagesOf(stems);
     expect(lazyFeatureLeaks(graph({}))).toEqual([]);
     for (const stem of stems) {
       for (const module of ['BoardInsightsDialog.svelte', 'insights-math.ts']) {
@@ -492,14 +471,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
   it('keeps the webhooks of an organization and their state out of the boot, pre-auth and shell closures, and out of the organization screen that opens them', () => {
     const feature = 'src/lib/features/organization/webhooks/';
     const stems = ['index', 'App', 'WorkspaceShellHost', 'OrgHost'];
-    const chunkOf = (stem: string): string =>
-      `static/${stem}-000000000000000${String(stems.indexOf(stem))}.js`;
-    const graph = (extra: Record<string, readonly string[]>): ChunkGraphNode[] =>
-      stems.map((stem) => ({
-        fileName: chunkOf(stem),
-        imports: [],
-        moduleIds: [`/repo/apps/web/src/app/${stem}.svelte`, ...(extra[stem] ?? [])],
-      }));
+    const { chunkOf, graph } = pagesOf(stems);
     // The memory backend's own module, in every pre-auth closure, is none of them.
     const memory = '/repo/apps/web/src/lib/state/memory/org-webhooks.ts';
     expect(lazyFeatureLeaks(graph({ App: [memory], index: [memory] }))).toEqual([]);
@@ -557,63 +529,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
           throw new Error(message);
         },
       };
-      const bundle = {
-        'static/index-0000000000000001.js': {
-          type: 'chunk' as const,
-          fileName: 'static/index-0000000000000001.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/app/main.ts'],
-        },
-        'static/App-0000000000000002.js': {
-          type: 'chunk' as const,
-          fileName: 'static/App-0000000000000002.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/app/App.svelte'],
-        },
-        'static/SignInPage-0000000000000003.js': {
-          type: 'chunk' as const,
-          fileName: 'static/SignInPage-0000000000000003.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/app/SignInPage.svelte'],
-        },
-        'static/InvitePage-0000000000000004.js': {
-          type: 'chunk' as const,
-          fileName: 'static/InvitePage-0000000000000004.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/app/InvitePage.svelte'],
-        },
-        'static/AccountLeaving-0000000000000005.js': {
-          type: 'chunk' as const,
-          fileName: 'static/AccountLeaving-0000000000000005.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/app/AccountLeaving.svelte'],
-        },
-        'static/WorkspaceShellHost-0000000000000006.js': {
-          type: 'chunk' as const,
-          fileName: 'static/WorkspaceShellHost-0000000000000006.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/app/WorkspaceShellHost.svelte'],
-        },
-        'static/BoardPage-0000000000000007.js': {
-          type: 'chunk' as const,
-          fileName: 'static/BoardPage-0000000000000007.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/app/BoardPage.svelte'],
-        },
-        'static/WikiPage-0000000000000008.js': {
-          type: 'chunk' as const,
-          fileName: 'static/WikiPage-0000000000000008.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/app/WikiPage.svelte'],
-        },
-        'static/FileViewer-0000000000000009.js': {
-          type: 'chunk' as const,
-          fileName: 'static/FileViewer-0000000000000009.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/lib/components/file-viewer/FileViewer.svelte'],
-        },
-        ...linkPageBundle(0x20),
-      };
+      const bundle = bundleOf();
       await generate.call(ctx as never, {} as never, bundle as never, false);
       await expect(close.call(ctx as never)).rejects.toThrow(/could not read .*index\.html/);
       expect(errors).toHaveLength(1);
@@ -643,66 +559,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
           throw new Error(message);
         },
       };
-      const leakingBundle = {
-        'static/index-0000000000000001.js': {
-          type: 'chunk' as const,
-          fileName: 'static/index-0000000000000001.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/app/main.ts'],
-        },
-        'static/App-0000000000000002.js': {
-          type: 'chunk' as const,
-          fileName: 'static/App-0000000000000002.js',
-          imports: [],
-          moduleIds: [
-            '/repo/apps/web/src/app/App.svelte',
-            '/repo/apps/web/src/lib/state/memory/organizations.ts',
-          ],
-        },
-        'static/SignInPage-0000000000000003.js': {
-          type: 'chunk' as const,
-          fileName: 'static/SignInPage-0000000000000003.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/app/SignInPage.svelte'],
-        },
-        'static/InvitePage-0000000000000004.js': {
-          type: 'chunk' as const,
-          fileName: 'static/InvitePage-0000000000000004.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/app/InvitePage.svelte'],
-        },
-        'static/AccountLeaving-0000000000000005.js': {
-          type: 'chunk' as const,
-          fileName: 'static/AccountLeaving-0000000000000005.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/app/AccountLeaving.svelte'],
-        },
-        'static/WorkspaceShellHost-0000000000000006.js': {
-          type: 'chunk' as const,
-          fileName: 'static/WorkspaceShellHost-0000000000000006.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/app/WorkspaceShellHost.svelte'],
-        },
-        'static/BoardPage-0000000000000007.js': {
-          type: 'chunk' as const,
-          fileName: 'static/BoardPage-0000000000000007.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/app/BoardPage.svelte'],
-        },
-        'static/WikiPage-0000000000000008.js': {
-          type: 'chunk' as const,
-          fileName: 'static/WikiPage-0000000000000008.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/app/WikiPage.svelte'],
-        },
-        'static/FileViewer-0000000000000009.js': {
-          type: 'chunk' as const,
-          fileName: 'static/FileViewer-0000000000000009.js',
-          imports: [],
-          moduleIds: ['/repo/apps/web/src/lib/components/file-viewer/FileViewer.svelte'],
-        },
-        ...linkPageBundle(0x20),
-      };
+      const leakingBundle = bundleOf(['/repo/apps/web/src/lib/state/memory/organizations.ts']);
       expect(() => generate.call(ctx as never, {} as never, leakingBundle as never, false)).toThrow(
         /organizations\.ts/,
       );
