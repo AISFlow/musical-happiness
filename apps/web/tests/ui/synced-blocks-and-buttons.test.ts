@@ -28,6 +28,7 @@ import type { World } from '$lib/state/memory/world.ts';
 import { syncedBlocksStore } from '$lib/state/synced-blocks.svelte.ts';
 
 import { openFirstBoard } from '../state/support.ts';
+import { doc, paragraph, syncedBlock, text } from '../support/body-docs.ts';
 
 afterEach(() => {
   cleanup();
@@ -35,16 +36,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const docWithText = (text: string): DocNode => ({
-  type: 'doc',
-  content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
-});
+const docWithText = (value: string): DocNode => doc(paragraph(text(value)));
 
 /** A body that embeds the synced block `id`. */
-const embedding = (id: string): DocNode => ({
-  type: 'doc',
-  content: [{ type: 'syncedBlock', attrs: { id } }],
-});
+const embedding = (id: string): DocNode => doc(syncedBlock(id));
 
 /** Types `value` at the end of the editor of the synced block on the page. */
 async function typeInSyncedBlock(value: string): Promise<void> {
