@@ -167,11 +167,11 @@
   });
 
   // A session that is over (401) forgets unscoped state and open files, as signing out does, but
-  // not who signed in in another tab as this page found it had none. The studio's drafts, the plans
-  // of the day and the focus timer stay: they name their reader, and are there once they sign in.
+  // not who has signed in in another tab since. The studio's drafts, the plans of the day and the
+  // focus timer stay: they name their reader, and are there again once they sign in.
   $effect(() => {
     if (workspace?.status === 'signedOut') {
-      forgetUnscoped({ keepViewReader: workspace.me === undefined && hasNewerReader() });
+      forgetUnscoped({ keepViewReader: hasNewerReader() });
       viewing.forget();
     }
   });

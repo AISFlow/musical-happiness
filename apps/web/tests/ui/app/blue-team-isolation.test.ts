@@ -397,10 +397,10 @@ describe('workspace session access-loss wiring, reference-title epochs, and Toda
     hub.close();
   });
 
-  /** The app with no session, which it is told once `answer` comes. */
-  const openSignedOut = (answer: Promise<never>): void => {
+  /** The app with no session, or with one that is over: `read` says so once `answer` comes. */
+  const openSignedOut = (answer: Promise<never>, read: 'me' | 'users' = 'me') => {
     const made = setup();
-    vi.spyOn(made.backend, 'me').mockReturnValue(answer);
+    const reads = vi.spyOn(made.backend, read).mockReturnValue(answer);
     vi.spyOn(backendModule, 'startBackend').mockResolvedValue({
       backend: made.backend,
       account: {
@@ -417,6 +417,7 @@ describe('workspace session access-loss wiring, reference-title epochs, and Toda
       hangul: () => Promise.resolve(true),
     });
     render(App, { router: new Router('') });
+    return reads;
   };
   const noSession = () => new BackendError(401, { reason: 'unauthenticated' });
 
@@ -438,24 +439,33 @@ describe('workspace session access-loss wiring, reference-title epochs, and Toda
     expect(localStorage.getItem(VIEW_READER)).toBeNull();
   });
 
-  it('leaves who has signed in in another tab since, as a late 401 says this page has no session', async () => {
-    const look = 'fvoci:view:newer:sidebar-folds:w';
-    const late = held<never>();
-    openSignedOut(late.promise);
-    keepDraft('user-1:card-9', 'Confidential draft');
-    const tell = (newValue: string | null): void => {
-      const told = { key: VIEW_READER, newValue, storageArea: localStorage };
-      window.dispatchEvent(new StorageEvent('storage', told));
-    };
-    localStorage.setItem(VIEW_READER, 'newer');
-    localStorage.setItem(look, '1');
-    tell('newer');
-    late.refuse(noSession());
-    await waitFor(() => {
-      expect(draftOf('user-1:card-9')).toBe('');
-    });
-    expect([VIEW_READER, look].map((key) => localStorage.getItem(key))).toEqual(['newer', '1']);
-    localStorage.clear();
-    tell(null);
-  });
+  it.each([
+    ['no account', 'me'],
+    ['the account of a session that is over', 'users'],
+  ] as const)(
+    'leaves who has signed in in another tab since, on a late 401 (%s)',
+    async (_, read) => {
+      const look = 'fvoci:view:newer:sidebar-folds:w';
+      const late = held<never>();
+      const reads = openSignedOut(late.promise, read);
+      await waitFor(() => {
+        expect(reads).toHaveBeenCalled();
+      });
+      keepDraft('user-1:card-9', 'Confidential draft');
+      const tell = (newValue: string | null): void => {
+        const told = { key: VIEW_READER, newValue, storageArea: localStorage };
+        window.dispatchEvent(new StorageEvent('storage', told));
+      };
+      localStorage.setItem(VIEW_READER, 'newer');
+      localStorage.setItem(look, '1');
+      tell('newer');
+      late.refuse(noSession());
+      await waitFor(() => {
+        expect(draftOf('user-1:card-9')).toBe('');
+      });
+      expect([VIEW_READER, look].map((key) => localStorage.getItem(key))).toEqual(['newer', '1']);
+      localStorage.clear();
+      tell(null);
+    },
+  );
 });

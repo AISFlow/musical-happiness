@@ -175,7 +175,7 @@ async function amongTabs(key: string, work: () => PlanChange): Promise<PlanChang
       const now = holderOf(key);
       const [had, has] = await Promise.all([holder, now]);
       if (isBegun) return;
-      if (had !== undefined && has !== undefined && had !== has) {
+      if (has !== undefined && had !== has) {
         waitFor(now);
         return;
       }

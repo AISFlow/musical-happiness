@@ -312,11 +312,12 @@ describe('changes made in turn', () => {
   );
 
   it.each([
-    ['as the wait was all but over', 4900, []],
-    ['after one that hung', 5100, ['post']],
-  ])('wait in full for a tab whose turn began %s', async (_, goesOn, next) => {
-    let clientId = 'first';
-    const query = () => Promise.resolve({ held: [{ name: KEY, clientId }] });
+    ['as the wait was all but over', 4900, 'first', []],
+    ['after a wait that no tab was named for', 4900, undefined, []],
+    ['after one that hung', 5100, 'first', ['post']],
+  ])('wait in full for a tab whose turn began %s', async (_, goesOn, first, next) => {
+    let clientId = first;
+    const query = () => Promise.resolve({ held: clientId ? [{ name: KEY, clientId }] : [] });
     const { request, letGo, here, there } = await withTurnHeld(query);
     const theirs = ['a', 'b', 'c', 'd', 'e'];
     void request(KEY, {}, async () => {
