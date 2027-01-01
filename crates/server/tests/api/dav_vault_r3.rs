@@ -356,7 +356,7 @@ async fn stored_files(ts: &TestServer, container_id: &str) -> Vec<FileRecord> {
 
 async fn assert_bytes(dav: Mount<'_>, path: &str, want: &[u8]) {
     let got = dav.send("GET", path, &[]).await;
-    assert_eq!(got.status, StatusCode::OK, "GET {path}");
+    assert_eq!(got.status, StatusCode::OK, "GET {path}: {}", got.text());
     assert_eq!(got.body, want, "GET {path}");
 }
 
