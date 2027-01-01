@@ -27,6 +27,8 @@ export interface PlannedCardDrop {
   prevPlaces: Map<string, string>;
   /** Their values of `groupBy`, likewise. */
   prevValues: Map<string, string>;
+  /** The version of each moved card both were read from. */
+  prevUpdatedAt: ReadonlyMap<string, number>;
   /** Whether its undo gives the places back. */
   needsOrderChange: boolean;
   needsGroupChange: boolean;
@@ -196,17 +198,24 @@ const textOf = (value: PropertyValue | undefined): string =>
 /**
  * The server never did some of what a drop changed (`undone`). The next of the `later` ones to
  * change such a card took it from there: what that one gives back, when it is refused and by its
- * undo, is what the card had before. Those after that one took the card from where it had it.
+ * undo, is what the card had before. Those after that one took the card from where it had it, and
+ * one worked out over a newer version took it from where the server had it.
  */
 function giveBackEarlier<T extends PropertyValue>(
   undone: ReadonlyMap<string, Change<T>>,
-  later: readonly { changes: ReadonlyMap<string, Change<T>>; prev: Map<string, string> }[],
+  later: readonly {
+    changes: ReadonlyMap<string, Change<T>>;
+    prev: Map<string, string>;
+    prevUpdatedAt: ReadonlyMap<string, number>;
+  }[],
 ): void {
   for (const [id, { before, after, updatedAt }] of undone) {
     const next = later.find(({ changes }) => changes.has(id))?.changes.get(id);
     if (next?.updatedAt === updatedAt && next.before === after) next.before = before;
-    const prev = later.find((one) => one.prev.has(id))?.prev;
-    if (prev?.get(id) === textOf(after)) prev.set(id, textOf(before));
+    const plan = later.find((one) => one.prev.has(id));
+    if (plan?.prevUpdatedAt.get(id) === updatedAt && plan.prev.get(id) === textOf(after)) {
+      plan.prev.set(id, textOf(before));
+    }
   }
 }
 
@@ -221,11 +230,19 @@ function forgetUndone(
   );
   giveBackEarlier(
     places,
-    placing.map(([, one]) => ({ changes: one.places, prev: one.plan.prevPlaces })),
+    placing.map(([, { places: changes, plan }]) => ({
+      changes,
+      prev: plan.prevPlaces,
+      prevUpdatedAt: plan.prevUpdatedAt,
+    })),
   );
   giveBackEarlier(
     groups,
-    grouping.map(([, one]) => ({ changes: one.groups, prev: one.plan.prevValues })),
+    grouping.map(([, { groups: changes, plan }]) => ({
+      changes,
+      prev: plan.prevValues,
+      prevUpdatedAt: plan.prevUpdatedAt,
+    })),
   );
 }
 

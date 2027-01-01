@@ -61,7 +61,11 @@ describe('a drop that numbers the board anew', () => {
 
 /** A board whose backend does a move once its answer is let go, or refuses it then. */
 async function openHeld(refused: readonly number[], template = SMALL) {
-  const { backend, board, workspace } = await openFirstBoard(setup([template]));
+  const made = setup([template]);
+  let now = Date.now();
+  // No two writes in one millisecond: a card's time is its version.
+  made.world.now = () => (now += 1);
+  const { backend, board, other, workspace } = await openFirstBoard(made);
   const report = vi.spyOn(workspace, 'report').mockReturnValue(undefined);
   const move = backend.moveViewCards.bind(backend);
   const turns: (() => void)[] = [];
@@ -101,6 +105,7 @@ async function openHeld(refused: readonly number[], template = SMALL) {
       return drop;
     },
     answer: (no: number) => (turns[no]?.(), drops[no]),
+    other,
     report,
     shown: () => told(board.realCards),
     stored: async () => told(await backend.cards(board.boardId)),
@@ -216,6 +221,24 @@ describe('a drop that is refused', () => {
     await board.workspace.undoLast();
     expect([await stored(), shown()]).toEqual([before, before]);
   });
+
+  it.each([[[0, 1]], [[1, 0]]])(
+    'leaves the undo of a later one what another saved between them, answered %j',
+    async (turns) => {
+      const { answer, board, cardOf, drop, other, shown, stored } = await openHeld([0]);
+      const { id, updatedAt } = cardOf('Alpha');
+      drop('Alpha > doing 0');
+      const doing = { updatedProperties: { [STATUS]: 'doing' } };
+      board.receiveCard(await other.patchCard(board.boardId, id, doing));
+      expect(cardOf('Alpha').updatedAt).toBeGreaterThan(updatedAt);
+      const saved = await stored();
+      drop('Alpha > done 0');
+      for (const no of turns) expect(await answer(no)).toBe(no === 1);
+      expect(await stored()).not.toEqual(saved);
+      await board.workspace.undoLast();
+      expect([await stored(), shown()]).toEqual([saved, saved]);
+    },
+  );
 
   it('is told apart from one that the server did, as one that moves nothing is', async () => {
     const { board, cardOf, report } = await openHeld([]);

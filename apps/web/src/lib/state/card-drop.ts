@@ -79,6 +79,11 @@ function planCardDrop(board: BoardStore, view: BoardView, drop: CardDrop): Plann
       return [id, (card && cardPlace(card)) ?? ''] as const;
     }),
   );
+  const prevUpdatedAt = new Map<string, number>();
+  for (const id of targetIds) {
+    const card = board.card(id);
+    if (card) prevUpdatedAt.set(id, card.updatedAt);
+  }
   const prevValues = new Map<string, string>();
   if (groupBy && optionId !== undefined) {
     for (const id of targetIds) {
@@ -112,6 +117,7 @@ function planCardDrop(board: BoardStore, view: BoardView, drop: CardDrop): Plann
     optionId,
     prevPlaces,
     prevValues,
+    prevUpdatedAt,
     needsOrderChange,
     needsGroupChange,
     forwardMove,
