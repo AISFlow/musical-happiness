@@ -5,28 +5,24 @@ use serde_json::json;
 use super::Case;
 
 pub(super) async fn exercise(case: &mut Case) {
-    let wiki = case
-        .run(
+    let wiki_id = case
+        .make(
             "createWiki",
             &[],
             json!({"title": format!("{} inline wiki", case.label), "visibility": "private"}),
         )
-        .await
-        .value();
-    let wiki_id = case.remember(&wiki, "id");
-    let page = case
-        .run(
+        .await;
+    let page_id = case
+        .make(
             "createPage",
             &[("wikiId", wiki_id.as_str())],
             json!({"title": format!("{} inline page", case.label)}),
         )
-        .await
-        .value();
-    let page_id = case.remember(&page, "id");
+        .await;
     let at_block = &[("blockId", page_id.as_str())];
 
-    let created = case
-        .run(
+    let thread_id = case
+        .make(
             "createInlineCommentThread",
             at_block,
             json!({
@@ -34,9 +30,7 @@ pub(super) async fn exercise(case: &mut Case) {
                 "body": format!("{} first inline comment", case.label),
             }),
         )
-        .await
-        .value();
-    let thread_id = case.remember(&created, "id");
+        .await;
     let at_thread = &[
         ("blockId", page_id.as_str()),
         ("threadId", thread_id.as_str()),
@@ -45,15 +39,13 @@ pub(super) async fn exercise(case: &mut Case) {
     case.present("listInlineCommentThreads", at_block, &thread_id)
         .await;
 
-    let reply = case
-        .run(
+    let message_id = case
+        .make(
             "createInlineCommentMessage",
             at_thread,
             json!({"body": format!("{} reply", case.label)}),
         )
-        .await
-        .value();
-    let message_id = case.remember(&reply, "id");
+        .await;
     let at_message = &[
         ("blockId", page_id.as_str()),
         ("threadId", thread_id.as_str()),

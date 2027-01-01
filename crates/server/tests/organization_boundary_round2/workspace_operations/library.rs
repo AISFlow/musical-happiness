@@ -221,48 +221,40 @@ async fn exercise_similar(case: &mut Case, item_key: &str) {
 
 async fn exercise_citations(case: &mut Case, item_key: &str, item: &serde_json::Value) {
     let citekey = item["citekey"].as_str().expect("every item has a key");
-    let board_val = case
-        .run(
+    let board_id = case
+        .make(
             "createBoard",
             &[],
             json!({"title": format!("{} citation board", case.label), "visibility": "open"}),
         )
-        .await
-        .value();
-    let board_id = case.remember(&board_val, "id");
-    let card_val = case
-        .run(
+        .await;
+    let card_id = case
+        .make(
             "createCard",
             &[("boardId", &board_id)],
             json!({"title": format!("{} cited card", case.label), "body": {"type": "doc",
                 "content": [{"type": "paragraph", "content": [
                     {"type": "text", "text": format!("As shown [@{citekey}, p. 1].")}]}]}}),
         )
-        .await
-        .value();
-    let card_id = case.remember(&card_val, "id");
+        .await;
 
-    let card_cite = case
-        .run(
+    let card_cite_id = case
+        .make(
             "createCardCitation",
             &[("cardId", &card_id)],
             json!({"itemKey": item_key, "page": 1, "quote": "parity card quote"}),
         )
-        .await
-        .value();
-    let card_cite_id = case.remember(&card_cite, "id");
+        .await;
     case.present("listCardCitations", &[("cardId", &card_id)], &card_cite_id)
         .await;
 
-    let block_cite = case
-        .run(
+    let block_cite_id = case
+        .make(
             "createBlockCitation",
             &[("containerId", &board_id), ("blockId", &card_id)],
             json!({"itemKey": item_key, "page": 1, "quote": "parity block quote"}),
         )
-        .await
-        .value();
-    let block_cite_id = case.remember(&block_cite, "id");
+        .await;
     case.present(
         "listBlockCitations",
         &[("containerId", &board_id), ("blockId", &card_id)],

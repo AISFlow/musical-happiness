@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::dav_client::issue_dav_token;
 use crate::dav_vault_helpers::{
-    check, enc, parse_propfind_entries, private, propfind, send, upload_via_rest_multipart,
+    Mount, enc, parse_propfind_entries, private, upload_via_rest_multipart,
 };
 
 #[tokio::test]
@@ -25,6 +25,7 @@ async fn vault_travel_trip_attachments_versioning_and_bidirectional_rest() {
     )
     .await
     .token;
+    let dav = Mount::new(&ts, &tok);
     let base = format!("/dav/vault/w/{TEST_WORKSPACE_ID}");
     let trip: Container = ts
         .client
@@ -35,10 +36,10 @@ async fn vault_travel_trip_attachments_versioning_and_bidirectional_rest() {
         .await
         .created_json();
 
-    let (ticket_path, etag_v1) = upload_trip_attachments(&ts, &trip.id, &base, &tok).await;
+    let (ticket_path, etag_v1) = upload_trip_attachments(&ts, &trip.id, &base, dav).await;
     let (note_id, updated_at) =
-        verify_trip_note_and_versioning(&ts, &trip.id, &base, &tok, &ticket_path, &etag_v1).await;
-    verify_trip_rest_parity(&ts, &trip.id, &base, &tok, &note_id, updated_at).await;
+        verify_trip_note_and_versioning(&ts, &trip.id, &base, dav, &ticket_path, &etag_v1).await;
+    verify_trip_rest_parity(&ts, &trip.id, &base, dav, &note_id, updated_at).await;
     ts.teardown().await;
 }
 
@@ -46,16 +47,16 @@ async fn upload_trip_attachments(
     ts: &TestServer,
     trip_id: &str,
     base: &str,
-    tok: &str,
+    dav: Mount<'_>,
 ) -> (String, String) {
     let trip_seg = enc("Osaka Trip");
     let kr_path = format!("{base}/{trip_seg}/attachments/{}", enc("오사카 첫날.jpg"));
-    let r_kr = send(ts, "PUT", &kr_path, tok, b"osaka-jpg-v1").await;
+    let r_kr = dav.send("PUT", &kr_path, b"osaka-jpg-v1").await;
     assert_eq!(r_kr.status, StatusCode::CREATED, "Korean attachment PUT");
     assert!(r_kr.header("etag").is_some(), "Korean attachment ETag");
 
     let ticket_path = format!("{base}/{trip_seg}/attachments/ticket.png");
-    let r_t1 = send(ts, "PUT", &ticket_path, tok, b"ticket-v1").await;
+    let r_t1 = dav.send("PUT", &ticket_path, b"ticket-v1").await;
     assert_eq!(r_t1.status, StatusCode::CREATED, "ticket.png PUT");
     let etag_v1 = r_t1.header("etag").expect("ticket v1 etag").to_owned();
 
@@ -63,7 +64,9 @@ async fn upload_trip_attachments(
     upload_via_rest_multipart(ts, trip_id, "photo.png", b"photo-one").await;
     upload_via_rest_multipart(ts, trip_id, "photo.png", b"photo-two").await;
 
-    let att_pf = propfind(ts, &format!("{base}/{trip_seg}/attachments/"), tok, "1").await;
+    let att_pf = dav
+        .propfind(&format!("{base}/{trip_seg}/attachments/"), "1")
+        .await;
     assert_eq!(att_pf.status, StatusCode::MULTI_STATUS, "attachments PF");
     let dup = parse_propfind_entries(&att_pf.text())
         .into_iter()
@@ -75,7 +78,7 @@ async fn upload_trip_attachments(
         "duplicate photo (2).png length"
     );
 
-    let get_kr = send(ts, "GET", &kr_path, tok, &[]).await;
+    let get_kr = dav.send("GET", &kr_path, &[]).await;
     assert_eq!(get_kr.status, StatusCode::OK, "Korean attachment GET");
     assert_eq!(get_kr.body, b"osaka-jpg-v1", "Korean attachment bytes");
     assert_eq!(
@@ -95,7 +98,7 @@ async fn verify_trip_note_and_versioning(
     ts: &TestServer,
     trip_id: &str,
     base: &str,
-    tok: &str,
+    dav: Mount<'_>,
     ticket_path: &str,
     etag_v1: &str,
 ) -> (String, i64) {
@@ -106,15 +109,8 @@ async fn verify_trip_note_and_versioning(
         "Arrive at KIX.\n\n![오사카](<attachments/오사카 첫날.jpg>)\n\n",
         "![티켓](ticket.png)\n\n[둘째사진](<attachments/photo (2).png>)\n",
     );
-    check(
-        ts,
-        "PUT",
-        &note_path,
-        tok,
-        md.as_bytes(),
-        StatusCode::CREATED,
-    )
-    .await;
+    dav.check("PUT", &note_path, md.as_bytes(), StatusCode::CREATED)
+        .await;
 
     let snap: TripSnapshot = ts
         .client
@@ -142,7 +138,9 @@ async fn verify_trip_note_and_versioning(
         .find(|f| f.name == "ticket.png")
         .expect("ticket")
         .file_id;
-    let r_t2 = send(ts, "PUT", ticket_path, tok, b"ticket-updated-v2-bytes").await;
+    let r_t2 = dav
+        .send("PUT", ticket_path, b"ticket-updated-v2-bytes")
+        .await;
     assert_eq!(r_t2.status, StatusCode::NO_CONTENT, "in-place PUT v2");
     let etag_v2 = r_t2.header("etag").expect("ticket v2 ETag present");
     assert_ne!(etag_v2, etag_v1, "v2 ETag changed");
@@ -161,25 +159,20 @@ async fn verify_trip_note_and_versioning(
         "expected version 2 current in {versions:?}"
     );
     assert_eq!(
-        send(ts, "GET", ticket_path, tok, &[]).await.body,
+        dav.send("GET", ticket_path, &[]).await.body,
         b"ticket-updated-v2-bytes",
         "v2 attachment bytes"
     );
 
     // Referenced attachment DELETE -> 409; unreferenced -> 204 and then 404.
-    check(ts, "DELETE", ticket_path, tok, &[], StatusCode::CONFLICT).await;
+    dav.check("DELETE", ticket_path, &[], StatusCode::CONFLICT)
+        .await;
     let unused = format!("{base}/{trip_seg}/attachments/unused.png");
-    check(
-        ts,
-        "PUT",
-        &unused,
-        tok,
-        b"unused-bytes",
-        StatusCode::CREATED,
-    )
-    .await;
-    check(ts, "DELETE", &unused, tok, &[], StatusCode::NO_CONTENT).await;
-    check(ts, "GET", &unused, tok, &[], StatusCode::NOT_FOUND).await;
+    dav.check("PUT", &unused, b"unused-bytes", StatusCode::CREATED)
+        .await;
+    dav.check("DELETE", &unused, &[], StatusCode::NO_CONTENT)
+        .await;
+    dav.check("GET", &unused, &[], StatusCode::NOT_FOUND).await;
     (note.id.clone(), note.updated_at)
 }
 
@@ -187,7 +180,7 @@ async fn verify_trip_rest_parity(
     ts: &TestServer,
     trip_id: &str,
     base: &str,
-    tok: &str,
+    dav: Mount<'_>,
     note_id: &str,
     updated_at: i64,
 ) {
@@ -204,14 +197,14 @@ async fn verify_trip_rest_parity(
         )
         .await
         .check_ok();
-    let pf = propfind(ts, &format!("{base}/{trip_seg}/"), tok, "1").await;
+    let pf = dav.propfind(&format!("{base}/{trip_seg}/"), "1").await;
     let want_name = enc("2026-12-18-Osaka Day 1.md");
     let entry = parse_propfind_entries(&pf.text())
         .into_iter()
         .find(|e| e.href.ends_with(&want_name))
         .expect("canonical trip note");
-    let head = send(ts, "HEAD", &entry.href, tok, &[]).await;
-    let get = send(ts, "GET", &entry.href, tok, &[]).await;
+    let head = dav.send("HEAD", &entry.href, &[]).await;
+    let get = dav.send("GET", &entry.href, &[]).await;
     assert_eq!(head.status, StatusCode::OK, "trip note HEAD");
     assert_eq!(get.status, StatusCode::OK, "trip note GET");
     assert_eq!(
@@ -246,52 +239,41 @@ async fn vault_wiki_journal_board_properties_and_course_roundtrip() {
     )
     .await
     .token;
+    let dav = Mount::new(&ts, &tok);
     let base = format!("/dav/vault/w/{TEST_WORKSPACE_ID}");
 
-    verify_wiki_nested_and_links(&ts, &base, &tok).await;
-    verify_journal_roundtrip(&ts, &base, &tok).await;
-    verify_board_preserves_custom_properties(&ts, &base, &tok).await;
-    verify_course_chapters_and_units(&ts, &base, &tok).await;
+    verify_wiki_nested_and_links(&ts, &base, dav).await;
+    verify_journal_roundtrip(&ts, &base, dav).await;
+    verify_board_preserves_custom_properties(&ts, &base, dav).await;
+    verify_course_chapters_and_units(&ts, &base, dav).await;
     ts.teardown().await;
 }
 
-async fn verify_wiki_nested_and_links(ts: &TestServer, base: &str, tok: &str) {
+async fn verify_wiki_nested_and_links(ts: &TestServer, base: &str, dav: Mount<'_>) {
     let wiki_root = format!("{base}/TravelWiki");
-    check(ts, "MKCOL", &wiki_root, tok, &[], StatusCode::CREATED).await;
-    check(
-        ts,
-        "MKCOL",
-        &wiki_root,
-        tok,
-        &[],
-        StatusCode::METHOD_NOT_ALLOWED,
-    )
-    .await;
-    check(
-        ts,
+    dav.check("MKCOL", &wiki_root, &[], StatusCode::CREATED)
+        .await;
+    dav.check("MKCOL", &wiki_root, &[], StatusCode::METHOD_NOT_ALLOWED)
+        .await;
+    dav.check(
         "MKCOL",
         &format!("{wiki_root}/Guide"),
-        tok,
         &[],
         StatusCode::CREATED,
     )
     .await;
     let intro_md = b"---\ntitle: \"Intro\"\ntags:\n  - travel\n---\nWelcome to Japan.\n";
-    check(
-        ts,
+    dav.check(
         "PUT",
         &format!("{wiki_root}/Guide/Intro.md"),
-        tok,
         intro_md,
         StatusCode::CREATED,
     )
     .await;
     let home_md = b"See [[Guide/Intro|Start Here]] for details.\n";
-    check(
-        ts,
+    dav.check(
         "PUT",
         &format!("{wiki_root}/Home.md"),
-        tok,
         home_md,
         StatusCode::CREATED,
     )
@@ -323,18 +305,18 @@ async fn verify_wiki_nested_and_links(ts: &TestServer, base: &str, tok: &str) {
     let home_json = serde_json::to_string(&home.body).expect("home body");
     assert!(home_json.contains("\"type\":\"reference\""), "{home_json}");
     assert!(home_json.contains(&intro.id), "{home_json}");
-    let get_home = send(ts, "GET", &format!("{wiki_root}/Home.md"), tok, &[]).await;
+    let get_home = dav.send("GET", &format!("{wiki_root}/Home.md"), &[]).await;
     assert!(
         get_home.text().contains("[[Guide/Intro]]"),
         "GET Home.md renders vault wikilink"
     );
 }
 
-async fn verify_journal_roundtrip(ts: &TestServer, base: &str, tok: &str) {
+async fn verify_journal_roundtrip(ts: &TestServer, base: &str, dav: Mount<'_>) {
     let journal = private(ts, "journals", "Trip Log").await;
     let path = format!("{base}/{}/2026-12-18-0930-Coffee.md", enc("Trip Log"));
     let md = b"---\ntitle: \"Morning Coffee\"\nrecordedAt: 2026-12-18T09:30:00Z\ntags:\n  - kyoto\n---\nGreat drip coffee.\n";
-    check(ts, "PUT", &path, tok, md, StatusCode::CREATED).await;
+    dav.check("PUT", &path, md, StatusCode::CREATED).await;
 
     let list: Value = ts
         .client
@@ -360,7 +342,9 @@ async fn verify_journal_roundtrip(ts: &TestServer, base: &str, tok: &str) {
         )
         .await
         .check_ok();
-    let pf = propfind(ts, &format!("{base}/{}/", enc("Trip Log")), tok, "1").await;
+    let pf = dav
+        .propfind(&format!("{base}/{}/", enc("Trip Log")), "1")
+        .await;
     let entry = parse_propfind_entries(&pf.text())
         .into_iter()
         .find(|e| {
@@ -370,7 +354,7 @@ async fn verify_journal_roundtrip(ts: &TestServer, base: &str, tok: &str) {
         })
         .expect("journal .md");
     assert!(
-        send(ts, "GET", &entry.href, tok, &[])
+        dav.send("GET", &entry.href, &[])
             .await
             .text()
             .contains("Second cup of matcha."),
@@ -378,7 +362,7 @@ async fn verify_journal_roundtrip(ts: &TestServer, base: &str, tok: &str) {
     );
 }
 
-async fn verify_board_preserves_custom_properties(ts: &TestServer, base: &str, tok: &str) {
+async fn verify_board_preserves_custom_properties(ts: &TestServer, base: &str, dav: Mount<'_>) {
     let board: Container = ts
         .client
         .post(
@@ -404,9 +388,10 @@ async fn verify_board_preserves_custom_properties(ts: &TestServer, base: &str, t
         enc("Packing Board"),
         enc(&format!("{}-Pack Passport", card.number.unwrap_or(1)))
     );
-    check(ts, "GET", &card_path, tok, &[], StatusCode::OK).await;
+    dav.check("GET", &card_path, &[], StatusCode::OK).await;
     let updated = b"---\ntitle: \"Pack Passport & JR Pass\"\n---\nDouble-check expiration date.\n";
-    check(ts, "PUT", &card_path, tok, updated, StatusCode::NO_CONTENT).await;
+    dav.check("PUT", &card_path, updated, StatusCode::NO_CONTENT)
+        .await;
     let reloaded: Card = ts
         .client
         .get(&format!("{TEST_WS}/cards/{}", card.id))
@@ -425,13 +410,13 @@ async fn verify_board_preserves_custom_properties(ts: &TestServer, base: &str, t
     );
 }
 
-async fn verify_course_chapters_and_units(ts: &TestServer, base: &str, tok: &str) {
+async fn verify_course_chapters_and_units(ts: &TestServer, base: &str, dav: Mount<'_>) {
     let course = private(ts, "courses", "Japanese 101").await;
     let ch_path = format!("{base}/{}/{}", enc("Japanese 101"), enc("Chapter 1"));
-    check(ts, "MKCOL", &ch_path, tok, &[], StatusCode::CREATED).await;
+    dav.check("MKCOL", &ch_path, &[], StatusCode::CREATED).await;
     let unit_path = format!("{ch_path}/{}", enc("Lesson 1.md"));
     let md = b"---\ntitle: \"Hiragana\"\nscheduledDate: 2026-12-20\namount: 45\namountUnit: minutes\n---\nPractice vowels.\n";
-    check(ts, "PUT", &unit_path, tok, md, StatusCode::CREATED).await;
+    dav.check("PUT", &unit_path, md, StatusCode::CREATED).await;
     let nodes: Vec<UnitNode> = ts
         .client
         .get(&format!("{TEST_WS}/courses/{}/units", course.id))

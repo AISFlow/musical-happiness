@@ -7,15 +7,13 @@ use serde_json::json;
 use super::Case;
 
 pub(super) async fn exercise(case: &mut Case) {
-    let made = case
-        .run(
+    let board = case
+        .make(
             "createBoard",
             &[],
             json!({"title": format!("{} goal board", case.label), "visibility": "private"}),
         )
-        .await
-        .value();
-    let board = case.remember(&made, "id");
+        .await;
     let made = case
         .run(
             "createGoal",
@@ -37,25 +35,21 @@ pub(super) async fn exercise(case: &mut Case) {
         .value();
     let quarter = case.remember(&made["goal"], "id");
     let at_goal = &[("goalId", quarter.as_str())];
-    let made = case
-        .run(
+    let manual = case
+        .make(
             "createGoalKeyResult",
             at_goal,
             json!({"title": "Pages", "targetValue": 10, "currentValue": 4, "unit": "pages"}),
         )
-        .await
-        .value();
-    let manual = case.remember(&made, "id");
-    let made = case
-        .run(
+        .await;
+    let counted = case
+        .make(
             "createGoalKeyResult",
             at_goal,
             json!({"title": "Cards", "sourceKind": "board_cards_done", "targetValue": 5,
                 "sourceContainerId": board}),
         )
-        .await
-        .value();
-    let counted = case.remember(&made, "id");
+        .await;
     let at_manual = &[
         ("goalId", quarter.as_str()),
         ("keyResultId", manual.as_str()),

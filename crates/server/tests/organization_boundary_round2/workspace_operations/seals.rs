@@ -27,24 +27,20 @@ pub(super) async fn exercise(case: &mut Case, server: &TestServer) {
 
 /// A private wiki of the founder's with one page.
 async fn notebook_page(case: &mut Case) -> (String, String) {
-    let made = case
-        .run(
+    let wiki = case
+        .make(
             "createWiki",
             &[],
             json!({"title": format!("secret {} notebook", case.label), "visibility": "private"}),
         )
-        .await
-        .value();
-    let wiki = case.remember(&made, "id");
+        .await;
     let page = case
-        .run(
+        .make(
             "createPage",
             &[("wikiId", wiki.as_str())],
             json!({"title": "run log"}),
         )
-        .await
-        .value();
-    let page = case.remember(&page, "id");
+        .await;
     (wiki, page)
 }
 

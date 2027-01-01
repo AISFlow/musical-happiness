@@ -19,15 +19,13 @@ pub(super) async fn exercise(case: &mut Case, board: &str, card: &str) {
     ));
     let uploaded = case.send("uploadFile", request).await.value();
     let file = case.remember(&uploaded, "fileId");
-    let attached = case
-        .run(
+    let attachment = case
+        .make(
             "createCardAttachment",
             &[("boardId", board), ("cardId", card)],
             json!({"fileId": file}),
         )
-        .await
-        .value();
-    let attachment = case.remember(&attached, "id");
+        .await;
     let of_card = &[("boardId", board), ("cardId", card)];
     case.present("getCardAttachments", of_card, &attachment)
         .await;
@@ -134,11 +132,9 @@ async fn tus_uploads(case: &mut Case, board: &str) {
 async fn signed_uploads(case: &mut Case, board: &str) {
     let payload = format!("{} signed file", case.label).into_bytes();
     let new = |name: &str, size: usize| json!({ "containerId": board, "name": name, "size": size, "contentType": "text/plain" });
-    let opened = case
-        .run("openSignedUpload", &[], new("signed.txt", payload.len()))
-        .await
-        .value();
-    let upload = case.remember(&opened, "id");
+    let upload = case
+        .make("openSignedUpload", &[], new("signed.txt", payload.len()))
+        .await;
     let upload_at = &[("uploadId", upload.as_str())];
     let signed = case
         .run("signSignedUpload", upload_at, json!({}))
@@ -167,10 +163,8 @@ async fn signed_uploads(case: &mut Case, board: &str) {
         .await;
     assert_eq!(received.body, payload, "the file sent is the board's");
     let given_up = case
-        .run("openSignedUpload", &[], new("given-up.txt", 1))
-        .await
-        .value();
-    let given_up = case.remember(&given_up, "id");
+        .make("openSignedUpload", &[], new("given-up.txt", 1))
+        .await;
     case.run("cancelSignedUpload", &[("uploadId", &given_up)], json!({}))
         .await;
 }

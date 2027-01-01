@@ -1,16 +1,25 @@
 //! Successful operations on real objects, with destructive cases after their reads.
 
-use fvoci_server::file_text::fixtures::build_simple_docx;
 use reqwest::multipart::{Form, Part};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{Case, files};
 
 #[path = "actions/courses.rs"]
 mod courses;
+#[path = "actions/made.rs"]
+mod made;
+#[path = "actions/wikis.rs"]
+mod wikis;
 
 /// 👍 as a path gives it.
 const THUMBS_UP: &str = "%F0%9F%91%8D";
+
+/// A document of one paragraph that says `text`.
+fn said(text: &str) -> Value {
+    json!({"type": "doc", "content": [{"type": "paragraph", "content": [
+        {"type": "text", "text": text}]}]})
+}
 
 /// A spreadsheet's preview for the board, its rows added to the board, and a board made
 /// of it. The row leaves its new property empty: a card's values are keyed by the ids of
@@ -53,17 +62,15 @@ pub(super) async fn exercise(case: &mut Case) {
     case.present("getWorkspace", &[], &workspace).await;
     case.run("getAccountToday", &[], json!({})).await;
     case.run("getWorkspaceToday", &[], json!({})).await;
-    let made = case
-        .run(
+    let board = case
+        .make(
             "createBoard",
             &[],
             json!({"title": format!("secret {} board", case.label), "visibility": "open", "cardProperties": [{"id": "first", "name": "First", "type": "text"}, {"id": "second", "name": "Second", "type": "text"}]}),
         )
-        .await
-        .value();
-    let board = case.remember(&made, "id");
+        .await;
     boards(case, &board).await;
-    wikis(case).await;
+    wikis::exercise(case).await;
     courses::exercise(case).await;
     let card = cards(case, &board).await;
     case.run(
@@ -89,15 +96,13 @@ pub(super) async fn exercise(case: &mut Case) {
         .await;
     // Keep private fixtures behind for the next founder's template and trash reads.
     for template in [true, false] {
-        let made = case
-            .run(
+        let fixture = case
+            .make(
                 "createBoard",
                 &[],
                 json!({"title": format!("{} private fixture", case.label), "visibility": "private", "isTemplate": template}),
             )
-            .await
-            .value();
-        let fixture = case.remember(&made, "id");
+            .await;
         if !template {
             case.run("deleteContainer", &[("boardId", &fixture)], json!({}))
                 .await;
@@ -152,156 +157,6 @@ async fn boards(case: &mut Case, board: &str) {
         .await;
     let sharing = case.run("getPublicLink", at, json!({})).await.value();
     assert_eq!(sharing["enabled"], true, "sharing was enabled");
-}
-
-/// A wiki of the founder's, listed among the wikis and read as a board is.
-async fn wikis(case: &mut Case) {
-    let made = case
-        .run(
-            "createWiki",
-            &[],
-            json!({"title": format!("secret {} wiki", case.label), "visibility": "private"}),
-        )
-        .await
-        .value();
-    let wiki = case.remember(&made, "id");
-    assert_eq!(made["kind"], "wiki", "a wiki is made as one");
-    case.present("getWikis", &[], &wiki).await;
-    case.present("getContainer", &[("containerId", &wiki)], &wiki)
-        .await;
-    pages(case, &wiki).await;
-}
-
-/// Pages of the wiki, one below the other: made, listed, read, changed, moved,
-/// deleted, found in the trash and brought back.
-async fn pages(case: &mut Case, wiki: &str) {
-    let at = &[("wikiId", wiki)];
-    let title = format!("secret {} page", case.label);
-    let made = case
-        .run("createPage", at, json!({"title": title}))
-        .await
-        .value();
-    let page = case.remember(&made, "id");
-    let below = case
-        .run(
-            "createPage",
-            at,
-            json!({"title": "below", "parentId": page}),
-        )
-        .await
-        .value();
-    let below = case.remember(&below, "id");
-    let doc_bytes = build_simple_docx(&[&format!("secret {} imported doc", case.label)]);
-    let import_request = case.request("importPage", at).multipart(
-        Form::new()
-            .part("file", Part::bytes(doc_bytes).file_name("note.docx"))
-            .text("title", format!("secret {} imported", case.label))
-            .text("parentId", page.clone()),
-    );
-    let imported = case.send("importPage", import_request).await.value();
-    let _ = case.remember(&imported, "id");
-    case.present("getPageTree", at, &page).await;
-    let of_page = &[("wikiId", wiki), ("pageId", page.as_str())];
-    case.present("getPage", of_page, &page).await;
-    // What a body names is told of this organization's page, and of nothing that the
-    // other organization made.
-    let mut named = vec![page.clone()];
-    named.extend(
-        case.forbidden
-            .iter()
-            .filter(|theirs| fvoci_model::is_id(theirs))
-            .take(50)
-            .cloned(),
-    );
-    let told = case
-        .run("resolveReferences", &[], json!(named))
-        .await
-        .value();
-    let told: Vec<&str> = told
-        .as_array()
-        .expect("a list")
-        .iter()
-        .filter_map(|linked| linked["id"].as_str())
-        .collect();
-    assert_eq!(told, [page.as_str()], "what the references name");
-    case.present("searchReferences", &[], &page).await;
-    case.run("getReferencesTo", &[("blockId", page.as_str())], json!({}))
-        .await;
-    case.run("patchPage", of_page, json!({"title": "changed page"}))
-        .await;
-    page_comments(case, wiki, &page).await;
-    page_versions(case, wiki, &page).await;
-    let of_below = &[("wikiId", wiki), ("pageId", below.as_str())];
-    case.run("movePage", of_below, json!({"parentId": ""}))
-        .await;
-    case.run("duplicatePage", of_below, json!({"title": "a copy"}))
-        .await;
-    case.run("deletePage", of_below, json!({})).await;
-    case.present("getDeletedPages", at, &below).await;
-    case.run("restorePage", of_below, json!({})).await;
-    case.run("deletePage", of_below, json!({})).await;
-}
-
-/// The versions of the page's body: two written, listed, the older read and gone back
-/// to, which writes it to the page again.
-async fn page_versions(case: &mut Case, wiki: &str, page: &str) {
-    let of_page = &[("wikiId", wiki), ("pageId", page)];
-    for said in ["first", "second"] {
-        let read = case.present("getPage", of_page, page).await.value();
-        let body = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-            {"type": "text", "text": format!("secret {} {said} body", case.label)}]}]});
-        case.run(
-            "patchPage",
-            of_page,
-            json!({"readAt": read["updatedAt"], "body": body}),
-        )
-        .await;
-    }
-    let listed = case
-        .run("getPageBodyVersions", of_page, json!({}))
-        .await
-        .value();
-    let version = listed[1]["version"]
-        .as_i64()
-        .expect("an older version")
-        .to_string();
-    let of_version = &[
-        ("wikiId", wiki),
-        ("pageId", page),
-        ("version", version.as_str()),
-    ];
-    case.run("getPageBodyVersion", of_version, json!({})).await;
-    case.run("restorePageBodyVersion", of_version, json!({}))
-        .await;
-    case.run("keepPageBodyVersion", of_page, json!({})).await;
-}
-
-/// A comment on the page: written, listed, changed, its versions read, deleted and
-/// brought back.
-async fn page_comments(case: &mut Case, wiki: &str, page: &str) {
-    let of_page = &[("wikiId", wiki), ("pageId", page)];
-    let said = |text: String| {
-        json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-            {"type": "text", "text": text}]}]})
-    };
-    let body = said(format!("secret {} comment", case.label));
-    let made = case
-        .run("createPageComment", of_page, json!({ "body": body }))
-        .await
-        .value();
-    let comment = case.remember(&made, "id");
-    case.present("getPageComments", of_page, &comment).await;
-    let of_comment = &[
-        ("wikiId", wiki),
-        ("pageId", page),
-        ("commentId", comment.as_str()),
-    ];
-    let change = json!({"body": said("changed comment".to_owned()), "readAt": made["updatedAt"]});
-    case.run("patchPageComment", of_comment, change).await;
-    case.run("getPageCommentVersions", of_comment, json!({}))
-        .await;
-    case.run("deletePageComment", of_comment, json!({})).await;
-    case.run("restorePageComment", of_comment, json!({})).await;
 }
 
 async fn cards(case: &mut Case, board: &str) -> String {
@@ -430,15 +285,13 @@ async fn board_views_and_card_ops(case: &mut Case, board: &str, card: &str) {
         .await;
     case.run("revertCards", at, json!({"cards": [{"cardId": card}]}))
         .await;
-    let dup_card = case
-        .run(
+    let dup_card_id = case
+        .make(
             "duplicateCard",
             &[("boardId", board), ("cardId", card)],
             json!({}),
         )
-        .await
-        .value();
-    let dup_card_id = case.remember(&dup_card, "id");
+        .await;
     case.run("batchDeleteCards", at, json!({"cardIds": [dup_card_id]}))
         .await;
     case.run("batchRestoreCards", at, json!({"cardIds": [dup_card_id]}))
@@ -449,11 +302,7 @@ async fn board_views_and_card_ops(case: &mut Case, board: &str, card: &str) {
 
 async fn card_comments(case: &mut Case, board: &str, card: &str) {
     let of_card = &[("boardId", board), ("cardId", card)];
-    let said = |text: String| {
-        json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-            {"type": "text", "text": text}]}]})
-    };
-    let body = said(format!("secret {} card comment", case.label));
+    let body = said(&format!("secret {} card comment", case.label));
     let made = case
         .run("createCardComment", of_card, json!({ "body": body }))
         .await
@@ -481,8 +330,7 @@ async fn card_comments(case: &mut Case, board: &str, card: &str) {
         ("cardId", card),
         ("commentId", comment.as_str()),
     ];
-    let change =
-        json!({"body": said("changed card comment".to_owned()), "readAt": made["updatedAt"]});
+    let change = json!({"body": said("changed card comment"), "readAt": made["updatedAt"]});
     case.run("patchCardComment", of_comment, change).await;
     case.run("getCardCommentVersions", of_comment, json!({}))
         .await;
@@ -491,17 +339,15 @@ async fn card_comments(case: &mut Case, board: &str, card: &str) {
 }
 
 async fn categories(case: &mut Case, board: &str) {
-    let created = case
-        .run(
+    let category = case
+        .make(
             "createCategory",
             &[],
             json!({
                 "name": "Parity category", "userId": case.user, "workspaceId": case.workspace
             }),
         )
-        .await
-        .value();
-    let category = case.remember(&created, "id");
+        .await;
     let at = &[("categoryId", category.as_str())];
     case.run("patchCategory", at, json!({"name": "Patched category"}))
         .await;
@@ -588,10 +434,8 @@ async fn people(case: &mut Case, board: &str) -> String {
     case.run("setGuestInvitations", &[], json!({"enabled": true}))
         .await;
     let invitation = case
-        .run("createInvitation", &[], json!({"role": "member"}))
-        .await
-        .value();
-    let invitation = case.remember(&invitation, "id");
+        .make("createInvitation", &[], json!({"role": "member"}))
+        .await;
     case.present("getInvitations", &[], &invitation).await;
     case.run(
         "revokeInvitation",
@@ -608,11 +452,9 @@ async fn people(case: &mut Case, board: &str) -> String {
 /// then taken apart; and another that stays.
 async fn teams(case: &mut Case, board: &str) {
     let peer = case.peer.clone();
-    let made = case
-        .run("createTeam", &[], json!({"name": "Design"}))
-        .await
-        .value();
-    let team = case.remember(&made, "id");
+    let team = case
+        .make("createTeam", &[], json!({"name": "Design"}))
+        .await;
     let at = &[("teamId", team.as_str())];
     case.present("getTeams", &[], &team).await;
     case.run("renameTeam", at, json!({"name": "Designers"}))
@@ -637,11 +479,7 @@ async fn teams(case: &mut Case, board: &str) {
     case.run("deleteTeam", at, json!({})).await;
     // One team stays, with a role on the board: what the next founder reads of their
     // teams must not be this one.
-    let kept = case
-        .run("createTeam", &[], json!({"name": "Kept"}))
-        .await
-        .value();
-    let kept = case.remember(&kept, "id");
+    let kept = case.make("createTeam", &[], json!({"name": "Kept"})).await;
     case.run(
         "setContainerTeam",
         &[("boardId", board), ("teamId", kept.as_str())],
@@ -651,15 +489,13 @@ async fn teams(case: &mut Case, board: &str) {
 }
 
 async fn joining(case: &mut Case) {
-    let made = case
-        .run(
+    let board = case
+        .make(
             "createBoard",
             &[],
             json!({"title": "Join and leave", "visibility": "open"}),
         )
-        .await
-        .value();
-    let board = case.remember(&made, "id");
+        .await;
     let at = &[("boardId", board.as_str())];
     case.run(
         "addMember",
@@ -672,15 +508,13 @@ async fn joining(case: &mut Case) {
 }
 
 async fn audit_admission(case: &mut Case) -> String {
-    let made = case
-        .run(
+    let board = case
+        .make(
             "createBoard",
             &[],
             json!({"title": "Audit admission", "visibility": "private"}),
         )
-        .await
-        .value();
-    let board = case.remember(&made, "id");
+        .await;
     let at = &[("boardId", board.as_str())];
     case.run(
         "addMember",
@@ -723,15 +557,13 @@ async fn subscriptions(case: &mut Case, card: &str) {
 }
 
 async fn templates(case: &mut Case) {
-    let made = case
-        .run(
+    let own = case
+        .make(
             "createBoard",
             &[],
             json!({"title": format!("{} template", case.label), "visibility": "private", "isTemplate": true}),
         )
-        .await
-        .value();
-    let own = case.remember(&made, "id");
+        .await;
     let templates = case.present("getTemplates", &[], &own).await.value();
     let template = templates
         .as_array()
