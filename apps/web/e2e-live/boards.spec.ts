@@ -88,48 +88,51 @@ async function views(
  * (`sidebar-writes.ts`), unless a later reading has begun since (`workspace-caches.ts`).
  * One that ends while it still writes it leaves, and reads again as the write ends; one
  * begun before the write is older than it, or may be, and it reads again at once.
+ *
+ * Which of the two the page had first, the end of a reading or the answer to its write, is
+ * not always which of them is heard first here, where they come within a moment of each
+ * other. So nothing is judged as a reading ends: the write answered, the page is given its
+ * turn (`heardOut`), by which whatever it reads again has begun, and the latest reading
+ * begun is then the one it shows.
  */
 function hiding(page: Page, workspaceId: string, boardId: string) {
   const reads = (request: Request): boolean =>
     request.method() === 'GET' &&
     new URL(request.url()).pathname === `/api/v1/w/${workspaceId}/entry`;
-  // As the page has them: its write counts from the request on, which sets out in the turn
-  // that begins the write, and ends as the answer comes, which has no more than its first
-  // bytes. `counted` are the readings begun with the write counted, `last` the latest begun.
+  // `counted` are the readings begun once the write had set out: the page counts its write
+  // from there, the hide being this one request for a board that is filed already. `ended`
+  // are those answered in full, `last` the latest begun.
   let sent = false;
-  let written = false;
   let last: Request | undefined;
   const counted = new Set<Request>();
+  const ended = new Set<Request>();
   const began = (request: Request): void => {
     sent ||= hides(request, boardId);
     if (!reads(request)) return;
     last = request;
     if (sent) counted.add(request);
   };
-  page.on('request', began);
+  const finished = (request: Request): void => {
+    if (reads(request)) ended.add(request);
+  };
+  page.on('request', began).on('requestfinished', finished);
   const write = page
-    .waitForResponse(
-      (answer) => {
-        written ||= hides(answer.request(), boardId);
-        return written;
-      },
-      { timeout: 20_000 },
-    )
+    .waitForResponse((answer) => hides(answer.request(), boardId), { timeout: 20_000 })
     .then((answer) => {
       expect(answer.status(), 'the answer to the write that hides the board').toBe(204);
     });
-  const reading = page
-    .waitForEvent('requestfinished', {
-      predicate: async (request) => {
-        // Judged as the reading ends, as the page does: before anything is waited for here.
-        if (!written || request !== last || !counted.has(request)) return false;
-        const answer = await request.response();
-        if (!answer?.ok()) throw new Error(`the list read after the write: ${answer?.status()}`);
-        return filed(filings(await answer.json()), boardId)?.hidden === true;
-      },
-      timeout: 20_000,
-    })
-    .finally(() => page.off('request', began));
+  const shown = async (): Promise<boolean> => {
+    await heardOut(page);
+    const reading = last;
+    if (reading === undefined || !counted.has(reading) || !ended.has(reading)) return false;
+    const answer = await reading.response();
+    if (!answer?.ok()) throw new Error(`the list read after the write: ${answer?.status()}`);
+    const hidden = filed(filings(await answer.json()), boardId)?.hidden === true;
+    return hidden && reading === last;
+  };
+  const reading = write
+    .then(() => expect.poll(shown, { timeout: 20_000 }).toBe(true))
+    .finally(() => page.off('request', began).off('requestfinished', finished));
   return { write, reading };
 }
 

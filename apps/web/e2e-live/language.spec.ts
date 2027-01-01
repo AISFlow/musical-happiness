@@ -53,8 +53,12 @@ async function subscribed(page: Page): Promise<void> {
   const asked = (request: Request): void => {
     leaving ||= request.isNavigationRequest() && request.frame() === page.mainFrame();
   };
-  // A step within the document (`pushState`) is told as a navigation too: it counts only
-  // after the page asked for a document, which such a step never does.
+  // A step within the document (`pushState`, or a step back through the history) is told as
+  // a navigation too: it counts only after the page asked for a document, which such a step
+  // never does. One made between that request and the next document would count. The page
+  // makes one there only where its layers took over two seconds to give their entries of
+  // the history back, which is as long as the change of language waits for them
+  // (`SettingsDialog.svelte`).
   const navigated = (frame: Frame): void => {
     committed ||= leaving && frame === page.mainFrame();
   };
