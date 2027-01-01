@@ -2,47 +2,33 @@
   Switches a collaborative body between rich text (`children`) and Markdown source (`markdown-source.ts`).
   Commits only changed blocks (`changedRange`) on switch-back, ⌘S / Ctrl+S, or leave; hidden while suggesting.
 -->
-<script lang="ts" module>
-  import { loadModule, reloadForNewVersion, updated } from '$lib/chunk-reload.svelte.ts';
-  import type * as MarkdownSource from '$lib/editor/markdown-source.ts';
-
-  type MarkdownSourceModule = typeof MarkdownSource;
-  let markdownSourceMod: MarkdownSourceModule | undefined;
-  let markdownSourceInflight: Promise<MarkdownSourceModule> | undefined;
-
-  function fetchMarkdownSource(): Promise<MarkdownSourceModule> {
-    if (markdownSourceMod) return Promise.resolve(markdownSourceMod);
-    markdownSourceInflight ??= import('$lib/editor/markdown-source.ts')
-      .then((mod) => (markdownSourceMod = mod))
-      .finally(() => {
-        markdownSourceInflight = undefined;
-      });
-    return markdownSourceInflight;
-  }
-
-  async function prefetchMarkdownSource(): Promise<boolean> {
-    if (markdownSourceMod || markdownSourceInflight) return true;
-    try {
-      await fetchMarkdownSource();
-      return true;
-    } catch {
-      return false;
-    }
-  }
-</script>
-
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
   import { tick, untrack, type Snippet } from 'svelte';
   import { on } from 'svelte/events';
 
+  import { loadModule, reloadForNewVersion, updated } from '$lib/chunk-reload.svelte.ts';
   import type { AttachmentInput, AttachmentLookup } from '$lib/editor/attachments-markdown.ts';
   import { fileDetails } from '$lib/editor/files.ts';
+  import type { Source, SourceNames } from '$lib/editor/markdown-source.ts';
   import type { ReferenceDrawing } from '$lib/editor/reference-chip.ts';
   import type { DocNode } from '$lib/editor/schema.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
 
   import type { FooterHost } from './inline-review-bridge.svelte.ts';
+  import MarkdownSourceProblem from './MarkdownSourceProblem.svelte';
+  import {
+    askBeforeUnload,
+    indented,
+    isModeShortcut,
+    watchFocus,
+  } from './markdown-source-field.ts';
+  import {
+    fetchMarkdownSource,
+    loadedMarkdownSource,
+    prefetchMarkdownSource,
+    type MarkdownSourceModule,
+  } from './markdown-source-module.ts';
 
   interface Props {
     editor: TiptapEditor | undefined;
@@ -68,12 +54,11 @@
     children,
   }: Props = $props();
 
-  const INDENT = '  ';
   const uid = $props.id();
   const hosted = $derived(footerHost?.active === true);
 
   let mode = $state<'rich' | 'source'>('rich');
-  let source = $state.raw<MarkdownSource.Source | undefined>();
+  let source = $state.raw<Source | undefined>();
   let text = $state('');
   /** Why the text could not go into the body: Markdown it cannot hold, or others' edits to the same blocks. */
   let problem = $state<'invalid' | 'conflict' | undefined>();
@@ -98,7 +83,7 @@
     return liveEditor()?.view.dom.contains(node) ?? false;
   }
 
-  const namesOf = (shown: TiptapEditor): MarkdownSource.SourceNames => ({
+  const namesOf = (shown: TiptapEditor): SourceNames => ({
     titleOf: (id) => references?.shown(id)?.title,
     canonical: (node) => shown.schema.nodeFromJSON(node).toJSON() as DocNode,
     attachments,
@@ -115,24 +100,8 @@
     if (!shown) return;
     const token = ++openingSource;
     stopFocusWatch?.();
-    const startedActive = document.activeElement;
-    const hadOwnedFocus = ownsFocus(startedActive);
-    const startedHere = hadOwnedFocus || (trigger instanceof Element && ownsFocus(trigger));
-    const focusWatch = { left: false };
-    const offFocus = on(
-      document,
-      'focusin',
-      (event) => {
-        if (!ownsFocus(event.target instanceof Element ? event.target : null))
-          focusWatch.left = true;
-      },
-      { capture: true },
-    );
-    const release = (): void => {
-      offFocus();
-      if (stopFocusWatch === release) stopFocusWatch = undefined;
-    };
-    stopFocusWatch = release;
+    const focus = watchFocus(ownsFocus, trigger);
+    stopFocusWatch = focus.stop;
     let md: MarkdownSourceModule | undefined;
     let loadedAttachments: AttachmentLookup | undefined;
     try {
@@ -143,28 +112,22 @@
         loadedAttachments = await loadBodyAttachments(md, shown);
       }
     } finally {
-      release();
+      focus.stop();
     }
     if (!md || token !== openingSource || liveEditor() !== shown || !offered) return;
-    const activeNow = document.activeElement;
-    const handoff =
-      !focusWatch.left &&
-      (hadOwnedFocus
-        ? ownsFocus(activeNow)
-        : startedHere && (ownsFocus(activeNow) || activeNow === startedActive));
     loadFailed = false;
     attachments = loadedAttachments;
     source = md.sourceOf(blocksOf(shown), namesOf(shown));
     text = source.text;
     problem = undefined;
     tabMoves = false;
-    focusAreaOnMount = handoff;
+    focusAreaOnMount = focus.stayed();
     mode = 'source';
   }
 
   function commit(edited = false): boolean {
     const shown = editor;
-    const md = markdownSourceMod;
+    const md = loadedMarkdownSource();
     if (!shown || shown.isDestroyed || !source || !md || text === source.text) return true;
     const result = md.commitMarkdownSource(shown, source, text, namesOf(shown), edited);
     if (!result.ok) {
@@ -195,8 +158,8 @@
 
   function reread(): void {
     const shown = liveEditor();
-    if (shown && markdownSourceMod && mode === 'source')
-      void refreshSource(shown, markdownSourceMod);
+    const md = loadedMarkdownSource();
+    if (shown && md && mode === 'source') void refreshSource(shown, md);
   }
 
   function leaveSource(): void {
@@ -219,9 +182,7 @@
   }
 
   function switched(event: KeyboardEvent): void {
-    if (!offered || event.code !== 'KeyM' || !event.shiftKey || !(event.metaKey || event.ctrlKey)) {
-      return;
-    }
+    if (!offered || !isModeShortcut(event)) return;
     event.preventDefault();
     void (mode === 'rich' ? toSource(event.target) : toRich());
   }
@@ -231,23 +192,10 @@
     const field = area;
     if (!field) return;
     const { selectionStart: start, selectionEnd: end } = field;
-    let nextStart = start + INDENT.length;
-    let nextEnd = nextStart;
-    if (!outdent && start === end) {
-      text = `${text.slice(0, start)}${INDENT}${text.slice(end)}`;
-    } else {
-      const lineStart = text.lastIndexOf('\n', start - 1) + 1;
-      const lines = text.slice(lineStart, end).split('\n');
-      const moved = lines.map((line) =>
-        outdent ? line.replace(/^ {1,2}/, '') : `${INDENT}${line}`,
-      );
-      const block = moved.join('\n');
-      text = `${text.slice(0, lineStart)}${block}${text.slice(end)}`;
-      nextStart = Math.max(lineStart, start + (moved[0]?.length ?? 0) - (lines[0]?.length ?? 0));
-      nextEnd = lineStart + block.length;
-    }
+    const next = indented({ text, start, end }, outdent);
+    text = next.text;
     void tick().then(() => {
-      field.setSelectionRange(nextStart, nextEnd);
+      field.setSelectionRange(next.start, next.end);
     });
   }
 
@@ -265,7 +213,7 @@
       if (!commit() || !source) return;
       text = source.text;
       const shown = liveEditor();
-      const md = markdownSourceMod;
+      const md = loadedMarkdownSource();
       const missing =
         shown &&
         md?.collectAttachmentFileIds(blocksOf(shown)).some((id) => !attachments?.byId.has(id));
@@ -280,12 +228,7 @@
     if (event.key !== 'Shift') tabMoves = false;
   }
 
-  $effect(() => {
-    if (!dirty) return;
-    return on(window, 'beforeunload', (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-    });
-  });
+  $effect(() => (dirty ? askBeforeUnload() : undefined));
   // Revoking edit permission cancels any in-flight open and exits source mode.
   $effect(() => {
     if (!enabled) {
@@ -354,12 +297,12 @@
 <div bind:this={hostEl} class="source-host" role="presentation" onkeydowncapture={switched}>
   {#if mode === 'source'}
     {#if problem}
-      <p class="problem" role="alert">
-        {problem === 'conflict' ? m.editor_source_conflict() : m.editor_source_invalid()}
-        <button type="button" class="reread" data-testid="markdown-source-reread" onclick={reread}>
-          {m.editor_source_reread()}
-        </button>
-      </p>
+      <MarkdownSourceProblem
+        text={problem === 'conflict' ? m.editor_source_conflict() : m.editor_source_invalid()}
+        action={m.editor_source_reread()}
+        actionTestid="markdown-source-reread"
+        onAction={reread}
+      />
     {/if}
     <textarea
       bind:this={area}
@@ -390,20 +333,16 @@
     {@render children()}
   </div>
   {#if loadFailed && mode === 'rich'}
-    <p class="problem" role="alert" data-testid="markdown-source-load-error">
-      {updated.current ? m.app_new_version() : m.app_problem_load()}
-      <button
-        type="button"
-        class="reread"
-        data-testid="markdown-source-retry"
-        onclick={(event) => {
-          if (updated.current) void reloadForNewVersion();
-          else void toSource(event.currentTarget);
-        }}
-      >
-        {updated.current ? m.app_reload() : m.app_retry()}
-      </button>
-    </p>
+    <MarkdownSourceProblem
+      text={updated.current ? m.app_new_version() : m.app_problem_load()}
+      action={updated.current ? m.app_reload() : m.app_retry()}
+      testid="markdown-source-load-error"
+      actionTestid="markdown-source-retry"
+      onAction={(pressed: HTMLElement) => {
+        if (updated.current) void reloadForNewVersion();
+        else void toSource(pressed);
+      }}
+    />
   {/if}
   <!-- Below the body: the body starts where it does without the switch, and nothing moves when the editor arrives. -->
   {#if !hosted}
@@ -479,20 +418,9 @@
       font-size: 1rem;
     }
   }
-  .hint,
-  .problem {
+  .hint {
     margin: 0.25rem 0 0;
     font-size: 0.75rem;
     color: var(--muted-foreground);
-  }
-  .reread {
-    margin-inline-start: 0.25rem;
-    min-height: 2rem;
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-  .problem {
-    margin: 0 0 0.25rem;
-    color: var(--destructive);
   }
 </style>
