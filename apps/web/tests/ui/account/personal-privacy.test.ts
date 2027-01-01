@@ -105,6 +105,16 @@ const INVITED: CollectionNotice = {
   },
 };
 
+/** Renders where `INVITED` came from in English, the address of its policy another where given. */
+function renderInvited(privacyUrl = INVITED.suspensionRight.privacyUrl) {
+  const suspensionRight = { ...INVITED.suspensionRight, privacyUrl };
+  const read = () => Promise.resolve({ ...INVITED, suspensionRight });
+  return render(CollectionSources, { props: { read, locale: 'en', timeZone: 'UTC' } });
+}
+
+/** What buttons say, in their order. */
+const wordsOf = (buttons: HTMLElement[]) => buttons.map((button) => button.textContent.trim());
+
 /** Two organizations that sign in through a provider. */
 const ACME = { orgId: 'org-acme', name: 'Acme' };
 const BETA = { orgId: 'org-beta', name: 'Beta' };
@@ -147,9 +157,7 @@ describe('PersonalPrivacySection', () => {
     expect(screen.getByTestId('consent-privacy-status')).toHaveTextContent('2026-01-01');
     // The profile's JSON is in the archive the server writes; the browser assembles none.
     expect(screen.queryByTestId('export-personal-data')).toBeNull();
-    expect(screen.getAllByRole('button').map((button) => button.textContent.trim())).toEqual([
-      'Download my data (.zip)',
-    ]);
+    expect(wordsOf(screen.getAllByRole('button'))).toEqual(['Download my data (.zip)']);
   });
 
   it('says what the archive holds beside its button, and nothing where there is none', () => {
@@ -202,8 +210,7 @@ describe('PersonalPrivacySection', () => {
     expect(parts).not.toHaveTextContent(/try again/i);
     expect(screen.queryByTestId('export-personal-data-problem')).toBeNull();
     expect(screen.getByTestId('export-personal-archive')).toBeDisabled();
-    const buttons = screen.getAllByTestId('export-archive-part');
-    expect(buttons.map((button) => button.textContent.trim())).toEqual([
+    expect(wordsOf(screen.getAllByTestId('export-archive-part'))).toEqual([
       'Download My space (.zip)',
       'Download Lab (.zip)',
     ]);
@@ -318,10 +325,7 @@ describe('PersonalPrivacySection', () => {
 
     await fireEvent.click(screen.getByTestId('export-personal-archive'));
     const choices = await screen.findAllByTestId('export-archive-sign-in-again');
-    expect(choices.map((choice) => choice.textContent.trim())).toEqual([
-      'Sign in again through Acme',
-      'Sign in again through Beta',
-    ]);
+    expect(wordsOf(choices)).toEqual(['Sign in again through Acme', 'Sign in again through Beta']);
     expect(onSignInAgain).not.toHaveBeenCalled();
 
     await fireEvent.click(screen.getByRole('button', { name: 'Sign in again through Beta' }));
@@ -503,8 +507,7 @@ describe('PersonalPrivacySection’s sign-in choices', () => {
     // Partial retry where Beta answers while Acme times out keeps BOTH buttons.
     await fireEvent.click(screen.getByTestId('export-archive-providers-retry'));
     await waitFor(() => {
-      const buttons = screen.getAllByTestId('export-archive-sign-in-again');
-      expect(buttons.map((b) => b.textContent.trim())).toEqual([
+      expect(wordsOf(screen.getAllByTestId('export-archive-sign-in-again'))).toEqual([
         'Sign in again through Acme',
         'Sign in again through Beta',
       ]);
@@ -549,16 +552,18 @@ describe('PersonalPrivacySection’s sign-in choices', () => {
 
     await fireEvent.click(screen.getByTestId('export-personal-archive'));
     await waitFor(() => {
-      expect(
-        screen.getAllByTestId('export-archive-sign-in-again').map((b) => b.textContent.trim()),
-      ).toEqual(['Sign in again through Acme', 'Sign in again through Gamma']);
+      expect(wordsOf(screen.getAllByTestId('export-archive-sign-in-again'))).toEqual([
+        'Sign in again through Acme',
+        'Sign in again through Gamma',
+      ]);
     });
 
     await fireEvent.click(screen.getByTestId('export-archive-providers-retry'));
     await waitFor(() => {
-      const buttons = screen.getAllByTestId('export-archive-sign-in-again');
       // Acme confirmed `oidc: false` -> removed immediately; Gamma failed on retry -> preserved.
-      expect(buttons.map((b) => b.textContent.trim())).toEqual(['Sign in again through Gamma']);
+      expect(wordsOf(screen.getAllByTestId('export-archive-sign-in-again'))).toEqual([
+        'Sign in again through Gamma',
+      ]);
     });
     expect(screen.getByTestId('export-archive-providers-unread')).toBeInTheDocument();
   });
@@ -582,9 +587,7 @@ describe('PersonalPrivacySection asked for by name', () => {
 
 describe('CollectionSources', () => {
   it('names each source, its organization or provider, since when and what for, in English', async () => {
-    render(CollectionSources, {
-      props: { read: () => Promise.resolve(INVITED), locale: 'en', timeZone: 'UTC' },
-    });
+    renderInvited();
     const sources = await screen.findAllByTestId('collection-source');
     expect(sources.map((source) => source.dataset.kind)).toEqual(['invitation', 'oidc']);
     expect(sources[0]).toHaveTextContent(
@@ -623,17 +626,7 @@ describe('CollectionSources', () => {
 
   it('blocks unsafe javascript: and data: privacyUrl values and falls back to operator copy', async () => {
     for (const badUrl of ['javascript:alert(1)', 'data:text/html,<script>alert(1)</script>']) {
-      render(CollectionSources, {
-        props: {
-          read: () =>
-            Promise.resolve({
-              ...INVITED,
-              suspensionRight: { ...INVITED.suspensionRight, privacyUrl: badUrl },
-            }),
-          locale: 'en',
-          timeZone: 'UTC',
-        },
-      });
+      renderInvited(badUrl);
       await screen.findAllByTestId('collection-source');
       expect(screen.queryByTestId('collection-privacy-link')).toBeNull();
       expect(screen.getByTestId('collection-suspend-right')).toHaveTextContent(
@@ -642,17 +635,7 @@ describe('CollectionSources', () => {
       cleanup();
     }
 
-    render(CollectionSources, {
-      props: {
-        read: () =>
-          Promise.resolve({
-            ...INVITED,
-            suspensionRight: { ...INVITED.suspensionRight, privacyUrl: '/privacy' },
-          }),
-        locale: 'en',
-        timeZone: 'UTC',
-      },
-    });
+    renderInvited('/privacy');
     await screen.findAllByTestId('collection-source');
     expect(screen.getByTestId('collection-privacy-link')).toHaveAttribute('href', '/privacy');
   });

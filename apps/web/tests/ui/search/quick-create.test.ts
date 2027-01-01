@@ -80,6 +80,17 @@ async function makeAndSee(): Promise<HTMLElement> {
   return screen.findByTestId('create-made');
 }
 
+/** Asks for a page of the wiki with the form; its answer is held, and the test gives it. */
+async function pageAskedFor(made: PaletteWorld, named: string) {
+  const page = held<Awaited<ReturnType<typeof made.backend.wiki.createPage>>>();
+  vi.spyOn(made.backend.wiki, 'createPage').mockReturnValue(page.promise);
+  await formOf(made, 'page');
+  await typeIn('create-title', named);
+  await make();
+  await settle();
+  return page;
+}
+
 /** Waits until the reader is back at the commands, in the palette's own field. */
 const atCommands = () =>
   waitFor(() => {
@@ -614,12 +625,7 @@ describe('the keys of the form', () => {
 describe('a form left before the answer', () => {
   it('takes no one from what they went on to type, and says what was made on coming back', async () => {
     const made = await loaded();
-    const page = held<Awaited<ReturnType<typeof made.backend.wiki.createPage>>>();
-    vi.spyOn(made.backend.wiki, 'createPage').mockReturnValue(page.promise);
-    await formOf(made, 'page');
-    await typeIn('create-title', 'Slow page');
-    await make();
-    await settle();
+    const page = await pageAskedFor(made, 'Slow page');
     await fireEvent.click(screen.getByTestId('create-back'));
     await openForm('card');
     await typeIn('create-title', 'Typed meanwhile');
@@ -662,13 +668,8 @@ describe('a palette closed before the answer', () => {
 
   it('goes nowhere, and says a refusal as of any write', async () => {
     const made = await loaded();
-    const page = held<never>();
-    vi.spyOn(made.backend.wiki, 'createPage').mockReturnValue(page.promise);
     const report = vi.spyOn(made.workspace, 'report').mockReturnValue(undefined);
-    await formOf(made, 'page');
-    await typeIn('create-title', 'Late');
-    await make();
-    await settle();
+    const page = await pageAskedFor(made, 'Late');
     await press(title(), 'Escape');
     await atCommands();
     await press(field(), 'Escape');
@@ -718,12 +719,7 @@ describe('a palette closed before the answer', () => {
 
   it('takes no one to what was made in a workspace they left', async () => {
     const made = await loaded();
-    const page = held<Awaited<ReturnType<typeof made.backend.wiki.createPage>>>();
-    vi.spyOn(made.backend.wiki, 'createPage').mockReturnValue(page.promise);
-    await formOf(made, 'page');
-    await typeIn('create-title', 'Late');
-    await make();
-    await settle();
+    const page = await pageAskedFor(made, 'Late');
     await made.workspace.enter(made.own);
     const before = made.router.route;
     page.answer({ id: 'made-late' } as Awaited<typeof page.promise>);

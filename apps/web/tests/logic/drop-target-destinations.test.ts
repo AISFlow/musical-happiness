@@ -37,6 +37,11 @@ const order: ListOrder[] = [
   { id: 'c', items: [] },
 ];
 
+/** Where a drop goes: to a place in a list, to a list that places items itself, to a zone. */
+const toIndex = (listId: string, index: number): Destination => ({ kind: 'index', listId, index });
+const toList = (listId: string): Destination => ({ kind: 'list', listId });
+const toZone = (zoneId: string): Destination => ({ kind: 'zone', zoneId });
+
 describe('containsPoint', () => {
   const rect = { left: 10, top: 20, width: 100, height: 50 };
 
@@ -211,31 +216,21 @@ describe('a row that runs right to left', () => {
 });
 
 describe('sameDestination', () => {
-  const place: Destination = { kind: 'index', listId: 'a', index: 1 };
+  const place = toIndex('a', 1);
 
   test('the same kind and the same ids', () => {
-    expect(sameDestination(place, { kind: 'index', listId: 'a', index: 1 })).toBe(true);
-    expect(sameDestination({ kind: 'list', listId: 'a' }, { kind: 'list', listId: 'a' })).toBe(
-      true,
-    );
-    expect(sameDestination({ kind: 'zone', zoneId: 'z' }, { kind: 'zone', zoneId: 'z' })).toBe(
-      true,
-    );
+    expect(sameDestination(place, toIndex('a', 1))).toBe(true);
+    expect(sameDestination(toList('a'), toList('a'))).toBe(true);
+    expect(sameDestination(toZone('z'), toZone('z'))).toBe(true);
   });
 
   test('another index, list, zone or kind', () => {
-    expect(sameDestination(place, { kind: 'index', listId: 'a', index: 2 })).toBe(false);
-    expect(sameDestination(place, { kind: 'index', listId: 'b', index: 1 })).toBe(false);
-    expect(sameDestination(place, { kind: 'list', listId: 'a' })).toBe(false);
-    expect(sameDestination({ kind: 'list', listId: 'a' }, { kind: 'list', listId: 'b' })).toBe(
-      false,
-    );
-    expect(sameDestination({ kind: 'zone', zoneId: 'a' }, { kind: 'list', listId: 'a' })).toBe(
-      false,
-    );
-    expect(sameDestination({ kind: 'zone', zoneId: 'y' }, { kind: 'zone', zoneId: 'z' })).toBe(
-      false,
-    );
+    expect(sameDestination(place, toIndex('a', 2))).toBe(false);
+    expect(sameDestination(place, toIndex('b', 1))).toBe(false);
+    expect(sameDestination(place, toList('a'))).toBe(false);
+    expect(sameDestination(toList('a'), toList('b'))).toBe(false);
+    expect(sameDestination(toZone('a'), toList('a'))).toBe(false);
+    expect(sameDestination(toZone('y'), toZone('z'))).toBe(false);
   });
 
   test('no destination equals only no destination', () => {
@@ -376,40 +371,40 @@ describe('moveItems', () => {
 
 describe('dropChanges', () => {
   test('at the place the item is at: nothing', () => {
-    expect(dropChanges(order, ['a2'], { kind: 'index', listId: 'a', index: 1 })).toBe(false);
+    expect(dropChanges(order, ['a2'], toIndex('a', 1))).toBe(false);
   });
 
   test('at another place: something', () => {
-    expect(dropChanges(order, ['a2'], { kind: 'index', listId: 'a', index: 0 })).toBe(true);
-    expect(dropChanges(order, ['a2'], { kind: 'index', listId: 'b', index: 0 })).toBe(true);
+    expect(dropChanges(order, ['a2'], toIndex('a', 0))).toBe(true);
+    expect(dropChanges(order, ['a2'], toIndex('b', 0))).toBe(true);
   });
 
   test('several items that already stand together at that place: nothing', () => {
-    expect(dropChanges(order, ['a2', 'a3'], { kind: 'index', listId: 'a', index: 1 })).toBe(false);
+    expect(dropChanges(order, ['a2', 'a3'], toIndex('a', 1))).toBe(false);
   });
 
   test('several items that stand apart, wherever in their list they are dropped: something', () => {
     for (const index of [0, 1, 2]) {
-      expect(dropChanges(order, ['a1', 'a3'], { kind: 'index', listId: 'a', index })).toBe(true);
+      expect(dropChanges(order, ['a1', 'a3'], toIndex('a', index))).toBe(true);
     }
   });
 
   test('into a list that places items itself: only when an item comes from elsewhere', () => {
-    expect(dropChanges(order, ['a2'], { kind: 'list', listId: 'a' })).toBe(false);
-    expect(dropChanges(order, ['a1', 'a3'], { kind: 'list', listId: 'a' })).toBe(false);
-    expect(dropChanges(order, ['a2'], { kind: 'list', listId: 'b' })).toBe(true);
-    expect(dropChanges(order, ['a2', 'b1'], { kind: 'list', listId: 'a' })).toBe(true);
+    expect(dropChanges(order, ['a2'], toList('a'))).toBe(false);
+    expect(dropChanges(order, ['a1', 'a3'], toList('a'))).toBe(false);
+    expect(dropChanges(order, ['a2'], toList('b'))).toBe(true);
+    expect(dropChanges(order, ['a2', 'b1'], toList('a'))).toBe(true);
   });
 
   test('onto a zone: always', () => {
-    expect(dropChanges(order, ['a2'], { kind: 'zone', zoneId: 'hidden' })).toBe(true);
+    expect(dropChanges(order, ['a2'], toZone('hidden'))).toBe(true);
   });
 
   test('items that are in no list, or a list that is unknown: nothing', () => {
-    expect(dropChanges(order, ['zz'], { kind: 'zone', zoneId: 'hidden' })).toBe(false);
-    expect(dropChanges(order, ['zz'], { kind: 'list', listId: 'a' })).toBe(false);
-    expect(dropChanges(order, ['a1'], { kind: 'list', listId: 'zz' })).toBe(false);
-    expect(dropChanges(order, ['a1'], { kind: 'index', listId: 'zz', index: 0 })).toBe(false);
+    expect(dropChanges(order, ['zz'], toZone('hidden'))).toBe(false);
+    expect(dropChanges(order, ['zz'], toList('a'))).toBe(false);
+    expect(dropChanges(order, ['a1'], toList('zz'))).toBe(false);
+    expect(dropChanges(order, ['a1'], toIndex('zz', 0))).toBe(false);
   });
 });
 
@@ -418,10 +413,7 @@ describe('gapFor', () => {
   const scene = { from, lists: order, carried: ['a2'] };
 
   test('a place in a list: there', () => {
-    expect(gapFor({ kind: 'index', listId: 'b', index: 2 }, scene)).toEqual({
-      listId: 'b',
-      index: 2,
-    });
+    expect(gapFor(toIndex('b', 2), scene)).toEqual({ listId: 'b', index: 2 });
   });
 
   test('no destination, the pointer is outside: back where the item was', () => {
@@ -429,27 +421,24 @@ describe('gapFor', () => {
   });
 
   test('a zone: no gap', () => {
-    expect(gapFor({ kind: 'zone', zoneId: 'hidden' }, scene)).toBeUndefined();
+    expect(gapFor(toZone('hidden'), scene)).toBeUndefined();
   });
 
   test('a list that places items itself: where its order puts the item', () => {
     const sortedIndex = (listId: string) => (listId === 'b' ? 1 : undefined);
-    expect(gapFor({ kind: 'list', listId: 'b' }, { ...scene, sortedIndex })).toEqual({
-      listId: 'b',
-      index: 1,
-    });
+    expect(gapFor(toList('b'), { ...scene, sortedIndex })).toEqual({ listId: 'b', index: 1 });
   });
 
   test('the list the item came from: where it was, whatever the order says', () => {
     const sortedIndex = () => 3;
-    expect(gapFor({ kind: 'list', listId: 'a' }, { ...scene, sortedIndex })).toEqual(from);
+    expect(gapFor(toList('a'), { ...scene, sortedIndex })).toEqual(from);
   });
 
   test('nobody says where the order puts it: the end of the list', () => {
-    expect(gapFor({ kind: 'list', listId: 'b' }, scene)).toEqual({ listId: 'b', index: 2 });
-    expect(gapFor({ kind: 'list', listId: 'c' }, scene)).toEqual({ listId: 'c', index: 0 });
+    expect(gapFor(toList('b'), scene)).toEqual({ listId: 'b', index: 2 });
+    expect(gapFor(toList('c'), scene)).toEqual({ listId: 'c', index: 0 });
     const silent = () => undefined;
-    expect(gapFor({ kind: 'list', listId: 'b' }, { ...scene, sortedIndex: silent })).toEqual({
+    expect(gapFor(toList('b'), { ...scene, sortedIndex: silent })).toEqual({
       listId: 'b',
       index: 2,
     });
@@ -457,18 +446,15 @@ describe('gapFor', () => {
 
   test('the end counts the list without the carried items', () => {
     const carried = ['a2', 'b1'];
-    expect(gapFor({ kind: 'list', listId: 'b' }, { from, lists: order, carried })).toEqual({
-      listId: 'b',
-      index: 1,
-    });
+    expect(gapFor(toList('b'), { from, lists: order, carried })).toEqual({ listId: 'b', index: 1 });
   });
 
   test('an index the order gives that is out of range is pulled in', () => {
-    expect(gapFor({ kind: 'list', listId: 'b' }, { ...scene, sortedIndex: () => 99 })).toEqual({
+    expect(gapFor(toList('b'), { ...scene, sortedIndex: () => 99 })).toEqual({
       listId: 'b',
       index: 2,
     });
-    expect(gapFor({ kind: 'list', listId: 'b' }, { ...scene, sortedIndex: () => -1 })).toEqual({
+    expect(gapFor(toList('b'), { ...scene, sortedIndex: () => -1 })).toEqual({
       listId: 'b',
       index: 0,
     });
@@ -511,88 +497,69 @@ describe('keyboardDestination', () => {
     steps.reduce((at, step) => keyboardDestination(at, step, scene), from);
 
   describe('free placement', () => {
-    const start: Destination = { kind: 'index', listId: 'a', index: 1 };
+    const start = toIndex('a', 1);
 
     test('within and between lists the steps are those of keyboardTarget', () => {
-      expect(walk(start, ['next'], free)).toEqual({ kind: 'index', listId: 'a', index: 2 });
-      expect(walk(start, ['last'], free)).toEqual({ kind: 'index', listId: 'a', index: 3 });
-      expect(walk(start, ['nextList'], free)).toEqual({ kind: 'index', listId: 'b', index: 1 });
-      expect(walk(start, ['nextList', 'nextList'], free)).toEqual({
-        kind: 'index',
-        listId: 'c',
-        index: 0,
-      });
+      expect(walk(start, ['next'], free)).toEqual(toIndex('a', 2));
+      expect(walk(start, ['last'], free)).toEqual(toIndex('a', 3));
+      expect(walk(start, ['nextList'], free)).toEqual(toIndex('b', 1));
+      expect(walk(start, ['nextList', 'nextList'], free)).toEqual(toIndex('c', 0));
     });
 
     test('a step that leads nowhere returns the destination it was given', () => {
-      const first: Destination = { kind: 'index', listId: 'a', index: 0 };
+      const first = toIndex('a', 0);
       expect(keyboardDestination(first, 'previous', free)).toBe(first);
       expect(keyboardDestination(first, 'previousList', free)).toBe(first);
     });
 
     test('past the last list come the zones, in order, and there it ends', () => {
-      const last: Destination = { kind: 'index', listId: 'c', index: 0 };
-      expect(walk(last, ['nextList'], free)).toEqual({ kind: 'zone', zoneId: 'hidden' });
-      expect(walk(last, ['nextList', 'nextList'], free)).toEqual({ kind: 'zone', zoneId: 'bin' });
-      expect(walk(last, ['nextList', 'nextList', 'nextList'], free)).toEqual({
-        kind: 'zone',
-        zoneId: 'bin',
-      });
+      const last = toIndex('c', 0);
+      expect(walk(last, ['nextList'], free)).toEqual(toZone('hidden'));
+      expect(walk(last, ['nextList', 'nextList'], free)).toEqual(toZone('bin'));
+      expect(walk(last, ['nextList', 'nextList', 'nextList'], free)).toEqual(toZone('bin'));
     });
 
     test('back from the zones: zone by zone, then the last list', () => {
-      const bin: Destination = { kind: 'zone', zoneId: 'bin' };
-      expect(walk(bin, ['previousList'], free)).toEqual({ kind: 'zone', zoneId: 'hidden' });
-      expect(walk(bin, ['previousList', 'previousList'], free)).toEqual({
-        kind: 'index',
-        listId: 'c',
-        index: 0,
-      });
+      const bin = toZone('bin');
+      expect(walk(bin, ['previousList'], free)).toEqual(toZone('hidden'));
+      expect(walk(bin, ['previousList', 'previousList'], free)).toEqual(toIndex('c', 0));
     });
 
     test('the list entered from a zone is entered at the index to resume, pulled into range', () => {
       const lists = order.slice(0, 2);
-      const zone: Destination = { kind: 'zone', zoneId: 'hidden' };
+      const zone = toZone('hidden');
       const scene = { ...free, lists };
-      expect(keyboardDestination(zone, 'previousList', { ...scene, resumeIndex: 1 })).toEqual({
-        kind: 'index',
-        listId: 'b',
-        index: 1,
-      });
-      expect(keyboardDestination(zone, 'previousList', { ...scene, resumeIndex: 9 })).toEqual({
-        kind: 'index',
-        listId: 'b',
-        index: 2,
-      });
-      expect(keyboardDestination(zone, 'previousList', scene)).toEqual({
-        kind: 'index',
-        listId: 'b',
-        index: 0,
-      });
+      expect(keyboardDestination(zone, 'previousList', { ...scene, resumeIndex: 1 })).toEqual(
+        toIndex('b', 1),
+      );
+      expect(keyboardDestination(zone, 'previousList', { ...scene, resumeIndex: 9 })).toEqual(
+        toIndex('b', 2),
+      );
+      expect(keyboardDestination(zone, 'previousList', scene)).toEqual(toIndex('b', 0));
     });
 
     test('steps within a list mean nothing on a zone', () => {
-      const zone: Destination = { kind: 'zone', zoneId: 'hidden' };
+      const zone = toZone('hidden');
       for (const step of ['previous', 'next', 'first', 'last'] as const) {
         expect(keyboardDestination(zone, step, free)).toBe(zone);
       }
     });
 
     test('without zones the last list is the end', () => {
-      const last: Destination = { kind: 'index', listId: 'c', index: 0 };
+      const last = toIndex('c', 0);
       expect(keyboardDestination(last, 'nextList', { lists: order, carried: ['a2'] })).toBe(last);
     });
 
     test('an unknown list or zone stays what it is', () => {
-      const lost: Destination = { kind: 'index', listId: 'zz', index: 4 };
+      const lost = toIndex('zz', 4);
       expect(keyboardDestination(lost, 'nextList', free)).toBe(lost);
-      const nowhere: Destination = { kind: 'zone', zoneId: 'zz' };
+      const nowhere = toZone('zz');
       expect(keyboardDestination(nowhere, 'previousList', free)).toBe(nowhere);
     });
   });
 
   describe('a view whose lists place items themselves', () => {
-    const start: Destination = { kind: 'list', listId: 'a' };
+    const start = toList('a');
 
     test('steps within a list go nowhere', () => {
       for (const step of ['previous', 'next', 'first', 'last'] as const) {
@@ -601,26 +568,22 @@ describe('keyboardDestination', () => {
     });
 
     test('steps between lists move, and carry no index', () => {
-      expect(walk(start, ['nextList'], sorted)).toEqual({ kind: 'list', listId: 'b' });
+      expect(walk(start, ['nextList'], sorted)).toEqual(toList('b'));
       expect(walk(start, ['nextList', 'previousList'], sorted)).toEqual(start);
       expect(keyboardDestination(start, 'previousList', sorted)).toBe(start);
     });
 
     test('the zones follow the last list, and the way back is to a list without an index', () => {
-      const last: Destination = { kind: 'list', listId: 'c' };
-      expect(walk(last, ['nextList'], sorted)).toEqual({ kind: 'zone', zoneId: 'hidden' });
+      const last = toList('c');
+      expect(walk(last, ['nextList'], sorted)).toEqual(toZone('hidden'));
       expect(walk(last, ['nextList', 'previousList'], sorted)).toEqual(last);
     });
   });
 
   test('a row of columns: one list, where steps across lead nowhere', () => {
     const row: KeyboardScene = { lists: [{ id: 'row', items: ['x', 'y', 'z'] }], carried: ['x'] };
-    const start: Destination = { kind: 'index', listId: 'row', index: 0 };
-    expect(walk(start, ['next', 'next', 'next'], row)).toEqual({
-      kind: 'index',
-      listId: 'row',
-      index: 2,
-    });
+    const start = toIndex('row', 0);
+    expect(walk(start, ['next', 'next', 'next'], row)).toEqual(toIndex('row', 2));
     expect(keyboardDestination(start, 'nextList', row)).toBe(start);
     expect(keyboardDestination(start, 'previousList', row)).toBe(start);
   });
