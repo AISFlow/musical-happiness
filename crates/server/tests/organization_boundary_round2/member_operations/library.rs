@@ -1,8 +1,9 @@
 //! Library item, personal DAV file, and card citation fixtures seeded for the plain-member sweep.
 
 use reqwest::Method;
-use serde_json::{Value, json};
+use serde_json::json;
 
+use super::text;
 use crate::common::{Client, TestServer};
 
 /// Library fixture identifiers seeded per organization for the plain-member sweep.
@@ -11,13 +12,6 @@ pub(super) struct LibraryFixtures {
     pub(super) dav_node_id: String,
     pub(super) card_citation: String,
     pub(super) block_citation: String,
-}
-
-fn text(value: &Value, field: &str) -> String {
-    value[field]
-        .as_str()
-        .unwrap_or_else(|| panic!("{field} in {value}"))
-        .to_owned()
 }
 
 pub(super) async fn seed(

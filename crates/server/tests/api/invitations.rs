@@ -54,21 +54,11 @@ async fn preview(client: &Client, token: &str) -> ApiResponse {
     client.post("/invitations/preview", &body).await
 }
 
-/// What an answer says, without what names the one request.
-fn said(response: &ApiResponse) -> (StatusCode, Value) {
-    let mut body: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
-    if let Some(object) = body.as_object_mut() {
-        object.remove("instance");
-        object.remove("requestId");
-    }
-    (response.status, body)
-}
-
 /// What looking at a link that does not exist is answered with.
 async fn no_link(th: &TestServer) -> (StatusCode, Value) {
-    let no_link = said(&preview(&th.anonymous(), "no-such-link").await);
-    assert_eq!(no_link.0, StatusCode::NOT_FOUND, "{no_link:?}");
-    no_link
+    let no_link = preview(&th.anonymous(), "no-such-link").await;
+    no_link.check_not_found();
+    no_link.problem()
 }
 
 /// Asks for a link into the root workspace.
@@ -457,7 +447,7 @@ async fn a_link_that_lets_nobody_in_answers_as_no_link_at_all() {
             assert_eq!(answer.error_reason(), "invitation_unavailable", "{case}");
             let kind = "/problems/invitation-unavailable";
             assert_eq!(answer.problem_type(), kind, "{case}");
-            assert_eq!(said(&answer), expected, "{case}: one answer for all");
+            assert_eq!(answer.problem(), expected, "{case}: one answer for all");
         }
     }
     assert_eq!(registered(&th).await, users, "no account was made");
@@ -558,14 +548,15 @@ async fn who_adds_the_members_of_a_board_asks_a_guest_to_it() {
     }
 
     // A board the user does not see, and one of another workspace, is not there.
-    let absent = said(&ask_for_a_guest_link(&th.client2, UNKNOWN_ID, None).await);
-    assert_eq!(absent.0, StatusCode::NOT_FOUND);
+    let absent = ask_for_a_guest_link(&th.client2, UNKNOWN_ID, None).await;
+    absent.check_not_found();
+    let absent = absent.problem();
     for (case, client, board_id) in [
         ("a board for the invited, to who is not", &third, &board.id),
         ("another's board for the invited", &th.client2, &hidden.id),
         ("a board of another workspace", &th.client2, &elsewhere.id),
     ] {
-        let refused = said(&ask_for_a_guest_link(client, board_id, None).await);
+        let refused = ask_for_a_guest_link(client, board_id, None).await.problem();
         assert_eq!(refused, absent, "{case}");
     }
     // Who is on the board and does not add its members is refused.
@@ -651,7 +642,7 @@ async fn a_guest_comes_in_by_a_link_onto_one_board() {
         accept(&th.client, token).await,
         accept(&visitor, token).await,
     ] {
-        assert_eq!(said(&answer), expected, "used up");
+        assert_eq!(answer.problem(), expected, "used up");
     }
     assert_eq!(uses(&th, &link).await, "1", "one use");
     th.teardown().await;
@@ -678,16 +669,21 @@ async fn links_are_listed_and_revoked_by_who_made_them_and_by_the_administrators
     // A link that is not theirs to revoke answers as one that is not there.
     let revoke =
         async |client: &Client, id: &str| client.delete(&format!("{invitations}/{id}")).await;
-    let absent = said(&revoke(&th.client2, UNKNOWN_ID).await);
-    assert_eq!(absent.0, StatusCode::NOT_FOUND);
+    let absent = revoke(&th.client2, UNKNOWN_ID).await;
+    absent.check_not_found();
+    let absent = absent.problem();
     for id in [for_members.id.as_str(), "no identifier"] {
-        assert_eq!(said(&revoke(&th.client2, id).await), absent, "{id}");
+        assert_eq!(revoke(&th.client2, id).await.problem(), absent, "{id}");
     }
     assert_eq!(listed(&th.client).await, expected, "nothing was revoked");
 
     // Their own, and any by an administrator.
     revoke(&th.client2, &theirs.id).await.check_no_content();
-    assert_eq!(said(&revoke(&th.client2, &theirs.id).await), absent, "once");
+    assert_eq!(
+        revoke(&th.client2, &theirs.id).await.problem(),
+        absent,
+        "once"
+    );
     revoke(&th.client, &another.id).await.check_no_content();
     revoke(&th.client, &for_members.id).await.check_no_content();
     assert_eq!(listed(&th.client).await, already);
@@ -708,10 +704,10 @@ async fn lets_nobody_in(th: &TestServer, token: &str) -> bool {
     if looked.status == StatusCode::OK {
         return false;
     }
-    assert_eq!(said(&looked), no_link, "looked at");
+    assert_eq!(looked.problem(), no_link, "looked at");
     // Accepting agrees, and makes no account.
     let accepted = accept_as(th, token, "nobody").await;
-    assert_eq!(said(&accepted), no_link, "accepted");
+    assert_eq!(accepted.problem(), no_link, "accepted");
     true
 }
 

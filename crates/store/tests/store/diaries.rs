@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use fvoci_model::{
     Block, BlockError, BlockPatch, BlockType, Container, ContainerError, ContainerKind,
-    ContainerRole, ContainerVisibility, DIARIES_PER_SPACE, DiaryDate, DiaryMaking,
-    ENTRIES_PER_DIARY, MonthDay, Mood, NewDiaryEntry, PublicLinkChange, new_id,
+    ContainerRole, ContainerVisibility, DIARIES_PER_SPACE, DeletedDiaryEntry, DiaryDate,
+    DiaryMaking, ENTRIES_PER_DIARY, MonthDay, Mood, NewDiaryEntry, PublicLinkChange, new_id,
 };
-use fvoci_store::{Store, StoreError, Tenant};
+use fvoci_store::{EntryMade, Store, StoreError, Tenant};
 use serde_json::json;
 use tokio::sync::Barrier;
 use tokio::task::JoinSet;
@@ -63,16 +63,32 @@ fn of_day(date: &str) -> NewDiaryEntry {
     }
 }
 
+/// Asks for the entry of the day, with nothing but the day, in a diary that is not full.
+async fn asked(
+    own: &Store,
+    diary_id: &str,
+    date: &str,
+    user_id: &str,
+) -> Result<EntryMade, StoreError> {
+    own.create_diary_entry(
+        diary_id,
+        day(date),
+        of_day(date),
+        ENTRIES_PER_DIARY,
+        user_id,
+    )
+    .await
+}
+
+/// Every entry of the diary in the trash.
+async fn trash_of(own: &Store, diary_id: &str) -> Vec<DeletedDiaryEntry> {
+    let trash = own.get_deleted_diary_entries(diary_id, None).await;
+    trash.expect("the trash is read")
+}
+
 /// Makes the entry of the day, which the diary did not have, and returns it.
 pub(crate) async fn written(own: &Store, diary_id: &str, date: &str, user_id: &str) -> Block {
-    let made = own
-        .create_diary_entry(
-            diary_id,
-            day(date),
-            of_day(date),
-            ENTRIES_PER_DIARY,
-            user_id,
-        )
+    let made = asked(own, diary_id, date, user_id)
         .await
         .expect("the entry is made");
     assert!(made.made, "{date} had no entry");
@@ -164,10 +180,7 @@ async fn an_entry_comes_back_from_the_trash_only_to_a_free_day() {
         .await
         .expect("deleted");
     assert_eq!(day_rows(&test, &diary_id).await, Vec::<String>::new());
-    let trashed = own
-        .get_deleted_diary_entries(&diary_id, None)
-        .await
-        .expect("read");
+    let trashed = trash_of(&own, &diary_id).await;
     assert_eq!(trashed.len(), 1);
     assert_eq!(
         (trashed[0].id.as_str(), trashed[0].date.as_str()),
@@ -246,14 +259,7 @@ async fn a_day_has_one_entry_when_one_comes_back_as_another_is_made() {
             let barrier = Arc::clone(&barrier);
             tokio::spawn(async move {
                 barrier.wait().await;
-                own.create_diary_entry(
-                    &diary_id,
-                    day(&date),
-                    of_day(&date),
-                    ENTRIES_PER_DIARY,
-                    &user_id,
-                )
-                .await
+                asked(&own, &diary_id, &date, &user_id).await
             })
         };
         let restored = restoring.await.expect("joined");
@@ -833,10 +839,7 @@ async fn a_diary_comes_back_from_the_trash_with_its_days() {
     assert_eq!(back.kind, ContainerKind::Diary);
     assert_eq!(day_rows(&test, &diary_id).await, before);
     // The entry that was in the trash before the diary went is still there.
-    let in_trash = own
-        .get_deleted_diary_entries(&diary_id, None)
-        .await
-        .expect("read");
+    let in_trash = trash_of(&own, &diary_id).await;
     assert_eq!(in_trash.len(), 1);
     assert_eq!(in_trash[0].id, trashed.id);
     test.teardown().await;
@@ -867,21 +870,13 @@ async fn the_days_of_a_diary_stay_in_its_space() {
     assert_eq!(entries.expect("read"), [], "the entries of another's");
     let days = ones.get_diary_days(&others_diary, None, None).await;
     assert_eq!(days.expect("read"), [], "the days of another's");
-    let made = ones
-        .create_diary_entry(
-            &others_diary,
-            day("2024-03-05"),
-            of_day("2024-03-05"),
-            ENTRIES_PER_DIARY,
-            &one,
-        )
-        .await;
+    let made = asked(&ones, &others_diary, "2024-03-05", &one).await;
     assert!(
         matches!(&made, Err(error) if error.is_not_found()),
         "an entry in another's diary: {made:?}"
     );
-    let trash = ones.get_deleted_diary_entries(&others_diary, None).await;
-    assert_eq!(trash.expect("read"), [], "the trash of another's");
+    let trash = trash_of(&ones, &others_diary).await;
+    assert_eq!(trash, [], "the trash of another's");
     assert_eq!((count(&ones).await, count(&others).await), (1, 2));
     test.teardown().await;
 }
@@ -922,10 +917,7 @@ async fn an_empty_entry_with_an_unwritten_body_doc_goes_to_trash_instead_of_bein
             .expect("delete entry"),
         "entry deleted"
     );
-    let trash = own
-        .get_deleted_diary_entries(&diary_id, None)
-        .await
-        .expect("read trash");
+    let trash = trash_of(&own, &diary_id).await;
     assert_eq!(trash.len(), 1, "unwritten body_docs entry must go to trash");
     assert_eq!(trash[0].id, entry.id);
 

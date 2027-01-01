@@ -14,6 +14,17 @@ fn to_json<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).expect("wire types serialize to JSON")
 }
 
+/// `value` is written as `want`, and `want` is read as `value`; `what` says which it is.
+#[track_caller]
+fn both_ways<T>(value: &T, want: Value, what: &str)
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    assert_eq!(to_json(value), want, "{what}");
+    let read: T = serde_json::from_value(want).expect("decodes");
+    assert_eq!(&read, value, "{what}, read back");
+}
+
 #[test]
 fn block_json_members() {
     let block = Block {
@@ -37,14 +48,10 @@ fn block_json_members() {
         "type": "comment", "title": "hello", "fields": { "a": [true], "z": 1 }, "body": null,
         "createdAt": 10, "updatedAt": 20, "containerId": "b1"
     });
-    assert_eq!(
-        to_json(&block),
+    both_ways(
+        &block,
         want,
-        "a comment never changed has no editedAt, and a live block has no deletedAt"
-    );
-    assert_eq!(
-        serde_json::from_value::<Block>(want).expect("decodes"),
-        block
+        "a comment never changed has no editedAt, and a live block has no deletedAt",
     );
     let deleted = Block {
         deleted_at: Some(25),
@@ -253,11 +260,7 @@ fn container_json_members() {
         }],
         "createdAt": 1, "updatedAt": 2
     });
-    assert_eq!(to_json(&board), want);
-    assert_eq!(
-        serde_json::from_value::<Container>(want).expect("decodes"),
-        board
-    );
+    both_ways(&board, want, "a board");
     let trashed = Container {
         deleted_at: Some(99),
         ..board
@@ -471,11 +474,7 @@ fn category_json_members() {
         "updatedAt": 2, "sortOrder": 20,
         "type": "system"
     });
-    assert_eq!(to_json(&category), want);
-    assert_eq!(
-        serde_json::from_value::<Category>(want).expect("decodes"),
-        category
-    );
+    both_ways(&category, want, "a category");
 
     let defaulted: Category = serde_json::from_value(json!({ "name": "n" })).expect("decodes");
     assert_eq!(defaulted.category_type, CategoryType::Custom);
@@ -686,11 +685,7 @@ fn subscription_json_members() {
         "blockType": "card", "blockId": "c", "userId": "u",
         "notifiedAt": 0, "createdAt": 1
     });
-    assert_eq!(to_json(&subscription), want);
-    assert_eq!(
-        serde_json::from_value::<Subscription>(want).expect("decodes"),
-        subscription
-    );
+    both_ways(&subscription, want, "a subscription");
     let cancelled = Subscription {
         deleted_at: Some(8),
         ..subscription

@@ -105,17 +105,17 @@ struct Named {
     library: library::LibraryFixtures,
 }
 
-/// The identifier of what `client` makes by a `POST` of `body` to `path`. A refusal is
-/// told with the path, the status and what was answered.
+/// The identifier of what `client` makes by a `POST` of `body` to `path`. A refusal, and
+/// an answer that is no JSON or has no `id`, is told with the path and what was answered.
 async fn made(client: &Client, path: &str, body: &Value) -> String {
     let answer = client.post(path, body).await;
-    assert!(
-        answer.status.is_success(),
-        "POST {path}: {} {}",
-        answer.status,
-        answer.text()
-    );
-    text(&answer.value(), "id")
+    let status = answer.status;
+    let said = answer.text();
+    assert!(status.is_success(), "POST {path}: {status} {said}");
+    let made: Value = serde_json::from_slice(&answer.body)
+        .unwrap_or_else(|error| panic!("POST {path} answers no JSON ({error}): {said}"));
+    assert!(made["id"].is_string(), "POST {path} answers no id: {made}");
+    text(&made, "id")
 }
 
 /// The identifier of a comment that `founder` writes on `card` of `board`.
