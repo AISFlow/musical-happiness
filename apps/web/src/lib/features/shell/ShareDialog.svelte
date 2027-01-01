@@ -5,11 +5,10 @@
   anyone who has it), and a board's intake forms (`board-share-section.ts`).
 
   Every change is sent at once through its store, which shows it and takes it
-  back when the server refuses it. The people offered to add are the
-  workspace's oldest ten until something is typed, then the ten the server
-  finds by name (D2); members are left out. The public link is read when the
-  dialog opens. The reader's own role is not changed here: that is another
-  admin's to do, so that nobody locks themselves out by a slip.
+  back when the server refuses it. People are added by a search of their own
+  (SharePeopleSearch). The public link is read when the dialog opens. The
+  reader's own role is not changed here: that is another admin's to do, so
+  that nobody locks themselves out by a slip.
 
   To an administrator of the workspace, a guest among the members is marked
   so, and is offered no admin role (`guest_role_limit`). A reader who is no
@@ -25,7 +24,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
-  import UserPlusIcon from '@lucide/svelte/icons/user-plus';
   import XIcon from '@lucide/svelte/icons/x';
 
   import Avatar from '$lib/components/avatar/Avatar.svelte';
@@ -35,23 +33,20 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
-  import { userDisplayName } from '$lib/logic/users.ts';
-  import { isOwnSpace, type ContainerRole, type User } from '$lib/state/backend.ts';
+  import { isOwnSpace, type ContainerRole } from '$lib/state/backend.ts';
   import type { Shareable } from '$lib/state/member-writes.ts';
   import { administers, isGuest, peopleOf } from '$lib/state/people.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
-  import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
-  import { Input } from '$lib/ui/input/index.js';
   import { Switch } from '$lib/ui/switch/index.js';
 
   import ContainerTeams from './ContainerTeams.svelte';
   import GuestInvite from './GuestInvite.svelte';
   import { boardShareAccess, boardShareSection } from './board-share-section.ts';
-  import { invitesPeople, peopleOpener } from './people-opener.svelte.ts';
   import { ROLE_ORDER, roleOfMember } from './share-logic.ts';
   import { shareWords } from './share-words.ts';
   import PublicSiteSettingsSection from './PublicSiteSettingsSection.svelte';
+  import SharePeopleSearch from './SharePeopleSearch.svelte';
   import SharePublicLink from './SharePublicLink.svelte';
   import { shownSpaceName } from './space-names.ts';
 
@@ -148,31 +143,8 @@
   /** The role a person is added with: what joining gives on an open board, an editor otherwise. */
   const addedRole = $derived<ContainerRole>(isOpen ? minimumRole : 'editor');
 
-  // ------------------------------------------------------- adding people
-
-  let query = $state('');
-  let found = $state.raw<User[]>([]);
-  /** Readings of `found` begun: the latest is the one that counts. */
-  let searches = 0;
-
+  /** The search for people to add (SharePeopleSearch). */
   let searchField = $state<HTMLInputElement | null>(null);
-
-  const candidates = $derived(
-    (query.trim() === '' ? workspace.workspaceUsers : found).filter(
-      (user) => !shareable.members.some((member) => member.userId === user.id && !member.synthetic),
-    ),
-  );
-
-  async function search(text: string): Promise<void> {
-    searches += 1;
-    const reading = searches;
-    if (text.trim() === '') {
-      found = [];
-      return;
-    }
-    const answer = await workspace.searchUsers(text.trim());
-    if (reading === searches) found = answer;
-  }
 
   let openVersion = $state(0);
   let membersHeading = $state<HTMLElement | null>(null);
@@ -185,22 +157,15 @@
     membersHeading.scrollIntoView({ block: 'start' });
   }
 
-  /** Each time the dialog opens (its content is made): a fresh search, the link read anew. */
+  /** Each time the dialog opens (its content is made): the link and the guests read anew. */
   function opened(): void {
     untrack(() => {
-      query = '';
-      found = [];
       if (!membersOnly) openVersion += 1;
       void readGuests();
     });
   }
 
   /** The row that held the focus goes away: the focus goes to the search. */
-  async function addMember(user: User): Promise<void> {
-    searchField?.focus();
-    await shareable.addMember(user.id, addedRole);
-  }
-
   async function removeMember(userId: string): Promise<void> {
     searchField?.focus();
     await shareable.removeMember(userId);
@@ -218,15 +183,6 @@
     if (!open) return;
     return () => (removeAsked = false);
   });
-
-  /** The shell's opener of the people dialog: nobody found may be invited to the workspace. */
-  const opener = peopleOpener();
-  const invites = $derived(opener !== undefined && invitesPeople(workspace));
-
-  function inviteSomebody(): void {
-    open = false;
-    if (opener) opener.open = true;
-  }
 </script>
 
 <Dialog.Root bind:open>
@@ -400,56 +356,16 @@
           </ul>
 
           {#if !readOnly}
-            <Input
-              bind:ref={searchField}
-              type="search"
-              bind:value={query}
-              oninput={() => void search(query)}
-              autocomplete="off"
-              aria-label={m['ShareBoard.searchPlaceholder']()}
-              placeholder={m['ShareBoard.searchPlaceholder']()}
-              data-testid="share-search"
-              class="roomy:h-touch roomy:text-base"
+            <SharePeopleSearch
+              {workspace}
+              {shareable}
+              {workspaceName}
+              role={addedRole}
+              bind:field={searchField}
+              onInvite={() => {
+                open = false;
+              }}
             />
-            {#if candidates.length > 0}
-              <ul class="grid grid-cols-1 gap-1" data-testid="share-candidates">
-                {#each candidates as user (user.id)}
-                  {@const name = userDisplayName(user)}
-                  <li class="flex min-h-8 items-center gap-2 roomy:min-h-touch">
-                    <Avatar {name} colorKey={user.id} locale={workspace.locale} decorative />
-                    <span class="min-w-0 flex-1 truncate">{name}</span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      class="roomy:min-h-touch"
-                      aria-label={m.share_add({ name })}
-                      onclick={() => void addMember(user)}
-                    >
-                      <UserPlusIcon aria-hidden="true" />
-                      {m.share_add_short()}
-                    </Button>
-                  </li>
-                {/each}
-              </ul>
-            {/if}
-            <!-- In the page from the start: a live region that appears with its words is often not read. -->
-            <p class="text-muted-foreground empty:hidden" role="status">
-              {candidates.length === 0 && query.trim() !== ''
-                ? m.share_nobody_found({ workspace: workspaceName })
-                : ''}
-            </p>
-            {#if invites && candidates.length === 0 && query.trim() !== ''}
-              <Button
-                variant="outline"
-                class="justify-self-start roomy:min-h-touch"
-                aria-haspopup="dialog"
-                data-testid="share-invite-member"
-                onclick={inviteSomebody}
-              >
-                <UserPlusIcon aria-hidden="true" />
-                {m.share_invite_member()}
-              </Button>
-            {/if}
           {/if}
         </section>
       {/if}

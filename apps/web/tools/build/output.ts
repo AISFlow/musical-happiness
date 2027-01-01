@@ -5,7 +5,8 @@
  * name carries a content hash, and it sends `<file>.br`, `<file>.zst` or
  * `<file>.gz` instead of `<file>` when one lies next to it and the client
  * accepts the encoding. `checkHashedNames` fails the build when a file would
- * miss the first rule, `precompress` writes the files for the second.
+ * miss the first rule, `precompress` writes the files for the second, and
+ * holds the stylesheet every page loads first to its size.
  */
 import { existsSync } from 'node:fs';
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
@@ -18,7 +19,10 @@ import type { Plugin } from 'vite';
 
 import { testCpus } from '../test-cpus.ts';
 
+import { BOOT_CSS_MAX_BYTES, bootStylesheet } from './boot-stylesheet.ts';
 import { ENCODINGS, type Encoding } from './encodings.ts';
+
+export { BOOT_CSS_MAX_BYTES, bootStylesheet } from './boot-stylesheet.ts';
 
 const brotli = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
@@ -88,14 +92,9 @@ const COMPRESSED = new Set<string>(ENCODINGS.map((encoding) => encoding.extensio
 const isCompressedForm = (file: string): boolean => COMPRESSED.has(path.extname(file));
 
 async function walk(directory: string): Promise<string[]> {
-  const entries = await readdir(directory, { withFileTypes: true });
-  const files: string[] = [];
-  for (const entry of entries) {
-    const full = path.join(directory, entry.name);
-    if (entry.isDirectory()) files.push(...(await walk(full)));
-    else if (entry.isFile()) files.push(full);
-  }
-  return files.sort();
+  const entries = await readdir(directory, { recursive: true, withFileTypes: true });
+  const files = entries.filter((entry) => entry.isFile());
+  return files.map((file) => path.join(file.parentPath, file.name)).sort();
 }
 
 function outputDirectory(plugin: {
@@ -357,30 +356,34 @@ export function missingStylesheetEncodings(
 /**
  * Writes the compressed forms of the files under `static/` (see
  * `precompressDirectory`), and fails the build if any `src/` JS chunk or any
- * stylesheet was too small to produce all three compressed forms.
+ * stylesheet was too small to produce all three compressed forms, or if the
+ * boot stylesheet is past its size (see `bootStylesheet`).
  *
  * `index.html` is left alone: the server fills the base URL into it on every
  * request and never sends a file from disk for it.
  */
 export function precompress(): Plugin {
-  const chunks: AppChunkRecord[] = [];
+  let chunks: AppChunkRecord[] = [];
+  let wrote = false;
   return {
     name: 'fvoci:precompress',
     apply: 'build',
     generateBundle(_options, bundle) {
-      chunks.length = 0;
-      for (const item of Object.values(bundle)) {
-        if (item.type === 'chunk') {
-          chunks.push({ fileName: item.fileName, moduleIds: item.moduleIds });
-        }
-      }
+      chunks = Object.values(bundle).flatMap((item) =>
+        item.type === 'chunk' ? [{ fileName: item.fileName, moduleIds: item.moduleIds }] : [],
+      );
+    },
+    writeBundle() {
+      wrote = true;
     },
     async closeBundle() {
+      // This hook also runs after a build that failed, and an error here would be told in place
+      // of that one. What is in the folder then is the public files, or an older build.
+      if (!wrote) return;
+      wrote = false;
       const started = performance.now();
       const outDir = outputDirectory(this);
       const staticDirectory = path.join(outDir, 'static');
-      // As above: nothing to do after a build that wrote nothing.
-      if (!existsSync(staticDirectory)) return;
       const emitted = new Set(await walk(staticDirectory));
       const written = new Set(await precompressDirectory(staticDirectory));
       const extensions = ENCODINGS.map((encoding) => encoding.extension).join('/');
@@ -388,7 +391,8 @@ export function precompress(): Plugin {
         `precompress: wrote ${written.size} ${extensions} files in ${Math.round(performance.now() - started)} ms`,
       );
       const srcDirectory = path.resolve(this.environment.config.root, 'src');
-      const problems: string[] = [];
+      const { bytes, problems } = await bootStylesheet(staticDirectory);
+      this.info(`boot CSS: ${bytes} of ${BOOT_CSS_MAX_BYTES} bytes`);
       const chunksBare = missingAppChunkEncodings(chunks, srcDirectory, outDir, emitted, written);
       if (chunksBare.length > 0) {
         problems.push(
@@ -423,11 +427,8 @@ export async function outputSizes(directory: string): Promise<FileSizes[]> {
     for (const { name, extension } of ENCODINGS) {
       if (files.includes(file + extension)) compressed[name] = (await stat(file + extension)).size;
     }
-    sizes.push({
-      file: path.relative(directory, file),
-      bytes: (await stat(file)).size,
-      compressed,
-    });
+    const { size: bytes } = await stat(file);
+    sizes.push({ file: path.relative(directory, file), bytes, compressed });
   }
   return sizes;
 }

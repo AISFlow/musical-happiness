@@ -24,11 +24,12 @@
  * which document is held, and one of the same `epoch` goes on: the server
  * sends its state vector and what the reader lacks, or the whole, and what
  * it lacks of the reader's goes to it.
- * Whenever a document is dropped with changes of the reader the server never
- * took, that is said (`discarded`).
+ *
+ * The documents and the changes on their way are parts of their own
+ * (`doc-room-documents.ts`, `doc-room-outgoing.ts`).
  */
 
-import { packFitting, SYNC_STEP_1, SYNC_STEP_2, SYNC_UPDATE } from './doc-frame.ts';
+import { SYNC_STEP_2, SYNC_UPDATE } from './doc-frame.ts';
 import {
   ANSWER_WAIT,
   FINAL,
@@ -40,6 +41,8 @@ import {
   ROOM_LIMITS,
   type RoomLimits,
 } from './doc-room-waits.ts';
+import { HeldDocument, IncomingDocument, type ArrivedDocument } from './doc-room-documents.ts';
+import { OutgoingChanges } from './doc-room-outgoing.ts';
 import type {
   DocMode,
   RoomEffect,
@@ -61,44 +64,25 @@ export {
 } from './doc-room-waits.ts';
 
 export class DocRoom {
-  readonly #merge: (updates: Uint8Array[]) => Uint8Array;
-  readonly #limits: RoomLimits;
+  readonly #held = new HeldDocument();
+  readonly #incoming = new IncomingDocument();
+  readonly #outgoing: OutgoingChanges;
   #up = false;
   #phase: RoomPhase = 'offline';
   #mode: DocMode = 'read';
   #reason: string | undefined;
   /** The room's number on this connection, while it has one. */
   #doc: number | undefined;
-  /** The epoch of the document held. */
-  #epoch: number | undefined;
-  /** The next frames of the room are the document of this epoch: the whole, or the server's state vector and what the one held lacks. */
-  #expect: number | undefined;
-  /** The server's state vector, sent before what the document held lacks. */
-  #theirs: Uint8Array | undefined;
-  /** A whole document of the epoch held is merged into it; otherwise it takes its place. */
-  #keep = true;
-  /** Why the document held is not kept. */
-  #why = '';
   /** A refusal as out of step waits for its `docReset`. */
   #waiting = false;
-  /** Changes not yet put into a frame, frames not yet sent, frames not yet answered. */
-  #buffer: Uint8Array[] = [];
-  #outbox: Uint8Array[] = [];
-  #unacked = 0;
-  #pending = false;
-  /** A document read only was changed here (the editor's own repair): it is not the server's any more. */
-  #tainted = false;
   #tries = 0;
   #retrying = false;
   /** A `joinDoc` is on its way: another is not sent until it is answered. */
   #joinSent = false;
-  /** Answers still to come for frames given up while the room's number stayed: they are about nothing now. */
-  #stale = 0;
   #effects: RoomEffect[] = [];
 
   constructor(merge: (updates: Uint8Array[]) => Uint8Array, limits: RoomLimits = ROOM_LIMITS) {
-    this.#merge = merge;
-    this.#limits = limits;
+    this.#outgoing = new OutgoingChanges(merge, limits);
   }
 
   get status(): RoomStatus {
@@ -106,9 +90,9 @@ export class DocRoom {
       phase: this.#phase,
       mode: this.#mode,
       reason: this.#reason,
-      held: this.#epoch !== undefined,
+      held: this.#held.epoch !== undefined,
       writable: this.#phase === 'joined' && this.#mode === 'write' && !this.#waiting,
-      pending: this.#pending,
+      pending: this.#held.pending,
       retrying: this.#retrying,
     };
   }
@@ -140,7 +124,7 @@ export class DocRoom {
       case 'carets': {
         const { doc, epoch, update } = event.carets;
         // Of the document held, in the room this is in; not while another document is on its way.
-        if (doc === this.#doc && epoch === this.#epoch && this.#expect === undefined) {
+        if (doc === this.#doc && epoch === this.#held.epoch && this.#incoming.epoch === undefined) {
           this.#effects.push({ type: 'carets', update });
         }
         break;
@@ -184,11 +168,11 @@ export class DocRoom {
     if (!this.#up || this.#joinSent) return;
     this.#cancel('retry');
     this.#retrying = false;
-    this.#expect = undefined;
-    this.#phase = this.#epoch === undefined ? 'joining' : 'receiving';
+    this.#incoming.expect(undefined);
+    this.#phase = this.#held.epoch === undefined ? 'joining' : 'receiving';
     this.#joinSent = true;
     // A document held and kept is named: the server sends what it lacks, not the whole.
-    const held = this.#keep ? this.#epoch : undefined;
+    const held = this.#held.keep ? this.#held.epoch : undefined;
     this.#effects.push({ type: 'join', held });
     this.#effects.push({ type: 'timer', timer: 'answer', wait: ANSWER_WAIT });
   }
@@ -202,7 +186,7 @@ export class DocRoom {
   /** The reader's caret goes to the room when they write in it: who reads shows none. */
   #tell(update: Uint8Array): void {
     const doc = this.#doc;
-    const epoch = this.#epoch;
+    const epoch = this.#held.epoch;
     if (this.#phase !== 'joined' || this.#mode !== 'write') return;
     if (doc === undefined || epoch === undefined) return;
     this.#effects.push({ type: 'tell', carets: { doc, epoch, update } });
@@ -212,40 +196,38 @@ export class DocRoom {
   #leaveRoom(): void {
     if (this.#doc !== undefined) this.#effects.push({ type: 'unseen' });
     this.#doc = undefined;
-    this.#stale = 0;
-    this.#expect = undefined;
-    this.#theirs = undefined;
+    this.#incoming.expect(undefined);
     this.#waiting = false;
     this.#cancel('reset');
-    this.#unqueue();
+    this.#outgoing.forget();
+    this.#cancel('flush');
   }
 
   #unqueue(): void {
-    this.#buffer = [];
-    this.#outbox = [];
-    // In the same room, the answers to what was sent still come: they are not about what is sent next.
-    if (this.#doc !== undefined) this.#stale += this.#unacked;
-    this.#unacked = 0;
+    this.#outgoing.giveUp();
     this.#cancel('flush');
   }
 
   /** Joins again for the server's document, dropping the one held: what it had of the reader's is lost for `why`. */
   #rejoin(why: string): void {
     this.#leaveRoom();
-    this.#keep = false;
-    this.#why = why;
+    this.#held.giveWay(why);
     if (this.#up) this.#join();
   }
 
-  /** Not in the room, for `reason`: for good, or until the next try. */
+  /** Not in the room, for `reason`: for good, until the next try, or for the pace of the frames. */
   #out(reason: string): void {
+    if (PACE.has(reason)) {
+      this.#paced();
+      return;
+    }
     this.#leaveRoom();
     this.#phase = 'out';
     this.#reason = reason;
     if (FINAL.has(reason)) {
       this.#cancel('retry');
       this.#retrying = false;
-      this.#drop(reason);
+      this.#effects.push(...this.#held.drop(reason));
       return;
     }
     const wait = RETRY_WAITS[Math.min(this.#tries, RETRY_WAITS.length - 1)] ?? 30_000;
@@ -254,55 +236,40 @@ export class DocRoom {
     this.#effects.push({ type: 'timer', timer: 'retry', wait });
   }
 
-  /** Lets go of the document held, saying so when changes of the reader go with it. */
-  #drop(why: string): void {
-    if (this.#epoch === undefined) return;
-    if (this.#pending) this.#effects.push({ type: 'discarded', why });
-    this.#pending = false;
-    this.#tainted = false;
-    this.#epoch = undefined;
-    this.#keep = true;
-    this.#effects.push({ type: 'drop' });
-  }
-
   #message(message: RoomMessage): void {
     if (message.type === 'docJoined') {
       this.#answered();
       this.#leaveRoom();
       this.#doc = message.doc;
       this.#mode = message.mode;
-      this.#expect = message.epoch;
+      this.#incoming.expect(message.epoch);
       this.#tries = 0;
       // Nothing is written until the whole document has come.
-      if (this.#epoch !== undefined) this.#phase = 'receiving';
+      if (this.#held.epoch !== undefined) this.#phase = 'receiving';
       return;
     }
     if (message.type === 'docRefused') {
       this.#answered();
       // Still held: an answer to the try of a room that is out, or to joining again.
-      if (PACE.has(message.reason)) this.#paced();
-      else this.#out(message.reason);
+      this.#out(message.reason);
       return;
     }
     // Of a room this is no longer in, or never was.
     if (message.doc !== this.#doc) return;
     switch (message.type) {
       case 'docAck':
-        if (this.#answersDropped(message.epoch)) return;
-        this.#unacked = Math.max(0, this.#unacked - 1);
-        this.#settled();
-        break;
       case 'docNack':
         if (this.#answersDropped(message.epoch)) return;
         // Answered: whatever is given up next does not wait for this answer.
-        this.#unacked = Math.max(0, this.#unacked - 1);
-        this.#refused(message.reason);
+        this.#outgoing.answered();
+        if (message.type === 'docNack') this.#refused(message.reason);
+        else this.#settled();
         break;
       case 'docModeChanged':
-        if (message.mode === 'write' && this.#mode === 'read' && this.#tainted) {
+        if (message.mode === 'write' && this.#mode === 'read' && this.#held.tainted) {
           this.#mode = 'write';
           this.#rejoin('');
-        } else if (message.mode === 'read' && this.#buffer.length + this.#outbox.length > 0) {
+        } else if (message.mode === 'read' && this.#outgoing.waiting) {
           // What was gathered and not sent cannot go any more: it is the reader's document alone.
           this.#mode = 'read';
           this.#rejoin('document_read_only');
@@ -310,21 +277,18 @@ export class DocRoom {
         break;
       case 'docReset':
         this.#cancel('reset');
-        this.#theirs = undefined;
-        this.#expect = message.epoch;
-        if (message.epoch !== this.#epoch) {
-          this.#unqueue();
+        this.#incoming.expect(message.epoch);
+        if (message.epoch !== this.#held.epoch) {
           // What is still to be answered is of the old epoch, and is told apart by it.
-          this.#stale = 0;
-          this.#keep = false;
-          this.#why = 'document_reset';
+          this.#outgoing.forget();
+          this.#cancel('flush');
+          this.#held.giveWay('document_reset');
           this.#waiting = false;
           this.#phase = 'receiving';
         }
         break;
       case 'docLeft':
-        if (PACE.has(message.reason)) this.#paced();
-        else this.#out(message.reason);
+        this.#out(message.reason);
         break;
     }
   }
@@ -337,19 +301,15 @@ export class DocRoom {
    */
   #answersDropped(epoch: number): boolean {
     // Of another document: told apart by its epoch alone.
-    if (epoch !== this.#epoch) return true;
-    if (this.#stale > 0) {
-      this.#stale -= 1;
-      return true;
-    }
-    if (this.#waiting) return true;
-    return this.#expect !== undefined && this.#expect !== this.#epoch;
+    if (epoch !== this.#held.epoch) return true;
+    if (this.#outgoing.takeStale() || this.#waiting) return true;
+    return this.#incoming.epoch !== undefined && this.#incoming.epoch !== this.#held.epoch;
   }
 
   /** Put out, or kept out, for the pace of the frames: joined again after a pause, as it was left. */
   #paced(): void {
     this.#leaveRoom();
-    this.#phase = this.#epoch === undefined ? 'joining' : 'receiving';
+    this.#phase = this.#held.epoch === undefined ? 'joining' : 'receiving';
     this.#effects.push({ type: 'timer', timer: 'retry', wait: PACE_WAIT });
   }
 
@@ -362,9 +322,7 @@ export class DocRoom {
       this.#effects.push({ type: 'timer', timer: 'reset', wait: RESET_WAIT });
     } else if (reason === 'document_unavailable') {
       // Nothing is wrong with the change: it is offered again once let in.
-      this.#leaveRoom();
-      this.#phase = 'receiving';
-      this.#effects.push({ type: 'timer', timer: 'retry', wait: PACE_WAIT });
+      this.#paced();
     } else {
       if (reason === 'document_read_only') this.#mode = 'read';
       this.#rejoin(reason);
@@ -373,50 +331,39 @@ export class DocRoom {
 
   #frame(frame: RoomFrame): void {
     if (frame.doc !== this.#doc) return;
-    if (this.#expect !== undefined) {
-      // Of the document before: the new one comes in the first frames of its epoch.
-      if (frame.epoch !== this.#expect) return;
-      // The server's state vector first: what follows is what the document held lacks.
-      if (frame.sync === SYNC_STEP_1) this.#theirs = frame.payload;
-      else if (frame.sync === SYNC_STEP_2) this.#whole(frame.payload, frame.epoch);
+    if (this.#incoming.epoch !== undefined) {
+      const arrived = this.#incoming.take(frame);
+      if (arrived) this.#whole(arrived, frame.epoch);
       return;
     }
-    if (frame.epoch !== this.#epoch) return;
+    if (frame.epoch !== this.#held.epoch) return;
     if (frame.sync === SYNC_STEP_2 || frame.sync === SYNC_UPDATE) {
       this.#effects.push({ type: 'apply', update: frame.payload });
     }
   }
 
-  #whole(update: Uint8Array, epoch: number): void {
-    this.#expect = undefined;
+  #whole({ update, theirs }: ArrivedDocument, epoch: number): void {
     const resumed = this.#waiting;
     this.#waiting = false;
-    const theirs = this.#theirs;
-    this.#theirs = undefined;
-    if (theirs && !(this.#epoch === epoch && this.#keep)) {
+    if (theirs && !(this.#held.epoch === epoch && this.#held.keep)) {
       // What a document no longer kept lacks is no document: the whole is asked for.
-      this.#rejoin(this.#why);
+      this.#rejoin(this.#held.why);
       return;
     }
-    if (this.#epoch === epoch && this.#keep) {
+    if (this.#held.epoch === epoch && this.#held.keep) {
       this.#effects.push({ type: 'apply', update });
       // The same document: what the server lacks of the reader's changes goes to it again,
       // by its state vector if it sent one, else by the whole it sent.
-      if (this.#pending && (this.#phase !== 'joined' || resumed)) {
+      if (this.#held.pending && (this.#phase !== 'joined' || resumed)) {
         this.#unqueue();
         this.#effects.push(theirs ? { type: 'answer', theirs } : { type: 'offer', have: update });
       }
     } else {
-      if (this.#pending)
-        this.#effects.push({ type: 'discarded', why: this.#why || 'document_reset' });
-      this.#pending = false;
-      this.#tainted = false;
+      this.#effects.push(...this.#held.lose(this.#held.why || 'document_reset'));
       this.#unqueue();
-      this.#epoch = epoch;
       this.#effects.push({ type: 'fresh', update });
     }
-    this.#keep = true;
-    this.#why = '';
+    this.#held.received(epoch);
     this.#reason = undefined;
     this.#phase = 'joined';
   }
@@ -433,28 +380,26 @@ export class DocRoom {
   }
 
   #local(update: Uint8Array): void {
-    if (this.#epoch === undefined) return;
+    if (this.#held.epoch === undefined) return;
     if (this.#phase === 'joined' && !this.#waiting) {
       if (this.#mode === 'write') this.#queue(update);
-      else this.#tainted = true;
+      else this.#held.tainted = true;
       return;
     }
     // Written while nothing can be sent: it goes with the rest when the room is joined again.
-    this.#pending = true;
+    this.#held.pending = true;
   }
 
   #queue(update: Uint8Array): void {
-    const first = this.#buffer.length === 0 && this.#outbox.length === 0;
-    this.#buffer.push(update);
-    this.#pending = true;
+    const first = !this.#outgoing.waiting;
+    this.#outgoing.add(update);
+    this.#held.pending = true;
     if (first) this.#effects.push({ type: 'timer', timer: 'flush', wait: FLUSH_WAIT });
   }
 
   #settled(): void {
     if (this.#phase !== 'joined' || this.#waiting) return;
-    if (this.#unacked === 0 && this.#buffer.length === 0 && this.#outbox.length === 0) {
-      this.#pending = false;
-    }
+    if (this.#outgoing.done) this.#held.pending = false;
   }
 
   #timer(timer: RoomTimer): void {
@@ -472,25 +417,16 @@ export class DocRoom {
   /** Puts what was gathered into frames and sends the next one; with `all`, every one. */
   #flush(all: boolean): void {
     const doc = this.#doc;
-    const epoch = this.#epoch;
+    const epoch = this.#held.epoch;
     if (this.#phase !== 'joined' || this.#mode !== 'write' || this.#waiting) return;
     if (doc === undefined || epoch === undefined) return;
-    // One change larger than the server takes cannot stay in the document; what was
-    // written before it goes first.
-    const packed = packFitting(this.#buffer, this.#limits.updateBytes, this.#merge);
-    const tooLarge = packed.tooLarge;
-    this.#outbox.push(...packed.payloads);
-    this.#buffer = [];
-    for (let payload = this.#outbox.shift(); payload; payload = this.#outbox.shift()) {
+    const { payloads, tooLarge } = this.#outgoing.take(all);
+    for (const payload of payloads) {
       this.#effects.push({ type: 'send', frame: { doc, epoch, sync: SYNC_UPDATE, payload } });
-      this.#unacked += 1;
-      if (!all && !tooLarge) break;
     }
-    if (tooLarge) {
-      this.#rejoin('update_too_large');
-      return;
-    }
-    if (this.#outbox.length > 0) {
+    // One change larger than the server takes cannot stay in the document.
+    if (tooLarge) this.#rejoin('update_too_large');
+    else if (this.#outgoing.waiting) {
       this.#effects.push({ type: 'timer', timer: 'flush', wait: FLUSH_WAIT });
     }
   }

@@ -217,6 +217,7 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/render-table.ts',
         'src/lib/editor/render.ts',
         'src/lib/editor/review-marks.css',
+        'src/lib/editor/safe-svg-style.ts',
         'src/lib/editor/safe-svg.ts',
         'src/lib/editor/schema-rules.ts',
         'src/lib/editor/schema.ts',
@@ -345,8 +346,11 @@ describe('what the read-only view is made of', () => {
     // One call, into a document of its own.
     expect(source.match(/parseFromString\(/g)).toHaveLength(1);
     expect(source).toContain("new DOMParser().parseFromString(markup, 'text/html')");
-    // It imports nothing: what it builds comes from its own lists.
-    expect(specifiersOf(source)).toEqual([]);
+    // It imports the lists of its styles and nothing else, and they import nothing: what it
+    // builds comes from its own lists.
+    expect(specifiersOf(source)).toEqual(['./safe-svg-style.ts']);
+    const styles = path.join(ROOT, 'src/lib/editor/safe-svg-style.ts');
+    expect(specifiersOf(readFileSync(styles, 'utf8'))).toEqual([]);
   });
 
   it('keeps the editor, too, from turning the libraries’ strings into elements', () => {

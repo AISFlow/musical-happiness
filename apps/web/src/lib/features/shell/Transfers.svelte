@@ -26,7 +26,9 @@
 
   import TransferAsk from './TransferAsk.svelte';
   import TransferCard from './TransferCard.svelte';
+  import { graphSummaryLift } from './graph-summary-lift.svelte.ts';
   import { transferSaying, underWay, uploadsLabel } from './transfer-words.ts';
+  import { holding } from './transfers-holding.ts';
 
   let { workspace }: { workspace: Workspace } = $props();
 
@@ -50,52 +52,8 @@
     shown.length > 0 &&
       shown.every((one) => one.finished && !one.failure && !one.unanswered && !one.note),
   );
-  /** Pixels needed to clear Knowledge Graph's bottom summary on narrow viewports. */
-  let graphSummaryLift = $state(0);
-
-  $effect(() => {
-    if (shown.length === 0 || wide.current) {
-      graphSummaryLift = 0;
-      return;
-    }
-    let observed: HTMLElement | null = null;
-    let resize: ResizeObserver | undefined;
-    const measure = (): void => {
-      const summary = document.querySelector<HTMLElement>("[data-testid='graph-summary']");
-      if (summary !== observed) {
-        if (observed) resize?.unobserve(observed);
-        observed = summary;
-        if (observed) resize?.observe(observed);
-      }
-      if (!summary) {
-        graphSummaryLift = 0;
-        return;
-      }
-      const rect = summary.getBoundingClientRect();
-      const height = Math.ceil(rect.height || summary.offsetHeight);
-      const clearance =
-        height > 0 && rect.top > 0 && rect.bottom > 0 && rect.bottom <= window.innerHeight
-          ? Math.ceil(window.innerHeight - rect.top)
-          : height;
-      graphSummaryLift = height > 0 ? Math.max(height, clearance) : 0;
-    };
-    if (typeof ResizeObserver !== 'undefined') resize = new ResizeObserver(measure);
-    measure();
-    const stopResize = on(window, 'resize', measure);
-    const mutations = new MutationObserver(measure);
-    mutations.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['data-open', 'data-testid'],
-    });
-    return () => {
-      stopResize();
-      mutations.disconnect();
-      resize?.disconnect();
-      graphSummaryLift = 0;
-    };
-  });
+  /** Clears Knowledge Graph's bottom summary on narrow viewports. */
+  const lift = graphSummaryLift(() => shown.length > 0 && !wide.current);
 
   /** The transfer, or the group of uploads, the reader is asked about giving up. */
   let asking = $state<number | 'group'>();
@@ -257,39 +215,6 @@
       for (const stop of stops) stop();
     };
   };
-
-  /**
-   * The finished stay while a mouse is over the stack or the focus in it (asked
-   * when one would go: a focused button that goes takes no event with it), and
-   * their whole moment once it leaves. A finger's touch rests nowhere.
-   */
-  const holding: Attachment<HTMLElement> = (element) => {
-    const { transfers } = workspace;
-    let over = false;
-    const stopHolding = transfers.holdWhile(
-      () => over || element.contains(element.ownerDocument.activeElement),
-    );
-    const stops = [
-      // A press here is no press outside an open dialog: Bits UI lets a stopped one be.
-      on(element, 'pointerdown', (event) => {
-        event.stopPropagation();
-      }),
-      on(element, 'pointerenter', (event) => {
-        over = event.pointerType === 'mouse';
-      }),
-      on(element, 'pointerleave', () => {
-        over = false;
-        transfers.restart();
-      }),
-      on(element, 'focusout', (event) => {
-        if (!element.contains(event.relatedTarget as Node | null)) transfers.restart();
-      }),
-    ];
-    return () => {
-      for (const stop of stops) stop();
-      stopHolding();
-    };
-  };
 </script>
 
 <svelte:window onkeydown={reach} />
@@ -319,7 +244,7 @@
     bind:this={stack}
     aria-label={m.shell_transfers_label()}
     class="pointer-events-none fixed right-[calc(0.75rem+var(--safe-right))] bottom-[calc(var(--transfers-lift)+var(--safe-bottom)+var(--keyboard))] left-[calc(0.75rem+var(--safe-left))] data-writing:max-sm:hidden sm:right-[calc(1rem+var(--safe-right))] sm:left-auto sm:w-[22rem]"
-    style:--graph-summary-lift={graphSummaryLift > 0 ? `${String(graphSummaryLift)}px` : undefined}
+    style:--graph-summary-lift={lift.px > 0 ? `${String(lift.px)}px` : undefined}
     data-testid="transfers"
     data-transfers
     data-print-hide
@@ -331,7 +256,7 @@
       if (!document.hasFocus()) return;
       if (!stack?.contains(event.relatedTarget as Node | null)) reached = false;
     }}
-    {@attach holding}
+    {@attach holding(workspace.transfers)}
     {@attach ownFocus}
   >
     <ul
