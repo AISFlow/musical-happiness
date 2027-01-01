@@ -78,6 +78,56 @@ function xmlParagraph(value: string, attrs?: Record<string, unknown>): Y.XmlElem
   return element;
 }
 
+/** A shared document that holds `blocks`, put there by another in the room. */
+function sharedWith(...blocks: Y.XmlElement[]): Y.Doc {
+  const shared = new Y.Doc();
+  fromRoom(shared, (fragment) => {
+    fragment.insert(0, blocks);
+  });
+  return shared;
+}
+
+/** Sets or lifts marks on the whole text of a paragraph of `shared`, as another in the room does. */
+function markFromRoom(
+  shared: Y.Doc,
+  paragraph: number,
+  marks: Record<string, object | null>,
+): void {
+  fromRoom(shared, (fragment) => {
+    const text = (fragment.get(paragraph) as Y.XmlElement).get(0) as Y.XmlText;
+    text.format(0, text.length, marks);
+  });
+}
+
+/** The body editor over `shared`, and what it calls once the body fits its schema again. */
+function bodyOver(shared: Y.Doc, more: { canWrite?: boolean } = {}) {
+  const onFitsAgain = vi.fn();
+  const { container, unmount } = render(BodyEditor, {
+    doc: null,
+    collab: shared,
+    onFitsAgain,
+    ...more,
+  });
+  return { container, unmount, onFitsAgain, editor: editorIn(container) };
+}
+
+/** Waits until the editor no longer lets its reader write; `about` names the case in a failure. */
+const untilBlocked = (editor: Editor, about?: string) =>
+  vi.waitFor(() => {
+    expect(editor.isEditable, about).toBe(false);
+  });
+
+/** Waits until the editor has said that the body fits again. */
+const untilFits = (onFitsAgain: () => void, about?: string) =>
+  vi.waitFor(() => {
+    expect(onFitsAgain, about).toHaveBeenCalled();
+  });
+
+/** The check of what a transaction changed, for the assertion that says what it throws. */
+const checking = (tr: Transaction) => (): void => {
+  checkChangedContent(tr);
+};
+
 function typeAtEnd(editor: Editor, value: string): void {
   const end = Selection.atEnd(editor.state.doc);
   editor.view.dispatch(editor.state.tr.setSelection(end).insertText(value, end.from));
@@ -115,11 +165,7 @@ class CustomDocStep extends Step {
 
 describe('CheckedCollaboration incremental check scope', () => {
   it('checks the whole document once on initial sync and only touched blocks on remote updates', () => {
-    const shared = new Y.Doc();
-    fromRoom(shared, (fragment) => {
-      const blocks = Array.from({ length: 20 }, (_, i) => xmlParagraph(`line ${i}`));
-      fragment.insert(0, blocks);
-    });
+    const shared = sharedWith(...Array.from({ length: 20 }, (_, i) => xmlParagraph(`line ${i}`)));
 
     const checked: string[] = [];
     const descriptor = Object.getOwnPropertyDescriptor(ProseMirrorNode.prototype, 'check');
@@ -157,10 +203,7 @@ describe('CheckedCollaboration incremental check scope', () => {
   });
 
   it('supports disableCollaboration when the error callback disables syncing', () => {
-    const shared = new Y.Doc();
-    fromRoom(shared, (fragment) => {
-      fragment.insert(0, [xmlParagraph('valid')]);
-    });
+    const shared = sharedWith(xmlParagraph('valid'));
 
     const onContentError = vi.fn(
       ({ disableCollaboration }: { disableCollaboration: () => void }) => {
@@ -170,10 +213,7 @@ describe('CheckedCollaboration incremental check scope', () => {
     const editor = checkedEditor(shared, onContentError);
 
     // Trigger a ProseMirror mark-exclusion error (`code` excludes `bold`).
-    fromRoom(shared, (fragment) => {
-      const text = (fragment.get(0) as Y.XmlElement).get(0) as Y.XmlText;
-      text.format(0, 5, { code: {}, bold: {} });
-    });
+    markFromRoom(shared, 0, { code: {}, bold: {} });
 
     expect(onContentError).toHaveBeenCalledTimes(1);
     expect(editor.storage.collaboration.isDisabled).toBe(true);
@@ -182,24 +222,12 @@ describe('CheckedCollaboration incremental check scope', () => {
 
 describe('BodyEditor collaborative schema protection', () => {
   it('catches invalid excluded marks on initial load, keeps Y.Doc intact, and recovers when mended', async () => {
-    const shared = new Y.Doc();
-    fromRoom(shared, (fragment) => {
-      // `code` excludes all other marks in schema; y-tiptap projects both onto the text node.
-      fragment.insert(0, [xmlParagraph('conflict', { code: {}, bold: {} })]);
-    });
+    // `code` excludes all other marks in schema; y-tiptap projects both onto the text node.
+    const shared = sharedWith(xmlParagraph('conflict', { code: {}, bold: {} }));
 
-    const onFitsAgain = vi.fn();
-    const { container } = render(BodyEditor, {
-      doc: null,
-      collab: shared,
-      canWrite: true,
-      onFitsAgain,
-    });
-    const editor = editorIn(container);
+    const { container, editor, onFitsAgain } = bodyOver(shared, { canWrite: true });
 
-    await vi.waitFor(() => {
-      expect(editor.isEditable).toBe(false);
-    });
+    await untilBlocked(editor);
     expect(hasInvalidContent(editor.state)).toBe(true);
     expect(mayWrite(editor.view)).toBe(false);
     expect(container.querySelector('.doc-editor-status')?.textContent.trim()).not.toBe('');
@@ -211,31 +239,16 @@ describe('BodyEditor collaborative schema protection', () => {
     expect(shared.getXmlFragment(BODY_FIELD).toJSON()).not.toContain('blocked');
 
     // Removing the conflicting mark makes the body fit again.
-    fromRoom(shared, (fragment) => {
-      const text = (fragment.get(0) as Y.XmlElement).get(0) as Y.XmlText;
-      text.format(0, text.length, { code: null });
-    });
+    markFromRoom(shared, 0, { code: null });
 
-    await vi.waitFor(() => {
-      expect(onFitsAgain).toHaveBeenCalled();
-    });
+    await untilFits(onFitsAgain);
     expect(hasInvalidContent(editor.state)).toBe(false);
   });
 
   it('catches remote excluded marks incrementally, stays blocked on unrelated edits, and recovers when fixed', async () => {
-    const shared = new Y.Doc();
-    fromRoom(shared, (fragment) => {
-      fragment.insert(0, [xmlParagraph('first'), xmlParagraph('second')]);
-    });
+    const shared = sharedWith(xmlParagraph('first'), xmlParagraph('second'));
 
-    const onFitsAgain = vi.fn();
-    const { container } = render(BodyEditor, {
-      doc: null,
-      collab: shared,
-      canWrite: true,
-      onFitsAgain,
-    });
-    const editor = editorIn(container);
+    const { editor, onFitsAgain } = bodyOver(shared, { canWrite: true });
     expect(editor.isEditable).toBe(true);
 
     // Record a local edit so undo stack is non-empty, then verify undo is blocked once invalid.
@@ -243,14 +256,9 @@ describe('BodyEditor collaborative schema protection', () => {
     expect(editor.state.doc.lastChild?.textContent).toBe('second!');
 
     // Remote update introduces conflicting marks in paragraph 0.
-    fromRoom(shared, (fragment) => {
-      const text = (fragment.get(0) as Y.XmlElement).get(0) as Y.XmlText;
-      text.format(0, 5, { code: {}, italic: {} });
-    });
+    markFromRoom(shared, 0, { code: {}, italic: {} });
 
-    await vi.waitFor(() => {
-      expect(editor.isEditable).toBe(false);
-    });
+    await untilBlocked(editor);
     expect(hasInvalidContent(editor.state)).toBe(true);
     expect(mayWrite(editor.view)).toBe(false);
     expect(onFitsAgain).not.toHaveBeenCalled();
@@ -273,14 +281,9 @@ describe('BodyEditor collaborative schema protection', () => {
     expect(shared.getXmlFragment(BODY_FIELD).toJSON()).toContain('second! more');
 
     // Fixing the conflicting mark in paragraph 0 restores validity.
-    fromRoom(shared, (fragment) => {
-      const text = (fragment.get(0) as Y.XmlElement).get(0) as Y.XmlText;
-      text.format(0, 5, { code: null });
-    });
+    markFromRoom(shared, 0, { code: null });
 
-    await vi.waitFor(() => {
-      expect(onFitsAgain).toHaveBeenCalled();
-    });
+    await untilFits(onFitsAgain);
   });
 
   it('catches remote unknown marks, invalid nested children, invalid top-level nodes, and empty shared docs', async () => {
@@ -336,49 +339,29 @@ describe('BodyEditor collaborative schema protection', () => {
     ];
 
     for (const scenario of cases) {
-      const shared = new Y.Doc();
-      fromRoom(shared, (fragment) => {
-        fragment.insert(0, [xmlParagraph('good')]);
-      });
-      const onFitsAgain = vi.fn();
-      const { container, unmount } = render(BodyEditor, {
-        doc: null,
-        collab: shared,
-        onFitsAgain,
-      });
-      const editor = editorIn(container);
+      const shared = sharedWith(xmlParagraph('good'));
+      const { editor, onFitsAgain, unmount } = bodyOver(shared);
 
       fromRoom(shared, scenario.corrupt);
-      await vi.waitFor(() => {
-        expect(editor.isEditable, scenario.name).toBe(false);
-      });
+      await untilBlocked(editor, scenario.name);
       expect(hasInvalidContent(editor.state), scenario.name).toBe(true);
       expect(onFitsAgain, scenario.name).not.toHaveBeenCalled();
 
       fromRoom(shared, scenario.repair);
-      await vi.waitFor(() => {
-        expect(onFitsAgain, scenario.name).toHaveBeenCalled();
-      });
+      await untilFits(onFitsAgain, scenario.name);
       unmount();
     }
   });
 
   it('re-checks the full document when a ySyncPlugin error clears while another schema error remains', async () => {
-    const shared = new Y.Doc();
-    fromRoom(shared, (fragment) => {
-      fragment.insert(0, [
-        xmlParagraph('bad marks', { code: {}, bold: {} }),
-        new Y.XmlElement('futureNode'),
-      ]);
-    });
+    const shared = sharedWith(
+      xmlParagraph('bad marks', { code: {}, bold: {} }),
+      new Y.XmlElement('futureNode'),
+    );
 
-    const onFitsAgain = vi.fn();
-    const { container } = render(BodyEditor, { doc: null, collab: shared, onFitsAgain });
-    const editor = editorIn(container);
+    const { editor, onFitsAgain } = bodyOver(shared);
 
-    await vi.waitFor(() => {
-      expect(editor.isEditable).toBe(false);
-    });
+    await untilBlocked(editor);
 
     // Removing only `futureNode` clears ySyncPlugin's projection error, but `[code, bold]` remains!
     fromRoom(shared, (fragment) => {
@@ -388,13 +371,8 @@ describe('BodyEditor collaborative schema protection', () => {
     expect(onFitsAgain).not.toHaveBeenCalled();
 
     // Now removing `code` makes the whole document valid.
-    fromRoom(shared, (fragment) => {
-      const text = (fragment.get(0) as Y.XmlElement).get(0) as Y.XmlText;
-      text.format(0, text.length, { code: null });
-    });
-    await vi.waitFor(() => {
-      expect(onFitsAgain).toHaveBeenCalled();
-    });
+    markFromRoom(shared, 0, { code: null });
+    await untilFits(onFitsAgain);
   });
 });
 
@@ -517,24 +495,12 @@ describe('checkChangedContent ProseMirror edge cases', () => {
     );
 
     strictValidation = true;
-    expect(() => {
-      checkChangedContent(badMarkTr);
-    }).toThrow('invalid tag');
-    expect(() => {
-      checkChangedContent(badAttrTr);
-    }).toThrow('invalid align');
-    expect(() => {
-      checkChangedContent(badDocAttrTr);
-    }).toThrow('invalid doc version');
-    expect(() => {
-      checkChangedContent(protoDocAttrTr);
-    }).toThrow('Unsupported attribute toString');
-    expect(() => {
-      checkChangedContent(undefinedDocAttrTr);
-    }).toThrow('invalid doc version');
-    expect(() => {
-      checkChangedContent(badNodeMarkTr);
-    }).toThrow('invalid nodeTag');
+    expect(checking(badMarkTr)).toThrow('invalid tag');
+    expect(checking(badAttrTr)).toThrow('invalid align');
+    expect(checking(badDocAttrTr)).toThrow('invalid doc version');
+    expect(checking(protoDocAttrTr)).toThrow('Unsupported attribute toString');
+    expect(checking(undefinedDocAttrTr)).toThrow('invalid doc version');
+    expect(checking(badNodeMarkTr)).toThrow('invalid nodeTag');
   });
 
   it('tracks multi-step mappings and ReplaceAroundStep unwraps into changed top-level blocks', () => {
@@ -578,19 +544,12 @@ describe('checkChangedContent ProseMirror edge cases', () => {
       .insertText('prefix ', 2);
 
     strictValidation = true;
-    expect(() => {
-      checkChangedContent(unwrapTr);
-    }).toThrow('invalid align');
-    expect(() => {
-      checkChangedContent(shiftedTr);
-    }).toThrow('invalid align');
+    expect(checking(unwrapTr)).toThrow('invalid align');
+    expect(checking(shiftedTr)).toThrow('invalid align');
   });
 
   it('does not clear invalid content on metadata-only ySyncPluginKey snapshot transactions', () => {
-    const shared = new Y.Doc();
-    fromRoom(shared, (fragment) => {
-      fragment.insert(0, [xmlParagraph('conflict', { code: {}, bold: {} })]);
-    });
+    const shared = sharedWith(xmlParagraph('conflict', { code: {}, bold: {} }));
 
     const onContentError = vi.fn();
     const editor = checkedEditor(shared, onContentError);
@@ -618,9 +577,7 @@ describe('checkChangedContent ProseMirror edge cases', () => {
       validatedSchema.node('item', null, [validatedSchema.node('paragraph')]),
     ]);
     const badTopTr = state.tr.step(new CustomDocStep(badTopDoc));
-    expect(() => {
-      checkChangedContent(badTopTr);
-    }).toThrow('Invalid content for node doc');
+    expect(checking(badTopTr)).toThrow('Invalid content for node doc');
 
     // Also test the incremental (non-fallback) uniform-doc child check directly with a ReplaceStep.
     const badTopIncrementalTr = {
@@ -629,9 +586,7 @@ describe('checkChangedContent ProseMirror edge cases', () => {
       steps: [new ReplaceStep(0, baseDoc.content.size, new Slice(badTopDoc.content, 0, 0))],
       mapping: new Mapping([new StepMap([0, baseDoc.content.size, badTopDoc.content.size])]),
     } as unknown as Transaction;
-    expect(() => {
-      checkChangedContent(badTopIncrementalTr);
-    }).toThrow('Invalid content for node doc');
+    expect(checking(badTopIncrementalTr)).toThrow('Invalid content for node doc');
 
     // 1b. Disallowed mark on a top-level block child (`doc` allows no marks on direct children).
     const markedTopBlock = validatedSchema
@@ -644,9 +599,7 @@ describe('checkChangedContent ProseMirror edge cases', () => {
       steps: [new ReplaceStep(0, baseDoc.content.size, new Slice(markedTopDoc.content, 0, 0))],
       mapping: new Mapping([new StepMap([0, baseDoc.content.size, markedTopDoc.content.size])]),
     } as unknown as Transaction;
-    expect(() => {
-      checkChangedContent(markedTopTr);
-    }).toThrow('Invalid content for node doc');
+    expect(checking(markedTopTr)).toThrow('Invalid content for node doc');
 
     // 2. Empty doc on `block+` (invalid end state), via incremental path (StepMap covering deletion).
     const emptyInvalidDoc = validatedSchema.topNodeType.create(null, Fragment.empty);
@@ -656,9 +609,7 @@ describe('checkChangedContent ProseMirror edge cases', () => {
       steps: [new ReplaceStep(0, baseDoc.content.size, Slice.empty)],
       mapping: new Mapping([new StepMap([0, baseDoc.content.size, 0])]),
     } as unknown as Transaction;
-    expect(() => {
-      checkChangedContent(emptyIncrementalTr);
-    }).toThrow('Invalid content for node doc');
+    expect(checking(emptyIncrementalTr)).toThrow('Invalid content for node doc');
 
     // 3. Non-uniform doc content expression (`heading paragraph+`): missing leading heading fails.
     const titledSchema = new Schema({
@@ -683,9 +634,7 @@ describe('checkChangedContent ProseMirror edge cases', () => {
       ],
       mapping: new Mapping([new StepMap([0, titledDoc.child(0).nodeSize, secondPara.nodeSize])]),
     } as unknown as Transaction;
-    expect(() => {
-      checkChangedContent(brokenOrderTr);
-    }).toThrow('Invalid content for node doc');
+    expect(checking(brokenOrderTr)).toThrow('Invalid content for node doc');
   });
 
   it('standalone contentCheckPlugin catches errors on non-shared transactions when onlyShared is false', () => {
