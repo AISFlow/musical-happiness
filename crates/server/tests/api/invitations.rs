@@ -56,9 +56,9 @@ async fn preview(client: &Client, token: &str) -> ApiResponse {
 
 /// What looking at a link that does not exist is answered with.
 async fn no_link(th: &TestServer) -> (StatusCode, Value) {
-    let no_link = preview(&th.anonymous(), "no-such-link").await.problem();
-    assert_eq!(no_link.0, StatusCode::NOT_FOUND, "{no_link:?}");
-    no_link
+    let no_link = preview(&th.anonymous(), "no-such-link").await;
+    no_link.check_not_found();
+    no_link.problem()
 }
 
 /// Asks for a link into the root workspace.
@@ -548,10 +548,9 @@ async fn who_adds_the_members_of_a_board_asks_a_guest_to_it() {
     }
 
     // A board the user does not see, and one of another workspace, is not there.
-    let absent = ask_for_a_guest_link(&th.client2, UNKNOWN_ID, None)
-        .await
-        .problem();
-    assert_eq!(absent.0, StatusCode::NOT_FOUND);
+    let absent = ask_for_a_guest_link(&th.client2, UNKNOWN_ID, None).await;
+    absent.check_not_found();
+    let absent = absent.problem();
     for (case, client, board_id) in [
         ("a board for the invited, to who is not", &third, &board.id),
         ("another's board for the invited", &th.client2, &hidden.id),
@@ -670,8 +669,9 @@ async fn links_are_listed_and_revoked_by_who_made_them_and_by_the_administrators
     // A link that is not theirs to revoke answers as one that is not there.
     let revoke =
         async |client: &Client, id: &str| client.delete(&format!("{invitations}/{id}")).await;
-    let absent = revoke(&th.client2, UNKNOWN_ID).await.problem();
-    assert_eq!(absent.0, StatusCode::NOT_FOUND);
+    let absent = revoke(&th.client2, UNKNOWN_ID).await;
+    absent.check_not_found();
+    let absent = absent.problem();
     for id in [for_members.id.as_str(), "no identifier"] {
         assert_eq!(revoke(&th.client2, id).await.problem(), absent, "{id}");
     }

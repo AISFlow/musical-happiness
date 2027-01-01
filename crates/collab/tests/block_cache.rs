@@ -459,7 +459,9 @@ fn incremental_block_cache_matches_full_projection_across_rich_edit_sequences() 
                     let grow = Editor::join(500 + seed, &held.state)
                         .append_paragraph("exceeds tight body_bytes limit");
                     let tight = body_limit(5);
+                    let before = held.state.clone();
                     held.step(&grow, &tight, &format!("{ctx} dirty-body-too-large"));
+                    assert_eq!(held.state, before, "{ctx}: refused at 5 bytes");
                 }
                 // Settle at fold/close and continue editing incrementally afterward.
                 6 => held.settle("settle"),
@@ -529,22 +531,26 @@ fn file_ids_document_order_and_empty_document_transitions_match_full_projection(
         &tiny,
         "one empty paragraph is None even with body_bytes=1",
     );
+    assert_ne!(held.state, BodyDoc::new().state(), "taken at 1 byte");
 
     // 2. A second empty paragraph makes a non-empty 68-byte body: fails body_bytes=67,
     //    passes body_bytes=68.
     let second_empty = peer_edit(&held.state, 11, |txn, root| {
         root.push_back(txn, XmlElementPrelim::empty("paragraph"));
     });
+    let before = held.state.clone();
     held.step(
         &second_empty,
         &body_limit(67),
         "two empty paragraphs refused at 67 bytes",
     );
+    assert_eq!(held.state, before, "refused at 67 bytes");
     held.step(
         &second_empty,
         &body_limit(68),
         "two empty paragraphs accepted at 68 bytes",
     );
+    assert_ne!(held.state, before, "accepted at 68 bytes");
 
     // 3. Insert images/files out of client-ID order (higher client ID at index 0!) to
     //    prove `file_ids` follows document order, not `BTreeMap<ID, _>` key order.
