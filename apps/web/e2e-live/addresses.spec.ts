@@ -311,8 +311,11 @@ test('a board made in a workspace that was left meanwhile does not take the read
       (answer) => answer.request().method() === 'GET' && views.test(new URL(answer.url()).pathname),
     );
     release();
-    await answered;
-    await viewsRead;
+    const made = (await (await answered).json()) as { id: string };
+    // The views of the board just made, answered well and to the end: the page has them.
+    const read = await viewsRead;
+    expect(new URL(read.url()).pathname).toContain(`/boards/${made.id}/views`);
+    expect([read.ok(), await read.finished()]).toEqual([true, null]);
     await heardOut(page);
     await expect(page).toHaveURL(new RegExp(`${boardPath(away, away.viewId)}$`));
     await expect(boardLink(page, 'Home board')).toHaveCount(0);

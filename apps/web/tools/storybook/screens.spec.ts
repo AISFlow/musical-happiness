@@ -156,15 +156,18 @@ function isReachable(part: Element): boolean {
     if (/auto|scroll/.test(style.overflowY) && box.scrollHeight > box.clientHeight) {
       // It brings by what it holds in the room its padding leaves: a scroller with no height
       // brings nothing to see. From here on what has to show is where in it the part can be
-      // brought, as far as it scrolls: its last row never comes to its top. How far it scrolls
-      // is told in whole pixels and a box falls on parts of one, so the way has a pixel to
-      // spare at each end, as a frame that clips has.
+      // brought, as far as it scrolls: its last row never comes to its top.
       const room =
         box.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
       needed = Math.min(needed, ENOUGH);
       if (room < needed) return false;
       const [up, down] = [box.scrollHeight - box.clientHeight - box.scrollTop, box.scrollTop];
-      [top, bottom] = [Math.max(edge.top, top - up - 1), Math.min(edge.bottom, bottom + down + 1)];
+      [top, bottom] = [Math.max(edge.top, top - up), Math.min(edge.bottom, bottom + down)];
+      // How far it scrolls is told in whole pixels and a box falls on parts of one: a way short
+      // by less than a pixel is short by that rounding, and all of it is what has to show. Boxes
+      // on whole pixels get nothing by this: a frame's pixel to spare stays their only one.
+      const way = bottom - top;
+      if (way > 0 && needed - way < 1) needed = Math.min(needed, way);
     } else if (style.overflowY !== 'visible' && !showsWithin(edge.top, edge.bottom)) {
       return false;
     }
@@ -192,8 +195,8 @@ async function settleFrame(page: Page): Promise<void> {
 test('the reach check tells a part a reader gets to from one that is cut off', async ({ page }) => {
   const part = '<p id="part" style="height: 20px; margin: 0">part</p>';
   const tall = '<div style="height: 2000px"></div>';
-  const frame = (inside: string): string =>
-    `<div style="height: 100px; overflow: hidden">${inside}</div>`;
+  const frame = (inside: string, height = 100): string =>
+    `<div style="height: ${height}px; overflow: hidden">${inside}</div>`;
   const scroller = (inside: string, style = 'height: 200px'): string =>
     `<div style="${style}; overflow: auto">${inside}</div>`;
   const layouts: readonly [what: string, markup: string, reached: boolean][] = [
@@ -210,6 +213,7 @@ test('the reach check tells a part a reader gets to from one that is cut off', a
     ['in the middle of a list a frame cuts short', frame(scroller(tall + part + tall)), true],
     ['last in a list a frame cuts short', frame(scroller(tall + part)), false],
     ['last in a list, part of a pixel high', scroller(tall + part.replace('20px', '20.4px')), true],
+    ['last in a list a frame cuts by two pixels', frame(scroller(tall + part), 198), false],
     ['first in a list a frame cuts short', frame(scroller(part + tall)), true],
     ['in a list far down a pane that scrolls', scroller(tall + scroller(tall + part)), true],
     [

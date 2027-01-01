@@ -59,13 +59,13 @@ async function typeInSyncedBlock(value: string): Promise<void> {
   editor.view.dispatch(editor.state.tr.setSelection(end).insertText(value, end.from));
 }
 
-/** Gives a block of the memory world `body`, as a save of it would. */
 /** Waits until `store` holds version `version` of the block `id`. */
 const versionIs = (store: ReturnType<typeof syncedBlocksStore>, id: string, version: number) =>
   vi.waitFor(() => {
     expect(store.entry(id).view?.version).toBe(version);
   });
 
+/** Gives a block of the memory world `body`, as a save of it would. */
 function writeBody(world: World, blockId: string, body: DocNode): void {
   const block = world.blocks.get(blockId);
   if (!block) throw new Error(`no block ${blockId}`);

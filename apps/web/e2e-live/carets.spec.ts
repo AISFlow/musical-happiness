@@ -288,6 +288,7 @@ test('a connection cut for five seconds: the body is read-only meanwhile, and bo
     .poll(async () => (await stored(api, board.workspaceId, cardId))[0], { timeout: 15_000 })
     .toBe('Shared line: one two three. Ada meanwhile.');
   await expect(body).toHaveAttribute('data-room', 'offline');
+  await expect(body.locator('[contenteditable="true"]')).toHaveCount(0);
   // Nothing of the other's reached either.
   await expect(editor(first).locator('p').nth(1)).toHaveText('Bora: before the tunnel.');
   await expect(editor(second).locator('p').first()).toHaveText('Shared line: one two three.');

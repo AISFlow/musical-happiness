@@ -3,7 +3,7 @@
  * stand side by side and each scrolls, and the page of the goals scrolls as a whole,
  * since the window is too low for both its rows. The wheel over the list at its end moves
  * the page of the goals on, and at the end of that moves nothing more: the list hands the
- * scroll on, the page of the goals keeps it from the shell.
+ * scroll on, the page of the goals keeps it from what holds it, which the test lets scroll.
  *
  * The world in memory keeps no goals, so the test hands the page a list of its own.
  */
@@ -12,7 +12,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { GoalList, GoalView } from '../src/lib/state/goal-types.ts';
 
 import { WORKSPACE } from './address.ts';
-import { openApp } from './shell.support.ts';
+import { openApp, stageOf } from './shell.support.ts';
 import { goInside } from './wiki.support.ts';
 
 test.use({ viewport: { width: 1280, height: 500 } });
@@ -62,20 +62,19 @@ function scrolled(target: Locator): Promise<{ top: number; most: number }> {
   }));
 }
 
-/** How far anything that holds `target` is scrolled, and the window with it. */
-function scrolledAbove(target: Locator): Promise<number[]> {
-  return target.evaluate((box) => {
-    const tops = [window.scrollY];
-    for (let up = box.parentElement; up; up = up.parentElement) tops.push(up.scrollTop);
-    return tops;
+/** Puts `target` at the end of what it scrolls. */
+const toItsEnd = (target: Locator): Promise<void> =>
+  target.evaluate((part) => {
+    part.scrollTo(0, part.scrollHeight);
   });
-}
 
 test('the wheel over the list of goals at its end moves the page of the goals on, and nothing above it', async ({
   page,
 }, info) => {
   test.skip(info.project.name !== 'desktop', 'one wide, low window');
   await openGoals(page);
+  // Wide, though low: the list and the goal side by side, as on any desk.
+  expect(await stageOf(page)).toBe('expanded');
   const goals = page.getByTestId('goals-page');
   const list = page.getByTestId('goals-list');
   // Both scroll: the list in its row, and the page of the goals, too low for its rows.
@@ -85,9 +84,7 @@ test('the wheel over the list of goals at its end moves the page of the goals on
 
   // The list is put at its end, not wheeled there: a wheel that began while the list still
   // moved would stay the list's.
-  await list.evaluate((box) => {
-    box.scrollTo(0, box.scrollHeight);
-  });
+  await toItsEnd(list);
   const { top, most } = await scrolled(list);
   expect(most - top).toBeLessThanOrEqual(1);
 
@@ -101,26 +98,46 @@ test('the wheel over the list of goals at its end moves the page of the goals on
   };
   await expect.poll(wheelOn, { message: 'the page of the goals moved on' }).toBeGreaterThan(0);
 
-  // On to the end of the page of the goals, and past it.
-  const atItsEnd = async (): Promise<number> => {
+  // What holds the page of the goals scrolls nowhere as the app is built, whoever keeps the
+  // scroll: the test gives it a way to go, and has it say how far it ever went.
+  const holder = goals.locator('xpath=..');
+  await holder.evaluate((above: HTMLElement) => {
+    above.style.overflowY = 'auto';
+    above.insertAdjacentHTML('beforeend', '<div style="height: 300px"></div>');
+    above.addEventListener('scroll', () => {
+      above.dataset.farthest = String(Math.max(Number(above.dataset.farthest), above.scrollTop));
+    });
+  });
+  /**
+   * A wheel over the list, with the list and the page of the goals at their ends and what
+   * holds them at its start; then wheels back until the list, which takes them, has moved:
+   * the one before them is done by then. How far what holds the page of the goals went.
+   */
+  const pastBothEnds = async (): Promise<number> => {
+    await holder.evaluate((above: HTMLElement) => {
+      [above.scrollTop, above.dataset.farthest] = [0, '0'];
+    });
+    for (const within of [goals, list]) await toItsEnd(within);
+    expect(await scrolled(holder)).toEqual({ top: 0, most: 300 });
+    const [all, rows] = [await scrolled(goals), await scrolled(list)];
+    expect(Math.max(all.most - all.top, rows.most - rows.top)).toBeLessThanOrEqual(1);
     await page.mouse.wheel(0, 400);
-    const now = await scrolled(goals);
-    return now.most - now.top;
+    const wheelBack = async (): Promise<number> => {
+      await page.mouse.wheel(0, -120);
+      return (await scrolled(list)).top;
+    };
+    await expect.poll(wheelBack, { message: 'the list moved back' }).toBeLessThan(rows.top);
+    return Number(await holder.getAttribute('data-farthest'));
   };
-  await expect.poll(atItsEnd).toBeLessThanOrEqual(1);
-  await page.mouse.wheel(0, 400);
-  // A wheel back, which the list takes, came after the one past the end: by then that one
-  // has moved nothing that holds the page of the goals. Nothing there scrolls as the app is
-  // built, whoever keeps the scroll: that the page of the goals keeps it, and the list hands
-  // it on, is what their styles say.
-  const wheelBack = async (): Promise<number> => {
-    await page.mouse.wheel(0, -120);
-    return (await scrolled(list)).top;
-  };
-  await expect.poll(wheelBack, { message: 'the list moved back' }).toBeLessThan(top);
-  const above = await scrolledAbove(goals);
-  expect(above).toEqual(above.map(() => 0));
+  // The page of the goals keeps the wheel past its end: what holds it, the first above it
+  // with a way to go, stays where it is.
+  expect(await pastBothEnds()).toBe(0);
   const keeps = (target: Locator): Promise<string> =>
-    target.evaluate((box) => getComputedStyle(box).overscrollBehaviorY);
+    target.evaluate((part) => getComputedStyle(part).overscrollBehaviorY);
   expect([await keeps(list), await keeps(goals)]).toEqual(['auto', 'contain']);
+  // Told to hand the wheel on, it does, by the same wheel: the way was there to go.
+  await goals.evaluate((part: HTMLElement) => {
+    part.style.overscrollBehavior = 'auto';
+  });
+  expect(await pastBothEnds()).toBeGreaterThan(0);
 });

@@ -15,13 +15,18 @@ import { SETTLED } from './address.ts';
  * Where the browser has no `requestIdleCallback` (Safari's engine) and the clock is its own, a
  * timer of 200 ms stands in for the idle turn. That is as long as the board waits there before
  * it asks for the card's dialog (`BoardPage.svelte`), which is so covered; the other fonts' rules
- * are not, which the app links after 1,500 ms there (`fonts.ts:53`): a test that needs them read
- * waits with `settlePageFonts` (`file-viewer.support.ts`). Under a test's clock the idle call
- * is the clock's, in every browser, and both are covered.
+ * are not, which the app links after 1,500 ms there (`whenIdle` of `src/lib/fonts.ts`): a test
+ * that needs them read waits with `settlePageFonts` (`file-viewer.support.ts`). Under a test's
+ * clock the idle call is the clock's, in every browser, and both are covered.
  *
- * Not for a page whose clock is paused: it is never idle, and the wait fails.
+ * Not for a page whose clock is paused: it is never idle, and the wait fails. It fails after
+ * `timeout` milliseconds of either wait, and says what is still asked for, or not read.
  */
-export async function untilRead(page: Page, open: () => Promise<unknown>): Promise<void> {
+export async function untilRead(
+  page: Page,
+  open: () => Promise<unknown>,
+  timeout = 15_000,
+): Promise<void> {
   const going = new Set<{ url: () => string }>();
   const began = (request: { url: () => string }): void => void going.add(request);
   const ended = (request: { url: () => string }): void => void going.delete(request);
@@ -37,7 +42,7 @@ export async function untilRead(page: Page, open: () => Promise<unknown>): Promi
       });
       return [...going].map((request) => request.url());
     };
-    await expect.poll(still, { message: 'still asked for', timeout: 15_000 }).toEqual([]);
+    await expect.poll(still, { message: 'still asked for', timeout }).toEqual([]);
     // Asked from here, so that no handler of the page's is taken over. A sheet that could not
     // be had is a sheet with no rules, in both engines; one turned off is never read, and has
     // none. Any other without one is on its way, or never set out: told by its address.
@@ -47,9 +52,7 @@ export async function untilRead(page: Page, open: () => Promise<unknown>): Promi
         .evaluateAll((links: HTMLLinkElement[]) =>
           links.filter((link) => !link.disabled && !link.sheet).map((link) => link.href),
         );
-    await expect
-      .poll(unread, { message: 'style sheets linked and not read', timeout: 15_000 })
-      .toEqual([]);
+    await expect.poll(unread, { message: 'style sheets linked and not read', timeout }).toEqual([]);
     await page.evaluate(async () => {
       await document.fonts.ready;
     });

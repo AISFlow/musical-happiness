@@ -469,9 +469,7 @@ describe('opening right after closing', () => {
     expect(cardIdOf(router.route)).toBeUndefined();
     expect(isOverlayEntry(history.state)).toBe(false);
 
-    const leftBoard = nextPop();
-    history.back();
-    await leftBoard;
+    await backOnce();
     expect(location.pathname).toBe('/start');
   });
 
