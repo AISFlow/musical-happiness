@@ -1,5 +1,7 @@
 //! What a test server answered, and the checks of it.
 
+use std::fmt::{self, Display};
+
 use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -17,9 +19,10 @@ pub(crate) struct ApiResponse {
 }
 
 impl ApiResponse {
-    /// What was asked, as a failed check names it: `GET /api/v1/users/me`.
-    fn asked(&self) -> String {
-        format!("{} {}", self.method, self.path)
+    /// What was asked, as a failed check names it: `GET /api/v1/users/me`. It is
+    /// written out only where a check fails.
+    fn asked(&self) -> impl Display {
+        fmt::from_fn(|f| write!(f, "{} {}", self.method, self.path))
     }
 
     /// The values of the `Set-Cookie` headers of the answer.
