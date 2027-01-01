@@ -31,7 +31,7 @@ import type { BoardStore } from '$lib/state/board.svelte.ts';
 import { newCardDraft } from '$lib/state/card-drafts.ts';
 import { PairedBoardCards } from '$lib/state/paired-board-cards.svelte.ts';
 
-import { activationOf, Selection } from '../selection.svelte.ts';
+import { Selection } from '../selection.svelte.ts';
 
 import { titleProperty } from './calculation-names.ts';
 import { CellEditing } from './cell-editing.svelte.ts';
@@ -47,9 +47,8 @@ import {
 } from './columns.ts';
 import { COLUMN_DRAG_MESSAGES, rowDragMessages } from './drag-messages.ts';
 import { GridFocus } from './grid-focus.ts';
-import { isEditableKind, readAsOrder, type RowHost, type TableReader } from './host.ts';
+import type { RowHost, TableReader } from './host.ts';
 import { headerMenu } from './menus.ts';
-import { rowActionsOf, type RowActionsHost } from './row-actions.ts';
 import {
   buildTableRowLists,
   columnDropMarker,
@@ -60,6 +59,7 @@ import {
   type RowList,
 } from './row-lists.ts';
 import { ScrollKeeper } from './scroll-keeper.ts';
+import { rowHostOf } from './table-controller-host.ts';
 
 export type { RowList } from './row-lists.ts';
 
@@ -109,8 +109,12 @@ export class TableController {
     },
   });
 
+  /** What the rows are given. One object for all of them, made once. */
+  readonly host: RowHost;
+
   constructor(source: TableSource) {
     this.#source = source;
+    this.host = rowHostOf(this, source, this.#paired, () => this.#reader);
   }
 
   get #board(): BoardStore {
@@ -419,77 +423,4 @@ export class TableController {
   readonly selection = new Selection(() =>
     this.shownLists.flatMap((list) => list.rows.map((row) => row.card.id)),
   );
-
-  readonly #rowActions: RowActionsHost = {
-    board: () => this.#board,
-    cards: () => this.#source.cards(),
-    cardHref: (cardId) => this.#source.cardHref(cardId),
-    openCard: (cardId) => {
-      this.#source.openCard(cardId);
-    },
-    grid: this.grid,
-    selection: this.selection,
-    say: (text) => {
-      this.#say(text);
-    },
-  };
-
-  #say(text: string): void {
-    // The same words twice in a row would not be read again.
-    this.said = '';
-    void tick().then(() => {
-      this.said = text;
-    });
-  }
-
-  /** What the rows are given. One object for all of them, made once. */
-  readonly host: RowHost = ((table: TableController): RowHost => ({
-    get reader() {
-      return table.#reader;
-    },
-    get canEdit() {
-      return table.canEdit;
-    },
-    cardsOf: (template) =>
-      template.pairedBoardId && template.pairedBoardId !== table.#board.boardId
-        ? table.#paired.cardsOf(template.pairedBoardId)
-        : table.#board.cardsById,
-    ordering: (id) => readAsOrder(table.#board, id),
-    cardHref: (cardId) => table.#source.cardHref(cardId),
-    open: (cardId) => {
-      table.#source.openCard(cardId);
-    },
-    activate: (card, template) => {
-      if (!table.canEdit || !isEditableKind(template.type)) return;
-      if (template.type === 'checkbox') {
-        const checked = card.fields.properties[template.id] === 'true';
-        void table.#board.setCardProperty(card.id, template.id, checked ? '' : 'true');
-      } else {
-        table.editing.start(card.id, template.id);
-      }
-    },
-    editTitle: (cardId) => {
-      table.editing.start(cardId, TITLE_COLUMN_ID);
-    },
-    setValue: (cardId, propertyId, value) => {
-      void table.#board.setCardProperty(cardId, propertyId, value);
-    },
-    setTitle: (cardId, title) => {
-      void table.#board.setCardTitle(cardId, title);
-    },
-    toggleParent: (cardId) => {
-      table.toggleParent(cardId);
-    },
-    rowActions: (card) => rowActionsOf(table.#rowActions, card),
-    pick: (cardId, event) => {
-      const how = activationOf(event);
-      if (!table.canEdit || how === undefined || !table.selection.press(cardId, how)) return false;
-      // Shift and a press also select the text between; the rows are what was meant.
-      if (how === 'range') document.getSelection()?.removeAllRanges();
-      return true;
-    },
-    toggleSelected: (cardId, range) => {
-      table.selection.press(cardId, range ? 'range' : 'toggle');
-    },
-  }))(this);
 }
