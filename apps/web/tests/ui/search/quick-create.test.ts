@@ -12,8 +12,10 @@ import { forgetRecentPlaces } from '../../../src/app/recent-places.ts';
 import { firstKanban } from '$lib/state/workspace-entry.ts';
 import { BackendError } from '$lib/state/backend.ts';
 import { dateOfInstant } from '$lib/logic/dates.ts';
+import type { ContainerPatch } from '$lib/logic/wire.ts';
 
 import { settle } from '../../state/support.ts';
+import { held } from '../../support/held.ts';
 import {
   field,
   openForm,
@@ -59,23 +61,49 @@ const currencyIs = (code: string) =>
     expect(value('create-currency')).toBe(code);
   });
 
+/** Opens the palette and, in it, the form of a kind. */
+async function formOf(made: PaletteWorld, kind: string): Promise<void> {
+  await openPalette(made);
+  await openForm(kind);
+}
+
 /** Opens the palette's form of a card; what it asks the server to make is watched from before. */
 async function cardForm(made: PaletteWorld) {
   const create = vi.spyOn(made.backend, 'createCard');
-  await openPalette(made);
-  await openForm('card');
+  await formOf(made, 'card');
   return create;
 }
 
-/** A promise and the ways to settle it. */
-function held<T>() {
-  let resolve: (value: T) => void = () => undefined;
-  let reject: (error: unknown) => void = () => undefined;
-  const promise = new Promise<T>((settled, refused) => {
-    resolve = settled;
-    reject = refused;
+/** Makes what the form holds, and waits until the form says what was made. */
+async function makeAndSee(): Promise<HTMLElement> {
+  await make();
+  return screen.findByTestId('create-made');
+}
+
+/** Waits until the reader is back at the commands, in the palette's own field. */
+const atCommands = () =>
+  waitFor(() => {
+    expect(field()).toHaveFocus();
   });
-  return { promise, resolve, reject };
+
+/** Waits until the form has filled in a field of its own accord. */
+const filled = (testId: string) =>
+  waitFor(() => {
+    expect(value(testId)).not.toBe('');
+  });
+
+/** A world whose reader is shown a board open to all, which another made and they have not joined. */
+async function onOpenBoard(patch?: ContainerPatch) {
+  const made = await paletteWorld();
+  const { board: open } = await made.other.createBoard(
+    made.shared,
+    { title: 'Open board', visibility: 'open' },
+    firstKanban([], 'Board'),
+  );
+  if (patch) await made.other.patchContainer(open.id, patch);
+  await made.workspace.load(made.shared);
+  made.router.go({ workspaceId: made.shared, boardId: open.id });
+  return { made, open };
 }
 
 describe('a card', () => {
@@ -86,15 +114,13 @@ describe('a card', () => {
     if (!board) throw new Error('the seed has no calendar');
     const create = vi.spyOn(made.backend, 'createCard');
     made.router.go({ workspaceId: made.shared, boardId: board.id });
-    await openPalette(made);
-    await openForm('card');
+    await formOf(made, 'card');
     expect(value('create-target')).toBe(board.id);
     expect(title()).toHaveFocus();
     await typeIn('create-title', '  Call the lab ');
     await typeIn('create-date', '2026-12-30');
-    await make();
 
-    const said = await screen.findByTestId('create-made');
+    const said = await makeAndSee();
     expect(said).toHaveTextContent(`Created “Call the lab” in ${board.title}.`);
     expect(create).toHaveBeenCalledOnce();
     const card = (await made.backend.cards(board.id)).find((one) => one.title === 'Call the lab');
@@ -115,11 +141,9 @@ describe('a card', () => {
     const board = first && (await made.workspace.openBoard(first.id));
     if (!board) throw new Error('the seed has no board');
     made.router.go({ workspaceId: made.shared, boardId: board.boardId });
-    await openPalette(made);
-    await openForm('card');
+    await formOf(made, 'card');
     await typeIn('create-title', 'Heard of');
-    await make();
-    await screen.findByTestId('create-made');
+    await makeAndSee();
     await waitFor(() => {
       expect(board.realCards.map((card) => card.title)).toContain('Heard of');
     });
@@ -152,22 +176,13 @@ describe('a card', () => {
   });
 
   it('joins an open board first, as writing on its page does', async () => {
-    const made = await paletteWorld();
-    const { board: open } = await made.other.createBoard(
-      made.shared,
-      { title: 'Open board', visibility: 'open' },
-      firstKanban([], 'Board'),
-    );
-    await made.workspace.load(made.shared);
-    made.router.go({ workspaceId: made.shared, boardId: open.id });
+    const { made, open } = await onOpenBoard();
     const join = vi.spyOn(made.backend, 'joinContainer');
-    await openPalette(made);
-    await openForm('card');
+    await formOf(made, 'card');
     expect(value('create-target')).toBe(open.id);
     expect(join).not.toHaveBeenCalled();
     await typeIn('create-title', 'First of mine');
-    await make();
-    await screen.findByTestId('create-made');
+    await makeAndSee();
     expect(join).toHaveBeenCalledExactlyOnceWith(open.id);
     const cards = await made.backend.cards(open.id);
     expect(cards.map((card) => card.title)).toContain('First of mine');
@@ -177,8 +192,7 @@ describe('a card', () => {
 describe('a page of a wiki', () => {
   it('is made and gone to at once', async () => {
     const made = await loaded();
-    await openPalette(made);
-    await openForm('page');
+    await formOf(made, 'page');
     await typeIn('create-title', 'Onboarding');
     await make();
     await waitFor(() => {
@@ -195,8 +209,7 @@ describe('an entry of a journal', () => {
   it('has the note as its body, a paragraph a line, and is never a diary’s', async () => {
     const made = await loaded();
     const diary = vi.spyOn(made.backend.diary, 'createEntry');
-    await openPalette(made);
-    await openForm('journal_entry');
+    await formOf(made, 'journal_entry');
     await typeIn('create-title', 'Run 12');
     await typeIn('create-note', 'Gel looks fine.\n\nRepeat on Monday.');
     // Enter in the note is a line of it; with the modifier it makes the entry.
@@ -230,8 +243,7 @@ describe('an entry with one of its two alone', () => {
     const journals = await made.backend.journals();
     vi.spyOn(made.backend, 'journals').mockResolvedValue(journals);
     const create = vi.spyOn(journals, 'createEntry');
-    await openPalette(made);
-    await openForm('journal_entry');
+    await formOf(made, 'journal_entry');
     for (const [testId, text] of Object.entries(typed)) await typeIn(testId, text);
     await fireEvent.click(screen.getByTestId('create-submit'));
     expect(await screen.findByTestId('create-made')).toHaveTextContent('Only a');
@@ -253,14 +265,12 @@ describe('an expense of a trip', () => {
       startDate: '2031-05-01',
       endDate: '2031-05-09',
     });
-    await openPalette(made);
-    await openForm('expense');
+    await formOf(made, 'expense');
     await currencyIs('JPY');
     expect(value('create-date')).toBe('2031-05-01');
     await typeIn('create-title', 'Ramen');
     await typeIn('create-amount', '1,200');
-    await make();
-    expect(await screen.findByTestId('create-made')).toHaveTextContent('Created “Ramen” in Jeju.');
+    expect(await makeAndSee()).toHaveTextContent('Created “Ramen” in Jeju.');
     const { expenses } = await trips.snapshot(made.shared, id);
     expect(expenses).toMatchObject([
       { title: 'Ramen', amountMinor: 1200, currency: 'JPY', expenseDate: '2031-05-01' },
@@ -275,11 +285,8 @@ describe('an expense of a trip', () => {
     await trips.putSettings(made.shared, second.id, { defaultTripCurrency: 'EUR' });
     await made.workspace.load(made.shared);
     made.router.go({ workspaceId: made.shared, tripId: trip.id });
-    await openPalette(made);
-    await openForm('expense');
-    await waitFor(() => {
-      expect(value('create-currency')).not.toBe('');
-    });
+    await formOf(made, 'expense');
+    await filled('create-currency');
     const zone = made.workspace.regional.timeZone;
     expect(value('create-date')).toBe(dateOfInstant(Date.now(), zone));
 
@@ -320,8 +327,7 @@ describe('an expense of a trip', () => {
       if (id === yen.id) await slow.promise;
       return snapshot(workspaceId, id);
     });
-    await openPalette(made);
-    await openForm('expense');
+    await formOf(made, 'expense');
     await currencyIs('USD');
     const choose = (id: string) =>
       fireEvent.change(screen.getByTestId('create-target'), { target: { value: id } });
@@ -340,12 +346,11 @@ describe('an expense of a trip', () => {
     expect(add).not.toHaveBeenCalled();
 
     // Its own come, and what was said of there being none goes.
-    slow.resolve(undefined);
+    slow.answer(undefined);
     await currencyIs('JPY');
     expect(value('create-date')).toBe('2032-06-01');
     expect(screen.queryByRole('alert')).toBeNull();
-    await make();
-    await screen.findByTestId('create-made');
+    await makeAndSee();
     expect(add).toHaveBeenCalledExactlyOnceWith(made.shared, yen.id, 'expenses', {
       title: 'Ramen',
       amountMinor: 1200,
@@ -359,7 +364,7 @@ describe('an expense of a trip', () => {
     await choose(yen.id);
     await choose(dollars.id);
     await currencyIs('USD');
-    slow.resolve(undefined);
+    slow.answer(undefined);
     await settle();
     expect(value('create-currency')).toBe('USD');
     expect(value('create-date')).toBe('2031-05-01');
@@ -374,11 +379,10 @@ describe('an expense of a trip', () => {
     await choose(yen.id);
     expect(value('create-currency')).toBe('USD');
     expect(value('create-date')).toBe('2031-05-01');
-    slow.resolve(undefined);
+    slow.answer(undefined);
     await settle();
     expect(value('create-currency')).toBe('USD');
-    await make();
-    await screen.findByTestId('create-made');
+    await makeAndSee();
     expect(add).toHaveBeenCalledExactlyOnceWith(
       made.shared,
       yen.id,
@@ -402,14 +406,11 @@ describe('a refusal', () => {
         journal_entry: () => vi.spyOn(journals, 'createEntry').mockRejectedValueOnce(offline()),
         expense: () => vi.spyOn(trips, 'add').mockRejectedValueOnce(offline()),
       }[kind]();
-      await openPalette(made);
-      await openForm(kind);
+      await formOf(made, kind);
       const typed: Record<string, string> = { 'create-title': 'Kept' };
       if (kind === 'journal_entry') typed['create-note'] = 'Kept too';
       if (kind === 'expense') {
-        await waitFor(() => {
-          expect(value('create-currency')).not.toBe('');
-        });
+        await filled('create-currency');
         typed['create-amount'] = '42';
         typed['create-currency'] = 'USD';
         typed['create-date'] = '2026-12-24';
@@ -445,12 +446,9 @@ describe('a form being sent', () => {
     async (kind) => {
       const made = await loaded();
       const answer = held<never>();
-      await openPalette(made);
-      await openForm(kind);
+      await formOf(made, kind);
       if (kind === 'expense') {
-        await waitFor(() => {
-          expect(value('create-date')).not.toBe('');
-        });
+        await filled('create-date');
         await typeIn('create-amount', '42');
         await typeIn('create-currency', 'USD');
       }
@@ -471,7 +469,7 @@ describe('a form being sent', () => {
       // The focus stays: the reader is told there what comes of it.
       expect(title()).toHaveFocus();
 
-      answer.reject(offline());
+      answer.refuse(offline());
       await screen.findByRole('alert');
       expect(typed.filter((one) => one.readOnly)).toEqual([]);
       expect(screen.getByTestId('create-target')).toBeEnabled();
@@ -484,8 +482,7 @@ describe('a form being sent', () => {
     const journals = await made.backend.journals();
     vi.spyOn(made.backend, 'journals').mockResolvedValue(journals);
     const create = vi.spyOn(journals, 'createEntry');
-    await openPalette(made);
-    await openForm('journal_entry');
+    await formOf(made, 'journal_entry');
     const long = 'line\n'.repeat(50_000);
     await typeIn('create-note', long);
     await make();
@@ -493,8 +490,7 @@ describe('a form being sent', () => {
     expect(create).not.toHaveBeenCalled();
     expect(value('create-note')).toBe(long);
     await typeIn('create-note', 'line');
-    await make();
-    await screen.findByTestId('create-made');
+    await makeAndSee();
     expect(create).toHaveBeenCalledOnce();
   });
 });
@@ -513,23 +509,14 @@ describe('the place chosen, as it is changed by another meanwhile', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('create-date')).toBeNull();
     });
-    await make();
-    await screen.findByTestId('create-made');
+    await makeAndSee();
     expect(create).toHaveBeenCalledExactlyOnceWith(board.id, { title: 'Undated', properties: {} });
   });
 
   it('is written as it is once the reader has joined it, not as it was when they asked', async () => {
-    const made = await paletteWorld();
-    const { board: open } = await made.other.createBoard(
-      made.shared,
-      { title: 'Open board', visibility: 'open' },
-      firstKanban([], 'Board'),
-    );
-    await made.other.patchContainer(open.id, {
+    const { made, open } = await onOpenBoard({
       updatedCardProperties: [{ id: 'due', name: 'Due', type: 'date', options: [] }],
     });
-    await made.workspace.load(made.shared);
-    made.router.go({ workspaceId: made.shared, boardId: open.id });
     const joins = made.backend.joinContainer.bind(made.backend);
     vi.spyOn(made.backend, 'joinContainer').mockImplementation(async (id) => {
       const member = await joins(id);
@@ -541,8 +528,7 @@ describe('the place chosen, as it is changed by another meanwhile', () => {
     const create = await cardForm(made);
     await typeIn('create-title', 'Undated');
     await typeIn('create-date', '2026-12-30');
-    await make();
-    await screen.findByTestId('create-made');
+    await makeAndSee();
     expect(create).toHaveBeenCalledExactlyOnceWith(open.id, { title: 'Undated', properties: {} });
   });
 
@@ -563,8 +549,7 @@ describe('the place chosen, as it is changed by another meanwhile', () => {
     const { value: next } = screen.getByTestId('create-target').querySelector('option') ?? {};
     await fireEvent.change(screen.getByTestId('create-target'), { target: { value: next } });
     expect(screen.queryByRole('alert')).toBeNull();
-    await make();
-    await screen.findByTestId('create-made');
+    await makeAndSee();
     expect(create.mock.calls.map(([id]) => id)).toEqual([next]);
   });
 });
@@ -583,21 +568,17 @@ describe('the keys of the form', () => {
     await settle();
     expect(create).not.toHaveBeenCalled();
     expect(value('create-title')).toBe('회의 준비');
-    await make();
-    await screen.findByTestId('create-made');
+    await makeAndSee();
     expect(create).toHaveBeenCalledOnce();
   });
 
   it('go back to the commands: Backspace in an empty title, Escape from anywhere', async () => {
-    await openPalette(await loaded());
-    await openForm('card');
+    await formOf(await loaded(), 'card');
     await typeIn('create-title', 'Half');
     await press(title(), 'Backspace');
     expect(screen.getByTestId('create-form')).toBeInTheDocument();
     await press(title(), 'Escape');
-    await waitFor(() => {
-      expect(field()).toHaveFocus();
-    });
+    await atCommands();
     expect(field()).toHaveValue('>');
     expect(screen.getByTestId('search-dialog')).toBeInTheDocument();
 
@@ -609,17 +590,14 @@ describe('the keys of the form', () => {
     await press(title(), 'Backspace', { repeat: true });
     expect(screen.getByTestId('create-form')).toBeInTheDocument();
     await press(title(), 'Backspace');
-    await waitFor(() => {
-      expect(field()).toHaveFocus();
-    });
+    await atCommands();
   });
 
   it('make one card, however often they are pressed', async () => {
     const made = await loaded();
     const answer = held<never>();
     const create = vi.spyOn(made.backend, 'createCard').mockReturnValue(answer.promise);
-    await openPalette(made);
-    await openForm('card');
+    await formOf(made, 'card');
     await typeIn('create-title', 'Once');
     await make();
     await make();
@@ -627,7 +605,7 @@ describe('the keys of the form', () => {
     await waitFor(() => {
       expect(create).toHaveBeenCalledOnce();
     });
-    answer.reject(offline());
+    answer.refuse(offline());
     await screen.findByRole('alert');
     expect(create).toHaveBeenCalledOnce();
   });
@@ -638,8 +616,7 @@ describe('a form left before the answer', () => {
     const made = await loaded();
     const page = held<Awaited<ReturnType<typeof made.backend.wiki.createPage>>>();
     vi.spyOn(made.backend.wiki, 'createPage').mockReturnValue(page.promise);
-    await openPalette(made);
-    await openForm('page');
+    await formOf(made, 'page');
     await typeIn('create-title', 'Slow page');
     await make();
     await settle();
@@ -647,7 +624,7 @@ describe('a form left before the answer', () => {
     await openForm('card');
     await typeIn('create-title', 'Typed meanwhile');
     const before = made.router.route;
-    page.resolve({ id: 'made-slowly' } as Awaited<typeof page.promise>);
+    page.answer({ id: 'made-slowly' } as Awaited<typeof page.promise>);
     await settle();
     expect(made.router.route).toBe(before);
     expect(value('create-title')).toBe('Typed meanwhile');
@@ -661,32 +638,22 @@ describe('a form left before the answer', () => {
 
 describe('a palette closed before the answer', () => {
   it('still has the card made that was asked for, once the board is joined', async () => {
-    const made = await paletteWorld();
-    const { board: open } = await made.other.createBoard(
-      made.shared,
-      { title: 'Open board', visibility: 'open' },
-      firstKanban([], 'Board'),
-    );
-    await made.workspace.load(made.shared);
-    made.router.go({ workspaceId: made.shared, boardId: open.id });
+    const { made, open } = await onOpenBoard();
     const joined = held<undefined>();
     const joins = made.backend.joinContainer.bind(made.backend);
     vi.spyOn(made.backend, 'joinContainer').mockImplementation(async (id) => {
       await joined.promise;
       return joins(id);
     });
-    await openPalette(made);
-    await openForm('card');
+    await formOf(made, 'card');
     await typeIn('create-title', 'Asked for');
     await make();
     await settle();
     await fireEvent.keyDown(title(), { key: 'Escape' });
-    await waitFor(() => {
-      expect(field()).toHaveFocus();
-    });
+    await atCommands();
     await press(field(), 'Escape');
     await closed();
-    joined.resolve(undefined);
+    joined.answer(undefined);
     await waitFor(async () => {
       const cards = await made.backend.cards(open.id);
       expect(cards.map((card) => card.title)).toContain('Asked for');
@@ -698,19 +665,16 @@ describe('a palette closed before the answer', () => {
     const page = held<never>();
     vi.spyOn(made.backend.wiki, 'createPage').mockReturnValue(page.promise);
     const report = vi.spyOn(made.workspace, 'report').mockReturnValue(undefined);
-    await openPalette(made);
-    await openForm('page');
+    await formOf(made, 'page');
     await typeIn('create-title', 'Late');
     await make();
     await settle();
     await press(title(), 'Escape');
-    await waitFor(() => {
-      expect(field()).toHaveFocus();
-    });
+    await atCommands();
     await press(field(), 'Escape');
     await closed();
     const before = made.router.route;
-    page.reject(offline());
+    page.refuse(offline());
     await settle();
     expect(made.router.route).toBe(before);
     expect(report).toHaveBeenCalledWith('save', expect.any(BackendError));
@@ -723,13 +687,10 @@ describe('a palette closed before the answer', () => {
       const [journals, trips] = await Promise.all([made.backend.journals(), made.backend.trips()]);
       const entry = vi.spyOn(journals, 'createEntry');
       const expense = vi.spyOn(trips, 'add');
-      await openPalette(made);
-      await openForm(kind);
+      await formOf(made, kind);
       await typeIn('create-title', 'Late');
       if (kind === 'expense') {
-        await waitFor(() => {
-          expect(value('create-date')).not.toBe('');
-        });
+        await filled('create-date');
         await typeIn('create-amount', '42');
         await typeIn('create-currency', 'USD');
       }
@@ -748,7 +709,7 @@ describe('a palette closed before the answer', () => {
       await settle();
       expect(asked.flatMap((spy) => spy.mock.calls)).toHaveLength(1);
       await made.workspace.enter(made.own);
-      fetched.resolve(undefined);
+      fetched.answer(undefined);
       await settle();
       expect(entry).not.toHaveBeenCalled();
       expect(expense).not.toHaveBeenCalled();
@@ -759,14 +720,13 @@ describe('a palette closed before the answer', () => {
     const made = await loaded();
     const page = held<Awaited<ReturnType<typeof made.backend.wiki.createPage>>>();
     vi.spyOn(made.backend.wiki, 'createPage').mockReturnValue(page.promise);
-    await openPalette(made);
-    await openForm('page');
+    await formOf(made, 'page');
     await typeIn('create-title', 'Late');
     await make();
     await settle();
     await made.workspace.enter(made.own);
     const before = made.router.route;
-    page.resolve({ id: 'made-late' } as Awaited<typeof page.promise>);
+    page.answer({ id: 'made-late' } as Awaited<typeof page.promise>);
     await settle();
     expect(made.router.route).toBe(before);
     await closed();
