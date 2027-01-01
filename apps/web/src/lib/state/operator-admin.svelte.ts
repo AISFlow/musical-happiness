@@ -22,6 +22,7 @@ import { OperatorPendingDeletionsStore } from './operator-deletions.svelte.ts';
 import { OperatorGrowthStore } from './operator-growth.svelte.ts';
 import { OperatorMailStore } from './operator-mail.svelte.ts';
 import { OperatorPlansStore } from './operator-plans.svelte.ts';
+import { SubjectChanges } from './operator-subject-changes.ts';
 
 export type OperatorAdminStatus = 'loading' | 'stepUp' | 'ready' | 'forbidden' | 'failed';
 
@@ -30,18 +31,6 @@ export interface OperatorAdminShell {
   onPoliciesUpdated?(): void;
   /** An organization's secret module was switched: the workspaces are listed again. */
   onSecretModulesSwitched?(): void;
-}
-
-interface RecentSubjectMutation {
-  seq: number;
-  erased?: true;
-  suspensionSeq?: number;
-  processingSuspendedAt?: number | null;
-  processingSuspendedReason?: string | null;
-  emailVerifiedSeq?: number;
-  emailVerifiedAt?: number;
-  adminSeq?: number;
-  isAdmin?: boolean;
 }
 
 const REGISTER_PAGE_SIZE = 50;
@@ -91,9 +80,7 @@ export class OperatorAdminStore {
   #loadGen = 0;
   #overviewGen = 0;
   #searchGen = 0;
-  #mutationSeq = 0;
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal reconciliation map, not rendered
-  readonly #recentMutations = new Map<string, RecentSubjectMutation>();
+  readonly #changes = new SubjectChanges();
   #auditGen = 0;
   #privilegeGen = 0;
   #destructionGen = 0;
@@ -218,46 +205,13 @@ export class OperatorAdminStore {
     }
   }
 
-  #reconcileSearchResults(
-    users: readonly OperatorUserSummary[],
-    startMutationSeq: number,
-  ): OperatorUserSummary[] {
-    if (this.#mutationSeq === startMutationSeq) return [...users];
-    const reconciled: OperatorUserSummary[] = [];
-    for (const user of users) {
-      const mut = this.#recentMutations.get(user.id);
-      if (!mut || mut.seq <= startMutationSeq) {
-        reconciled.push(user);
-        continue;
-      }
-      if (mut.erased) continue;
-      const next: OperatorUserSummary = { ...user };
-      if (mut.suspensionSeq !== undefined && mut.suspensionSeq > startMutationSeq) {
-        next.processingSuspendedAt = mut.processingSuspendedAt ?? null;
-        next.processingSuspendedReason = mut.processingSuspendedReason ?? null;
-      }
-      if (mut.emailVerifiedSeq !== undefined && mut.emailVerifiedSeq > startMutationSeq) {
-        next.emailVerifiedAt = user.emailVerifiedAt ?? mut.emailVerifiedAt ?? null;
-      }
-      if (
-        mut.adminSeq !== undefined &&
-        mut.adminSeq > startMutationSeq &&
-        mut.isAdmin !== undefined
-      ) {
-        next.isAdmin = mut.isAdmin;
-      }
-      reconciled.push(next);
-    }
-    return reconciled;
-  }
-
   async searchUsers(query: string, reason: string): Promise<OperatorUserSummary[] | undefined> {
     const gen = ++this.#searchGen;
-    const startMutationSeq = this.#mutationSeq;
+    const since = this.#changes.seq;
     try {
       const response = await this.#api.searchUsers(query, reason);
       if (gen !== this.#searchGen) return undefined;
-      const reconciled = this.#reconcileSearchResults(response.users, startMutationSeq);
+      const reconciled = this.#changes.reconcile(response.users, since);
       this.searchResults = reconciled;
       this.searchQueried = true;
       if (!reconciled.some((user) => user.id === this.selectedUserId)) {
@@ -293,17 +247,9 @@ export class OperatorAdminStore {
   ): Promise<OperatorSuspensionResult | undefined> {
     try {
       const result = await this.#api.setSuspension(userId, suspended, reason);
-      const seq = ++this.#mutationSeq;
-      const prev = this.#recentMutations.get(userId);
       const processingSuspendedAt = result.processingSuspendedAt ?? null;
       const processingSuspendedReason = result.processingSuspendedReason ?? null;
-      this.#recentMutations.set(userId, {
-        ...prev,
-        seq,
-        suspensionSeq: seq,
-        processingSuspendedAt,
-        processingSuspendedReason,
-      });
+      this.#changes.suspended(userId, { processingSuspendedAt, processingSuspendedReason });
       this.searchResults = this.searchResults.map((user) =>
         user.id === userId ? { ...user, processingSuspendedAt, processingSuspendedReason } : user,
       );
@@ -319,14 +265,7 @@ export class OperatorAdminStore {
     try {
       await this.#api.verifyEmail(userId, reason);
       const now = Date.now();
-      const seq = ++this.#mutationSeq;
-      const prev = this.#recentMutations.get(userId);
-      this.#recentMutations.set(userId, {
-        ...prev,
-        seq,
-        emailVerifiedSeq: seq,
-        emailVerifiedAt: now,
-      });
+      this.#changes.emailVerified(userId, now);
       this.searchResults = this.searchResults.map((user) =>
         user.id === userId ? { ...user, emailVerifiedAt: user.emailVerifiedAt ?? now } : user,
       );
@@ -345,18 +284,21 @@ export class OperatorAdminStore {
       if (this.#intercept(error)) return false;
       throw error;
     }
-    const seq = ++this.#mutationSeq;
-    const prev = this.#recentMutations.get(userId);
-    this.#recentMutations.set(userId, { ...prev, seq, erased: true });
+    this.#changes.erased(userId);
     this.searchResults = this.searchResults.filter((user) => user.id !== userId);
     if (this.selectedUserId === userId) this.selectedUserId = this.searchResults[0]?.id;
     await this.refreshOverview();
+    await this.#rereadDestroyed();
+    return true;
+  }
+
+  /** Reads again, where they have been read, what an erasure or a purge changes the lists of. */
+  async #rereadDestroyed(): Promise<void> {
     if (this.destructionsLoaded) {
       // dropped: the store keeps the error in `destructionError`, which the tab shows
       await this.loadDestructions({ reset: true }).catch(() => undefined);
     }
     if (this.pendingDeletions.loaded) await this.pendingDeletions.load({ reset: true });
-    return true;
   }
 
   async releaseOrgSso(orgId: string, reason: string): Promise<boolean> {
@@ -375,9 +317,7 @@ export class OperatorAdminStore {
     try {
       const updated = await this.#api.setUserAdmin(userId, isAdmin);
       const nextAdmin = updated.isAdmin === true;
-      const seq = ++this.#mutationSeq;
-      const prev = this.#recentMutations.get(userId);
-      this.#recentMutations.set(userId, { ...prev, seq, adminSeq: seq, isAdmin: nextAdmin });
+      this.#changes.adminSet(userId, nextAdmin);
       this.searchResults = this.searchResults.map((u) =>
         u.id === userId ? { ...u, isAdmin: nextAdmin } : u,
       );
@@ -402,11 +342,7 @@ export class OperatorAdminStore {
       throw error;
     }
     await this.refreshOverview();
-    if (this.destructionsLoaded) {
-      // dropped: the store keeps the error in `destructionError`, which the tab shows
-      await this.loadDestructions({ reset: true }).catch(() => undefined);
-    }
-    if (this.pendingDeletions.loaded) await this.pendingDeletions.load({ reset: true });
+    await this.#rereadDestroyed();
     return true;
   }
 
