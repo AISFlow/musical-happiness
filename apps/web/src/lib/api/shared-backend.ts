@@ -40,13 +40,12 @@ import {
   viewOf,
   type Schemas,
 } from './convert.ts';
-import { unitDetailOf, unitOf } from './courses.ts';
 import { ClientConfig, mapBasemapOf } from './content-search.ts';
 import { pagesInTurn } from './pages-in-turn.ts';
-import { done, nothing, READER, refused, unwatched } from './shared-nothing.ts';
-import { Http, type ApiPath } from './http.ts';
-import { SHARED_UNIT_REVIEWS } from './unit-reviews.ts';
-import { pageDetailOf, pageOf } from './wikis.ts';
+import { SharedLink } from './shared-link.ts';
+import { done, nothing, READER, refused, UNVERSIONED, unwatched } from './shared-nothing.ts';
+import { sharedCourse, sharedWiki } from './shared-trees.ts';
+import { Http } from './http.ts';
 
 /** The most comments or attachments below a card a page of the link holds. */
 export const SHARED_CHILDREN_PER_PAGE = 100;
@@ -54,21 +53,9 @@ export const SHARED_CHILDREN_PER_PAGE = 100;
 /** The place the shared board is shown in: no workspace of anybody's. */
 export const SHARED_PLACE = 'shared';
 
-/** A path of the shared board's, as the contract writes it after `/api/v1/shared/{containerId}`. */
-type SharedPath = ApiPath extends infer P
-  ? P extends `/api/v1/shared/{containerId}${infer Rest}`
-    ? Rest
-    : never
-  : never;
-
 export class SharedBackend implements Backend {
   readonly presence: Backend['presence'];
-  readonly bodyVersions: Backend['bodyVersions'] = {
-    list: nothing,
-    read: refused,
-    restore: refused,
-    keep: refused,
-  };
+  readonly bodyVersions: Backend['bodyVersions'] = UNVERSIONED;
   // Public links omit member-only surfaces (notifications, activity, graph, markdown, knowledge,
   // reactions, personal time tracking, assistant) and workspace search.
   readonly notifications = undefined;
@@ -92,120 +79,20 @@ export class SharedBackend implements Backend {
    */
   readonly references: Backend['references'] = {
     resolve: async (_workspaceId, ids) => {
-      const cards = await this.cards(this.#containerId);
+      const cards = await this.cards(this.#link.containerId);
       return cards.filter((card) => ids.includes(card.id)).map((card) => this.#linked(card));
     },
     to: nothing,
     search: nothing,
     numbered: () => Promise.resolve(undefined),
   };
-  /**
-   * A wiki's link reads its tree and its pages, naming nobody, and nothing
-   * else of a wiki (no comments, no versions, no trash, no other wiki);
-   * nothing is changed.
-   */
-  readonly wiki: Wikis = {
-    wikis: nothing,
-    pages: async (wikiId) => {
-      this.#only(wikiId);
-      const nodes = await this.#read<Schemas['PageNode'][]>('/pages');
-      return nodes.map((node) => pageOf(node, wikiId));
-    },
-    page: async (wikiId, pageId) => {
-      this.#only(wikiId);
-      return pageDetailOf(await this.#read<Schemas['Page']>('/pages/{pageId}', { pageId }));
-    },
-    comments: nothing,
-    createComment: refused,
-    patchComment: refused,
-    deleteComment: refused,
-    restoreComment: refused,
-    commentVersions: nothing,
-    bodyVersions: this.bodyVersions,
-    deletedPages: nothing,
-    createWiki: refused,
-    createPage: refused,
-    importDocumentPage: refused,
-    patchPage: refused,
-    deletePage: refused,
-    restorePage: refused,
-    movePage: refused,
-    duplicatePage: refused,
-  };
-  /**
-   * A course's link reads its outline and its units, naming nobody, and nothing
-   * else of a course (no comments, no versions, no subscriptions, no trash, no
-   * other course); nothing is changed.
-   */
-  readonly course: Courses = {
-    courses: nothing,
-    units: async (courseId) => {
-      this.#only(courseId);
-      const nodes = await this.#read<Schemas['UnitNode'][]>('/units');
-      return nodes.map((node) => unitOf(node, courseId));
-    },
-    unit: async (courseId, unitId) => {
-      this.#only(courseId);
-      return unitDetailOf(await this.#read<Schemas['Unit']>('/units/{unitId}', { unitId }));
-    },
-    comments: nothing,
-    createComment: refused,
-    patchComment: refused,
-    deleteComment: refused,
-    restoreComment: refused,
-    commentVersions: nothing,
-    bodyVersions: this.bodyVersions,
-    watching: nothing,
-    watchUnit: refused,
-    unwatchUnit: refused,
-    deletedUnits: nothing,
-    createCourse: refused,
-    createUnit: refused,
-    patchUnit: refused,
-    deleteUnit: refused,
-    restoreUnit: refused,
-    moveUnit: refused,
-    myProgress: nothing,
-    putUnitProgress: refused,
-    progressSummary: () => Promise.resolve({ totalUnits: 0, members: [] }),
-    reviews: SHARED_UNIT_REVIEWS,
-    schedule: () =>
-      Promise.resolve({
-        schedule: null,
-        today: '1970-01-01',
-        todayCount: 0,
-        overdueCount: 0,
-        units: [],
-      }),
-    putSchedule: refused,
-    deleteSchedule: refused,
-    redistributeSchedule: refused,
-    redistributeMySchedule: refused,
-    putUnitSchedule: refused,
-    learningToday: () => Promise.resolve({ today: '1970-01-01', todayUnits: [], overdueUnits: [] }),
-    meetings: {
-      list: nothing,
-      create: refused,
-      patch: refused,
-      delete: refused,
-      putAttendance: refused,
-    },
-    exams: {
-      list: nothing,
-      create: refused,
-      patch: refused,
-      delete: refused,
-      putMyScore: refused,
-      deleteMyScore: refused,
-      setResultsPublished: refused,
-    },
-  };
+  readonly wiki: Wikis;
+  readonly course: Courses;
   readonly #basePath: string;
   readonly #http: Http;
   /** The server's settings for clients, which it gives to anybody (`getClientConfig`). */
   readonly #config: ClientConfig;
-  readonly #containerId: string;
-  readonly #readToken: string;
+  readonly #link: SharedLink;
   readonly #settings: AccountSettings;
   #containerPromise: Promise<ContainerRead> | undefined;
   #cardsPromise: Promise<CardSummary[]> | undefined;
@@ -225,18 +112,19 @@ export class SharedBackend implements Backend {
     this.#http = new Http(basePath, 'omit');
     this.#config = new ClientConfig(this.#http);
     this.presence = new SharedPresence(basePath, containerId, readToken);
-    this.#containerId = containerId;
-    this.#readToken = readToken;
+    this.#link = new SharedLink(this.#http, containerId, readToken);
+    this.wiki = sharedWiki(this.#link);
+    this.course = sharedCourse(this.#link);
     this.#settings = settings;
   }
 
   readonly sharedTrip = (signal?: AbortSignal): Promise<SharedTripSnapshot> =>
     import('./shared-trip.ts').then(({ sharedTripOf }) =>
-      sharedTripOf(this.#http, this.#containerId, this.#readToken, signal),
+      sharedTripOf(this.#http, this.#link.containerId, this.#link.readToken, signal),
     );
   readonly sharedJournal = (): Promise<SharedJournalApi> =>
     import('./shared-journal.ts').then(({ sharedJournalOf }) =>
-      sharedJournalOf(this.#http, this.#containerId, this.#readToken),
+      sharedJournalOf(this.#http, this.#link.containerId, this.#link.readToken),
     );
 
   /** Whether Hangul documents are opened (`allowHwpViewer`), for a reader by the link too. */
@@ -247,22 +135,9 @@ export class SharedBackend implements Backend {
   /** Self-hosted same-origin vector basemap routing metadata, carrying this link's read token. */
   async mapBasemap() {
     return mapBasemapOf(this.#basePath, await this.#config.read(), {
-      containerId: this.#containerId,
-      readToken: this.#readToken,
+      containerId: this.#link.containerId,
+      readToken: this.#link.readToken,
     });
-  }
-
-  /** Every address of the reader's is made here: the board's, with the token. */
-  #read<T>(
-    path: SharedPath,
-    params: Record<string, string> = {},
-    query: Record<string, string | number> = {},
-  ): Promise<T> {
-    return this.#http.request<T>(
-      `/api/v1/shared/{containerId}${path}`,
-      { containerId: this.#containerId, ...params },
-      { query: { ...query, readToken: this.#readToken } },
-    );
   }
 
   #linked(card: CardSummary): LinkedBlock {
@@ -276,12 +151,6 @@ export class SharedBackend implements Backend {
       containerKind: 'board',
       ...(card.number === undefined ? {} : { number: card.number }),
     };
-  }
-
-  /** Only the link's board or wiki is there: another is as one that does not exist. */
-  #only(containerId: string): void {
-    if (containerId !== this.#containerId)
-      throw new BackendError(404, { detail: 'board not found' });
   }
 
   me(): Promise<User> {
@@ -301,8 +170,9 @@ export class SharedBackend implements Backend {
   }
 
   async container(containerId: string): Promise<ContainerRead> {
-    this.#only(containerId);
-    this.#containerPromise ??= this.#read<Schemas['Container']>('')
+    this.#link.only(containerId);
+    this.#containerPromise ??= this.#link
+      .read<Schemas['Container']>('')
       .then((raw) => ({
         ...containerOf(raw),
         workspaceId: SHARED_PLACE,
@@ -316,16 +186,16 @@ export class SharedBackend implements Backend {
   }
 
   async views(boardId: string): Promise<BoardView[]> {
-    this.#only(boardId);
-    const blocks = await this.#read<Schemas['Block'][]>('/blocks', {}, { type: 'view' });
+    this.#link.only(boardId);
+    const blocks = await this.#link.read<Schemas['Block'][]>('/blocks', {}, { type: 'view' });
     return blocks.map(viewOf);
   }
 
   /** Every card is read once, for all who ask: one who gives up takes it from no other. */
   async cards(boardId: string, { limit, signal }: ReadBounds = {}): Promise<CardSummary[]> {
-    this.#only(boardId);
+    this.#link.only(boardId);
     this.#cardsPromise ??= pagesTogether((paging) =>
-      this.#read<Schemas['Card'][]>('/cards', {}, { ...paging }),
+      this.#link.read<Schemas['Card'][]>('/cards', {}, { ...paging }),
     )
       .then((raw) => raw.map(cardOf))
       .catch((error: unknown) => {
@@ -338,14 +208,14 @@ export class SharedBackend implements Backend {
   }
 
   async cardPreviews(boardId: string): Promise<Map<string, CardPreview>> {
-    this.#only(boardId);
-    return previewEntriesOf(await this.#read<Schemas['CardPreviewEntry'][]>('/card-previews'));
+    this.#link.only(boardId);
+    return previewEntriesOf(await this.#link.read<Schemas['CardPreviewEntry'][]>('/card-previews'));
   }
 
   /** A card with its body: its block, which carries the body a list of cards does not. */
   async card(boardId: string, cardId: string): Promise<CardDetail> {
-    this.#only(boardId);
-    const [block] = await this.#read<Schemas['Block'][]>(
+    this.#link.only(boardId);
+    const [block] = await this.#link.read<Schemas['Block'][]>(
       '/blocks',
       {},
       { blockId: cardId, type: 'card' },
@@ -370,35 +240,35 @@ export class SharedBackend implements Backend {
     parentId: string,
     type: 'comment' | 'attachment',
   ): Promise<Schemas['Block'][]> {
-    this.#only(boardId);
+    this.#link.only(boardId);
     return pagesInTurn(
-      (paging) => this.#read<Schemas['Block'][]>('/blocks', {}, { parentId, type, ...paging }),
+      (paging) => this.#link.read<Schemas['Block'][]>('/blocks', {}, { parentId, type, ...paging }),
       SHARED_CHILDREN_PER_PAGE,
     );
   }
 
   fileBytes(containerId: string, fileId: string, signal?: AbortSignal): Promise<Blob> {
-    this.#only(containerId);
+    this.#link.only(containerId);
     return this.#http.bytes(
       '/api/v1/shared/{containerId}/files/{fileId}',
       { containerId, fileId },
-      { readToken: this.#readToken },
+      { readToken: this.#link.readToken },
       signal,
     );
   }
 
   async fileDetails(containerId: string, fileId: string): Promise<FileDetails> {
-    this.#only(containerId);
-    const info = await this.#read<Schemas['FileRecord']>('/files/{fileId}/info', { fileId });
+    this.#link.only(containerId);
+    const info = await this.#link.read<Schemas['FileRecord']>('/files/{fileId}/info', { fileId });
     return { name: info.name, size: info.size };
   }
 
   fileUrl(containerId: string, fileId: string): string | undefined {
-    if (containerId !== this.#containerId || !isFileId(fileId)) return undefined;
+    if (containerId !== this.#link.containerId || !isFileId(fileId)) return undefined;
     return this.#http.url(
       '/api/v1/shared/{containerId}/files/{fileId}',
       { containerId, fileId },
-      { readToken: this.#readToken },
+      { readToken: this.#link.readToken },
     );
   }
 

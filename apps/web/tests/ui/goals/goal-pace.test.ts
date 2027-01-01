@@ -293,12 +293,22 @@ describe('the boards of a goal', () => {
   });
 });
 
+/** Whether the panes stand side by side, as the page is told; the answer turns that. */
+function sideBySide(wide: boolean) {
+  const query = Object.assign(new EventTarget(), { matches: wide });
+  vi.spyOn(window, 'matchMedia').mockReturnValue(query as unknown as MediaQueryList);
+  return (next: boolean) => {
+    query.matches = next;
+    query.dispatchEvent(new Event('change'));
+    return settle();
+  };
+}
+
 describe('the page of the goals', () => {
   it.each([true, false])(
     'keeps the list until a goal is shown (side by side: %s)',
     async (wide) => {
-      const query = Object.assign(new EventTarget(), { matches: wide }) as MediaQueryList;
-      vi.spyOn(window, 'matchMedia').mockReturnValue(query);
+      sideBySide(wide);
       const { api, go } = open([goal('one', 25), goal('two', 25)]);
       const list = await screen.findByTestId('goals-list');
       const { parentElement: reading } = screen.getByTestId('goals-detail-pane');
@@ -339,6 +349,29 @@ describe('the page of the goals', () => {
       expect(listed.scrollTop).toBe(900);
     },
   );
+
+  it.each([
+    ['from its start after the goal shown then', 'one', 0],
+    ['from where the page stood', undefined, 120],
+  ])('gone narrow again, reads the list on %s', async (_from, shown, top) => {
+    const turn = sideBySide(false);
+    const { go } = open([goal('one', 25)]);
+    const { parentElement: page } = await screen.findByTestId('goals-list');
+    if (!page) throw new Error('no page');
+    page.scrollTop = 900;
+    await fireEvent.scroll(page);
+    await go(shown);
+    if (shown) await screen.findByTestId('goal-forecast');
+    await turn(true);
+    // As the browser leaves a page that has less to scroll, which it tells of later or not at all.
+    page.scrollTop = 120;
+    await turn(false);
+    await go('one');
+    await screen.findByTestId('goal-forecast');
+    expect(page.scrollTop).toBe(shown ? 120 : 0);
+    await go();
+    expect(page.scrollTop).toBe(top);
+  });
 });
 
 describe('the draft of a check-in', () => {

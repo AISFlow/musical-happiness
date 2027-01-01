@@ -38,6 +38,7 @@
   import { isGuest } from '$lib/state/people.ts';
   import type { AuditRecord } from '$lib/state/organization.ts';
 
+  import './shell-print.css';
   import { devReadout } from './dev.svelte.ts';
   import { DrawerHandoff, otherOverlayOpen } from './drawer-handoff.ts';
   import { shellLayout } from './layout.ts';

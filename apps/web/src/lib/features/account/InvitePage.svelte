@@ -48,7 +48,10 @@
   import { withRecoveryEmail } from '$lib/logic/recovery-links.ts';
   import AccountFields from './AccountFields.svelte';
   import CheckMailPage from './CheckMailPage.svelte';
+  import { InvitationLink, isUnavailable } from './invitation-link.svelte.ts';
   import InviteSignInFields from './InviteSignInFields.svelte';
+  import InviteStep from './InviteStep.svelte';
+  import InviteSummary from './InviteSummary.svelte';
   import LegalLinks from './LegalLinks.svelte';
   import ResendLink from './ResendLink.svelte';
   import TermsConsent from './TermsConsent.svelte';
@@ -118,29 +121,8 @@
     ),
   );
 
-  /** Token whose `preview(token)` reported `invitation_unavailable`. */
-  let unavailableToken = $state<string | undefined>(undefined);
-
-  /** What the link shows; `undefined` for one that lets nobody in. */
-  const shown = $derived.by(() => {
-    const requested = token;
-    if (requested === '') return Promise.resolve({ found: undefined, failed: false });
-    return preview(requested).then(
-      (found) => {
-        if (requested === token && unavailableToken === requested) unavailableToken = undefined;
-        return { found, failed: false };
-      },
-      (error: unknown) => {
-        const unavailable = isBackendError(error) && error.reason === 'invitation_unavailable';
-        if (requested === token) {
-          unavailableToken = unavailable ? requested : undefined;
-          if (unavailable) forgetInviteToken();
-        }
-        // Anything but "no such link" may pass: the page offers to try again.
-        return { found: undefined, failed: !unavailable };
-      },
-    );
-  });
+  const link = new InvitationLink(() => ({ token, preview }));
+  nameWindow(() => [link.unavailable ? m.invite_unavailable_title() : m.invite_page_title()]);
 
   let mode = $state<'register' | 'signIn'>('register');
   let login = $state('');
@@ -151,14 +133,6 @@
   let working = $state(false);
   let problem = $state<string | undefined>(undefined);
   let fieldProblems = $state.raw<FieldProblems>({});
-  /** Token that stopped letting anybody in while the page was open. */
-  let goneToken = $state<string | undefined>(undefined);
-  const gone = $derived(token !== '' && goneToken === token);
-  nameWindow(() => [
-    gone || (token !== '' && unavailableToken === token) || token === ''
-      ? m.invite_unavailable_title()
-      : m.invite_page_title(),
-  ]);
   /** Signed in on this page with an account they had: joining is one more step, taken at once. */
   let signedIn = $state(false);
   /** The name or address a sign-in was refused for, as not confirmed yet. */
@@ -201,11 +175,8 @@
       if (form === 'signIn' && isBackendError(error) && error.reason === 'email_unverified') {
         unconfirmed = login.trim();
       }
-      if (isBackendError(error) && error.reason === 'invitation_unavailable') {
-        if (acceptedToken === token) {
-          forgetInviteToken();
-          goneToken = acceptedToken;
-        }
+      if (isUnavailable(error)) {
+        link.closed(acceptedToken);
         return;
       }
       // Not the name or the password: the session is good, and not one it takes.
@@ -315,37 +286,6 @@
   }
 </script>
 
-{#snippet invitedTo(found: InvitationPreview)}
-  <h1 class="text-lg font-medium" data-testid="invite-summary">
-    {#if found.containerTitle !== undefined}
-      {(found.containerKind === 'wiki'
-        ? m.invite_summary_wiki
-        : found.containerKind === 'course'
-          ? m.invite_summary_course
-          : m.invite_summary_board)({
-        inviter: found.inviterName,
-        workspace: found.workspaceName || m.invite_workspace_unnamed(),
-        board: found.containerTitle || m.invite_board_untitled(),
-      })}
-    {:else}
-      {m.invite_summary({
-        inviter: found.inviterName,
-        workspace: found.workspaceName || m.invite_workspace_unnamed(),
-      })}
-    {/if}
-  </h1>
-{/snippet}
-
-{#snippet unavailable()}
-  <div class="grid gap-3 text-center" data-testid="invite-unavailable">
-    <h1 class="text-lg font-medium">{m.invite_unavailable_title()}</h1>
-    <p class="text-sm text-muted-foreground">{m.invite_unavailable_hint()}</p>
-    <Button href={homeHref} variant="outline" class="roomy:min-h-touch">
-      {m.invite_to_app()}
-    </Button>
-  </div>
-{/snippet}
-
 <!-- Back from the provider by the browser's "back", the page is as it was left: usable again. -->
 <svelte:window
   onpageshow={(event: PageTransitionEvent) => {
@@ -366,12 +306,18 @@
   >
     <div class="grid w-full max-w-sm gap-4" data-testid="invite-page">
       <p class="text-center text-2xl font-semibold tracking-tight" translate="no">{m.app_name()}</p>
-      {#await shown}
+      {#await link.shown}
         <p class="text-center text-muted-foreground" role="status">{m.app_loading()}</p>
       {:then { found, failed }}
         {@const orgId = found ? providerOf(found) : undefined}
-        {#if gone || (!found && !failed)}
-          {@render unavailable()}
+        {#if link.gone || (!found && !failed)}
+          <div class="grid gap-3 text-center" data-testid="invite-unavailable">
+            <h1 class="text-lg font-medium">{m.invite_unavailable_title()}</h1>
+            <p class="text-sm text-muted-foreground">{m.invite_unavailable_hint()}</p>
+            <Button href={homeHref} variant="outline" class="roomy:min-h-touch">
+              {m.invite_to_app()}
+            </Button>
+          </div>
         {:else if !found}
           <p class="text-center" role="alert">{m.invite_load_failed()}</p>
           <Button
@@ -383,41 +329,29 @@
             {m.app_retry()}
           </Button>
         {:else if orgId !== undefined}
-          <div class="grid gap-4 text-center" data-testid="invite-sso">
-            {@render invitedTo(found)}
-            <!-- Told by the link before any sign-in: nobody is signed in another way yet. -->
-            <p class="text-sm text-muted-foreground">
-              {ssoOrg === undefined ? m.invite_sso_required_text() : m.account_sso_required_text()}
-            </p>
-            <!-- In the page from the start: a live region that appears with its words is often not read. -->
-            <p class="text-sm text-destructive empty:hidden" role="alert">{problem ?? ''}</p>
-            <Button
-              class="roomy:min-h-touch"
-              disabled={working}
-              onclick={() => void toSso(orgId)}
-              data-testid="invite-sso-continue"
-            >
-              {working ? m.account_working() : m.account_sso_continue()}
-            </Button>
-          </div>
+          <!-- Told by the link before any sign-in: nobody is signed in another way yet. -->
+          <InviteStep
+            {found}
+            hint={ssoOrg === undefined
+              ? m.invite_sso_required_text()
+              : m.account_sso_required_text()}
+            problem={problem ?? ''}
+            {working}
+            label={m.account_sso_continue()}
+            onGo={() => void toSso(orgId)}
+            testId="invite-sso"
+            buttonTestId="invite-sso-continue"
+          />
         {:else if signedInAs !== undefined}
-          <div class="grid gap-4 text-center">
-            {@render invitedTo(found)}
-            <p class="text-sm text-muted-foreground">
-              {m.invite_joining_as({ name: signedInAs })}
-            </p>
-            {#if problem}
-              <p class="text-sm text-destructive" role="alert">{problem}</p>
-            {/if}
-            <Button
-              class="roomy:min-h-touch"
-              disabled={working}
-              onclick={() => void join()}
-              data-testid="invite-join"
-            >
-              {working ? m.account_working() : m.invite_join()}
-            </Button>
-          </div>
+          <InviteStep
+            {found}
+            hint={m.invite_joining_as({ name: signedInAs })}
+            {problem}
+            {working}
+            label={m.invite_join()}
+            onGo={() => void join()}
+            buttonTestId="invite-join"
+          />
         {:else}
           <form
             class="grid gap-4"
@@ -425,7 +359,7 @@
             data-testid={mode === 'register' ? 'invite-register-form' : 'invite-sign-in-form'}
           >
             <div class="text-center">
-              {@render invitedTo(found)}
+              <InviteSummary {found} />
               <p class="mt-2 text-sm text-muted-foreground">
                 {mode === 'register' ? m.invite_register_title() : m.invite_sign_in_title()}
               </p>

@@ -305,3 +305,46 @@ export function createMapInstance(options: CreateMapInstanceOptions): maplibregl
     ),
   });
 }
+
+/** The link the basemap is read by; none unless it is whole. */
+export function shareAuthOf({ shareAuth }: VectorBasemapConfig): VectorBasemapConfig['shareAuth'] {
+  if (!shareAuth?.containerId || !shareAuth.readToken) return undefined;
+  return { containerId: shareAuth.containerId, readToken: shareAuth.readToken };
+}
+
+interface MapEvents {
+  load: () => void;
+  /** A style came, with nothing on it of what was drawn over the one before. */
+  styleLoad: () => void;
+  /** The map or its basemap failed before it loaded: told once, and of no load after it. */
+  basemapFailed: (error: unknown) => void;
+  /** Any other error. */
+  error: (error: unknown) => void;
+}
+
+/** Tells of a map what its engine says, until `signal` ends its mount. */
+export function followMapEvents(
+  instance: maplibregl.Map,
+  signal: AbortSignal,
+  told: MapEvents,
+): void {
+  let state: 'loading' | 'loaded' | 'failed' = 'loading';
+  instance.on('load', () => {
+    if (signal.aborted || state === 'failed') return;
+    state = 'loaded';
+    told.load();
+  });
+  instance.on('style.load', () => {
+    if (!signal.aborted && state !== 'failed') told.styleLoad();
+  });
+  instance.on('error', (event: maplibregl.ErrorEvent & { sourceId?: string }) => {
+    if (signal.aborted) return;
+    const ofBasemap = event.sourceId === 'basemap' || event.sourceId === undefined;
+    if (state === 'loaded' || !ofBasemap) {
+      told.error(event.error);
+    } else if (state === 'loading') {
+      state = 'failed';
+      told.basemapFailed(event.error);
+    }
+  });
+}

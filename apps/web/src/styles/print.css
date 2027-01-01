@@ -7,6 +7,9 @@
  * views and embedded views) so multi-page documents print in full, isolates an
  * open card dialog from the board behind it, and keeps blocks and headings from
  * splitting awkwardly across page boundaries.
+ *
+ * Every page loads it. The rules for what the signed-in shell alone draws are
+ * in `lib/features/shell/shell-print.css`, which comes with the shell.
  */
 @page {
   margin: 15mm;
@@ -117,29 +120,11 @@
   /* -------------------------------------------------------- chrome hiding */
 
   [data-print-hide],
-  [data-testid='skip-to-main'],
-  [data-testid='sidebar'],
-  [data-testid='sidebar-strip'],
-  [data-testid='sidebar-scrim'],
-  [data-testid='top-bar'],
-  [data-transfers],
-  [data-testid='transfers'],
-  [data-testid='transfers-said'],
   [data-testid='problems'],
   [data-testid='new-version-banner'],
-  [data-next-card-toast],
-  [data-testid='next-card-toast'],
   [data-testid='wiki-join'],
   [data-testid='board-join'],
   [data-testid='course-join'],
-  [data-testid='wiki-notice'],
-  [data-testid='course-notice'],
-  [data-testid='page-tree-panel'],
-  [data-testid='page-tree-scrim'],
-  [data-testid='open-page-tree'],
-  [data-testid='unit-tree-panel'],
-  [data-testid='unit-tree-scrim'],
-  [data-testid='open-unit-tree'],
   [data-testid='shared-page-tree'],
   [data-testid='shared-unit-tree'],
   div:has(> [data-testid='shared-page-tree']),
@@ -147,40 +132,12 @@
   [data-testid='page-outline-beside'],
   [data-testid='open-page-outline'],
   [data-testid='fold-page-outline'],
-  [data-testid='page-viewers'],
   [data-testid='watch-toggle'],
-  [data-testid='unit-watch-toggle'],
   [data-testid='favorite-toggle'],
-  [data-testid='page-add-icon'],
   [data-testid='card-add-icon'],
   [data-testid='add-property'],
-  [data-testid='unit-complete-toggle'],
-  [data-testid='unit-last-position-add'],
-  [data-testid='unit-last-position-clear'],
-  [data-testid='unit-schedule-add'],
-  [data-testid='unit-notes-add'],
-  [data-testid='unit-lesson-footer'],
-  [data-testid='unit-review-schedule-toggle'],
-  [data-testid='review-interval-picker'],
-  [data-testid='review-suggest-bar'],
-  [data-testid='unit-note-form'],
-  [data-testid='unit-note-actions'],
-  [data-testid='reaction-add'],
-  [data-testid='ai-assist-trigger'],
-  [data-testid='active-timer-pill'],
-  [data-testid='time-switch-toast'],
   [data-testid='target-timer-start'],
   [data-testid='target-timer-stop'],
-  [data-testid='today-hub-tabs'],
-  [data-testid='today-hub-refresh'],
-  [data-testid='today-hub-put-off'],
-  [data-testid='today-hub-unit-complete'],
-  [data-testid='today-hub-card-done'],
-  [data-testid='today-hub-unlock'],
-  [data-testid='time-entry-edit'],
-  [data-testid='time-entry-delete'],
-  [data-testid='time-entry-stop'],
-  [data-testid='time-load-more'],
   [data-testid='comment-composer'],
   [data-testid='view-header'],
   [data-testid='view-shown'],
@@ -201,14 +158,6 @@
   [data-testid='day-new-card'],
   [data-testid='calendar'] [data-new-card],
   [data-testid='new-card'][data-round],
-  [data-testid='diary-previous'],
-  [data-testid='diary-today'],
-  [data-testid='diary-next'],
-  [data-testid='diary-pick'],
-  [data-testid='diary-earlier'],
-  [data-testid='entry-versions'],
-  [data-testid='entry-open'],
-  [data-testid='entry-blank'],
   [data-slot='dialog-overlay'],
   [data-slot='sheet-overlay'],
   [data-slot='alert-dialog-overlay'],
@@ -228,8 +177,6 @@
   [data-testid='card-menu'],
   [data-testid='card-save-state'],
   [data-testid='card-header'] button,
-  [data-testid='page-heading'] > div > button:not([data-testid='page-icon']),
-  [data-testid='unit-heading'] > div:first-child > div:last-child button,
   .doc-keyboard-bar,
   [data-testid='mobile-editor-toolbar'],
   .doc-bubble,
@@ -271,29 +218,13 @@
     display: block !important;
   }
 
-  /* On a diary's open day, hide unchosen mood buttons and empty weather/place fields. */
-  button[data-testid^='mood-'][aria-pressed='false'],
-  [data-testid='entry-notes'] label:has(input:placeholder-shown) {
-    display: none !important;
-  }
-
   /* ------------------------------------------- multi-page scroll unlocking */
 
   html,
   body,
   #app,
   main,
-  #main-content,
-  #main-content > div,
-  #main-content > div > div,
-  [data-testid='app-shell'],
   [data-testid='shared-board'],
-  [data-testid='wiki-screen'],
-  [data-testid='wiki-screen'] > div,
-  [data-testid='course-screen'],
-  [data-testid='course-screen'] > div,
-  [data-testid='course-screen'] [role='tabpanel'],
-  [data-testid='course-screen'] [id$='-panel-units'],
   [data-testid='shared-wiki'],
   [data-testid='shared-course'],
   [data-testid='shared-page'],
@@ -321,10 +252,7 @@
   [data-testid='gantt'] > div,
   [data-testid='gantt-scroller'],
   .doc-body .embedded-view-scroll,
-  [data-testid='card-scroll'],
-  [data-testid='diary-page'],
-  [data-testid='today-hub-page'],
-  [data-testid='my-time-screen'] {
+  [data-testid='card-scroll'] {
     height: auto !important;
     min-height: 0 !important;
     max-height: none !important;
@@ -332,10 +260,7 @@
   }
 
   #app,
-  [data-testid='app-shell'],
   [data-testid='shared-board'],
-  [data-testid='wiki-screen'],
-  [data-testid='course-screen'],
   [data-testid='shared-wiki'],
   [data-testid='shared-course'] {
     display: block !important;
@@ -399,14 +324,6 @@
     overflow: visible !important;
     white-space: normal !important;
     text-overflow: clip !important;
-  }
-
-  /* Expand folded past-year diary entries in full without preview height caps or fade masks. */
-  [data-testid='entry-preview'] {
-    max-height: none !important;
-    overflow: visible !important;
-    -webkit-mask-image: none !important;
-    mask-image: none !important;
   }
 
   /* Keep editable document titles unclipped without overriding `autosize.ts` inline heights on browsers without `field-sizing`. */

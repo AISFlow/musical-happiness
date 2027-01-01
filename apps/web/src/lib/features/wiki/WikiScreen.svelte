@@ -20,20 +20,15 @@
   page scrolls only with something in it.
 -->
 <script lang="ts">
-  import { tick, untrack, type Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
 
-  import FilePlusIcon from '@lucide/svelte/icons/file-plus';
-  import FileUpIcon from '@lucide/svelte/icons/file-up';
   import ListTreeIcon from '@lucide/svelte/icons/list-tree';
   import XIcon from '@lucide/svelte/icons/x';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { closeOnBack } from '$lib/layout/back.svelte.ts';
-  import { focusRevealed } from '$lib/focus.ts';
-  import { coverPane } from '$lib/layout/over-pane.svelte.ts';
   import { clampWidth, paneWidths, roomMax, TREE_WIDTH } from '$lib/layout/pane-widths.svelte.ts';
   import PaneResizer from '$lib/layout/PaneResizer.svelte';
   import { pane } from '$lib/layout/room.svelte.ts';
@@ -51,7 +46,9 @@
   import { PageOutline } from './page-outline.svelte.ts';
   import PageTree from './PageTree.svelte';
   import PageView from './PageView.svelte';
+  import { TreeDrawer } from './tree-drawer.svelte.ts';
   import { TreeOpen } from './tree-open.svelte.ts';
+  import WikiEmpty from './WikiEmpty.svelte';
   import WikiLoadingSkeleton from './WikiLoadingSkeleton.svelte';
   import { splitOpener } from '$lib/state/split-pane.svelte.ts';
 
@@ -121,49 +118,11 @@
   /** The tree beside the page leaves the page its room (`roomMax`); the stored width waits for a wider pane. */
   const treeMax = $derived(roomMax(TREE_WIDTH, pane.width));
   const treeWidth = $derived(clampWidth(paneWidths.tree, TREE_WIDTH.min, treeMax));
-  /** The wiki and the page on the screen, as one key. */
-  const place = $derived(`${wiki.wikiId} ${page?.pageId ?? ''}`);
-  /**
-   * Whether the drawer was asked out. It is out over the place it was opened over
-   * only: when the screen shows another (a page that was deleted elsewhere, an
-   * address followed), the drawer is away, and stays away when that place is back.
-   */
-  // Away over every place: a function of the place only so that the derived, which is
-  // written when the drawer is asked out, is made anew (away) when the place changes.
-  const away = (_over: string): boolean => false;
-  let drawer = $derived(away(place));
-  const drawerOut = $derived(narrow && drawer);
-  coverPane(() => drawerOut);
-  let panel = $state<HTMLElement>();
-  let opener = $state<HTMLElement | null>(null);
-
-  /** Opens the drawer with the focus on the tree's page in the tab order (none: its close button). */
-  async function openDrawer(): Promise<void> {
-    drawer = true;
-    await tick();
-    const target =
-      panel?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]') ??
-      panel?.querySelector<HTMLElement>('button');
-    focusRevealed(target);
-  }
-
-  /** Puts the drawer away, the focus back on the button that opened it once it is no longer inert. */
-  async function closeDrawer(): Promise<void> {
-    drawer = false;
-    await tick();
-    focusRevealed(opener);
-  }
-
-  closeOnBack(
-    () => drawerOut,
-    () => {
-      void closeDrawer();
-    },
-  );
+  const drawer = new TreeDrawer(() => ({ narrow, place: `${wiki.wikiId} ${page?.pageId ?? ''}` }));
 
   /** Shows a page; chosen in the drawer, the drawer goes and its button has the focus. */
   function show(pageId: string): void {
-    if (drawerOut) void closeDrawer();
+    if (drawer.out) void drawer.close();
     made = undefined;
     onOpenPage(pageId);
   }
@@ -187,7 +146,7 @@
     if (importedPage.parentId) {
       open.set([importedPage.parentId, ...ancestorsOf(wiki.pages, importedPage.parentId)]);
     }
-    if (drawerOut) drawer = false;
+    drawer.dismiss();
     made = undefined;
     onOpenPage(importedPage.id);
   }
@@ -227,41 +186,13 @@
       // Shown only while its wiki is: the reader may have gone on to another meanwhile.
       if (!madePage || wiki !== making) return;
       if (madePage.parentId) open.set([madePage.parentId]);
-      if (drawerOut) drawer = false;
+      drawer.dismiss();
       made = undefined;
       onOpenPage(madePage.id);
       // The page made takes the caret in its title (`PageView`), not the drawer's button.
       made = madePage.id;
     } finally {
       creating = false;
-    }
-  }
-
-  /** The places of the drawer the Tab key stops at, in order. */
-  const stops = (within: HTMLElement): HTMLElement[] =>
-    Array.from(
-      within.querySelectorAll<HTMLElement>(
-        'button:not([tabindex="-1"]):not(:disabled), a[href]:not([tabindex="-1"]), [tabindex="0"]',
-      ),
-    );
-
-  function onkeydown(event: KeyboardEvent): void {
-    if (!drawerOut || event.defaultPrevented || !panel) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      void closeDrawer();
-    } else if (event.key === 'Tab') {
-      // A modal drawer: Tab goes round inside it.
-      const inside = stops(panel);
-      const [first, last] = [inside[0], inside.at(-1)];
-      const at = document.activeElement;
-      if (!event.shiftKey && at === last) {
-        event.preventDefault();
-        first?.focus();
-      } else if (event.shiftKey && at === first) {
-        event.preventDefault();
-        last?.focus();
-      }
     }
   }
 </script>
@@ -275,26 +206,26 @@
     if (takeFocus) element.focus();
   }}
 >
-  {#if drawerOut}
+  {#if drawer.out}
     <button
       type="button"
       tabindex="-1"
       aria-label={m.wiki_close_tree()}
       data-testid="page-tree-scrim"
       class="absolute inset-0 z-20 animate-in cursor-default scrim duration-200 fade-in-0"
-      onclick={() => void closeDrawer()}
+      onclick={() => void drawer.close()}
     ></button>
   {/if}
 
   <!-- The tree: a column beside the page, or a drawer over it, kept in the document when away. -->
   <div
     id="{uid}-tree"
-    bind:this={panel}
+    bind:this={drawer.panel}
     data-testid="page-tree-panel"
-    role={drawerOut ? 'dialog' : undefined}
-    aria-modal={drawerOut ? 'true' : undefined}
-    aria-label={drawerOut ? m.wiki_pages() : undefined}
-    inert={narrow && !drawer}
+    role={drawer.out ? 'dialog' : undefined}
+    aria-modal={drawer.out ? 'true' : undefined}
+    aria-label={drawer.out ? m.wiki_pages() : undefined}
+    inert={narrow && !drawer.out}
     style:width={narrow ? undefined : `${treeWidth}px`}
     class={[
       'flex min-h-0 flex-col bg-background',
@@ -302,15 +233,15 @@
         ? 'absolute inset-y-0 left-0 z-30 w-[min(18rem,85%)] border-r shadow-lg'
         : 'shrink-0 border-r',
       narrow &&
-        (drawer
+        (drawer.out
           ? '[transition:translate_200ms_ease-out]'
           : 'invisible -translate-x-full [transition:translate_200ms_ease-in,visibility_0s_200ms]'),
     ]}
-    {onkeydown}
+    onkeydown={drawer.onkeydown}
   >
-    {#if drawerOut}
+    {#if drawer.out}
       <div class="flex shrink-0 justify-end px-1 pt-1">
-        <IconButton label={m.wiki_close_tree()} onclick={() => void closeDrawer()}>
+        <IconButton label={m.wiki_close_tree()} onclick={() => void drawer.close()}>
           <XIcon />
         </IconButton>
       </div>
@@ -354,7 +285,7 @@
 
   <div
     class="@container/doc min-w-0 flex-1 overflow-y-auto overscroll-contain"
-    inert={drawerOut}
+    inert={drawer.out}
     {@attach outline.follow}
   >
     {#if narrow || outline.mode === 'button' || (reading && outline.where === 'button')}
@@ -368,15 +299,15 @@
       >
         {#if narrow}
           <Button
-            bind:ref={opener}
+            bind:ref={drawer.opener}
             variant="ghost"
             size="sm"
             class="text-muted-foreground roomy:min-h-touch"
             data-testid="open-page-tree"
             aria-haspopup="dialog"
-            aria-expanded={drawer}
+            aria-expanded={drawer.out}
             aria-controls="{uid}-tree"
-            onclick={() => void openDrawer()}
+            onclick={() => void drawer.open()}
           >
             <ListTreeIcon aria-hidden="true" />
             {m.wiki_pages()}
@@ -390,36 +321,14 @@
     {/if}
     {#if notice && !reading}{@render told(notice)}{/if}
     {#if wiki.pagesReady && wiki.pages.length === 0}
-      <div class="grid h-full place-items-center p-6 text-center" data-testid="wiki-empty">
-        <div class="flex max-w-md flex-col items-center gap-3">
-          <p class="text-muted-foreground">{m.wiki_no_pages()}</p>
-          {#if wiki.canEdit}
-            <div class="flex flex-wrap items-center justify-center gap-2">
-              <Button
-                class="roomy:min-h-touch"
-                data-testid="wiki-first-page"
-                disabled={creating}
-                onclick={() => void create({})}
-              >
-                <FilePlusIcon aria-hidden="true" />
-                {m.wiki_first_page()}
-              </Button>
-              <Button
-                variant="outline"
-                class="roomy:min-h-touch"
-                data-testid="wiki-empty-import-document"
-                disabled={creating}
-                onclick={() => {
-                  openImportDialog('');
-                }}
-              >
-                <FileUpIcon aria-hidden="true" />
-                {m.wiki_import_document()}
-              </Button>
-            </div>
-          {/if}
-        </div>
-      </div>
+      <WikiEmpty
+        canEdit={wiki.canEdit}
+        busy={creating}
+        onCreate={() => void create({})}
+        onImport={() => {
+          openImportDialog();
+        }}
+      />
     {:else if page?.missing}
       {@render missingPage()}
     {:else if page && shown}
