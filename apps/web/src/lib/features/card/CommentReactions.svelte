@@ -11,6 +11,8 @@
   popover, or a sheet on a compact page, which a long press on a comment
   opens too (`open`). A block takes 20 different emoji: past that only those
   already there are offered. Who may not comment sees them and presses none.
+
+  Buttons are not printed: on paper they are only for who may not comment.
 -->
 <script lang="ts">
   import SmilePlusIcon from '@lucide/svelte/icons/smile-plus';
@@ -114,6 +116,7 @@
     class={['flex flex-wrap items-center gap-1.5', className]}
     data-testid="reactions"
     data-block={blockId}
+    data-print-hide={reactions.canReact ? '' : undefined}
   >
     {#each shown as reaction (reaction.emoji)}
       {@const mine = hasReacted(shown, reaction.emoji, me)}

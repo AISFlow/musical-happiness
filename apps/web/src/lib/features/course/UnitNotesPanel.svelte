@@ -162,6 +162,7 @@
     size="sm"
     class="text-muted-foreground roomy:min-h-touch"
     data-testid="unit-notes-add"
+    data-print-hide
     onclick={startNote}
   >
     <PlusIcon class="size-3.5" aria-hidden="true" />
@@ -172,6 +173,7 @@
     class="flex flex-col gap-3 border-t pt-5"
     aria-label={m.unit_notes_title()}
     data-testid="unit-notes-panel"
+    data-print-hide={unitNotes.length === 0 ? '' : undefined}
   >
     <div class="flex flex-wrap items-center gap-2">
       <h2 class="flex items-center gap-1.5 text-base font-semibold">
@@ -192,6 +194,7 @@
         class="flex flex-wrap items-center gap-1.5"
         role="group"
         aria-label={m.unit_notes_filter_label()}
+        data-print-hide
       >
         <button
           type="button"
@@ -233,6 +236,7 @@
     <form
       class="flex flex-col gap-2 rounded-lg border bg-muted/30 p-3"
       data-testid="unit-note-composer"
+      data-print-hide
       onsubmit={(event) => void submitNew(event)}
     >
       <div
@@ -307,7 +311,7 @@
     {#if store.notesStatus === 'loading' && unitNotes.length === 0}
       <p class="text-sm text-muted-foreground" role="status">{m.app_loading()}</p>
     {:else if store.notesStatus === 'failed'}
-      <div class="flex items-center gap-2" role="alert">
+      <div class="flex items-center gap-2" role="alert" data-print-hide>
         <p class="text-sm text-muted-foreground">{m.app_problem_load()}</p>
         <Button
           variant="outline"
@@ -342,6 +346,7 @@
                   class="flex flex-wrap items-center gap-1.5"
                   role="group"
                   aria-label={m.unit_notes_kind_label()}
+                  data-print-hide
                 >
                   {#each UNIT_NOTE_KINDS as kind (kind)}
                     <button
@@ -382,11 +387,12 @@
                     class="text-xs text-destructive"
                     role="alert"
                     data-testid="unit-note-edit-error"
+                    data-print-hide
                   >
                     {editError}
                   </p>
                 {/if}
-                <div class="flex flex-wrap items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2" data-print-hide>
                   <Button
                     type="submit"
                     size="sm"
@@ -425,7 +431,7 @@
                     {relativeTime(note.updatedAt, locale, Math.max(Date.now(), note.updatedAt))}
                   </span>
                 </div>
-                <div class="flex shrink-0 items-center gap-0.5">
+                <div class="flex shrink-0 items-center gap-0.5" data-print-hide>
                   <IconButton
                     label={m.unit_notes_edit()}
                     disabled={busy}
