@@ -1,6 +1,7 @@
-//! The counts of the requests of personal API tokens, kept in memory: of each token, of
-//! the tokens that reach one organization together, and of the tokens that stood for
-//! nobody, by the address they came from.
+//! The counts of the requests of tokens, kept in memory: of each token, of the tokens
+//! that reach one organization together, of each known token that is valid no longer,
+//! and of the tokens that stood for nobody, by the address they came from. The personal
+//! API tokens have counts of their own, and so have the WebDAV tokens.
 
 use std::collections::HashMap;
 use std::net::IpAddr;

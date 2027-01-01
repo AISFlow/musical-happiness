@@ -63,11 +63,12 @@ fn configuration(database: &TestDatabase, directory: &Path) -> Configuration {
 }
 
 /// The status a POST of `body` to `url` is answered with.
-async fn post(http: &Client, url: String, body: Value) -> Result<StatusCode, String> {
-    let request = http.post(&url).json(&body);
+async fn post(http: &Client, url: &str, body: Value) -> Result<StatusCode, String> {
+    let request = http.post(url).json(&body);
     let request = request.header("X-Requested-With", "XMLHttpRequest");
     let answer = request.send().await;
-    let answer = answer.map_err(|error| format!("{url} is not answered: {error}"))?;
+    // In full, with its source: whether it timed out, was refused or was reset.
+    let answer = answer.map_err(|error| format!("a request is not answered: {error:?}"))?;
     Ok(answer.status())
 }
 
@@ -81,7 +82,7 @@ async fn refused_login(
 ) -> Result<(u64, u64), String> {
     let before = calls.so_far();
     let login = json!({"email": email, "password": "not the password"});
-    let answer = post(http, format!("{api}/login"), login).await?;
+    let answer = post(http, &format!("{api}/login"), login).await?;
     if answer != StatusCode::UNAUTHORIZED {
         return Err(format!("the login of {email} is answered {answer}"));
     }
@@ -113,7 +114,7 @@ async fn faults(server: Server, listener: TcpListener, api: &str) -> Vec<String>
     // was found.
     let checked: Result<(), String> = async {
         if !observed {
-            return Err("a server without metrics observes nothing itself".to_owned());
+            return Err("the store has an observer already".to_owned());
         }
         // What the server began at its start (its dictionary, what a former run left) is
         // over first: the five seconds below are for what the registration left alone.
@@ -128,7 +129,7 @@ async fn faults(server: Server, listener: TcpListener, api: &str) -> Vec<String>
             "username": "user1", "email": "user1@sample.com", "password": "Pa$$word1",
             "organizationName": "The Firm",
         });
-        let registered = post(&http, format!("{api}/register"), account).await?;
+        let registered = post(&http, &format!("{api}/register"), account).await?;
         if registered != StatusCode::CREATED {
             return Err(format!("the registration is answered {registered}"));
         }
@@ -172,7 +173,7 @@ async fn faults(server: Server, listener: TcpListener, api: &str) -> Vec<String>
 }
 
 #[tokio::test]
-async fn a_refused_login_reads_alike_whether_its_address_is_an_account() {
+async fn a_refused_login_calls_the_store_alike_whether_its_email_address_is_an_accounts() {
     // Before anything is made: a port that is not to be had leaves nothing behind.
     let listener = TcpListener::bind(("127.0.0.1", 0)).await;
     let listener = listener.expect("a local port is free");
@@ -187,7 +188,11 @@ async fn a_refused_login_reads_alike_whether_its_address_is_an_account() {
         Ok(server) => faults(server, listener, &format!("http://{address}/api/v1")).await,
         Err(error) => vec![format!("the server does not start: {error:#}")],
     };
-    database.remove().await;
     failures.extend(remove_directory(&directory).err());
+    // In a task of its own: `remove` panics if it cannot, and what was found is told
+    // with that.
+    if let Err(error) = tokio::spawn(database.remove()).await {
+        failures.push(format!("the database is not removed: {error}"));
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
