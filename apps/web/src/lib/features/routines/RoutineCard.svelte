@@ -40,8 +40,15 @@
     timeZone: string;
     onEdit: (routine: RoutineView, from: HTMLElement) => void;
     onPickDay: (routine: RoutineView, date: string, from?: HTMLElement | SVGElement) => void;
-    /** Today's plan and the focus timer, for a reader who has them here. */
-    loop?: { readonly planned: boolean; onPlan: () => void; onFocus: () => void } | undefined;
+    /** Today's plan (`planning`: waiting for its turn at it) and the focus timer, where there are. */
+    loop?:
+      | {
+          readonly planned: boolean;
+          readonly planning: boolean;
+          onPlan: () => void;
+          onFocus: () => void;
+        }
+      | undefined;
   }
 
   let { store, routine, today, locale, timeZone, onEdit, onPickDay, loop }: Props = $props();
