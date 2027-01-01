@@ -7,6 +7,7 @@ import {
   expect,
   test,
   type APIRequestContext,
+  type Frame,
   type Page,
   type Request,
   type WebSocket,
@@ -35,29 +36,37 @@ function kindOf(payload: string | Buffer): unknown {
  * A live connection of the document the page loads next, told that it hears of its
  * workspace. On that word the page reads its workspace anew (`live-messages.ts`), at once
  * but for the computed values of a board, of which the board shown here has none: a wait
- * that looks only after it finds those readings begun. A connection opened before the
- * page set out for that document is the former document's, and is passed over; one that
+ * that looks only after it finds those readings begun. The next document is taken to be
+ * there once the page itself, not a frame inside it, has asked for a document and has
+ * been navigated since. A connection opened before that is the former document's, which
+ * may open one anew on a timer while it is still there, and is passed over; one that
  * takes the place of another is as good.
  */
 async function subscribed(page: Page): Promise<void> {
   let leaving = false;
+  let committed = false;
   let heard = false;
   const sockets: WebSocket[] = [];
   const told = ({ payload }: { payload: string | Buffer }): void => {
     heard ||= kindOf(payload) === 'workspaceSubscribed';
   };
   const asked = (request: Request): void => {
-    leaving ||= request.isNavigationRequest();
+    leaving ||= request.isNavigationRequest() && request.frame() === page.mainFrame();
+  };
+  // A step within the document (`pushState`) is told as a navigation too: it counts only
+  // after the page asked for a document, which such a step never does.
+  const navigated = (frame: Frame): void => {
+    committed ||= leaving && frame === page.mainFrame();
   };
   const opened = (socket: WebSocket): void => {
-    if (leaving) sockets.push(socket.on('framereceived', told));
+    if (committed) sockets.push(socket.on('framereceived', told));
   };
-  page.on('request', asked).on('websocket', opened);
+  page.on('request', asked).on('framenavigated', navigated).on('websocket', opened);
   try {
     const message = 'a live connection of the page loaded anew hears of its workspace';
     await expect.poll(() => heard, { message, timeout: 15_000 }).toBe(true);
   } finally {
-    page.off('request', asked).off('websocket', opened);
+    page.off('request', asked).off('framenavigated', navigated).off('websocket', opened);
     for (const socket of sockets) socket.off('framereceived', told);
   }
 }
