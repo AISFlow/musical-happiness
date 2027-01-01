@@ -130,11 +130,15 @@ import { SAMPLES } from './fixtures/body-samples.ts';
 import { templateDocuments } from '../support/templates.ts';
 import {
   commented,
+  doc,
   HAND_MADE,
   link,
+  mention,
+  paragraph,
   PEOPLE,
   suggestedDelete,
   suggestedInsert,
+  text,
   UNRESOLVED_FILE_PREFIX,
   WITH_DIAGRAMS,
 } from '../support/body-docs.ts';
@@ -564,17 +568,14 @@ describe('where the editor and the view are set up alike', () => {
     'nests marks in the order of the editor, with $type',
     (suggested) => {
       // render.ts keeps this order by hand; here it is read from the editor.
-      const { schema } = drawWithEditor({ type: 'doc', content: [{ type: 'paragraph' }] });
+      const { schema } = drawWithEditor(doc(paragraph()));
       const marks: DocMark[] = [
         suggested,
         commented,
         ...['code', 'strike', 'italic', 'bold'].map((type) => ({ type })),
         link('/x'),
       ];
-      const view = renderBody({
-        type: 'doc',
-        content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x', marks }] }],
-      });
+      const view = renderBody(doc(paragraph(text('x', ...marks))));
       if (!view.ok) throw new Error('not drawn');
       const nesting: string[] = [];
       for (
@@ -603,19 +604,9 @@ describe('where the editor and the view are set up alike', () => {
   );
 
   it('gives a link the attributes the editor gives it', () => {
-    const doc: DocNode = {
-      type: 'doc',
-      content: [
-        {
-          type: 'paragraph',
-          content: [
-            { type: 'text', text: 'x', marks: [{ type: 'link', attrs: { href: '/board/1' } }] },
-          ],
-        },
-      ],
-    };
-    const fromEditor = drawWithEditor(doc).view.dom.querySelector('a');
-    const view = renderBody(doc);
+    const body = doc(paragraph(text('x', link('/board/1'))));
+    const fromEditor = drawWithEditor(body).view.dom.querySelector('a');
+    const view = renderBody(body);
     if (!view.ok) throw new Error('not drawn');
     const fromView = view.fragment.querySelector('a');
     const attributes = (element: Element | null | undefined) =>
@@ -631,17 +622,9 @@ describe('where the editor and the view are set up alike', () => {
   });
 
   it('shows the identifier of a user it has no name for, as the editor does', () => {
-    const doc: DocNode = {
-      type: 'doc',
-      content: [
-        {
-          type: 'paragraph',
-          content: [{ type: 'mention', attrs: { userId: '01930000-0000-7000-8000-00000000c003' } }],
-        },
-      ],
-    };
-    const fromEditor = drawWithEditor(doc).view.dom.querySelector('[data-mention]');
-    const view = drawWithView(doc);
+    const body = doc(paragraph(mention('01930000-0000-7000-8000-00000000c003')));
+    const fromEditor = drawWithEditor(body).view.dom.querySelector('[data-mention]');
+    const view = drawWithView(body);
     if (!view.ok) throw new Error('not drawn');
     expect(view.fragment.querySelector('[data-mention]')?.textContent).toBe(
       '@01930000-0000-7000-8000-00000000c003',

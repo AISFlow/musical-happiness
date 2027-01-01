@@ -65,6 +65,12 @@ const versionIs = (store: ReturnType<typeof syncedBlocksStore>, id: string, vers
     expect(store.entry(id).view?.version).toBe(version);
   });
 
+/** Waits until `spy` has been called once. */
+const calledOnce = (spy: unknown) =>
+  vi.waitFor(() => {
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
 /** Gives a block of the memory world `body`, as a save of it would. */
 function writeBody(world: World, blockId: string, body: DocNode): void {
   const block = world.blocks.get(blockId);
@@ -197,9 +203,7 @@ describe('Synced Blocks store, isolation, and live UI', () => {
 
     // 1-click detach replaces synced node with local body.
     await fireEvent.click(screen.getByTestId('synced-block-detach'));
-    await vi.waitFor(() => {
-      expect(detach).toHaveBeenCalledTimes(1);
-    });
+    await calledOnce(detach);
     expect(detach.mock.calls[0]?.[0]).toEqual(docWithText('Version 3 remote edit'));
   });
 
@@ -227,10 +231,7 @@ describe('Synced Blocks store, isolation, and live UI', () => {
     await expect(
       api.create(wsId, {
         sourceContainerId: wiki.id,
-        bodyJson: {
-          type: 'doc',
-          content: [{ type: 'syncedBlock', attrs: { id: nestedId } }],
-        },
+        bodyJson: embedding(nestedId),
       }),
     ).rejects.toMatchObject({ status: 400, reason: 'nested_synced_block' });
 
@@ -355,9 +356,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
       expect(screen.getByTestId('synced-block-body').textContent).toContain('from B');
     });
     await fireEvent.click(screen.getByTestId('synced-block-detach'));
-    await vi.waitFor(() => {
-      expect(detach).toHaveBeenCalledTimes(1);
-    });
+    await calledOnce(detach);
     expect(detach).toHaveBeenCalledWith(docWithText('from B'));
   });
 
@@ -412,9 +411,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
       expect(store.entry(id).saving).toBe(true);
     });
     await fireEvent.click(screen.getByTestId('synced-block-detach'));
-    await vi.waitFor(() => {
-      expect(detach).toHaveBeenCalledTimes(1);
-    });
+    await calledOnce(detach);
     expect(detach).toHaveBeenCalledWith(docWithText('v1 typed here'));
     land?.();
   });
@@ -459,9 +456,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
       .spyOn(api, 'update')
       .mockRejectedValueOnce(new BackendError(503, { detail: 'busy' }));
     await typeInSyncedBlock(' typed here');
-    await vi.waitFor(() => {
-      expect(failed).toHaveBeenCalledTimes(1);
-    });
+    await calledOnce(failed);
     await api.update(wsId, id, { expectedVersion: 1, bodyJson: docWithText('from B') });
     await versionIs(store, id, 2);
     expect(screen.getByTestId('synced-block-body').textContent).toContain('v1 typed here');
@@ -473,9 +468,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
       .spyOn(api, 'update')
       .mockRejectedValueOnce(new BackendError(429, { reason: 'large_bodies_busy' }));
     await typeInSyncedBlock(' typed here');
-    await vi.waitFor(() => {
-      expect(refused).toHaveBeenCalledTimes(1);
-    });
+    await calledOnce(refused);
     await vi.waitFor(() => {
       expect([workspace.keptSaves.count, workspace.keptSaves.asks]).toEqual([1, true]);
     });
@@ -514,9 +507,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
         }),
     );
     await typeInSyncedBlock(' typed here');
-    await vi.waitFor(() => {
-      expect(sent).toHaveBeenCalledTimes(1);
-    });
+    await calledOnce(sent);
     cleanup();
     refuse();
     await new Promise((resolve) => setTimeout(resolve, 0));

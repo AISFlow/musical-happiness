@@ -76,6 +76,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** Lets `ms` pass with nothing put in: the editor rests then. */
+async function restsAfter(lease: EditLease, ms: number): Promise<void> {
+  await vi.advanceTimersByTimeAsync(ms);
+  expect(lease.resting).toBe(true);
+}
+
 describe('the lease of a file open in the editor', () => {
   it('is held on to every while and as the window is shown again, and let go of on close', async () => {
     const { source, asked } = sourceOf();
@@ -139,8 +145,7 @@ describe('the lease of an editor nobody puts anything into', () => {
     expect(lease.idleSoon).toBe(true);
     expect(lease.resting).toBe(false);
     expect(asked.filter((one) => one.startsWith('release'))).toEqual([]);
-    await vi.advanceTimersByTimeAsync(3_000);
-    expect(lease.resting).toBe(true);
+    await restsAfter(lease, 3_000);
     expect(lease.idleSoon).toBe(false);
     expect(asked.at(-1)).toBe('release l1');
     const before = asked.length;
@@ -168,8 +173,7 @@ describe('the lease of an editor nobody puts anything into', () => {
 
   it('is taken again at the next input, where nobody else took it meanwhile', async () => {
     const { asked, lease } = await taken();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(lease.resting).toBe(true);
+    await restsAfter(lease, 10_000);
     lease.touch();
     expect(lease.resting).toBe(false);
     await vi.advanceTimersByTimeAsync(0);
@@ -188,8 +192,7 @@ describe('the lease of an editor nobody puts anything into', () => {
       new Promise((resolve) => {
         answer = resolve;
       });
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(lease.resting).toBe(true);
+    await restsAfter(lease, 10_000);
     lease.touch();
     await vi.advanceTimersByTimeAsync(0);
     expect(asked.at(-1)).toBe('release l1');
@@ -205,8 +208,7 @@ describe('the lease of an editor nobody puts anything into', () => {
   it('is held on to by its name at the next input where letting it go did not reach the server', async () => {
     const { state, asked, lease } = await taken();
     state.letGo = () => Promise.reject(new Error('unreached'));
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(lease.resting).toBe(true);
+    await restsAfter(lease, 10_000);
     lease.touch();
     await vi.advanceTimersByTimeAsync(0);
     // Still the editor's on the server: held on to, not taken anew and found held.
@@ -220,8 +222,7 @@ describe('the lease of an editor nobody puts anything into', () => {
     state.holding = 'editing';
     await vi.advanceTimersByTimeAsync(1_000);
     expect(lease.lost).toBe(true);
-    await vi.advanceTimersByTimeAsync(9_000);
-    expect(lease.resting).toBe(true);
+    await restsAfter(lease, 9_000);
     expect(lease.lost).toBe(true);
     lease.touch();
     await vi.advanceTimersByTimeAsync(0);
@@ -266,8 +267,7 @@ describe('the lease of an editor nobody puts anything into', () => {
   it('is held on to by its name a turn after the input where letting it go is not answered', async () => {
     const { state, asked, lease } = await taken();
     state.letGo = () => new Promise(() => undefined);
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(lease.resting).toBe(true);
+    await restsAfter(lease, 10_000);
     lease.touch();
     await vi.advanceTimersByTimeAsync(0);
     expect(asked.at(-1)).toBe('release l1');
@@ -285,8 +285,7 @@ describe('the lease of an editor nobody puts anything into', () => {
           reject(new Error('unreached'));
         };
       });
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(lease.resting).toBe(true);
+    await restsAfter(lease, 10_000);
     await lease.release();
     expect(asked.filter((one) => one.startsWith('release'))).toEqual(['release l1']);
     fail();
@@ -406,13 +405,12 @@ function serverOf() {
 }
 
 /** An editor of `server`'s file let go of for want of input, its lease let go of on the server. */
-async function rested(server: ReturnType<typeof serverOf>) {
+async function rested(server = serverOf()) {
   const me = server.personOf('me');
   const lease = new EditLease(me.source, TIMES);
   expect(await lease.take()).toBe('held');
-  await vi.advanceTimersByTimeAsync(10_000);
-  expect(lease.resting).toBe(true);
-  return { lease, ...me };
+  await restsAfter(lease, 10_000);
+  return { server, lease, ...me };
 }
 
 /** Runs `turns` turns of holding on, `lost` read after each. */
@@ -427,8 +425,7 @@ async function lostOver(lease: EditLease, turns: number): Promise<boolean[]> {
 
 describe('the lease of an editor whose request to the server was given up on', () => {
   it('a lease taken again by a request answered past its turn is the editor’s, by the name it comes with', async () => {
-    const server = serverOf();
-    const { lease, asked, fates } = await rested(server);
+    const { server, lease, asked, fates } = await rested();
     expect(server.holder()).toBeUndefined();
     fates.hold = 'late';
     lease.touch();
@@ -448,8 +445,7 @@ describe('the lease of an editor whose request to the server was given up on', (
   });
 
   it('a lease taken again by a request never answered is not told as another’s, and the file’s is taken once it ends', async () => {
-    const server = serverOf();
-    const { lease, asked, fates } = await rested(server);
+    const { server, lease, asked, fates } = await rested();
     fates.hold = 'unanswered';
     lease.touch();
     await vi.advanceTimersByTimeAsync(0);
@@ -469,8 +465,7 @@ describe('the lease of an editor whose request to the server was given up on', (
     const lease = new EditLease(me.source, TIMES);
     await lease.take();
     me.fates.release = 'unreached';
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(lease.resting).toBe(true);
+    await restsAfter(lease, 10_000);
     // Still held on the server, until its term ends.
     expect(server.holder()).toBe('l1');
     lease.touch();
@@ -502,8 +497,7 @@ describe('the lease of an editor whose request to the server was given up on', (
   });
 
   it('a lease another took meanwhile is told at once, though a request was given up on', async () => {
-    const server = serverOf();
-    const { lease, fates } = await rested(server);
+    const { server, lease, fates } = await rested();
     fates.hold = 'unreached';
     lease.touch();
     await vi.advanceTimersByTimeAsync(TIMES.holdEvery);
@@ -516,8 +510,7 @@ describe('the lease of an editor whose request to the server was given up on', (
   });
 
   it('the reader’s other window, holding the file’s while a request was given up on, is told once that could be no lease of this one', async () => {
-    const server = serverOf();
-    const { lease, fates, source } = await rested(server);
+    const { lease, fates, source } = await rested();
     fates.hold = 'unreached';
     lease.touch();
     await vi.advanceTimersByTimeAsync(TIMES.holdEvery);
@@ -533,8 +526,7 @@ describe('the lease of an editor whose request to the server was given up on', (
   });
 
   it('who holds it not read meanwhile: not told as another’s', async () => {
-    const server = serverOf();
-    const { lease, fates } = await rested(server);
+    const { lease, fates } = await rested();
     fates.hold = 'unanswered';
     lease.touch();
     await vi.advanceTimersByTimeAsync(0);
@@ -576,6 +568,7 @@ describe('the lease of an editor whose request to the server was given up on', (
 });
 
 describe('"Edit"', () => {
+  type Edit = Parameters<typeof startEditing>;
   const shown = new ArrayBuffer(3);
   const bytes = () => Promise.resolve(shown);
 
@@ -587,34 +580,29 @@ describe('"Edit"', () => {
     expect(asked).toEqual(['hold ', 'release l1']);
   });
 
-  it('gives the lease back where a newer version came meanwhile', async () => {
+  /** "Edit" of version 3 that comes to `as`: the lease it took is given back. */
+  async function givenBack(newest: Edit[2], read: Edit[3], as: 'newer' | 'failed'): Promise<void> {
     const { source, asked } = sourceOf();
-    const newer = await startEditing(source, 3, () => Promise.resolve(4), bytes);
-    expect(newer).toEqual({ as: 'newer' });
+    expect(await startEditing(source, 3, newest, read)).toEqual({ as });
     await vi.advanceTimersByTimeAsync(0);
     expect(asked).toEqual(['hold ', 'release l1']);
+  }
+
+  it('gives the lease back where a newer version came meanwhile', async () => {
+    await givenBack(() => Promise.resolve(4), bytes, 'newer');
   });
 
   it('gives the lease back and fails where the newest version could not be asked', async () => {
-    for (const newest of [
-      () => Promise.reject(new Error('unread')),
-      () => Promise.resolve(undefined),
-    ]) {
-      const { source, asked } = sourceOf();
-      expect(await startEditing(source, 3, newest, bytes)).toEqual({ as: 'failed' });
-      await vi.advanceTimersByTimeAsync(0);
-      expect(asked).toEqual(['hold ', 'release l1']);
-    }
+    await givenBack(() => Promise.reject(new Error('unread')), bytes, 'failed');
+    await givenBack(() => Promise.resolve(undefined), bytes, 'failed');
   });
 
   it('gives the lease back and fails where the bytes shown could not be read', async () => {
-    const { source, asked } = sourceOf();
-    const unread = () => Promise.reject(new Error('unread'));
-    expect(await startEditing(source, 3, () => Promise.resolve(3), unread)).toEqual({
-      as: 'failed',
-    });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(asked).toEqual(['hold ', 'release l1']);
+    await givenBack(
+      () => Promise.resolve(3),
+      () => Promise.reject(new Error('unread')),
+      'failed',
+    );
   });
 
   it('opens nothing while another edits the file', async () => {

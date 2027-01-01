@@ -30,6 +30,8 @@ import type {
   EntitlementsView,
   OrgUsage as OrgUsageData,
   PlanQuoteRequest,
+  Tier,
+  TierEntitlements,
 } from '$lib/state/plan-types.ts';
 import { BackendError } from '$lib/state/problems.ts';
 
@@ -137,6 +139,26 @@ const SAMPLE_METERS_INPUT = {
   workspaceMail: 20,
 };
 
+/**
+ * A row of the server's table of tiers. `perSeat` is what a tier sold by the seat says of
+ * it: the seats from which a flat price is the cheaper, then the storage, the mail a month
+ * and the forms a month a seat brings.
+ */
+const tierRow = (
+  tier: Tier,
+  entitlements: EntitlementsView,
+  perSeat?: [breakEvenSeats: number, storageBytes: number, mail: number, forms: number],
+): TierEntitlements => ({
+  tier,
+  entitlements,
+  supportsPerSeat: perSeat !== undefined,
+  allowsAlphaEarlyAdopter: perSeat !== undefined,
+  perSeatBreakEvenSeats: perSeat?.[0] ?? null,
+  perSeatStorageBytes: perSeat?.[1] ?? null,
+  perSeatMailPerMonth: perSeat?.[2] ?? null,
+  perSeatFormsPerMonth: perSeat?.[3] ?? null,
+});
+
 const SAMPLE_USAGE: OrgUsageData = {
   enforced: true,
   tier: 'free',
@@ -148,46 +170,10 @@ const SAMPLE_USAGE: OrgUsageData = {
   period: '2026-12',
   resetsAt: Date.UTC(2027, 0, 1),
   tiers: [
-    {
-      tier: 'free',
-      entitlements: FREE_ENTS,
-      supportsPerSeat: false,
-      allowsAlphaEarlyAdopter: false,
-      perSeatBreakEvenSeats: null,
-      perSeatStorageBytes: null,
-      perSeatMailPerMonth: null,
-      perSeatFormsPerMonth: null,
-    },
-    {
-      tier: 'edu_pro',
-      entitlements: EDU_PRO_ENTS,
-      supportsPerSeat: true,
-      allowsAlphaEarlyAdopter: true,
-      perSeatBreakEvenSeats: 7,
-      perSeatStorageBytes: 40 * GiB,
-      perSeatMailPerMonth: 1_500,
-      perSeatFormsPerMonth: 1_500,
-    },
-    {
-      tier: 'team',
-      entitlements: TEAM_ENTS,
-      supportsPerSeat: true,
-      allowsAlphaEarlyAdopter: true,
-      perSeatBreakEvenSeats: 5,
-      perSeatStorageBytes: 50 * GiB,
-      perSeatMailPerMonth: 2_500,
-      perSeatFormsPerMonth: 2_500,
-    },
-    {
-      tier: 'team_pro',
-      entitlements: TEAM_PRO_ENTS,
-      supportsPerSeat: true,
-      allowsAlphaEarlyAdopter: true,
-      perSeatBreakEvenSeats: 6,
-      perSeatStorageBytes: 120 * GiB,
-      perSeatMailPerMonth: 6_000,
-      perSeatFormsPerMonth: 6_000,
-    },
+    tierRow('free', FREE_ENTS),
+    tierRow('edu_pro', EDU_PRO_ENTS, [7, 40 * GiB, 1_500, 1_500]),
+    tierRow('team', TEAM_ENTS, [5, 50 * GiB, 2_500, 2_500]),
+    tierRow('team_pro', TEAM_PRO_ENTS, [6, 120 * GiB, 6_000, 6_000]),
   ],
   canRequestEdu: true,
   eduVerifiedAt: null,
@@ -200,13 +186,22 @@ const sampleQuote = (request: PlanQuoteRequest) => Promise.resolve(quoteMemoryPl
 const EDU = { requestEdu: () => Promise.resolve() };
 
 /** The usage panel, the server giving `SAMPLE_USAGE` but for `over`: with `props` beside it. */
-const usagePanel = (over: Partial<OrgUsageData>, props: Partial<typeof EDU> = {}) =>
+const usagePanel = (
+  over: Partial<OrgUsageData>,
+  props: Partial<typeof EDU & { quote: typeof sampleQuote }> = {},
+) =>
   render(OrgUsage, {
     props: {
       read: () => Promise.resolve({ ...SAMPLE_USAGE, ...over }),
       quote: sampleQuote,
       ...props,
     },
+  });
+
+/** Sets a field of the plan calculator: the seats as they are typed, a choice as it is made. */
+const calc = (field: 'tier' | 'billing' | 'seats', value: string): Promise<boolean> =>
+  fireEvent[field === 'seats' ? 'input' : 'change'](screen.getByTestId(`plan-calc-${field}`), {
+    target: { value },
   });
 
 describe('OrgUsage meters, API tier table, and EDU self-service', () => {
@@ -320,51 +315,41 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
 
   it('delegates pool previews and Auto-Snap to the server quote endpoint in OrgPlanCalculator', async () => {
     const quoteSpy = vi.fn(sampleQuote);
-    render(OrgUsage, {
-      props: {
-        read: () => Promise.resolve(SAMPLE_USAGE),
-        quote: quoteSpy,
-        requestEdu: () => Promise.resolve(),
-      },
-    });
+    usagePanel({}, { quote: quoteSpy, ...EDU });
     await screen.findByTestId('org-plan-calculator');
 
     // TEAM per_seat(3) quotes via server and displays 7,500 forms/mail.
-    await fireEvent.change(screen.getByTestId('plan-calc-tier'), { target: { value: 'team' } });
-    await fireEvent.change(screen.getByTestId('plan-calc-billing'), {
-      target: { value: 'per_seat' },
-    });
+    await calc('tier', 'team');
+    await calc('billing', 'per_seat');
     // Blank or zero seat counts in per_seat mode show a validation error instead of quoting.
-    await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '' } });
+    await calc('seats', '');
     expect(screen.getByTestId('plan-calc-billing')).toHaveValue('per_seat');
     expect(screen.getByTestId('plan-calc-seats')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByTestId('plan-calc-seats-error')).toBeInTheDocument();
     expect(screen.queryByTestId('plan-calc-preview')).toBeNull();
 
-    await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '0' } });
+    await calc('seats', '0');
     expect(screen.getByTestId('plan-calc-billing')).toHaveValue('per_seat');
     expect(screen.getByTestId('plan-calc-seats-error')).toBeInTheDocument();
     expect(screen.queryByTestId('plan-calc-preview')).toBeNull();
 
-    await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '3' } });
+    await calc('seats', '3');
     expect(screen.queryByTestId('plan-calc-seats-error')).toBeNull();
     expect(await screen.findByTestId('plan-calc-preview')).toHaveTextContent('7,500');
     expect(screen.queryByTestId('plan-calc-auto-snap')).toBeNull();
     expect(quoteSpy).toHaveBeenCalledWith({ tier: 'team', billingMode: 'per_seat', seats: 3 });
 
     // TEAM >= 5 snaps to flat automatically via server quote.
-    await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '5' } });
+    await calc('seats', '5');
     await waitFor(() => {
       expect(screen.getByTestId('plan-calc-billing')).toHaveValue('flat');
     });
     expect(screen.getByTestId('plan-calc-auto-snap')).toHaveTextContent('5');
 
     // EDU_PRO >= 7 snaps to flat automatically.
-    await fireEvent.change(screen.getByTestId('plan-calc-tier'), { target: { value: 'edu_pro' } });
-    await fireEvent.change(screen.getByTestId('plan-calc-billing'), {
-      target: { value: 'per_seat' },
-    });
-    await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '7' } });
+    await calc('tier', 'edu_pro');
+    await calc('billing', 'per_seat');
+    await calc('seats', '7');
     await waitFor(() => {
       expect(screen.getByTestId('plan-calc-billing')).toHaveValue('flat');
     });
@@ -372,7 +357,7 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
 
     // Quote failure surfaces a retryable error instead of silently swallowing it.
     quoteSpy.mockRejectedValueOnce(new BackendError(500));
-    await fireEvent.change(screen.getByTestId('plan-calc-tier'), { target: { value: 'team_pro' } });
+    await calc('tier', 'team_pro');
     expect(await screen.findByTestId('plan-calc-error')).toBeInTheDocument();
     await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => {
@@ -381,13 +366,9 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
     });
 
     // Seats above i32::MAX show invalid-seats message without firing a server quote.
-    await fireEvent.change(screen.getByTestId('plan-calc-billing'), {
-      target: { value: 'per_seat' },
-    });
+    await calc('billing', 'per_seat');
     const callsBeforeOverflow = quoteSpy.mock.calls.length;
-    await fireEvent.input(screen.getByTestId('plan-calc-seats'), {
-      target: { value: '2147483648' },
-    });
+    await calc('seats', '2147483648');
     expect(screen.getByTestId('plan-calc-seats-error')).toBeInTheDocument();
     expect(screen.queryByTestId('plan-calc-preview')).toBeNull();
     expect(quoteSpy.mock.calls.length).toBe(callsBeforeOverflow);
@@ -406,17 +387,10 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
       return Promise.resolve(quoteMemoryPlan(request));
     });
 
-    render(OrgUsage, {
-      props: {
-        read: () => Promise.resolve(SAMPLE_USAGE),
-        quote: pendingQuote,
-      },
-    });
+    usagePanel({}, { quote: pendingQuote });
     expect(await screen.findByTestId('plan-calc-preview')).toHaveTextContent('Free');
 
-    await fireEvent.change(screen.getByTestId('plan-calc-tier'), {
-      target: { value: 'team_pro' },
-    });
+    await calc('tier', 'team_pro');
     // While the team_pro quote is pending, stale Free pools must NOT render under Team Pro.
     expect(screen.queryByTestId('plan-calc-preview')).toBeNull();
 

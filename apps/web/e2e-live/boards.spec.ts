@@ -81,47 +81,59 @@ async function views(
 
 /**
  * What a board hidden from its menu is waited for by, listened for from now on so that
- * nothing is missed: `write` is the answer to the write that hides it, `readAgain` a
- * reading of the list begun after that answer, which says the board is hidden. Told of
- * the change by the server, the page reads its list 200 ms later (`live.ts`); a reading
- * that ended while it still wrote it leaves, and reads again as the write ends
- * (`sidebar-writes.ts`). One begun before the answer is older than the write, or may be.
+ * nothing is missed: `write` is the answer to the write that hides it, `reading` a
+ * reading of the list which the page shows and which says the board is hidden. Told of
+ * the change by the server, the page reads its list 200 ms later (`live.ts`). It shows a
+ * reading begun once its write had set out and ended once that write was answered
+ * (`sidebar-writes.ts`), unless a later reading has begun since (`workspace-caches.ts`).
+ * One that ends while it still writes it leaves, and reads again as the write ends; one
+ * begun before the write is older than it, or may be, and it reads again at once.
+ *
+ * Which of the two the page had first, the end of a reading or the answer to its write, is
+ * not always which of them is heard first here, where they come within a moment of each
+ * other. So nothing is judged as a reading ends: the write answered, the page is given its
+ * turn (`heardOut`), by which whatever it reads again has begun, and the latest reading
+ * begun is then the one it shows.
  */
 function hiding(page: Page, workspaceId: string, boardId: string) {
   const reads = (request: Request): boolean =>
     request.method() === 'GET' &&
     new URL(request.url()).pathname === `/api/v1/w/${workspaceId}/entry`;
-  // The page ends its write as the answer comes, which has no more than its first bytes,
-  // and may read at once: set in that event, so that such a reading is heard to begin after.
-  let written = false;
-  const after = new Set<Request>();
+  // `counted` are the readings begun once the write had set out: the page counts its write
+  // from there, the hide being this one request for a board that is filed already. `ended`
+  // are those answered in full, `last` the latest begun.
+  let sent = false;
+  let last: Request | undefined;
+  const counted = new Set<Request>();
+  const ended = new Set<Request>();
   const began = (request: Request): void => {
-    if (written && reads(request)) after.add(request);
+    sent ||= hides(request, boardId);
+    if (!reads(request)) return;
+    last = request;
+    if (sent) counted.add(request);
   };
-  page.on('request', began);
+  const finished = (request: Request): void => {
+    if (reads(request)) ended.add(request);
+  };
+  page.on('request', began).on('requestfinished', finished);
   const write = page
-    .waitForResponse(
-      (answer) => {
-        written ||= hides(answer.request(), boardId);
-        return written;
-      },
-      { timeout: 20_000 },
-    )
+    .waitForResponse((answer) => hides(answer.request(), boardId), { timeout: 20_000 })
     .then((answer) => {
       expect(answer.status(), 'the answer to the write that hides the board').toBe(204);
     });
-  const readAgain = page
-    .waitForEvent('requestfinished', {
-      predicate: async (request) => {
-        if (!after.has(request)) return false;
-        const answer = await request.response();
-        if (!answer?.ok()) throw new Error(`the list read after the write: ${answer?.status()}`);
-        return filed(filings(await answer.json()), boardId)?.hidden === true;
-      },
-      timeout: 20_000,
-    })
-    .finally(() => page.off('request', began));
-  return { write, readAgain };
+  const shown = async (): Promise<boolean> => {
+    await heardOut(page);
+    const reading = last;
+    if (reading === undefined || !counted.has(reading) || !ended.has(reading)) return false;
+    const answer = await reading.response();
+    if (!answer?.ok()) throw new Error(`the list read after the write: ${answer?.status()}`);
+    const hidden = filed(filings(await answer.json()), boardId)?.hidden === true;
+    return hidden && reading === last;
+  };
+  const reading = write
+    .then(() => expect.poll(shown, { timeout: 20_000 }).toBe(true))
+    .finally(() => page.off('request', began).off('requestfinished', finished));
+  return { write, reading };
 }
 
 test('a board is made with its first view, changed, deleted and brought back', async ({
@@ -208,14 +220,14 @@ test('a board is made with its first view, changed, deleted and brought back', a
   expect(await views(api, { workspaceId, boardId })).toHaveLength(2);
 
   // Brought back, it is filed and not hidden; hidden from its menu, it stays hidden.
-  // The page reads its list again after its write: once a reading begun after the
-  // write's answer says the board is hidden, the list shows what the server holds.
-  const { write, readAgain } = hiding(page, workspaceId, boardId);
+  // Once a reading of its list that the page shows (`hiding`) says the board is hidden,
+  // the list shows what the server holds.
+  const { write, reading } = hiding(page, workspaceId, boardId);
   await chooseFromMenu(page, boardMenu(page, 'Launch plan'), 'hide');
   await expect
     .poll(async () => filed(await entryOf(api, workspaceId), boardId))
     .toEqual({ containerId: boardId, hidden: true });
-  await Promise.all([write, readAgain]);
+  await Promise.all([write, reading]);
   await heardOut(page);
   await expect(boardLink(page, 'Launch plan')).toHaveCount(0);
   await expect(page.locator('[data-problem]')).toHaveCount(0);
