@@ -17,6 +17,7 @@ use fvoci_store::testing::TestDatabase;
 use fvoci_store::{Access, Call, Observer};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
+use tokio::net::TcpListener;
 
 /// The calls of the store that requests asked for: those that read, and those that wrote.
 #[derive(Debug, Clone, Default)]
@@ -97,31 +98,27 @@ fn remove_directory(directory: &Path) -> Result<(), String> {
     }
 }
 
-#[tokio::test]
-async fn a_refused_login_reads_alike_whether_its_address_is_an_account() {
-    let directory = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("login-reads-parity")
-        .join(new_id());
-    let database = TestDatabase::create().await;
-    let server = Server::new(configuration(&database, &directory), "").await;
-    let server = server.expect("the server starts");
+/// What is wrong with the refused logins of `server`, which serves `api` on `listener`,
+/// and with how it stops. Nothing fails here: what the test made is removed first.
+async fn faults(server: Server, listener: TcpListener, api: &str) -> Vec<String> {
     let app = server.app().clone();
     let calls = Calls::default();
     let observed = app.store().observe(Box::new(calls.clone()));
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await;
-    let listener = listener.expect("a local port is free");
-    let address = listener.local_addr().expect("its address");
-    let api = format!("http://{address}/api/v1");
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let serving = tokio::spawn(server.serve(listener, async move {
         let _ = stopped.await;
     }));
 
-    // What is checked here fails nothing yet: the server is stopped and what the test
-    // made is removed first, whatever was found.
+    // What is checked here fails nothing yet: the server is stopped first, whatever
+    // was found.
     let checked: Result<(), String> = async {
         if !observed {
             return Err("a server without metrics observes nothing itself".to_owned());
+        }
+        // What the server began at its start (its dictionary, what a former run left) is
+        // over first: the five seconds below are for what the registration left alone.
+        if !app.finish_background(Duration::from_secs(30)).await {
+            return Err("what the server began at its start does not end".to_owned());
         }
         let http = Client::builder()
             .timeout(Duration::from_secs(20))
@@ -147,8 +144,8 @@ async fn a_refused_login_reads_alike_whether_its_address_is_an_account() {
         }
         // Four of each: an email address has five failures from one place before it waits.
         for attempt in 1..=4 {
-            let existing = refused_login(&http, &api, &calls, "user1@sample.com").await?;
-            let missing = refused_login(&http, &api, &calls, "nobody@example.com").await?;
+            let existing = refused_login(&http, api, &calls, "user1@sample.com").await?;
+            let missing = refused_login(&http, api, &calls, "nobody@example.com").await?;
             if existing.0 == 0 {
                 return Err(format!("attempt {attempt}: a login reads nothing"));
             }
@@ -171,6 +168,25 @@ async fn a_refused_login_reads_alike_whether_its_address_is_an_account() {
         Ok(Err(error)) => failures.push(format!("the server does not stop: {error:#}")),
         Err(error) => failures.push(format!("the server's task does not end: {error}")),
     }
+    failures
+}
+
+#[tokio::test]
+async fn a_refused_login_reads_alike_whether_its_address_is_an_account() {
+    // Before anything is made: a port that is not to be had leaves nothing behind.
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await;
+    let listener = listener.expect("a local port is free");
+    let address = listener.local_addr().expect("its address");
+    let directory = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("login-reads-parity")
+        .join(new_id());
+    let database = TestDatabase::create().await;
+    // What goes wrong from here on is told after the database and the directory are
+    // removed: a server that does not start, as what is found of one that does.
+    let mut failures = match Server::new(configuration(&database, &directory), "").await {
+        Ok(server) => faults(server, listener, &format!("http://{address}/api/v1")).await,
+        Err(error) => vec![format!("the server does not start: {error:#}")],
+    };
     database.remove().await;
     failures.extend(remove_directory(&directory).err());
     assert!(failures.is_empty(), "{}", failures.join("\n"));

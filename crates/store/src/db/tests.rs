@@ -37,9 +37,9 @@ fn a_corrupt_text_is_told_once_ahead_of_words_that_do_not_quote_it() {
     assert_eq!(corrupt(status), told);
     // Those of a model's name quote nothing: the text goes ahead of them.
     let model = parse_text_column::<ModelName>("no model!", "model").map(drop);
-    let (column, reason) = corrupt(model);
-    assert_eq!(column, "model");
-    assert!(reason.starts_with(r#""no model!": "#), "{reason}");
+    let why = "no model!".parse::<ModelName>().expect_err("it is no name");
+    let told = ("model", format!(r#""no model!": {why}"#));
+    assert_eq!(corrupt(model), told);
 }
 
 #[tokio::test]
