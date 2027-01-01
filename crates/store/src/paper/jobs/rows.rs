@@ -1,13 +1,11 @@
 //! The rows of `library_ingest_jobs` as the store reads them: a job as a worker claimed
 //! it, and what a file's row says of its extraction.
 
-use std::fmt;
-use std::str::FromStr;
-
 use fvoci_model::paper::passages::PieceKind;
 use fvoci_model::paper::{IngestStatus, SkipReason};
 
 use super::IngestJobKind;
+pub(crate) use crate::db::parse_text_column;
 use crate::db::{FromRow, Row};
 use crate::error::StoreError;
 
@@ -89,16 +87,4 @@ impl FromRow for NodeIngestInfo {
 pub(crate) fn decode_piece_kind(text: Option<String>) -> Result<Option<PieceKind>, StoreError> {
     text.map(|kind| parse_text_column(&kind, "piece_kind"))
         .transpose()
-}
-
-/// What the text of `column` names. A text that names nothing is a corrupt row, and why is
-/// told in the words of the value's own error.
-pub(crate) fn parse_text_column<T>(text: &str, column: &'static str) -> Result<T, StoreError>
-where
-    T: FromStr<Err: fmt::Display>,
-{
-    text.parse().map_err(|error: T::Err| StoreError::Corrupt {
-        column,
-        reason: error.to_string(),
-    })
 }
