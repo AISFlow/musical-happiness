@@ -5,6 +5,42 @@ use std::ops::Range;
 use std::sync::Mutex;
 
 use super::{FileBackend, OpenedFile, StorageError};
+use crate::metrics::{FilesBackend, Metrics};
+
+/// Opaque metrics handle carried by [`FileBackend::Faulty`] under `test-util`.
+#[derive(Debug, Clone, Default)]
+pub struct FaultyMetrics(pub(super) Option<(Metrics, FilesBackend)>);
+
+impl FileBackend {
+    /// The failures a test can ask this backend for, if it is one that takes them.
+    pub fn faults(&self) -> Option<&Faults> {
+        match self {
+            Self::Faulty(_, faults, _) => Some(faults),
+            _ => None,
+        }
+    }
+
+    /// Which storage backend kind this handle ultimately drives.
+    pub(super) fn backend_kind(&self) -> FilesBackend {
+        match self {
+            Self::Local(_) => FilesBackend::Local,
+            Self::S3(_) => FilesBackend::S3,
+            Self::Faulty(inner, _, _) => inner.backend_kind(),
+        }
+    }
+
+    pub(super) fn with_multipart_metrics(self, metrics: Metrics) -> Self {
+        match self {
+            Self::Local(files) => Self::Local(files),
+            Self::S3(files) => Self::S3(files.measured_multipart(metrics)),
+            Self::Faulty(inner, faults, measured) => Self::Faulty(
+                Box::new(inner.with_multipart_metrics(metrics)),
+                faults,
+                measured,
+            ),
+        }
+    }
+}
 
 /// An operation of a file backend that can be made to fail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
