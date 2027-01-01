@@ -54,7 +54,7 @@ describe('who this device is signed in as', () => {
   });
 
   it('is remembered by this page once they have left, as far as it can tell that they have', async () => {
-    const { signedInHere, wasSignedInHere } = await freshPage();
+    const { signedInHere, signingInHere, wasSignedInHere } = await freshPage();
     const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('full', 'QuotaExceededError');
     });
@@ -65,9 +65,30 @@ describe('who this device is signed in as', () => {
     expect(wasSignedInHere('unnoted')).toBe(true);
     signedInHere({ id: 'here' });
     forgetUnscoped();
-    // Not who left in another tab alone: they may sign in here next.
+    // And one who left in another tab, until they sign in on this one.
     hear('fvoci:view:reader', 'elsewhere');
+    expect(['here', 'elsewhere'].map(wasSignedInHere)).toEqual([true, true]);
+    signingInHere();
     expect(['here', 'elsewhere'].map(wasSignedInHere)).toEqual([true, false]);
+  });
+
+  it('is known to have been noted by another tab since, until they leave or someone is here', async () => {
+    const { hasNewerReader, signedInHere, signingInHere } = await freshPage();
+    const noted = (newValue: string) => {
+      const told = { key: 'fvoci:view:reader', newValue, storageArea: localStorage };
+      window.dispatchEvent(new StorageEvent('storage', told));
+      return hasNewerReader();
+    };
+    expect(hasNewerReader()).toBe(false);
+    expect(noted('u1')).toBe(true);
+    hear('fvoci:view:reader', 'u1');
+    expect(hasNewerReader()).toBe(false);
+    expect(noted('u1')).toBe(true);
+    signingInHere();
+    expect(hasNewerReader()).toBe(false);
+    expect(noted('u1')).toBe(true);
+    signedInHere({ id: 'u2' });
+    expect(hasNewerReader()).toBe(false);
   });
 
   it('removes a stored look when passed null, only while signed in as that reader', async () => {

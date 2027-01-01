@@ -24,8 +24,10 @@ export const VIEW_READER = `${LOOKS}reader`;
 let noted: string | undefined;
 /** The accounts whose note from this page the browser has kept: not one it had no room for. */
 const kept = new Set<string>();
-/** Readers whose session another tab ended while this device was signed out. */
+/** Readers who have left in another tab since this page was loaded, or was last signed in on. */
 const ended = new Set<string>();
+/** Whether another tab has noted a reader, who has not left since, after this page was loaded. */
+let isNewerNoted = false;
 
 const SWEEP_SLOT = Symbol.for('fvoci:view:storage-sweep');
 
@@ -41,6 +43,7 @@ function onViewStorage(event: StorageEvent): void {
   if (!isLocalStorage(event.storageArea)) return;
   if (event.key === VIEW_READER && event.newValue !== null) {
     ended.delete(event.newValue);
+    isNewerNoted = true;
     return;
   }
   if (event.key === null || (event.key === VIEW_READER && event.newValue === null)) {
@@ -48,6 +51,7 @@ function onViewStorage(event: StorageEvent): void {
     if (readStored(VIEW_READER) !== null) return;
     if (event.key === VIEW_READER && event.oldValue) ended.add(event.oldValue);
     if (noted) ended.add(noted);
+    isNewerNoted = false;
     forgetStored((key) => key.startsWith(LOOKS));
   }
 }
@@ -70,18 +74,31 @@ if (typeof window !== 'undefined') {
 export function signedInHere(me: { readonly id: string } | undefined): void {
   if (!me || me.id === noted || ended.has(me.id)) return;
   noted = me.id;
+  isNewerNoted = false;
   // Storage off or full: nothing is noted, and no way of looking is kept on this visit.
   if (writeStored(VIEW_READER, me.id)) kept.add(me.id);
 }
 
 /**
- * Whether this page has been `reader`'s, by a note of it the browser kept, or by their leaving in
- * another tab. With no note of them left (`VIEW_READER`) they have signed out since, or their
- * session is over. Not for `ended` alone: who left in another tab before this page was theirs may
- * sign in here next, is not noted then (`signedInHere`), and is not to be taken for gone.
+ * Someone has signed in on this page, which had no account, and it reads theirs next without being
+ * loaded anew (app/sign-in-flow.ts): who they are is to be noted, though they may have left in
+ * another tab before. An account read before such a sign-out still is not (`signedInHere`).
+ */
+export function signingInHere(): void {
+  ended.clear();
+  isNewerNoted = false;
+}
+
+/** Whether someone has signed in on another tab since this page was loaded, and has not left. */
+export const hasNewerReader = (): boolean => isNewerNoted;
+
+/**
+ * Whether `reader`, of whom no note is left (`VIEW_READER`), has signed out since this page was
+ * theirs, here or in another tab, or their session is over. An account the browser had no room to
+ * note is not taken for gone by that alone.
  */
 export function wasSignedInHere(reader: string): boolean {
-  return kept.has(reader) || (noted === reader && ended.has(reader));
+  return kept.has(reader) || ended.has(reader);
 }
 
 /** The key of how `reader` looks at the view `viewId`, by `what` (a calendar's scale, a canvas's viewport). */

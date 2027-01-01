@@ -84,8 +84,8 @@ export const putIn =
 const turns = new Map<string, Promise<PlanChange>>();
 /** Makes the turn this page has at a plan go on for longer. */
 const lasting = new Map<string, () => void>();
-/** Of each plan whose turn did not come in time, the tab that had it then (`holderOf`). */
-const hung = new Map<string, Promise<string | undefined>>();
+/** Of each plan, the tab that hangs in its turn at it (`holderOf`). */
+const hung = new Map<string, string>();
 /** Whom a plan of this page has seen the browser signed in as. */
 const readers = new Set<string>();
 /** The plans that follow what is kept: the browser tells a page of every write but its own. */
@@ -133,20 +133,21 @@ async function holderOf(key: string): Promise<string | undefined> {
   }
 }
 
-/** Whether the tab that hung in its turn has it still. Where not, that is forgotten. */
-async function isHungStill(key: string): Promise<boolean> {
-  const [before, now] = await Promise.all([hung.get(key), holderOf(key)]);
-  if (now !== undefined && now === before) return true;
-  hung.delete(key);
-  return false;
+/** Notes that `holder` hangs in its turn at the plan at `key`, until that turn has ended. */
+function noteHung(key: string, holder: string): void {
+  hung.set(key, holder);
+  const forget = (): void => void hung.delete(key);
+  // A turn of no work, next in line, tells when: the browser names the tab and not its turn, and a
+  // tab that has gone on is to be waited for in full again.
+  navigator.locks.request(key, {}, forget).catch(forget);
 }
 
 /**
  * Runs `work` in the turn this page has at the plan at `key`, or else in its next one. In no turn
  * where the browser has no locks (it has them over HTTPS alone), refuses them, or has given this
  * one to a tab that hangs: that one is waited for once, and but shortly by each change after it.
- * Any other tab is waited for as at first, however often it changes the plan in its turn: what it
- * has just written may not be seen here yet.
+ * Any other tab is waited for as at first, from when its turn began and however often it changes
+ * the plan in it: what it has just written may not be seen here yet.
  */
 async function amongTabs(key: string, work: () => PlanChange): Promise<PlanChange> {
   const { locks } = navigator as { readonly locks?: Partial<LockManager> };
@@ -166,12 +167,25 @@ async function amongTabs(key: string, work: () => PlanChange): Promise<PlanChang
       return made;
     };
     const waiting = new AbortController();
-    const limit = setTimeout(() => {
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const waitFor = (holder: Promise<string | undefined>): void => {
+      limit = setTimeout(() => void giveUp(holder), TURN_WAIT_MS);
+    };
+    const giveUp = async (holder: Promise<string | undefined>): Promise<void> => {
+      const now = holderOf(key);
+      const [had, has] = await Promise.all([holder, now]);
+      if (isBegun) return;
+      if (had !== undefined && has !== undefined && had !== has) {
+        waitFor(now);
+        return;
+      }
       waiting.abort();
-      hung.set(key, holderOf(key));
-    }, TURN_WAIT_MS);
+      if (has !== undefined) noteHung(key, has);
+    };
+    waitFor(holderOf(key));
     const look = async (): Promise<void> => {
-      if (await isHungStill(key)) waiting.abort();
+      const has = await holderOf(key);
+      if (has !== undefined && has === hung.get(key)) waiting.abort();
     };
     // Looked for then and not now: by then the turn may have gone on to another tab.
     const early = hung.has(key) ? setTimeout(() => void look(), HUNG_WAIT_MS) : undefined;
@@ -182,7 +196,6 @@ async function amongTabs(key: string, work: () => PlanChange): Promise<PlanChang
     navigator.locks
       .request(key, { signal: waiting.signal }, async () => {
         stopWaiting();
-        hung.delete(key);
         if ((await begin()) === 'kept') await handOn(key);
       })
       .catch(() => {

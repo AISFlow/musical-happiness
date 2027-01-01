@@ -91,18 +91,19 @@ export function rememberPlace(userId: string, workspaceId: string, boardId: stri
  * and what each reader opened last, which the search starts with (`recent-places.ts`), and how they
  * looked at each view (`VIEW_KEYS`). The studio's open tabs go; its drafts stay (`STUDIO_DRAFTS`),
  * and so do the plans of the day and the focus timer (`DAY_PLANS`, `FOCUS`): a session that ends
- * by itself comes here too.
+ * by itself comes here too. `keepViewReader` leaves who is signed in, and how they look at each
+ * view: for a page whose session was none, while another tab has been signed in on since.
  */
-export function forgetUnscoped(): void {
+export function forgetUnscoped({ keepViewReader = false } = {}): void {
   quickFilters.forget();
   forgetRecentPlaces();
   forgetCommentDrafts();
   forgetCopyOut();
   forgetWriteToday();
-  writeStored(VIEW_READER, null);
+  if (!keepViewReader) writeStored(VIEW_READER, null);
   forgetStored(
     (key) =>
-      key.startsWith(VIEW_KEYS) ||
+      (!keepViewReader && key.startsWith(VIEW_KEYS)) ||
       key.startsWith(QUICK_FILTERS_KEY) ||
       (key.startsWith(STUDIO_KEYS) && !key.startsWith(STUDIO_DRAFTS)),
   );

@@ -188,6 +188,23 @@ describe('changes made in turn', () => {
     const tab = await import('$lib/features/today/day-plan.svelte.ts');
     return new tab.DayPlan(PLACE);
   };
+  /** Adds in turn, which is waited for so long, and no less. */
+  const waited = async (plan: DayPlan, refId: string, wait: number): Promise<void> => {
+    const made = addInTurn(plan, refId);
+    await vi.advanceTimersByTimeAsync(wait - 1);
+    const isEarly = planned(plan).includes(refId);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([isEarly, await made]).toEqual([false, 'kept']);
+  };
+  /** This tab and another, by the test's clock, while one more has the turn: `query` tells of it. */
+  const withTurnHeld = async (query: unknown) => {
+    const { hold, request } = browserLocks();
+    Object.assign(navigator.locks, { query });
+    const letGo = await hold(KEY);
+    const [here, there] = [await inNewTab(), await inNewTab()];
+    vi.useFakeTimers();
+    return { hold, request, letGo, here, there };
+  };
   const full = (): never => {
     throw new DOMException('full', 'QuotaExceededError');
   };
@@ -267,57 +284,84 @@ describe('changes made in turn', () => {
   });
 
   it.each([
-    ['tells nothing of', undefined, 1],
-    ['refuses to tell of', () => Promise.reject(new DOMException('no', 'SecurityError')), 1],
-    ['has no name for', () => Promise.resolve({ held: [{ name: KEY }] }), 1],
-    // By its name it is told from the next one, which goes on for longer than it is waited for.
-    ['names', (clientId: string) => Promise.resolve({ held: [{ name: KEY, clientId }] }), 5],
+    ['tells nothing of', undefined],
+    ['refuses to tell of', () => Promise.reject(new DOMException('no', 'SecurityError'))],
+    ['has no name for', () => Promise.resolve({ held: [{ name: KEY }] })],
+    ['names', () => Promise.resolve({ held: [{ name: KEY, clientId: 'one' }] })],
   ])(
-    'wait five seconds for a tab that hangs, then but shortly: one the browser %s',
-    async (...by) => {
-      const [, query, times] = by;
-      const { hold } = browserLocks();
-      let holder = 'hangs';
-      Object.assign(navigator.locks, { query: query && (() => query(holder)) });
-      const letGo = await hold(KEY);
-      const [here, there] = [await inNewTab(), await inNewTab()];
-      vi.useFakeTimers();
-      /** Adds in turn, which is waited for so long, and no less. */
-      const waited = async (plan: DayPlan, refId: string, wait: number) => {
-        const made = addInTurn(plan, refId);
-        await vi.advanceTimersByTimeAsync(wait - 1);
-        const isEarly = planned(plan).includes(refId);
-        await vi.advanceTimersByTimeAsync(1);
-        expect([isEarly, await made]).toEqual([false, 'kept']);
-      };
+    'wait five seconds for a tab that hangs, then but shortly until it goes on: one the browser %s',
+    async (_, query) => {
+      const { hold, letGo, here, there } = await withTurnHeld(query);
       await waited(here, 'paper', 5000);
       for (const refId of ['email', 'call']) await waited(here, refId, 400);
       await hold(KEY.replace(':w:', ':other:'));
-      const elsewhere = new (here.constructor as typeof DayPlan)({
-        ...PLACE,
-        workspaceId: 'other',
-      });
-      await waited(elsewhere, 'note', 5000);
-      // That tab goes on, and the turn is another's, whose writes are seen here 90 ms later.
+      const Plan = here.constructor as typeof DayPlan;
+      await waited(new Plan({ ...PLACE, workspaceId: 'other' }), 'note', 5000);
+      // It goes on, and has a turn of many writes next, which are seen here 90 ms later.
       fallBehind();
       void letGo();
-      holder = 'writes';
-      const theirs = Array.from({ length: times }, (_, at) => `there-${String(at)}`);
-      const made: Promise<PlanChange>[] = [];
-      for (const refId of theirs) {
-        made.push(addInTurn(there, refId));
-        if (made.length === 1) made.push(addInTurn(here, 'post'));
+      const made = [addInTurn(there, 'a'), addInTurn(here, 'post')];
+      for (const refId of ['b', 'c', 'd', 'e']) {
         await vi.advanceTimersByTimeAsync(100);
+        made.push(addInTurn(there, refId));
       }
-      await vi.advanceTimersByTimeAsync(400);
+      await vi.advanceTimersByTimeAsync(500);
       expect(new Set(await Promise.all(made))).toEqual(new Set(['kept']));
-      expect(kept()).toEqual(['paper', 'email', 'call', ...theirs, 'post']);
-      // Given one, it waits as long as at first, also for the tab that had hung.
-      holder = 'hangs';
-      await hold(KEY);
-      await waited(here, 'last', 5000);
+      expect(kept()).toEqual(['paper', 'email', 'call', 'a', 'b', 'c', 'd', 'e', 'post']);
     },
   );
+
+  it.each([
+    ['as the wait was all but over', 4900, []],
+    ['after one that hung', 5100, ['post']],
+  ])('wait in full for a tab whose turn began %s', async (_, goesOn, next) => {
+    let clientId = 'first';
+    const query = () => Promise.resolve({ held: [{ name: KEY, clientId }] });
+    const { request, letGo, here, there } = await withTurnHeld(query);
+    const theirs = ['a', 'b', 'c', 'd', 'e'];
+    void request(KEY, {}, async () => {
+      clientId = 'next';
+      for (const [at, refId] of theirs.entries()) {
+        add(there, refId, 600 + 30 * at);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    });
+    const made = [addInTurn(here, 'paper')];
+    await vi.advanceTimersByTimeAsync(goesOn);
+    fallBehind();
+    void letGo();
+    for (const refId of next) made.push(addInTurn(here, refId));
+    await vi.advanceTimersByTimeAsync(800);
+    expect(new Set(await Promise.all(made))).toEqual(new Set(['kept']));
+    expect(kept().sort()).toEqual([...theirs, 'paper', ...next]);
+  });
+
+  it('wait in full where the browser says that no tab has the turn, one that hung before or not', async () => {
+    let held: object[] = [];
+    const { request, letGo, here } = await withTurnHeld(() => Promise.resolve({ held }));
+    await waited(here, 'paper', 5000);
+    held = [{ name: KEY, clientId: 'hangs' }];
+    await waited(here, 'email', 5000);
+    void request(KEY, {}, () => new Promise((resolve) => setTimeout(resolve, 1000)));
+    held = [];
+    void letGo();
+    await waited(here, 'call', 1000);
+    await vi.advanceTimersByTimeAsync(200);
+  });
+
+  it('are waited for no more once their turn has come as the browser was asked who has it', async () => {
+    const lock = { name: KEY, clientId: 'first' };
+    const { letGo, here } = await withTurnHeld(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return { held: [{ ...lock }] };
+    });
+    const made = addInTurn(here, 'paper');
+    await vi.advanceTimersByTimeAsync(5010);
+    lock.clientId = 'here';
+    void letGo();
+    await vi.advanceTimersByTimeAsync(300);
+    expect([await made, vi.getTimerCount()]).toEqual(['kept', 0]);
+  });
 
   it('are seen by the plan that is open in this page, which the browser tells nothing of them', async () => {
     const shown = new DayPlan(PLACE);
@@ -408,15 +452,23 @@ it('writes nothing for a reader who signed out before this page opened a plan', 
   expect([await late.changeInTurn(adding('email')), localStorage.length]).toEqual(['refused', 0]);
 });
 
-it('writes for a reader who signs in here after they have signed out in another tab', async () => {
+it('writes for a reader who signs in here after they left in another tab, until they do so again', async () => {
   vi.resetModules(); // the browser tells the page loaded last
   const looks = await import('$lib/state/view-looks.ts');
   const today = await import('$lib/features/today/day-plan.svelte.ts');
-  const [key, oldValue, storageArea] = [VIEW_READER, 'back', localStorage];
-  window.dispatchEvent(new StorageEvent('storage', { key, oldValue, newValue: null, storageArea }));
+  const leaves = (): void => {
+    localStorage.clear();
+    const told = { key: VIEW_READER, oldValue: 'back', newValue: null, storageArea: localStorage };
+    window.dispatchEvent(new StorageEvent('storage', told));
+  };
+  leaves();
+  looks.signingInHere();
   looks.signedInHere({ id: 'back' });
+  expect(looks.keepLook('back', 'sidebar-folds', 'w', '1')).toBe(true);
   const plan = new today.DayPlan({ ...PLACE, userId: 'back' });
   expect(await plan.changeInTurn(adding('email'))).toBe('kept');
+  leaves();
+  expect([await plan.changeInTurn(adding('call')), localStorage.length]).toEqual(['refused', 0]);
 });
 
 describe('a thing planned for the next free time as another tab is at the plan', () => {
