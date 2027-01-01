@@ -5,7 +5,8 @@
  * name carries a content hash, and it sends `<file>.br`, `<file>.zst` or
  * `<file>.gz` instead of `<file>` when one lies next to it and the client
  * accepts the encoding. `checkHashedNames` fails the build when a file would
- * miss the first rule, `precompress` writes the files for the second.
+ * miss the first rule, `precompress` writes the files for the second, and
+ * holds the stylesheet every page loads first to its size.
  */
 import { existsSync } from 'node:fs';
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
@@ -14,6 +15,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, constants, gzip, zstdCompress } from 'node:zlib';
 
+import type { AST } from 'svelte/compiler';
 import type { Plugin } from 'vite';
 
 import { testCpus } from '../test-cpus.ts';
@@ -355,9 +357,69 @@ export function missingStylesheetEncodings(
 }
 
 /**
+ * The most bytes the stylesheet every page waits for (`static/index-*.css`) may have, before
+ * compression. It was 181,966 when this was set; it is only ever lowered.
+ */
+export const BOOT_CSS_MAX_BYTES = 186_000;
+
+const AUTOFILL = ':-webkit-autofill';
+
+/**
+ * Where a sheet has more than one rule for the vendor's autofill name, by at-rule and by what
+ * a selector has before the field (`.dark`). One rule is written for every field there: a list
+ * with a vendor's name in it is built as a rule for each of its selectors, which once was 72.
+ */
+function repeatedAutofill(css: string, sheet: Pick<AST.CSS.StyleSheet, 'children'>): string[] {
+  const rules = new Map<string, number>();
+  const read = (nodes: readonly AST.CSS.Node[], within: string): void => {
+    for (const node of nodes) {
+      if (node.type === 'Atrule') {
+        read(node.block?.children ?? [], `${within}@${node.name} ${node.prelude} `);
+      } else if (node.type === 'Rule') {
+        const places = node.prelude.children
+          .filter(({ start, end }) => css.slice(start, end).includes(AUTOFILL))
+          .map(({ start, children }) => css.slice(start, children.at(-1)?.start).trim());
+        for (const place of new Set(places)) {
+          const key = `${within}${place} ${AUTOFILL}`.replace(/\s+/g, ' ').trim();
+          rules.set(key, (rules.get(key) ?? 0) + 1);
+        }
+        read(node.block.children, `${within}${css.slice(node.prelude.start, node.prelude.end)} `);
+      }
+    }
+  };
+  read(sheet.children, '');
+  return [...rules].filter(([, count]) => count > 1).map(([key, count]) => `${count} × ${key}`);
+}
+
+/** The size of the boot stylesheet of a build, and what is wrong with it. */
+export async function bootStylesheet(
+  staticDirectory: string,
+): Promise<{ bytes: number; problems: string[] }> {
+  const { parseCss } = await import('svelte/compiler');
+  const names = (await readdir(staticDirectory)).filter((name) => /^index-.*\.css$/.test(name));
+  const sheets = await Promise.all(names.map((name) => readFile(path.join(staticDirectory, name))));
+  const bytes = sheets.reduce((sum, sheet) => sum + sheet.length, 0);
+  const problems: string[] = [];
+  if (names.length === 0) problems.push('no boot stylesheet static/index-*.css to measure');
+  if (bytes > BOOT_CSS_MAX_BYTES) {
+    problems.push(
+      `the boot stylesheet (${names.join(', ')}) has ${bytes} bytes, ${bytes - BOOT_CSS_MAX_BYTES} more than the ${BOOT_CSS_MAX_BYTES} it may have (BOOT_CSS_MAX_BYTES); rules only a lazy feature needs go into a sheet that feature imports`,
+    );
+  }
+  const repeated = sheets.map(String).flatMap((css) => repeatedAutofill(css, parseCss(css)));
+  if (repeated.length > 0) {
+    problems.push(
+      `the boot stylesheet repeats rules for ${AUTOFILL}; write one for every field:\n  ${repeated.join('\n  ')}`,
+    );
+  }
+  return { bytes, problems };
+}
+
+/**
  * Writes the compressed forms of the files under `static/` (see
  * `precompressDirectory`), and fails the build if any `src/` JS chunk or any
- * stylesheet was too small to produce all three compressed forms.
+ * stylesheet was too small to produce all three compressed forms, or if the
+ * boot stylesheet is past its size (see `bootStylesheet`).
  *
  * `index.html` is left alone: the server fills the base URL into it on every
  * request and never sends a file from disk for it.
@@ -388,7 +450,8 @@ export function precompress(): Plugin {
         `precompress: wrote ${written.size} ${extensions} files in ${Math.round(performance.now() - started)} ms`,
       );
       const srcDirectory = path.resolve(this.environment.config.root, 'src');
-      const problems: string[] = [];
+      const { bytes, problems } = await bootStylesheet(staticDirectory);
+      this.info(`boot CSS: ${bytes} of ${BOOT_CSS_MAX_BYTES} bytes`);
       const chunksBare = missingAppChunkEncodings(chunks, srcDirectory, outDir, emitted, written);
       if (chunksBare.length > 0) {
         problems.push(
