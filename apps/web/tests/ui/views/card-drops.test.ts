@@ -11,6 +11,7 @@ import type { BoardGroup } from '$lib/logic/group.ts';
 import { orderBetween } from '$lib/logic/page-order.ts';
 import type { BoardView, Card } from '$lib/logic/wire.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
+import type { SeedTemplate } from '$lib/state/memory/seed.ts';
 
 import { openFirstBoard, setup, SMALL, STATUS } from '../../state/support.ts';
 
@@ -26,21 +27,13 @@ const byId = (groups: readonly BoardGroup[]) =>
 
 /** A board of two columns whose store is answered for by hand: the drops, in their turn. */
 function openBoard() {
-  const answers: { resolve: () => void; reject: (error: Error) => void }[] = [];
+  const answers: { resolve: (done: boolean) => void; reject: (error: Error) => void }[] = [];
   const dropCards = vi.fn(
-    () => new Promise<void>((resolve, reject) => answers.push({ resolve, reject })),
+    () => new Promise<boolean>((resolve, reject) => answers.push({ resolve, reject })),
   );
   let groups = [column('todo', 'ab'), column('done', 'c')];
-  const board = {
-    dropCards,
-    groupingOf: () => ({ id: STATUS }),
-    card: (id: string) => byId(groups).get(id),
-    get cards() {
-      return [...byId(groups).values()];
-    },
-  };
   const drops: CardDrops = new CardDrops(() => ({
-    board: board as unknown as BoardStore,
+    board: { dropCards, showsDrop: () => false } as unknown as BoardStore,
     view: { id: 'v1' } as BoardView,
     selection: { has: () => false, clear: vi.fn() } as never,
     order: ['a', 'b', 'c', 'd'],
@@ -79,11 +72,11 @@ describe('cards dropped while an earlier drop waits', () => {
         shown: ['c', 'a'],
       });
       has(todo, done);
-      answers[first]?.resolve();
+      answers[first]?.resolve(true);
       await under[first];
       expect([drops.settling, ...shown()]).toEqual([true, '', 'bca']);
       has('', 'bca');
-      answers[last]?.resolve();
+      answers[last]?.resolve(true);
       await under[last];
       expect(drops.settling).toBe(false);
       expect(drops.shown(groups(), byId(groups()))).toBe(groups());
@@ -96,11 +89,28 @@ describe('cards dropped while an earlier drop waits', () => {
   ] as const)('go back at once when the %s is refused, and it alone', async (_, no, now, other) => {
     const { answers, dropBoth, drops, shown } = openBoard();
     const under = dropBoth();
-    answers[no]?.reject(new Error('refused'));
-    await expect(under[no]).rejects.toThrow('refused');
+    answers[no]?.resolve(false);
+    await under[no];
     expect([drops.settling, ...shown()]).toEqual([true, ...now]);
-    answers[other]?.reject(new Error('refused too'));
-    await expect(under[other]).rejects.toThrow('refused too');
+    // The store tells of a refusal itself: what it throws is its own fault, and no drop either.
+    answers[other]?.reject(new Error('broken'));
+    await expect(under[other]).rejects.toThrow('broken');
+    expect([drops.settling, ...shown()]).toEqual([false, 'ab', 'c']);
+  });
+
+  it.each([
+    ['another card', 'a', 'done', ['b', 'ca']],
+    ['the same', 'b', 'hidden', ['ab', 'c']],
+  ])('stay where the server put them, an earlier drop of %s waiting', async (_, card, to, now) => {
+    const { answers, drops, shown } = openBoard();
+    const waiting = drops.drop([card], 'done', 1, true);
+    const under = drops.drop(['b'], to, 0, true);
+    // Done, `b` is due another day: the server answers that it is to do.
+    answers[1]?.resolve(true);
+    await under;
+    expect([drops.settling, ...shown()]).toEqual([true, ...now]);
+    answers[0]?.resolve(false);
+    await waiting;
     expect([drops.settling, ...shown()]).toEqual([false, 'ab', 'c']);
   });
 
@@ -122,23 +132,41 @@ describe('cards dropped while an earlier drop waits', () => {
     // Deleted meanwhile: in no column.
     has('', 'd');
     expect(drops.shown(groups(), byId(groups()))).toBe(groups());
-    answers[0]?.resolve();
+    answers[0]?.resolve(true);
     await under;
   });
 });
 
 /**
- * A board of the store itself, `a` in "To do" and the others of `orders` below one another in
- * "Done". The backend does the moves in their turn, all but the one it refuses, no sooner than
- * one of them is answered.
+ * A board of the store itself, its cards `a`, `b` and on with the places of `orders` in the
+ * `columns`, or all in the one of who made them (`null`). The backend does the moves in their
+ * turn, all but the one it refuses, no sooner than one of them is answered. The board hears of
+ * them by the answers alone where it is not told (`isHeard`), as when its connection is lost.
  */
-async function openStore(orders = 'VWX', refused?: number) {
+async function openStore(
+  orders: string,
+  refused?: number,
+  columns: string | null = 'todo done done done',
+  isHeard = true,
+) {
   const cards = Array.from('abcd'.slice(0, orders.length), (id, at) => {
-    const properties = { [STATUS]: id === 'a' ? 'todo' : 'done' };
+    const properties = { [STATUS]: columns?.split(' ')[at] ?? '' };
     const fields = { icon: '', isTemplate: false, order: orders.charAt(at), properties };
     return { id, title: id, body: null, fields };
   });
-  const { backend, board } = await openFirstBoard(setup([{ ...SMALL, cards }]));
+  const template = structuredClone<SeedTemplate>({ ...SMALL, cards });
+  if (columns === null) {
+    template.board.cardProperties.push({ id: 'by', name: 'By', type: 'createdBy', options: [] });
+    Object.assign(template.views[0]?.fields ?? {}, { groupBy: 'by', visibleGroups: [] });
+  }
+  const made = setup([template]);
+  const [maker = ''] = made.world.users.keys();
+  for (const block of made.world.blocks.values()) block.createdBy = maker;
+  // No two writes at one moment: the later version of a card is told by it.
+  let now = Date.now();
+  made.world.now = () => (now += 1);
+  if (!isHeard) made.backend.watchContainer = () => () => undefined;
+  const { backend, board } = await openFirstBoard(made);
   const [view] = board.views;
   if (!view) throw new Error('the board has no view');
   const move = backend.moveViewCards.bind(backend);
@@ -152,7 +180,7 @@ async function openStore(orders = 'VWX', refused?: number) {
     );
     return new Promise((resolve, reject) =>
       answers.push(() => {
-        for (const turn of turns.slice(0, no)) void turn();
+        void Promise.allSettled(turns.slice(0, no).map((turn) => turn()));
         turns[no]?.().then(resolve, reject);
       }),
     );
@@ -179,7 +207,8 @@ async function openStore(orders = 'VWX', refused?: number) {
   const drop = (asked: string) => {
     const [titles = '', to = '', at] = asked.split(' ');
     const ids = Array.from(titles, (title) => cardOf(title).id);
-    under.push(drops.drop(ids, to, at === undefined ? undefined : Number(at), true));
+    const place = at === undefined ? undefined : Number(at);
+    under.push(drops.drop(ids, columns ? to : maker, place, columns !== null));
     return shown();
   };
   return {
@@ -215,7 +244,7 @@ async function openStore(orders = 'VWX', refused?: number) {
 }
 
 describe('a drop the store shows before it has the answer', () => {
-  it.each<[name: string, orders: string, steps: string, refused?: string]>([
+  it.each<[name: string, orders: string, steps: string, refused?: string, columns?: string]>([
     ['the card above it was moved on', 'VWX', 'a done 1 > ||bac, b done 2 > ||acb'],
     ['that was within its column', 'VWX', 'b done 1 > a||cb, c done 1 > a||bc'],
     ['it had its place by order', 'VWX', 'c todo > ac||b, a todo 1 > ca||b'],
@@ -238,7 +267,21 @@ describe('a drop the store shows before it has the answer', () => {
     ['the one before its own is refused', 'VWX', 'a done > ||abc, a doing > |a|bc', '|a|bc'],
     // `a` and `b` have one number: nothing fits between them, and all are given another.
     ['one that numbered all anew is', 'WWX', 'c done 0 > a||cb, a doing > |a|cb', '|a|bc'],
-  ])('stays where it was dropped when %s', async (_, orders, steps, refused) => {
+    [
+      'the one it was dropped below goes back, and the one above that was moved on',
+      'VWXY',
+      'd doing 0 > c|db|a, c doing 3 > |dbc|a, b done 0 > |dc|ba',
+      '|cd|ba',
+      'done doing todo doing',
+    ],
+    [
+      'it was dropped with one that goes back for a moment',
+      'VWX',
+      'b todo 1 > cb|a|, bc doing 2 > |acb|',
+      undefined,
+      'doing done todo',
+    ],
+  ])('stays where it was dropped when %s', async (_, orders, steps, refused, columns) => {
     const dropped = steps.split(', ').map((step) => step.split(' > '));
     const last = dropped.at(-1)?.[1] ?? '';
     const card = dropped.at(-2)?.[0]?.charAt(0) ?? '';
@@ -247,6 +290,7 @@ describe('a drop the store shows before it has the answer', () => {
       const { answer, board, comeIn, drop } = await openStore(
         orders,
         refused === undefined ? undefined : 0,
+        columns,
       );
       for (const [asked = '', now] of dropped) expect(drop(asked)).toBe(`${now}.`);
       const { cards } = board;
@@ -256,6 +300,19 @@ describe('a drop the store shows before it has the answer', () => {
         expect(await answer(no)).toBe(`${refused ?? last}${no === turn.at(-1) ? '' : '.'}`);
       }
     }
+  });
+
+  it('stays where it was dropped in a column that is no value of its cards', async () => {
+    // As when the board was just opened: both wait until it joined.
+    const opened = await openStore('VWX', undefined, null);
+    const waiting = ['a by 1', 'b by 2'].map(opened.dropLate);
+    expect(waiting.map(({ now }) => now)).toEqual(['bac.', 'acb.']);
+    for (const { go } of waiting) await go();
+    expect([opened.shown(), await opened.answer(1)]).toEqual(['acb.', 'acb.']);
+    expect(await opened.answer(0)).toBe('acb');
+    const { answer, drop } = await openStore('VWXY', undefined, null);
+    expect(['d by 0', 'a by 2', 'b by 3'].map(drop)).toEqual(['dabc.', 'dbac.', 'dacb.']);
+    expect([await answer(0), await answer(2), await answer(1)]).toEqual(['dacb.', 'dacb.', 'dacb']);
   });
 
   it('goes back when it is refused itself, and it alone', async () => {
@@ -270,6 +327,17 @@ describe('a drop the store shows before it has the answer', () => {
     expect(tied.drop('a done 0')).toBe('b||acd.');
     expect(await tied.answer(1)).toBe('ab||cd.');
     expect(await tied.answer(0)).toBe('ab||cd');
+  });
+
+  it.each([
+    ['moved on', 'VWXY', 'todo todo todo todo', 'a done 0, bc doing 0, b done 0', 'ad|c|b'],
+    ['given a number', 'VVVV', 'doing done done todo', 'c todo 2, b done 2, a todo 1', 'da||cb'],
+  ])('leaves a card the server has %s since, the first refused', async (...of) => {
+    const [, orders, columns, steps, now] = of;
+    const { answer, drop } = await openStore(orders, 0, columns, false);
+    steps.split(', ').forEach(drop);
+    // The answer to the last has come when that to the one before it does.
+    expect([await answer(2), await answer(0), await answer(1)].at(-1)).toBe(now);
   });
 
   it('stays where it was dropped when the whole board is given other numbers', async () => {

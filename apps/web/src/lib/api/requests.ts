@@ -2,7 +2,8 @@
  * The workspace-scoped HTTP requests of the server backend: boards, wikis,
  * diaries, courses, the list of trips, files, trash, references, versions, and
  * notifications.
- * Pure account/auth calls live in `account-requests.ts`, and `ServerBackend`
+ * Pure account/auth calls live in `account-requests.ts`, the clients of pages
+ * opened now and then in `opened-requests.ts`, and `ServerBackend`
  * (`backend.ts`) adds live changes and the remaining board writes.
  */
 import type { FileDetails } from '../editor/files.ts';
@@ -19,32 +20,17 @@ import {
 } from '../state/backend.ts';
 import type { AccountingData } from '../state/accounting-types.ts';
 import type { ApiTokens } from '../state/api-tokens.ts';
-import type { PageAppearancesApi } from '../state/appearance-types.ts';
 import type { CalendarFeed } from '../state/calendar-feed.ts';
-import type { DavTokens } from '../state/dav-tokens.ts';
 import type { CardActivity } from '../state/activity-types.ts';
 import type { BodyVersions } from '../state/body-versions.ts';
 import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
-import type { CatalogsApi } from '../state/catalog-types.ts';
-import type { FsrsApi } from '../state/fsrs-types.ts';
-import type { InlineCommentsApi } from '../state/inline-comments-types.ts';
-import type { RoutinesApi } from '../state/routine-types.ts';
 import type { MigrationHubApi } from '../state/migration-types.ts';
-import type { LibraryApi } from '../state/library-types.ts';
-import type { GoalsApi } from '../state/goal-types.ts';
-import type { ReaderApi } from '../state/reader-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
-import type { Security } from '../state/security.ts';
 import type { Trips } from '../state/trip-types.ts';
-import type { BoardAutomations } from '../state/board-automation-types.ts';
-import type { Bookings } from '../state/booking-types.ts';
-import type { Computed } from '../state/computed-types.ts';
-import type { BoardForms } from '../state/board-form-types.ts';
 import type { StarterTemplates, WikiRevisions } from '../state/wiki-revisions-types.ts';
 
-import { AccountRequests } from './account-requests.ts';
 import { ServerApiTokens } from './api-tokens.ts';
 import { ServerBodyVersions } from './body-versions.ts';
 import { ServerCalendarFeed } from './calendar-feed.ts';
@@ -61,6 +47,7 @@ import { ServerCourses } from './courses.ts';
 import { ServerDiaries } from './diaries.ts';
 import { downloadWithProgress } from './download.ts';
 import { lazyClient } from './lazy-client.ts';
+import { OpenedRequests } from './opened-requests.ts';
 import { ServerEmailChange } from './email-change.ts';
 import { ServerFavorites } from './favorites.ts';
 import { ServerGraph } from './graph.ts';
@@ -94,7 +81,7 @@ export function underWorkspace<P extends WorkspacePath>(path: P): `/api/v1/w/{wo
   return `/api/v1/w/{workspaceId}${path}`;
 }
 
-export class ServerRequests extends AccountRequests implements TrashReads {
+export class ServerRequests extends OpenedRequests implements TrashReads {
   readonly #http: Http;
   /** The people asked for by their identifiers, a few requests at a time. */
   readonly #lookups: UserLookups;
@@ -153,28 +140,6 @@ export class ServerRequests extends AccountRequests implements TrashReads {
         ),
     ),
   );
-  /** The intake forms of boards, fetched as their own chunk the first time (`board-forms.ts`). */
-  readonly boardForms = lazyClient<BoardForms>(() =>
-    import('./board-forms.ts').then(({ ServerBoardForms }) => new ServerBoardForms(this.#http)),
-  );
-  /** The automations of boards, fetched as their own chunk the first time (`board-automations.ts`). */
-  readonly boardAutomations = lazyClient<BoardAutomations>(() =>
-    import('./board-automations.ts').then(
-      ({ ServerBoardAutomations }) => new ServerBoardAutomations(this.#http),
-    ),
-  );
-  /** What boards compute, fetched as its own chunk the first time one is open (`computed.ts`). */
-  readonly computed = lazyClient<Computed>(() =>
-    import('./computed.ts').then(({ ServerComputed }) => new ServerComputed(this.#http)),
-  );
-  /** Booking pages of office hours, fetched as their own chunk the first time they are shown (`booking-pages.ts`). */
-  readonly bookings = lazyClient<Bookings>(() =>
-    import('./booking-pages.ts').then(({ ServerBookings }) => new ServerBookings(this.#http)),
-  );
-  /** WebDAV device tokens, fetched as their own chunk when account settings open (`dav-tokens.ts`). */
-  readonly davTokens = lazyClient<DavTokens>(() =>
-    import('./dav-tokens.ts').then(({ ServerDavTokens }) => new ServerDavTokens(this.#http)),
-  );
   /** Wiki revision line diffing & ELN sealing, fetched on demand (`wiki-revisions.ts`). */
   readonly wikiRevisions = lazyClient<WikiRevisions>(() =>
     import('./wiki-revisions.ts').then(
@@ -194,16 +159,6 @@ export class ServerRequests extends AccountRequests implements TrashReads {
         }),
     ),
   );
-  /** Inline comment threads, fetched as their own chunk on first use (`inline-comments.ts`). */
-  readonly inlineComments = lazyClient<InlineCommentsApi>(() =>
-    import('./inline-comments.ts').then(
-      ({ ServerInlineComments }) => new ServerInlineComments(this.#http),
-    ),
-  );
-  /** Personal FSRS flashcards, fetched as their own chunk on first use (`fsrs.ts`). */
-  readonly fsrs = lazyClient<FsrsApi>(() =>
-    import('./fsrs.ts').then(({ ServerFsrs }) => new ServerFsrs(this.#http, this.offline)),
-  );
   /** Soft-landing migration wizard hub, fetched on demand (`migrations.ts`). */
   readonly migrations = lazyClient<MigrationHubApi>(() =>
     import('./migrations.ts').then(
@@ -212,34 +167,6 @@ export class ServerRequests extends AccountRequests implements TrashReads {
           this.learnPlaces(made);
         }),
     ),
-  );
-  /** The routines of a workspace, fetched as their own chunk on first use (`routines.ts`). */
-  readonly routines = lazyClient<RoutinesApi>(() =>
-    import('./routines.ts').then(({ ServerRoutines }) => new ServerRoutines(this.#http)),
-  );
-  /** The goals of a workspace, fetched as their own chunk on first use (`goals.ts`). */
-  readonly goals = lazyClient<GoalsApi>(() =>
-    import('./goals.ts').then(({ ServerGoals }) => new ServerGoals(this.#http)),
-  );
-  /** The taste and place catalogs, fetched as their own chunk on first use (`catalogs.ts`). */
-  readonly catalogs = lazyClient<CatalogsApi>(() =>
-    import('./catalogs.ts').then(({ ServerCatalogs }) => new ServerCatalogs(this.#http)),
-  );
-  /** Page icons, cover banners and bookmark unfurls, fetched as their own chunk (`appearances.ts`). */
-  readonly pageAppearances = lazyClient<PageAppearancesApi>(() =>
-    import('./appearances.ts').then((api) => new api.ServerPageAppearances(this.#http)),
-  );
-  /** Passkeys, the step-up and organizations' deletion, fetched as their own chunk (`security.ts`). */
-  readonly security = lazyClient<Security>(() =>
-    import('./security.ts').then(({ ServerSecurity }) => new ServerSecurity(this.#http)),
-  );
-  /** The reader of a shared workspace, fetched as its own chunk on first use (`reader.ts`). */
-  readonly reader = lazyClient<ReaderApi>(() =>
-    import('./reader.ts').then(({ ServerReader }) => new ServerReader(this.#http, this.offline)),
-  );
-  /** Paper RAG library & citations, fetched as their own chunk on first use (`library.ts`). */
-  readonly library = lazyClient<LibraryApi>(() =>
-    import('./library.ts').then(({ ServerLibrary }) => new ServerLibrary(this.#http)),
   );
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
