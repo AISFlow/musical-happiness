@@ -154,6 +154,30 @@ it('tells no time of the longest day where a lecture on it has none', async () =
   }
 });
 
+it('tells the time of some lectures as theirs alone, on the screen and in the note of it', async () => {
+  const made = await openCourse();
+  made.store.setLecturePace({ speed: 1.5, bufferMin: 15 });
+  await openTab(made);
+  expect(screen.queryByTestId('plan-untimed')).toBeNull();
+  await addLectures(made, day(0));
+  await addLectures(made, day(2));
+  expect(text(await screen.findByTestId('plan-untimed'))).toBe(
+    '시간이 적히지 않은 강의 2개는 시간 계산에서 뺐습니다.',
+  );
+  const loads = screen.getAllByTestId('plan-day-load').map(text);
+  expect(loads.slice(1, 4)).toEqual([
+    '강의 2개 · 그중 시간이 적힌 1개: 1시간 15분 (1.5x 실소요 1시간 5분)',
+    '강의 1개',
+    '강의 1개 · 42분 (1.5x 실소요 43분)',
+  ]);
+  const writeText = vi.fn((_note: string) => Promise.resolve());
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  await fireEvent.click(screen.getByTestId('plan-copy-markdown'));
+  vi.unstubAllGlobals();
+  const headings = writeText.mock.lastCall?.[0].match(/(?<=^## .*)강의.*/gm);
+  expect(headings).toEqual(loads);
+});
+
 describe('the lectures of today in the plan of the day', () => {
   const planOf = ({ workspace, spaceId }: Opened) =>
     new DayPlan({

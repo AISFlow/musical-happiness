@@ -92,10 +92,15 @@ export function plannerMarkdown(planner: Planner): string {
   const days = roadmapDays(units, exams, { filter: 'all', completed: true, today });
   const sections = days.map((day) => {
     const load = studyLoad(day.units, pace);
+    const time = load.timed > 0 && runtimeText(load, pace);
     const heading = [
       day.date === null ? m.course_plan_filter_unscheduled() : dayWithWeekday(day.date, locale),
-      day.units.length > 0 && m.course_plan_day_load({ count: day.units.length }),
-      load.rawMinutes > 0 && runtimeText(load, pace),
+      load.lectures > 0 && m.course_plan_day_load({ count: load.lectures }),
+      // The time of some of them is told as theirs, not as the day's (as in `ScheduleDayHead`).
+      time &&
+        (load.timed === load.lectures
+          ? time
+          : m.course_plan_day_timed({ count: load.timed, time })),
     ].filter(Boolean);
     const lines = day.units.map((unit) => {
       const [chapter, length] = [planner.chapterOf(unit), lengthText(unit, pace)];
