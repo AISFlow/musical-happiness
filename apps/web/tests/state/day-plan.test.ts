@@ -1,5 +1,5 @@
 /** The plan of a day while two tabs change it: neither writes over what the other has just kept. */
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DayPlan, putIn, type PlanChange } from '$lib/features/today/day-plan.svelte.ts';
 import { calendarDate } from '$lib/logic/dates.ts';
@@ -12,7 +12,7 @@ import {
   type TimeBlock,
 } from '$lib/logic/today-time-blocks.ts';
 
-import { VIEW_READER } from '$lib/state/view-looks.ts';
+import { signedInHere, VIEW_READER } from '$lib/state/view-looks.ts';
 
 import { forgetTodayKept, forgetUnscoped } from '../../src/app/last-workspace.ts';
 
@@ -42,6 +42,7 @@ beforeEach(() => {
   localStorage.clear();
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -190,6 +191,14 @@ describe('changes made in turn', () => {
   const full = (): never => {
     throw new DOMException('full', 'QuotaExceededError');
   };
+  /** From here on each tab reads a copy of the storage that is 90 ms behind, as Safari's is. */
+  const fallBehind = (): void => {
+    let copy = localStorage.getItem(KEY);
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation((key) => (key === KEY ? copy : null));
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation((_key, text) => {
+      setTimeout(() => (copy = text), 90);
+    });
+  };
 
   it.each([
     ['the browser has locks', () => browserLocks()],
@@ -230,18 +239,12 @@ describe('changes made in turn', () => {
 
   it('hold their turn until the other tabs can read what was kept, and no longer for nothing', async () => {
     const { request } = browserLocks();
-    // Each tab reads a copy of the storage that is some milliseconds behind, as Safari's is.
-    let copy: string | null = null;
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation((key) => (key === KEY ? copy : null));
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation((_key, text) => {
-      setTimeout(() => (copy = text), 90);
-    });
+    fallBehind();
     const [here, there] = [await inNewTab(), await inNewTab()];
     await Promise.all([addInTurn(here, 'paper'), addInTurn(there, 'email')]);
     expect(planned(there)).toEqual(['paper', 'email']);
     await request.mock.results.at(-1)?.value;
     vi.useFakeTimers();
-    onTestFinished(() => void vi.useRealTimers());
     expect(await here.changeInTurn((blocks) => blocks)).toBe('same');
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -249,7 +252,6 @@ describe('changes made in turn', () => {
   it('go on with the turn this page has, as long again after each that is kept', async () => {
     const { request } = browserLocks();
     vi.useFakeTimers();
-    onTestFinished(() => void vi.useRealTimers());
     const here = new DayPlan(PLACE);
     expect(await addInTurn(here, 'paper')).toBe('kept');
     const otherTab = vi.fn();
@@ -264,40 +266,58 @@ describe('changes made in turn', () => {
     expect(otherTab).toHaveBeenCalledOnce();
   });
 
-  it('wait five seconds for a tab that hangs, and but shortly until it gives a turn again', async () => {
-    const { hold } = browserLocks();
-    const letGo = await hold(KEY);
-    const here = await inNewTab();
-    vi.useFakeTimers();
-    onTestFinished(() => void vi.useRealTimers());
-    /** Adds in turn, which is waited for so long, and no less. */
-    const waited = async (plan: DayPlan, refId: string, wait: number) => {
-      const made = addInTurn(plan, refId);
-      await vi.advanceTimersByTimeAsync(wait - 1);
-      const isEarly = planned(plan).includes(refId);
-      await vi.advanceTimersByTimeAsync(1);
-      expect([isEarly, await made]).toEqual([false, 'kept']);
-    };
-    await waited(here, 'paper', 5000);
-    for (const refId of ['email', 'call']) await waited(here, refId, 400);
-    await hold(KEY.replace(':w:', ':other:'));
-    const elsewhere = new (here.constructor as typeof DayPlan)({ ...PLACE, workspaceId: 'other' });
-    await waited(elsewhere, 'note', 5000);
-    // That tab goes on, and the turn is another's, whose write is seen here 90 ms later.
-    void letGo();
-    await vi.advanceTimersByTimeAsync(200);
-    const letGoOther = await hold(KEY);
-    const post = addInTurn(here, 'post');
-    setTimeout(() => {
-      add(new DayPlan(PLACE), 'there', 900);
-    }, 90);
-    setTimeout(() => void letGoOther(), 200);
-    await vi.advanceTimersByTimeAsync(400);
-    expect([await post, kept()]).toEqual(['kept', ['paper', 'email', 'call', 'post', 'there']]);
-    // Given one, it waits as long as at first.
-    await hold(KEY);
-    await waited(here, 'last', 5000);
-  });
+  it.each([
+    ['tells nothing of', undefined, 1],
+    ['refuses to tell of', () => Promise.reject(new DOMException('no', 'SecurityError')), 1],
+    ['has no name for', () => Promise.resolve({ held: [{ name: KEY }] }), 1],
+    // By its name it is told from the next one, which goes on for longer than it is waited for.
+    ['names', (clientId: string) => Promise.resolve({ held: [{ name: KEY, clientId }] }), 5],
+  ])(
+    'wait five seconds for a tab that hangs, then but shortly: one the browser %s',
+    async (...by) => {
+      const [, query, times] = by;
+      const { hold } = browserLocks();
+      let holder = 'hangs';
+      Object.assign(navigator.locks, { query: query && (() => query(holder)) });
+      const letGo = await hold(KEY);
+      const [here, there] = [await inNewTab(), await inNewTab()];
+      vi.useFakeTimers();
+      /** Adds in turn, which is waited for so long, and no less. */
+      const waited = async (plan: DayPlan, refId: string, wait: number) => {
+        const made = addInTurn(plan, refId);
+        await vi.advanceTimersByTimeAsync(wait - 1);
+        const isEarly = planned(plan).includes(refId);
+        await vi.advanceTimersByTimeAsync(1);
+        expect([isEarly, await made]).toEqual([false, 'kept']);
+      };
+      await waited(here, 'paper', 5000);
+      for (const refId of ['email', 'call']) await waited(here, refId, 400);
+      await hold(KEY.replace(':w:', ':other:'));
+      const elsewhere = new (here.constructor as typeof DayPlan)({
+        ...PLACE,
+        workspaceId: 'other',
+      });
+      await waited(elsewhere, 'note', 5000);
+      // That tab goes on, and the turn is another's, whose writes are seen here 90 ms later.
+      fallBehind();
+      void letGo();
+      holder = 'writes';
+      const theirs = Array.from({ length: times }, (_, at) => `there-${String(at)}`);
+      const made: Promise<PlanChange>[] = [];
+      for (const refId of theirs) {
+        made.push(addInTurn(there, refId));
+        if (made.length === 1) made.push(addInTurn(here, 'post'));
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      await vi.advanceTimersByTimeAsync(400);
+      expect(new Set(await Promise.all(made))).toEqual(new Set(['kept']));
+      expect(kept()).toEqual(['paper', 'email', 'call', ...theirs, 'post']);
+      // Given one, it waits as long as at first, also for the tab that had hung.
+      holder = 'hangs';
+      await hold(KEY);
+      await waited(here, 'last', 5000);
+    },
+  );
 
   it('are seen by the plan that is open in this page, which the browser tells nothing of them', async () => {
     const shown = new DayPlan(PLACE);
@@ -381,6 +401,13 @@ it.each([undefined, 'somebody else'])(
   },
 );
 
+it('writes nothing for a reader who signed out before this page opened a plan', async () => {
+  signedInHere({ id: 'gone' });
+  forgetUnscoped();
+  const late = new DayPlan({ ...PLACE, userId: 'gone' });
+  expect([await late.changeInTurn(adding('email')), localStorage.length]).toEqual(['refused', 0]);
+});
+
 describe('a thing planned for the next free time as another tab is at the plan', () => {
   const at = (hour: number, minute: number, second = 0, day = 27): number =>
     Date.UTC(2026, 11, day, hour, minute, second);
@@ -398,7 +425,6 @@ describe('a thing planned for the next free time as another tab is at the plan',
     ],
   ])('%s', async (_, meanwhile, came) => {
     vi.useFakeTimers({ toFake: ['Date'], now: at(12, 15) });
-    onTestFinished(() => void vi.useRealTimers());
     const letGo = await browserLocks().hold(KEY);
     const made = new DayPlan(PLACE).planNext(block('call', 0), 'UTC');
     await settle();

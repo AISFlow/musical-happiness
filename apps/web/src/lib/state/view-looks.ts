@@ -22,6 +22,8 @@ export const VIEW_READER = `${LOOKS}reader`;
 
 /** The account this page last noted: noted once, not again as it is read again. */
 let noted: string | undefined;
+/** The accounts whose note from this page the browser has kept: not one it had no room for. */
+const kept = new Set<string>();
 /** Readers whose session another tab ended while this device was signed out. */
 const ended = new Set<string>();
 
@@ -69,7 +71,16 @@ export function signedInHere(me: { readonly id: string } | undefined): void {
   if (!me || me.id === noted || ended.has(me.id)) return;
   noted = me.id;
   // Storage off or full: nothing is noted, and no way of looking is kept on this visit.
-  writeStored(VIEW_READER, me.id);
+  if (writeStored(VIEW_READER, me.id)) kept.add(me.id);
+}
+
+/**
+ * Whether `reader` has been signed in on this device while this page was open, as far as it could
+ * be noted. With no note of them left (`VIEW_READER`) they have signed out since, here or in
+ * another tab, or their session is over.
+ */
+export function wasSignedInHere(reader: string): boolean {
+  return kept.has(reader) || ended.has(reader);
 }
 
 /** The key of how `reader` looks at the view `viewId`, by `what` (a calendar's scale, a canvas's viewport). */
