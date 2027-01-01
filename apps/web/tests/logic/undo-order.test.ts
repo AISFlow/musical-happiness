@@ -62,6 +62,12 @@ function setup() {
     new Promise((resolve) => {
       setTimeout(resolve);
     });
+  /** Answers the oldest write sent and not answered yet. */
+  const answer = async (): Promise<void> => {
+    await flush();
+    writes.shift()?.answer();
+    await flush();
+  };
   return {
     manager,
     change,
@@ -75,11 +81,11 @@ function setup() {
       writes.splice(at, 1)[0]?.answer();
       await flush();
     },
-    /** Answers the oldest write sent and not answered yet. */
-    answer: async () => {
-      await flush();
-      writes.shift()?.answer();
-      await flush();
+    answer,
+    /** Makes a change and answers its write, the one write not answered yet. */
+    written: async (to: string) => {
+      void change(to);
+      await answer();
     },
     refuse: async () => {
       await flush();
@@ -104,9 +110,8 @@ function adding(manager: UndoManager, values: string[], value: string, groupId?:
 }
 describe('undo while a change is being written', () => {
   it('takes back that change once it is written, not the one before', async () => {
-    const { manager, change, answer, shown, saved, writes } = setup();
-    void change('one');
-    await answer();
+    const { manager, change, written, answer, shown, saved, writes } = setup();
+    await written('one');
     void change('two');
     const undone = manager.undo();
     // Asked for at once: "one" is the next to undo, "two" the next to redo.
@@ -124,9 +129,8 @@ describe('undo while a change is being written', () => {
   });
 
   it('drops an undo that waited for a refused change, and the change before stays', async () => {
-    const { manager, change, answer, refuse, shown, saved, writes } = setup();
-    void change('one');
-    await answer();
+    const { manager, change, written, refuse, shown, saved, writes } = setup();
+    await written('one');
     void change('two');
     const undone = manager.undo();
     await refuse();
@@ -162,9 +166,8 @@ describe('undo while a change is being written', () => {
   });
 
   it('keeps a second undo asked for meanwhile for the step before the refused one', async () => {
-    const { manager, change, answer, refuse, shown, writes } = setup();
-    void change('one');
-    await answer();
+    const { manager, change, written, answer, refuse, shown, writes } = setup();
+    await written('one');
     void change('two');
     const first = manager.undo();
     const second = manager.undo();
@@ -179,9 +182,8 @@ describe('undo while a change is being written', () => {
   });
 
   it('drops an undo still waiting when a change is made: it was made on what the screen showed', async () => {
-    const { manager, change, answer, shown, saved, writes } = setup();
-    void change('one');
-    await answer();
+    const { manager, change, written, answer, shown, saved, writes } = setup();
+    await written('one');
     void change('two');
     const undone = manager.undo();
     // Made at once, from "two", which is what is shown: the undo of "two" is dropped.
@@ -223,9 +225,8 @@ describe('undo while a change is being written', () => {
   });
 
   it('keeps a step whose undo failed after a new change in force, before that change', async () => {
-    const { manager, change, answer, refuse, flush, writes } = setup();
-    void change('one');
-    await answer();
+    const { manager, change, written, answer, refuse, flush, writes } = setup();
+    await written('one');
     const first = manager.undo().catch((error: unknown) => error);
     await flush(); // the undo of "one" is being written, and shows
     void change('two');
@@ -248,11 +249,9 @@ describe('undo while a change is being written', () => {
   });
 
   it('carries out one undo at a time, also after a change made meanwhile let the queue go', async () => {
-    const { manager, change, answer, answerAt, refuse, flush, writes } = setup();
-    void change('w');
-    await answer();
-    void change('x');
-    await answer();
+    const { manager, change, written, answerAt, refuse, flush, writes } = setup();
+    await written('w');
+    await written('x');
     const first = manager.undo().catch((error: unknown) => error); // "x"
     await flush(); // the undo of "x" is being written
     void change('c'); // takes the place of "x" in the history
@@ -271,9 +270,8 @@ describe('undo while a change is being written', () => {
   });
 
   it('forgets a step whose redo failed after a new change: what is in force is that change', async () => {
-    const { manager, change, answer, refuse, flush } = setup();
-    void change('one');
-    await answer();
+    const { manager, change, written, answer, refuse, flush } = setup();
+    await written('one');
     await Promise.all([manager.undo(), answer()]);
     const redone = manager.redo().catch((error: unknown) => error);
     await flush(); // the redo of "one" is being written, and shows
@@ -300,11 +298,9 @@ describe('undo while a change is being written', () => {
   });
 
   it('keeps what can be redone when a change is refused, or a gesture changes nothing', async () => {
-    const { manager, change, answer, refuse } = setup();
-    void change('one');
-    await answer();
-    void change('two');
-    await answer();
+    const { manager, change, written, answer, refuse } = setup();
+    await written('one');
+    await written('two');
     await Promise.all([manager.undo(), answer()]);
     expect(manager.canRedo).toBe(true);
     await manager.group(async () => undefined);
@@ -320,9 +316,8 @@ describe('undo while a change is being written', () => {
 
 describe('redo while an undo is being written', () => {
   it('waits for the undo, then does the change again', async () => {
-    const { manager, change, answer, shown, saved } = setup();
-    void change('one');
-    await answer();
+    const { manager, written, answer, shown, saved } = setup();
+    await written('one');
     const undone = manager.undo();
     const redone = manager.redo();
     expect(manager.canRedo).toBe(false);
@@ -335,9 +330,8 @@ describe('redo while an undo is being written', () => {
   });
 
   it('is dropped when the undo is refused, and the change stays in force', async () => {
-    const { manager, change, answer, refuse, shown, writes } = setup();
-    void change('one');
-    await answer();
+    const { manager, written, refuse, shown, writes } = setup();
+    await written('one');
     const undone = manager.undo().catch((error: unknown) => error);
     const redone = manager.redo();
     await refuse();
@@ -462,9 +456,8 @@ describe('a gesture of several changes', () => {
 
 describe('a history cleared while it is under way (another workspace entered)', () => {
   it('does not remember a change under way, nor take back an undo under way', async () => {
-    const { manager, change, answer, flush } = setup();
-    void change('one');
-    await answer();
+    const { manager, change, written, answer, flush } = setup();
+    await written('one');
     const undoing = manager.undo();
     await flush(); // the undo of "one" is being written
     void change('two'); // under way too
@@ -477,9 +470,8 @@ describe('a history cleared while it is under way (another workspace entered)', 
   });
 
   it('does not let a failed undo under way put its step into the new history', async () => {
-    const { manager, change, answer, refuse, flush } = setup();
-    void change('one');
-    await answer();
+    const { manager, change, written, answer, refuse, flush } = setup();
+    await written('one');
     const undoing = manager.undo().catch((error: unknown) => error);
     await flush();
     manager.clear();
@@ -512,9 +504,8 @@ describe('a history cleared while it is under way (another workspace entered)', 
   });
 
   it('does not keep the new history waiting for an undo of the one left', async () => {
-    const { manager, change, answer, answerAt, flush, writes } = setup();
-    void change('one');
-    await answer();
+    const { manager, change, written, answerAt, flush, writes } = setup();
+    await written('one');
     void manager.undo(); // its write never answers
     await flush();
     manager.clear();
