@@ -154,6 +154,12 @@ async fn verify_canonical_lock_keys_across_colliding_names(
         .check("PUT", &alice_priv, b"priv-v2\n", StatusCode::NO_CONTENT)
         .await;
     let pf_priv = alice.propfind(&alice_priv, "0").await;
+    assert_eq!(
+        pf_priv.status,
+        StatusCode::MULTI_STATUS,
+        "Alice PROPFIND private: {}",
+        pf_priv.text()
+    );
     assert!(
         !pf_priv.text().contains("<D:activelock>"),
         "private unlocked"

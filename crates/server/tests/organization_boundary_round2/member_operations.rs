@@ -105,9 +105,17 @@ struct Named {
     library: library::LibraryFixtures,
 }
 
-/// The identifier of what `client` makes by a `POST` of `body` to `path`.
+/// The identifier of what `client` makes by a `POST` of `body` to `path`. A refusal is
+/// told with the path, the status and what was answered.
 async fn made(client: &Client, path: &str, body: &Value) -> String {
-    text(&client.post(path, body).await.value(), "id")
+    let answer = client.post(path, body).await;
+    assert!(
+        answer.status.is_success(),
+        "POST {path}: {} {}",
+        answer.status,
+        answer.text()
+    );
+    text(&answer.value(), "id")
 }
 
 /// The identifier of a comment that `founder` writes on `card` of `board`.

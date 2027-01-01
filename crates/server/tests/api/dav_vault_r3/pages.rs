@@ -232,7 +232,12 @@ async fn dav_vault_r3_title_in_front_matter_does_not_take_the_name_of_another_pa
         // The name is taken whichever version the client read, so this is no `412`.
         let any = [("if-match", "*")];
         alice.check_hdr("PUT", &guide, &any, renaming, taken).await;
-        alice.send_hdr("PUT", &temporary, &[], renaming).await;
+        let put = alice.send("PUT", &temporary, renaming).await;
+        assert!(
+            put.status.is_success(),
+            "PUT {temporary} ({title}): {}",
+            put.text()
+        );
         alice
             .check_hdr("MOVE", &temporary, &to_guide, &[], taken)
             .await;

@@ -146,16 +146,29 @@ impl<'a> Mount<'a> {
         assert_eq!(answer.status, want, "{method} {path}: {}", answer.text());
     }
 
-    /// Moves `src` to `dst`, and holds the answer to the status `want`.
+    /// Moves `src` to `dst`, and holds the answer to the status `want`. Another status is
+    /// told with both names and with what was answered.
     pub(crate) async fn mv(self, src: &str, dst: &str, want: StatusCode) {
-        self.check_hdr("MOVE", src, &[("destination", dst)], &[], want)
+        let answer = self
+            .send_hdr("MOVE", src, &[("destination", dst)], &[])
             .await;
+        assert_eq!(
+            answer.status,
+            want,
+            "MOVE {src} to {dst}: {}",
+            answer.text()
+        );
     }
 
     /// Locks `path`, and returns the lock's token as the `Lock-Token` header has it.
     pub(crate) async fn lock(self, path: &str) -> String {
         let locked = self.send("LOCK", path, LOCK_XML).await;
-        assert_eq!(locked.status, StatusCode::OK, "LOCK {path}");
+        assert_eq!(
+            locked.status,
+            StatusCode::OK,
+            "LOCK {path}: {}",
+            locked.text()
+        );
         locked.header("lock-token").expect("lock-token").to_owned()
     }
 
@@ -169,7 +182,7 @@ impl<'a> Mount<'a> {
     /// The text of what is at `path`, which must be there.
     pub(crate) async fn text_at(self, path: &str) -> String {
         let got = self.send("GET", path, &[]).await;
-        assert_eq!(got.status, StatusCode::OK, "GET {path}");
+        assert_eq!(got.status, StatusCode::OK, "GET {path}: {}", got.text());
         got.text()
     }
 }

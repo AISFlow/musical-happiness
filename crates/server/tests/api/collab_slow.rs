@@ -148,8 +148,8 @@ fn told_remade(events: &mut broadcast::Receiver<DocEvent>, card_id: &str) -> boo
 }
 
 /// Logs `updates` after the document of the card of `e` as `before` has it, past the
-/// server that holds it: with no files, and `editors` new to the card. The numbers the
-/// updates were given.
+/// server that holds it: with no files, and `editors` put down as having written the
+/// body. The numbers the updates were given.
 async fn logged(
     e: &Editing,
     updates: &[(&[u8], &str)],
