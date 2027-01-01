@@ -2,15 +2,18 @@
  * The waits of the browser tests (`e2e`, `e2e-live`) that watch nothing of the page: a while
  * (`page.waitForTimeout`), and the network gone quiet (`networkidle`). A busy machine is
  * slower than any while that was chosen, and a page that polls is never quiet, so a test
- * waits for what it needs instead: an `expect` that retries, or a helper of
- * `e2e/shell.support.ts` such as `atRest`, `untilRead` (the page, idle, asks for nothing
- * more) and `heardOut` (what a page shows has asked for what it shows). A timer of the app's is
- * moved by the test's clock (`page.clock.runFor`), and what is to be shown not to come is
- * waited out by something that comes after it.
+ * waits for what it needs instead: an `expect` that retries, the answer to one request, what
+ * the server holds, or a helper such as `atRest` (`e2e/shell.support.ts`), `untilRead` (the
+ * page, idle, asks for nothing more) and `heardOut` (what a page shows has asked for what it
+ * shows; both of `e2e/read.support.ts`). A timer of the app's is moved by the test's clock
+ * (`page.clock.runFor`), and what is to be shown not to come is waited out by something that
+ * comes after it.
  *
- * Those there are stay under two ceilings, which are only ever lowered. They are read from
- * the syntax tree: a comment, or a string that names one, is no wait. A state or an option
- * kept in a constant of the file is counted at each call that is handed it.
+ * Two ceilings hold them, which are only ever lowered: no wait for a quiet network at all, and
+ * one while, which a reader of a sample document asks for by a variable of the environment
+ * (`e2e/hwp-editor-samples.spec.ts`). They are read from the syntax tree: a comment, or a
+ * string that names one, is no wait. A state or an option kept in a constant of the file is
+ * counted at each call that is handed it.
  *
  * Not seen, and so for a reader of the change: a state that comes from another file, a
  * parameter or a loop, and a `setTimeout` the page is made to wait for, which at times is
@@ -24,9 +27,9 @@ import ts from 'typescript';
 import { measuredFiles } from './lengths.ts';
 
 /** The most calls of `waitForTimeout`: only ever lowered. */
-export const MAX_WAIT_FOR_TIMEOUT = 6;
+export const MAX_WAIT_FOR_TIMEOUT = 1;
 /** The most waits for `networkidle`: only ever lowered. */
-export const MAX_NETWORKIDLE = 2;
+export const MAX_NETWORKIDLE = 0;
 
 const FOLDERS = ['e2e', 'e2e-live'];
 

@@ -47,6 +47,26 @@ const value = (testId: string): string => screen.getByTestId<HTMLInputElement>(t
 const make = (): Promise<boolean> => press(title(), 'Enter');
 const offline = (): BackendError => new BackendError(0);
 
+/** Waits until the palette has closed. */
+const closed = () =>
+  waitFor(() => {
+    expect(screen.queryByTestId('search-dialog')).toBeNull();
+  });
+
+/** Waits until the form's currency is `code`. */
+const currencyIs = (code: string) =>
+  waitFor(() => {
+    expect(value('create-currency')).toBe(code);
+  });
+
+/** Opens the palette's form of a card; what it asks the server to make is watched from before. */
+async function cardForm(made: PaletteWorld) {
+  const create = vi.spyOn(made.backend, 'createCard');
+  await openPalette(made);
+  await openForm('card');
+  return create;
+}
+
 /** A promise and the ways to settle it. */
 function held<T>() {
   let resolve: (value: T) => void = () => undefined;
@@ -86,9 +106,7 @@ describe('a card', () => {
     await waitFor(() => {
       expect(made.router.route).toMatchObject({ boardId: board.id, cardId: card.id });
     });
-    await waitFor(() => {
-      expect(screen.queryByTestId('search-dialog')).toBeNull();
-    });
+    await closed();
   });
 
   it('is on the board the page has open without reading it again', async () => {
@@ -119,9 +137,7 @@ describe('a card', () => {
         members.map((one) => ({ ...one, role: 'viewer' as const })),
       );
     }
-    const create = vi.spyOn(made.backend, 'createCard');
-    await openPalette(made);
-    await openForm('card');
+    const create = await cardForm(made);
     expect(value('create-target')).toBe(kept?.id);
 
     // Another chosen, one only read: said at once, and nothing is sent.
@@ -171,9 +187,7 @@ describe('a page of a wiki', () => {
     const pages = await made.backend.wiki.pages(made.places.wiki.id);
     const page = pages.find((one) => one.title === 'Onboarding');
     expect(made.router.route).toMatchObject({ pageId: page?.id });
-    await waitFor(() => {
-      expect(screen.queryByTestId('search-dialog')).toBeNull();
-    });
+    await closed();
   });
 });
 
@@ -241,9 +255,7 @@ describe('an expense of a trip', () => {
     });
     await openPalette(made);
     await openForm('expense');
-    await waitFor(() => {
-      expect(value('create-currency')).toBe('JPY');
-    });
+    await currencyIs('JPY');
     expect(value('create-date')).toBe('2031-05-01');
     await typeIn('create-title', 'Ramen');
     await typeIn('create-amount', '1,200');
@@ -273,9 +285,7 @@ describe('an expense of a trip', () => {
 
     const target = screen.getByTestId('create-target');
     await fireEvent.change(target, { target: { value: second.id } });
-    await waitFor(() => {
-      expect(value('create-currency')).toBe('EUR');
-    });
+    await currencyIs('EUR');
     await typeIn('create-currency', 'USD');
     await fireEvent.change(target, { target: { value: trip.id } });
     await settle();
@@ -312,9 +322,7 @@ describe('an expense of a trip', () => {
     });
     await openPalette(made);
     await openForm('expense');
-    await waitFor(() => {
-      expect(value('create-currency')).toBe('USD');
-    });
+    await currencyIs('USD');
     const choose = (id: string) =>
       fireEvent.change(screen.getByTestId('create-target'), { target: { value: id } });
     return { made, yen, dollars, slow, choose, add: vi.spyOn(trips, 'add') };
@@ -333,9 +341,7 @@ describe('an expense of a trip', () => {
 
     // Its own come, and what was said of there being none goes.
     slow.resolve(undefined);
-    await waitFor(() => {
-      expect(value('create-currency')).toBe('JPY');
-    });
+    await currencyIs('JPY');
     expect(value('create-date')).toBe('2032-06-01');
     expect(screen.queryByRole('alert')).toBeNull();
     await make();
@@ -352,9 +358,7 @@ describe('an expense of a trip', () => {
     const { yen, dollars, slow, choose } = await twoTrips();
     await choose(yen.id);
     await choose(dollars.id);
-    await waitFor(() => {
-      expect(value('create-currency')).toBe('USD');
-    });
+    await currencyIs('USD');
     slow.resolve(undefined);
     await settle();
     expect(value('create-currency')).toBe('USD');
@@ -428,9 +432,7 @@ describe('a refusal', () => {
 
   it('of an empty title is said without asking the server', async () => {
     const made = await loaded();
-    const create = vi.spyOn(made.backend, 'createCard');
-    await openPalette(made);
-    await openForm('card');
+    const create = await cardForm(made);
     await make();
     expect(await screen.findByRole('alert')).toHaveTextContent('Write a title.');
     expect(create).not.toHaveBeenCalled();
@@ -503,9 +505,7 @@ describe('the place chosen, as it is changed by another meanwhile', () => {
     const board = made.workspace.containers.find((one) => one.title === 'Content calendar');
     if (!board) throw new Error('the seed has no calendar');
     made.router.go({ workspaceId: made.shared, boardId: board.id });
-    const create = vi.spyOn(made.backend, 'createCard');
-    await openPalette(made);
-    await openForm('card');
+    const create = await cardForm(made);
     await typeIn('create-title', 'Undated');
     await typeIn('create-date', '2026-12-30');
     const dates = board.cardProperties.filter((one) => one.type === 'date').map(({ id }) => id);
@@ -538,9 +538,7 @@ describe('the place chosen, as it is changed by another meanwhile', () => {
       await settle();
       return member;
     });
-    const create = vi.spyOn(made.backend, 'createCard');
-    await openPalette(made);
-    await openForm('card');
+    const create = await cardForm(made);
     await typeIn('create-title', 'Undated');
     await typeIn('create-date', '2026-12-30');
     await make();
@@ -553,9 +551,7 @@ describe('the place chosen, as it is changed by another meanwhile', () => {
     const doomed = made.workspace.containers.find((one) => one.title === 'Content calendar');
     if (!doomed) throw new Error('the seed has no calendar');
     made.router.go({ workspaceId: made.shared, boardId: doomed.id });
-    const create = vi.spyOn(made.backend, 'createCard');
-    await openPalette(made);
-    await openForm('card');
+    const create = await cardForm(made);
     await typeIn('create-title', 'Moved');
     await made.backend.deleteContainer(doomed.id);
     expect(await screen.findByRole('alert')).toHaveTextContent('This place is no longer here.');
@@ -579,9 +575,7 @@ describe('the keys of the form', () => {
     ['as Safari says it, the composition already over', { keyCode: 229 }],
   ])('leave an input method its own, %s', async (_, composing) => {
     const made = await loaded();
-    const create = vi.spyOn(made.backend, 'createCard');
-    await openPalette(made);
-    await openForm('card');
+    const create = await cardForm(made);
     await press(title(), 'Backspace', composing);
     await typeIn('create-title', '회의 준비');
     await press(title(), 'Enter', composing);
@@ -691,9 +685,7 @@ describe('a palette closed before the answer', () => {
       expect(field()).toHaveFocus();
     });
     await press(field(), 'Escape');
-    await waitFor(() => {
-      expect(screen.queryByTestId('search-dialog')).toBeNull();
-    });
+    await closed();
     joined.resolve(undefined);
     await waitFor(async () => {
       const cards = await made.backend.cards(open.id);
@@ -716,9 +708,7 @@ describe('a palette closed before the answer', () => {
       expect(field()).toHaveFocus();
     });
     await press(field(), 'Escape');
-    await waitFor(() => {
-      expect(screen.queryByTestId('search-dialog')).toBeNull();
-    });
+    await closed();
     const before = made.router.route;
     page.reject(offline());
     await settle();
@@ -779,8 +769,6 @@ describe('a palette closed before the answer', () => {
     page.resolve({ id: 'made-late' } as Awaited<typeof page.promise>);
     await settle();
     expect(made.router.route).toBe(before);
-    await waitFor(() => {
-      expect(screen.queryByTestId('search-dialog')).toBeNull();
-    });
+    await closed();
   });
 });

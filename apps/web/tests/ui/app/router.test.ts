@@ -110,6 +110,10 @@ describe('reading an address', () => {
     ['/app/org/o', { kind: 'org', orgId: 'o' }, 'app'],
     ['/admin', { kind: 'operatorAdmin' }],
     ['/app/admin', { kind: 'operatorAdmin' }, 'app'],
+    ['/today', { kind: 'todayHub' }],
+    ['/app/today?ws=w-1', { kind: 'todayHub', workspaceId: 'w-1' }, 'app'],
+    ['/today?ws=..%2Fadmin', { kind: 'todayHub' }, '', '/today'],
+    [`/today?ws=${'a'.repeat(129)}`, { kind: 'todayHub' }, '', '/today'],
     // A trip at its note and pane; a pane it has not is the notes.
     ['/w/t/trips/x', trip],
     ['/w/t/trips/x?note=n&tab=money', { ...trip, tripTab: 'money', tripNote: 'n' }],
@@ -188,6 +192,8 @@ describe('writing an address', () => {
     ['/shared/b/v?r=t%2F1', { ...shared, workspaceId: 'w' }, ''],
     ['/app/org/o%201', { orgId: 'o 1' }, 'app'],
     ['/app/admin', { operatorAdmin: true }, 'app'],
+    // A screen that stands alone comes before what else is named with it.
+    ['/today?ws=w', { todayHub: true, workspaceId: 'w', orgId: 'o', formToken: 'f' }, ''],
     ['/w/t/trips/x?note=n&tab=map', { ...trip, tripTab: 'map', tripNote: 'n' }, ''],
     // What has nothing to stand under is dropped: a card without a view, a board without a
     // workspace, a year without a day, a unit without a course.
@@ -220,8 +226,7 @@ describe('a secret in an address', () => {
     expect(takeInviteToken(undefined, '/invite')).toBe('');
 
     // The router itself strips it on construction (S10).
-    history.replaceState(null, '', '/invite/router-secret');
-    const router = new Router('');
+    const router = listening('/invite/router-secret');
     expect(location.pathname).toBe('/invite');
     expect(router.route).toEqual({ kind: 'invite' });
     expect(router.invitation).toBe('router-secret');
@@ -394,8 +399,7 @@ describe('moving about', () => {
   });
 
   it('closes a card it was loaded on by replacing the address', () => {
-    history.replaceState(null, '', '/w/t/boards/b/v/c');
-    const router = new Router('');
+    const router = listening('/w/t/boards/b/v/c');
     const before = history.length;
     router.closeCard();
     expect(location.pathname).toBe('/w/t/boards/b/v');
@@ -517,13 +521,8 @@ describe('moving about', () => {
     ['diary', { diaryId: 'x9' }, '/w/ws/diaries/x9'],
   ] as const)('routes the place of a %s to its own kind of address', (containerKind, id, path) => {
     const router = new Router('');
-    const place = {
-      kind: 'container' as const,
-      id: 'x9',
-      containerId: 'x9',
-      containerKind,
-      workspaceId: 'ws',
-    };
+    const at = { id: 'x9', containerId: 'x9', workspaceId: 'ws' };
+    const place = { kind: 'container', ...at, containerKind } as const;
     expect(routeOfPlace(router, place)).toEqual({ workspaceId: 'ws', ...id });
     expect(router.href(routeOfPlace(router, place))).toBe(path);
     goToPlace(router, place);
@@ -605,8 +604,9 @@ describe('moving about', () => {
       expect(history.state).toEqual({ kept: true });
       read.mockClear();
     };
-    const router = new Router('', { initialRoute: { kind: 'todayHub' }, memory: true });
-    expect(router.route).toEqual({ kind: 'todayHub' });
+    const today = { kind: 'todayHub', workspaceId: 'ws-asked' } as const;
+    const router = new Router('', { initialRoute: today, memory: true });
+    expect(router.route).toEqual(today);
     untouched();
 
     const stop = router.listen();

@@ -15,8 +15,7 @@ use serde_json::{Value, json};
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::dav_client::issue_dav_token;
 use crate::dav_vault_helpers::{
-    PROPPATCH_XML, check, check_hdr, enc, parse_propfind_entries, private, propfind, send,
-    send_hdr, set_member_role, user_id_of,
+    Mount, PROPPATCH_XML, enc, parse_propfind_entries, private, set_member_role, user_id_of,
 };
 
 #[tokio::test]
@@ -28,73 +27,64 @@ async fn dav_vault_preconditions_empty_range_416_and_transfer_rules() {
     )
     .await
     .token;
+    let dav = Mount::new(&ts, &tok);
     let base = format!("/dav/vault/w/{TEST_WORKSPACE_ID}");
     let wiki = private(&ts, "wikis", "ProtoWiki").await;
 
-    let note = verify_if_match_and_tagged_if(&ts, &base, &tok).await;
-    verify_empty_range_depth_and_wiki_copy(&ts, &wiki.id, &base, &tok, &note).await;
-    verify_trip_section_change_and_put_alias_href(&ts, &base, &tok).await;
+    let note = verify_if_match_and_tagged_if(&base, dav).await;
+    verify_empty_range_depth_and_wiki_copy(&ts, &wiki.id, &base, dav, &note).await;
+    verify_trip_section_change_and_put_alias_href(&ts, &base, dav).await;
     ts.teardown().await;
 }
 
-async fn verify_if_match_and_tagged_if(ts: &TestServer, base: &str, tok: &str) -> String {
+async fn verify_if_match_and_tagged_if(base: &str, dav: Mount<'_>) -> String {
     let note = format!("{base}/ProtoWiki/Alpha.md");
-    let r1 = send(ts, "PUT", &note, tok, b"v1\n").await;
+    let r1 = dav.send("PUT", &note, b"v1\n").await;
     assert_eq!(r1.status, StatusCode::CREATED, "initial PUT creates note");
     let etag1 = r1.header("etag").expect("etag1").to_owned();
-    let r2 = send(ts, "PUT", &note, tok, b"v2\n").await;
+    let r2 = dav.send("PUT", &note, b"v2\n").await;
     assert_eq!(r2.status, StatusCode::NO_CONTENT, "second PUT updates note");
     let etag2 = r2.header("etag").expect("etag2").to_owned();
     assert_ne!(etag1, etag2, "ETag must change after note edit");
 
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "PUT",
         &note,
-        tok,
         &[("if-match", &etag1)],
         b"stale",
         StatusCode::PRECONDITION_FAILED,
     )
     .await;
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "DELETE",
         &note,
-        tok,
         &[("if-match", &etag1)],
         &[],
         StatusCode::PRECONDITION_FAILED,
     )
     .await;
     let dst = format!("{base}/ProtoWiki/Moved.md");
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "MOVE",
         &note,
-        tok,
         &[("destination", &dst), ("if-match", &etag1)],
         &[],
         StatusCode::PRECONDITION_FAILED,
     )
     .await;
     let tagged_stale = format!("<{note}> ([{etag1}])");
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "PUT",
         &note,
-        tok,
         &[("if", &tagged_stale)],
         b"tagged-stale",
         StatusCode::PRECONDITION_FAILED,
     )
     .await;
     let tagged_fresh = format!("<{note}> ([{etag2}])");
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "PUT",
         &note,
-        tok,
         &[("if", &tagged_fresh)],
         b"v3\n",
         StatusCode::NO_CONTENT,
@@ -107,12 +97,14 @@ async fn verify_empty_range_depth_and_wiki_copy(
     ts: &TestServer,
     wiki_id: &str,
     base: &str,
-    tok: &str,
+    dav: Mount<'_>,
     note: &str,
 ) {
     let empty_att = format!("{base}/ProtoWiki/attachments/empty.bin");
-    check(ts, "PUT", &empty_att, tok, &[], StatusCode::CREATED).await;
-    let range_resp = send_hdr(ts, "GET", &empty_att, tok, &[("range", "bytes=0-0")], &[]).await;
+    dav.check("PUT", &empty_att, &[], StatusCode::CREATED).await;
+    let range_resp = dav
+        .send_hdr("GET", &empty_att, &[("range", "bytes=0-0")], &[])
+        .await;
     assert_eq!(
         range_resp.status,
         StatusCode::RANGE_NOT_SATISFIABLE,
@@ -125,23 +117,20 @@ async fn verify_empty_range_depth_and_wiki_copy(
     );
 
     let md_folder = format!("{base}/ProtoWiki/Dir.md");
-    check(ts, "MKCOL", &md_folder, tok, &[], StatusCode::CREATED).await;
+    dav.check("MKCOL", &md_folder, &[], StatusCode::CREATED)
+        .await;
     let dst = format!("{base}/ProtoWiki/MovedDir");
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "MOVE",
         &md_folder,
-        tok,
         &[("destination", &dst), ("depth", "0")],
         &[],
         StatusCode::BAD_REQUEST,
     )
     .await;
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "MOVE",
         note,
-        tok,
         &[("destination", &md_folder), ("overwrite", "T")],
         &[],
         StatusCode::METHOD_NOT_ALLOWED,
@@ -149,22 +138,19 @@ async fn verify_empty_range_depth_and_wiki_copy(
     .await;
 
     let parent_dir = format!("{base}/ProtoWiki/Parent");
-    check(ts, "MKCOL", &parent_dir, tok, &[], StatusCode::CREATED).await;
-    check(
-        ts,
+    dav.check("MKCOL", &parent_dir, &[], StatusCode::CREATED)
+        .await;
+    dav.check(
         "PUT",
         &format!("{parent_dir}/Child.md"),
-        tok,
         b"child body\n",
         StatusCode::CREATED,
     )
     .await;
     let copy_dst = format!("{base}/ProtoWiki/ParentCopy.md");
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "COPY",
         &format!("{base}/ProtoWiki/Parent.md"),
-        tok,
         &[("destination", &copy_dst)],
         &[],
         StatusCode::CREATED,
@@ -185,13 +171,17 @@ async fn verify_empty_range_depth_and_wiki_copy(
     );
 }
 
-async fn verify_trip_section_change_and_put_alias_href(ts: &TestServer, base: &str, tok: &str) {
+async fn verify_trip_section_change_and_put_alias_href(
+    ts: &TestServer,
+    base: &str,
+    dav: Mount<'_>,
+) {
     let trip = private(ts, "trips", "Kyoto").await;
     let path = format!("{base}/Kyoto/2026-12-20-Day1.md");
     let day_md = b"---\ntitle: \"Day 1\"\nsection: day\ndayDate: 2026-12-20\n---\nWalk.\n";
-    check(ts, "PUT", &path, tok, day_md, StatusCode::CREATED).await;
+    dav.check("PUT", &path, day_md, StatusCode::CREATED).await;
     // Depth: 0 PROPFIND on PUT-aliased path emits the requested path in <D:href>.
-    let pf0 = propfind(ts, &path, tok, "0").await;
+    let pf0 = dav.propfind(&path, "0").await;
     assert_eq!(pf0.status, StatusCode::MULTI_STATUS, "Depth 0 PROPFIND");
     let entries = parse_propfind_entries(&pf0.text());
     assert_eq!(entries.len(), 1, "Depth 0 returns one entry");
@@ -199,7 +189,8 @@ async fn verify_trip_section_change_and_put_alias_href(ts: &TestServer, base: &s
 
     // Changing section: day -> overview without dayDate clears dayDate cleanly.
     let overview_md = b"---\ntitle: \"Overview\"\nsection: overview\n---\nSummary.\n";
-    check(ts, "PUT", &path, tok, overview_md, StatusCode::NO_CONTENT).await;
+    dav.check("PUT", &path, overview_md, StatusCode::NO_CONTENT)
+        .await;
     let snap: TripSnapshot = ts
         .client
         .get(&format!("{TEST_WS}/trips/{}", trip.id))
@@ -222,11 +213,12 @@ async fn dav_vault_lossless_roundtrip_cross_container_rbac_and_proppatch() {
     let pinned = json!({"name": "Roundtrip", "workspaceId": TEST_WORKSPACE_ID});
     let alice = issue_dav_token(&ts.client, pinned.clone()).await.token;
     let bob = issue_dav_token(&ts.client2, pinned).await.token;
+    let (alice, bob) = (Mount::new(&ts, &alice), Mount::new(&ts, &bob));
     let base = format!("/dav/vault/w/{TEST_WORKSPACE_ID}");
 
-    verify_lossless_board_roundtrip(&ts, &board.id, &bob_id, &base, &alice).await;
-    verify_cross_container_rbac_and_proppatch(&ts, &dst_wiki.id, &base, &alice, &bob).await;
-    verify_cross_container_complex_block_guard(&ts, &src_wiki.id, &base, &alice).await;
+    verify_lossless_board_roundtrip(&ts, &board.id, &bob_id, &base, alice).await;
+    verify_cross_container_rbac_and_proppatch(&ts, &dst_wiki.id, &base, alice, bob).await;
+    verify_cross_container_complex_block_guard(&ts, &src_wiki.id, &base, alice).await;
     ts.teardown().await;
 }
 
@@ -235,7 +227,7 @@ async fn verify_lossless_board_roundtrip(
     board_id: &str,
     bob_id: &str,
     base: &str,
-    alice: &str,
+    alice: Mount<'_>,
 ) {
     let target_card: Card = ts
         .client
@@ -269,7 +261,7 @@ async fn verify_lossless_board_roundtrip(
         "{base}/RefBoard/{}.md",
         enc(&format!("{}-Rich Card", rich_card.number.unwrap_or(2)))
     );
-    let got_md = send(ts, "GET", &card_path, alice, &[]).await;
+    let got_md = alice.send("GET", &card_path, &[]).await;
     assert_eq!(got_md.status, StatusCode::OK, "GET rich card succeeds");
     let md_text = got_md.text();
     assert!(
@@ -286,15 +278,9 @@ async fn verify_lossless_board_roundtrip(
     );
 
     let edited = format!("{md_text}\nAppended line.\n");
-    check(
-        ts,
-        "PUT",
-        &card_path,
-        alice,
-        edited.as_bytes(),
-        StatusCode::NO_CONTENT,
-    )
-    .await;
+    alice
+        .check("PUT", &card_path, edited.as_bytes(), StatusCode::NO_CONTENT)
+        .await;
     let reloaded: Card = ts
         .client
         .get(&format!("{TEST_WS}/cards/{}", rich_card.id))
@@ -316,26 +302,18 @@ async fn verify_cross_container_rbac_and_proppatch(
     ts: &TestServer,
     dst_wiki_id: &str,
     base: &str,
-    alice: &str,
-    bob: &str,
+    alice: Mount<'_>,
+    bob: Mount<'_>,
 ) {
     let src_note = format!("{base}/SrcWiki/Source.md");
-    check(
-        ts,
-        "PUT",
-        &src_note,
-        alice,
-        b"Protected note.\n",
-        StatusCode::CREATED,
-    )
-    .await;
+    alice
+        .check("PUT", &src_note, b"Protected note.\n", StatusCode::CREATED)
+        .await;
 
     let dst_note = format!("{base}/DstWiki/Stolen.md");
-    check_hdr(
-        ts,
+    bob.check_hdr(
         "MOVE",
         &src_note,
-        bob,
         &[("destination", &dst_note)],
         &[],
         StatusCode::FORBIDDEN,
@@ -351,40 +329,31 @@ async fn verify_cross_container_rbac_and_proppatch(
         "DstWiki must have zero mutation on 403 MOVE"
     );
 
-    check(
-        ts,
-        "PROPPATCH",
-        &src_note,
-        bob,
-        PROPPATCH_XML,
-        StatusCode::FORBIDDEN,
-    )
-    .await;
-    check(
-        ts,
-        "PROPPATCH",
-        &format!("{base}/SrcWiki/Missing.md"),
-        alice,
-        PROPPATCH_XML,
-        StatusCode::NOT_FOUND,
-    )
-    .await;
-    check(
-        ts,
-        "PROPPATCH",
-        &src_note,
-        alice,
-        PROPPATCH_XML,
-        StatusCode::MULTI_STATUS,
-    )
-    .await;
+    bob.check("PROPPATCH", &src_note, PROPPATCH_XML, StatusCode::FORBIDDEN)
+        .await;
+    alice
+        .check(
+            "PROPPATCH",
+            &format!("{base}/SrcWiki/Missing.md"),
+            PROPPATCH_XML,
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    alice
+        .check(
+            "PROPPATCH",
+            &src_note,
+            PROPPATCH_XML,
+            StatusCode::MULTI_STATUS,
+        )
+        .await;
 }
 
 async fn verify_cross_container_complex_block_guard(
     ts: &TestServer,
     src_wiki_id: &str,
     base: &str,
-    alice: &str,
+    alice: Mount<'_>,
 ) {
     let src_note = format!("{base}/SrcWiki/Source.md");
     let dst_note = format!("{base}/DstWiki/Stolen.md");
@@ -421,15 +390,14 @@ async fn verify_cross_container_complex_block_guard(
         )
         .await
         .check_ok();
-    check_hdr(
-        ts,
-        "MOVE",
-        &src_note,
-        alice,
-        &[("destination", &dst_note)],
-        &[],
-        StatusCode::CONFLICT,
-    )
-    .await;
-    check(ts, "GET", &src_note, alice, &[], StatusCode::OK).await;
+    alice
+        .check_hdr(
+            "MOVE",
+            &src_note,
+            &[("destination", &dst_note)],
+            &[],
+            StatusCode::CONFLICT,
+        )
+        .await;
+    alice.check("GET", &src_note, &[], StatusCode::OK).await;
 }

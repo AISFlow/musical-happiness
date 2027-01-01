@@ -13,6 +13,8 @@ use super::ics_rrule::{count_until, parse_rrule};
 use super::tasks_wire::{Kept, Loose, Shape};
 
 mod dates;
+#[cfg(test)]
+mod tests;
 
 use dates::parse_flexible_date;
 pub(super) use dates::{build_task_date_value, start_day};

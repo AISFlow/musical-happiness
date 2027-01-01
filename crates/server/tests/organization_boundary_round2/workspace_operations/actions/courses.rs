@@ -4,6 +4,7 @@
 use serde_json::json;
 
 use super::super::Case;
+use super::said;
 
 /// A course of the founder's with a chapter and a unit: made, listed, read, changed,
 /// moved, deleted, found in the trash and brought back.
@@ -21,23 +22,19 @@ pub(super) async fn exercise(case: &mut Case) {
     case.present("getCourses", &[], &course).await;
     let at = &[("courseId", course.as_str())];
     let chapter = case
-        .run(
+        .make(
             "createUnit",
             at,
             json!({"kind": "chapter", "title": format!("secret {} chapter", case.label)}),
         )
-        .await
-        .value();
-    let chapter = case.remember(&chapter, "id");
+        .await;
     let unit = case
-        .run(
+        .make(
             "createUnit",
             at,
             json!({"parentId": chapter, "title": format!("secret {} unit", case.label)}),
         )
-        .await
-        .value();
-    let unit = case.remember(&unit, "id");
+        .await;
     case.present("getUnitTree", at, &unit).await;
     let of_unit = &[("courseId", course.as_str()), ("unitId", unit.as_str())];
     case.present("getUnit", of_unit, &unit).await;
@@ -100,8 +97,8 @@ pub(super) async fn exercise(case: &mut Case) {
 /// Course study meetings, attendance, exams, and personal exam scores.
 async fn course_events(case: &mut Case, course: &str, unit: &str, user: &str) {
     let at = &[("courseId", course)];
-    let meeting = case
-        .run(
+    let meeting_id = case
+        .make(
             "createCourseMeeting",
             at,
             json!({
@@ -114,9 +111,7 @@ async fn course_events(case: &mut Case, course: &str, unit: &str, user: &str) {
                 "notes": format!("secret {} meeting notes", case.label),
             }),
         )
-        .await
-        .value();
-    let meeting_id = case.remember(&meeting, "id");
+        .await;
     case.present("listCourseMeetings", at, &meeting_id).await;
     let of_meeting = &[("courseId", course), ("meetingId", meeting_id.as_str())];
     case.run(
@@ -137,8 +132,8 @@ async fn course_events(case: &mut Case, course: &str, unit: &str, user: &str) {
     .await;
     case.run("deleteCourseMeeting", of_meeting, json!({})).await;
 
-    let exam = case
-        .run(
+    let exam_id = case
+        .make(
             "createCourseExam",
             at,
             json!({
@@ -148,9 +143,7 @@ async fn course_events(case: &mut Case, course: &str, unit: &str, user: &str) {
                 "description": format!("secret {} exam desc", case.label),
             }),
         )
-        .await
-        .value();
-    let exam_id = case.remember(&exam, "id");
+        .await;
     let of_exam = &[("courseId", course), ("examId", exam_id.as_str())];
     case.run(
         "patchCourseExam",
@@ -249,11 +242,7 @@ async fn unit_versions(case: &mut Case, course: &str, unit: &str) {
 /// brought back.
 async fn unit_comments(case: &mut Case, course: &str, unit: &str) {
     let of_unit = &[("courseId", course), ("unitId", unit)];
-    let said = |text: String| {
-        json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-            {"type": "text", "text": text}]}]})
-    };
-    let body = said(format!("secret {} unit comment", case.label));
+    let body = said(&format!("secret {} unit comment", case.label));
     let made = case
         .run("createUnitComment", of_unit, json!({ "body": body }))
         .await
@@ -265,8 +254,7 @@ async fn unit_comments(case: &mut Case, course: &str, unit: &str) {
         ("unitId", unit),
         ("commentId", comment.as_str()),
     ];
-    let change =
-        json!({"body": said("changed unit comment".to_owned()), "readAt": made["updatedAt"]});
+    let change = json!({"body": said("changed unit comment"), "readAt": made["updatedAt"]});
     case.run("patchUnitComment", of_comment, change).await;
     case.run("getUnitCommentVersions", of_comment, json!({}))
         .await;

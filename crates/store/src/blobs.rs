@@ -9,17 +9,16 @@
 
 pub(crate) mod attach;
 
-use std::collections::{BTreeSet, HashSet};
-
-use fvoci_model::{BlobKey, BlobRef, FileRecord, Sha256Digest};
+use fvoci_model::{BlobKey, BlobRef, Sha256Digest};
 
 pub use self::attach::BlobAttach;
 use self::attach::PrelockedBlob;
+pub(crate) use self::attach::attach_staged_files_in_tx;
 
 use crate::Store;
 use crate::db::{Id, LockRank, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
-use crate::loose_objects::{self, BlobAccounting, LooseState};
+use crate::loose_objects::{self, LooseState};
 use crate::storage_quota;
 pub use crate::storage_quota::SettleReservation;
 
@@ -182,43 +181,22 @@ async fn dedup_or_insert_in_tx(
     size: i64,
     prelocked: PrelockedBlob<'_>,
 ) -> Result<BlobCommitOutcome, StoreError> {
-    let discard_path = BlobKey::for_id(new_blob_id);
-    if let Some(existing) = find_and_inc_in_tx(scope, sha256, prelocked).await? {
-        loose_objects::doom(scope, &[(discard_path.clone(), None)]).await?;
-        return Ok(BlobCommitOutcome::Deduplicated {
-            existing,
-            discard_path,
-        });
-    }
-    let now = scope.now_millis();
-    let mut ins =
-        scope.sql("INSERT INTO blobs (blob_id, sha256, size, ref_count, created_at) VALUES (");
-    ins.bind(Id(new_blob_id))
-        .push_bind(", ", Param::Bytes(sha256.as_slice().to_vec()))
-        .push_bind(", ", size)
-        .push_bind(", 1, ", Time(now))
-        .push(
-            ") ON CONFLICT (org_id, sha256) DO UPDATE \
-             SET ref_count = blobs.ref_count + 1 \
-             RETURNING blob_id, size",
-        );
-    let row = scope.fetch_optional(ins).await?.ok_or(StoreError::NoRows)?;
-    let committed_id = row.id(0)?;
-    let committed_size = row.int(1)?;
-    let blob_ref = BlobRef {
-        blob_id: committed_id.clone(),
-        sha256,
-        size: committed_size,
-    };
-    if committed_id == new_blob_id {
-        Ok(BlobCommitOutcome::Inserted(blob_ref))
+    let found = find_and_inc_in_tx(scope, sha256, prelocked).await?;
+    let existing = if let Some(existing) = found {
+        existing
     } else {
-        loose_objects::doom(scope, &[(discard_path.clone(), None)]).await?;
-        Ok(BlobCommitOutcome::Deduplicated {
-            existing: blob_ref,
-            discard_path,
-        })
-    }
+        let committed = insert_or_ref_in_tx(scope, new_blob_id, sha256, size).await?;
+        if committed.blob_id == new_blob_id {
+            return Ok(BlobCommitOutcome::Inserted(committed));
+        }
+        committed
+    };
+    let discard_path = BlobKey::for_id(new_blob_id);
+    loose_objects::doom(scope, &[(discard_path.clone(), None)]).await?;
+    Ok(BlobCommitOutcome::Deduplicated {
+        existing,
+        discard_path,
+    })
 }
 
 /// The blob of `sha256` in the organization, if any, looked up without holding it: what
@@ -234,13 +212,13 @@ pub(crate) async fn peek_blob_id_by_sha256(
 
 /// Records the blob `blob_id` of `sha256` with one reference, or, if another write
 /// recorded that content since it was looked for, adds a reference to that one. Returns
-/// the blob that holds the content.
-pub(crate) async fn insert_blob_in_tx(
+/// the blob that holds the content, as its row has it.
+async fn insert_or_ref_in_tx(
     scope: &mut Scope<'_>,
     blob_id: &str,
     sha256: Sha256Digest,
     size: i64,
-) -> Result<String, StoreError> {
+) -> Result<BlobRef, StoreError> {
     let now = scope.now_millis();
     let mut ins =
         scope.sql("INSERT INTO blobs (blob_id, sha256, size, ref_count, created_at) VALUES (");
@@ -250,9 +228,25 @@ pub(crate) async fn insert_blob_in_tx(
         .push_bind(", 1, ", Time(now))
         .push(
             ") ON CONFLICT (org_id, sha256) DO UPDATE SET ref_count = blobs.ref_count + 1 \
-             RETURNING blob_id",
+             RETURNING blob_id, size",
         );
-    scope.first(ins).await?.ok_or(StoreError::NoRows)
+    let row = scope.fetch_optional(ins).await?.ok_or(StoreError::NoRows)?;
+    Ok(BlobRef {
+        blob_id: row.id(0)?,
+        sha256,
+        size: row.int(1)?,
+    })
+}
+
+/// [`insert_or_ref_in_tx`] for a write that keeps the blob's identifier alone.
+pub(crate) async fn insert_blob_in_tx(
+    scope: &mut Scope<'_>,
+    blob_id: &str,
+    sha256: Sha256Digest,
+    size: i64,
+) -> Result<String, StoreError> {
+    let held = insert_or_ref_in_tx(scope, blob_id, sha256, size).await?;
+    Ok(held.blob_id)
 }
 
 /// Increments `ref_count` for each blob in `blob_ids` (handling duplicates) under
@@ -295,102 +289,9 @@ pub(crate) async fn acquire_empty_blob_in_tx(
     prelocked: PrelockedBlob<'_>,
 ) -> Result<BlobRef, StoreError> {
     let sha256 = fvoci_model::dav::empty_blob_sha256();
-    if let Some(existing) = find_and_inc_in_tx(scope, sha256, prelocked).await? {
-        return Ok(existing);
-    }
-    let new_id = fvoci_model::new_id();
-    let now = scope.now_millis();
-    let mut ins =
-        scope.sql("INSERT INTO blobs (blob_id, sha256, size, ref_count, created_at) VALUES (");
-    ins.bind(Id(&new_id))
-        .push_bind(", ", Param::Bytes(sha256.as_slice().to_vec()))
-        .push_bind(", 0, 1, ", Time(now))
-        .push(
-            ") ON CONFLICT (org_id, sha256) DO UPDATE \
-             SET ref_count = blobs.ref_count + 1 \
-             RETURNING blob_id",
-        );
-    let blob_id: String = scope.first(ins).await?.ok_or(StoreError::NoRows)?;
-    Ok(BlobRef {
-        blob_id,
-        sha256,
-        size: 0,
-    })
-}
-
-/// Completes a staged file batch at the end of a transaction: takes one sorted
-/// `LockRank::Blob` pass, attaches `files.blob_id`, and settles quota unless already done.
-pub(crate) async fn attach_staged_files_in_tx(
-    scope: &mut Scope<'_>,
-    staged: &[FileRecord],
-    settlement: Option<storage_quota::SettleReservation<'_>>,
-    accounting: BlobAccounting,
-) -> Result<(), StoreError> {
-    let already_committed = accounting != BlobAccounting::IncrementNew;
-    let blob_links: Vec<(&str, &str)> = staged
-        .iter()
-        .filter_map(|file| Some((file.id.as_str(), file.blob_id.as_deref()?)))
-        .collect();
-    if !blob_links.is_empty() {
-        let blob_ids: Vec<&str> = blob_links.iter().map(|(_, blob_id)| *blob_id).collect();
-        if already_committed {
-            if accounting == BlobAccounting::Staged {
-                take_staged_in_tx(scope, staged, &blob_links).await?;
-            }
-            let locked = lock_blobs_in_tx(scope, &blob_ids).await?;
-            let unique: BTreeSet<&str> = blob_ids.iter().copied().collect();
-            if locked.len() != unique.len() {
-                return Err(StoreError::not_found("blob"));
-            }
-        } else if !inc_refs_in_tx(scope, &blob_ids).await? {
-            return Err(StoreError::not_found("blob"));
-        }
-        for chunk in blob_links.chunks(500) {
-            let mut sql = scope.sql("UPDATE files AS f SET blob_id = v.blob_id FROM (VALUES ");
-            for (index, &(file_id, blob_id)) in chunk.iter().enumerate() {
-                sql.push_bind(if index == 0 { "(" } else { ", (" }, Id(file_id))
-                    .push_bind(", ", Id(blob_id))
-                    .push(")");
-            }
-            sql.push(") AS v (id, blob_id) WHERE f.id = v.id");
-            scope.execute(sql).await?;
-        }
-    }
-    if already_committed {
-        return Ok(());
-    }
-    let total_bytes = staged
-        .iter()
-        .map(|file| file.size)
-        .fold(0_i64, i64::saturating_add);
-    if let Some(res) = settlement {
-        storage_quota::settle_in_tx(scope, res.id, total_bytes, res.cap).await
-    } else {
-        storage_quota::adjust_used_bytes_in_tx(scope, None, total_bytes).await
-    }
-}
-
-/// Takes off the listings of the references `blob_links` counted for their files before
-/// the transaction (`staged_blob_refs`): each must be there, for its file's blob, or the
-/// reference was given back and the file is not recorded.
-async fn take_staged_in_tx(
-    scope: &mut Scope<'_>,
-    staged: &[FileRecord],
-    blob_links: &[(&str, &str)],
-) -> Result<(), StoreError> {
-    let file_ids: Vec<&str> = blob_links.iter().map(|(file_id, _)| *file_id).collect();
-    let taken = staged::take_in_tx(scope, &file_ids).await?;
-    let listed: HashSet<(&str, &str)> = taken
-        .iter()
-        .map(|listing| (listing.file.as_str(), listing.blob.as_str()))
-        .collect();
-    match blob_links.iter().find(|link| !listed.contains(*link)) {
-        Some(&(file_id, _)) => {
-            let file = staged.iter().find(|file| file.id == file_id);
-            let path = file.map_or_default(|file| file.path.clone());
-            Err(StoreError::UploadGivenUp(path))
-        }
-        None => Ok(()),
+    match find_and_inc_in_tx(scope, sha256, prelocked).await? {
+        Some(existing) => Ok(existing),
+        None => insert_or_ref_in_tx(scope, &fvoci_model::new_id(), sha256, 0).await,
     }
 }
 

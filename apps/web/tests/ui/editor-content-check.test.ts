@@ -2,7 +2,7 @@
  * Initial full-document and subsequent changed-range schema checks for
  * collaborative bodies (`content-check.ts` and `BodyEditor.svelte`).
  */
-import { Editor } from '@tiptap/core';
+import { Editor, type EditorOptions } from '@tiptap/core';
 import { Fragment, Node as ProseMirrorNode, Schema, Slice } from '@tiptap/pm/model';
 import { EditorState, Selection, type Transaction } from '@tiptap/pm/state';
 import {
@@ -39,6 +39,20 @@ afterEach(() => {
   vi.restoreAllMocks();
   for (const editor of editors.splice(0)) editor.destroy();
 });
+
+/** An editor of `shared` that checks what comes in, destroyed when the test ends. */
+function checkedEditor(shared: Y.Doc, onContentError: EditorOptions['onContentError']): Editor {
+  const editor = new Editor({
+    element: document.createElement('div'),
+    extensions: [
+      CheckedCollaboration.configure({ document: shared, field: BODY_FIELD }),
+      ...bodyExtensions({ history: false }),
+    ],
+    onContentError,
+  });
+  editors.push(editor);
+  return editor;
+}
 
 function editorIn(container: HTMLElement): Editor {
   const root = container.querySelector<HTMLElement & { editor?: Editor }>('.ProseMirror');
@@ -118,15 +132,7 @@ describe('CheckedCollaboration incremental check scope', () => {
     });
 
     const onContentError = vi.fn();
-    const editor = new Editor({
-      element: document.createElement('div'),
-      extensions: [
-        CheckedCollaboration.configure({ document: shared, field: BODY_FIELD }),
-        ...bodyExtensions({ history: false }),
-      ],
-      onContentError,
-    });
-    editors.push(editor);
+    const editor = checkedEditor(shared, onContentError);
 
     // Initial sync ran a full `doc.check()` covering the root doc and all 20 paragraphs.
     expect(checked[0]).toMatch(/^doc:/);
@@ -161,15 +167,7 @@ describe('CheckedCollaboration incremental check scope', () => {
         disableCollaboration();
       },
     );
-    const editor = new Editor({
-      element: document.createElement('div'),
-      extensions: [
-        CheckedCollaboration.configure({ document: shared, field: BODY_FIELD }),
-        ...bodyExtensions({ history: false }),
-      ],
-      onContentError,
-    });
-    editors.push(editor);
+    const editor = checkedEditor(shared, onContentError);
 
     // Trigger a ProseMirror mark-exclusion error (`code` excludes `bold`).
     fromRoom(shared, (fragment) => {
@@ -595,15 +593,7 @@ describe('checkChangedContent ProseMirror edge cases', () => {
     });
 
     const onContentError = vi.fn();
-    const editor = new Editor({
-      element: document.createElement('div'),
-      extensions: [
-        CheckedCollaboration.configure({ document: shared, field: BODY_FIELD }),
-        ...bodyExtensions({ history: false }),
-      ],
-      onContentError,
-    });
-    editors.push(editor);
+    const editor = checkedEditor(shared, onContentError);
 
     expect(hasInvalidContent(editor.state)).toBe(true);
     expect(onContentError).toHaveBeenCalledTimes(1);

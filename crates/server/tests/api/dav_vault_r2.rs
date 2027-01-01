@@ -10,11 +10,10 @@
 use reqwest::StatusCode;
 use serde_json::json;
 
-use crate::common::{Setup, TEST_WORKSPACE_ID, TestServer};
+use crate::common::{Setup, TEST_WORKSPACE_ID};
 use crate::dav_client::issue_dav_token;
 use crate::dav_vault_helpers::{
-    LOCK_XML, PROPPATCH_XML, check, check_hdr, enc, private, propfind, send, send_hdr,
-    set_member_role, user_id_of,
+    LOCK_XML, Mount, PROPPATCH_XML, enc, private, set_member_role, user_id_of,
 };
 
 fn assert_private_no_store(resp: &crate::dav_client::DavResp, label: &str) {
@@ -41,72 +40,54 @@ async fn dav_vault_r2_cache_headers_if_limits_collection_if_match_and_draft_tmp_
     let pinned = json!({"name": "R2Part1", "workspaceId": TEST_WORKSPACE_ID});
     let alice = issue_dav_token(&ts.client, pinned.clone()).await.token;
     let bob = issue_dav_token(&ts.client2, pinned).await.token;
+    let (alice, bob) = (Mount::new(&ts, &alice), Mount::new(&ts, &bob));
     let base = format!("/dav/vault/w/{TEST_WORKSPACE_ID}");
 
-    verify_cache_headers_and_read_preconditions(&ts, &base, &alice).await;
-    verify_if_amplification_cap_and_collection_if_match(&ts, &wiki.id, &base, &alice).await;
-    verify_draft_tmp_container_rbac_and_root_mkcol(&ts, &base, &alice, &bob).await;
-    verify_scratch_recursive_transfer_and_cleanup(&ts, &base, &alice).await;
+    verify_cache_headers_and_read_preconditions(&base, alice).await;
+    verify_if_amplification_cap_and_collection_if_match(&wiki.id, &base, alice).await;
+    verify_draft_tmp_container_rbac_and_root_mkcol(&base, alice, bob).await;
+    verify_scratch_recursive_transfer_and_cleanup(&base, alice).await;
     ts.teardown().await;
 }
 
-async fn verify_cache_headers_and_read_preconditions(ts: &TestServer, base: &str, tok: &str) {
+async fn verify_cache_headers_and_read_preconditions(base: &str, dav: Mount<'_>) {
     let note = format!("{base}/CacheWiki/Doc.md");
     let att = format!("{base}/CacheWiki/attachments/data.bin");
     let scratch = format!("{base}/CacheWiki/.edit.tmp");
-    check(
-        ts,
-        "PUT",
-        &note,
-        tok,
-        b"Hello cache world!\n",
-        StatusCode::CREATED,
-    )
-    .await;
-    check(
-        ts,
-        "PUT",
-        &att,
-        tok,
-        b"0123456789abcdef",
-        StatusCode::CREATED,
-    )
-    .await;
-    check(
-        ts,
+    dav.check("PUT", &note, b"Hello cache world!\n", StatusCode::CREATED)
+        .await;
+    dav.check("PUT", &att, b"0123456789abcdef", StatusCode::CREATED)
+        .await;
+    dav.check(
         "PUT",
         &scratch,
-        tok,
         b"scratch-payload-bytes",
         StatusCode::CREATED,
     )
     .await;
 
     for (label, path) in [("note", &note), ("attachment", &att), ("scratch", &scratch)] {
-        verify_read_preconditions_for_resource(ts, tok, label, path).await;
+        verify_read_preconditions_for_resource(dav, label, path).await;
     }
 
     // Conditional attachment DELETE honors If-Match: stale -> 412, matching -> 204.
-    let att_etag = send(ts, "GET", &att, tok, &[])
+    let att_etag = dav
+        .send("GET", &att, &[])
         .await
         .header("etag")
         .expect("att etag")
         .to_owned();
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "DELETE",
         &att,
-        tok,
         &[("if-match", "\"stale-version\"")],
         &[],
         StatusCode::PRECONDITION_FAILED,
     )
     .await;
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "DELETE",
         &att,
-        tok,
         &[("if-match", &att_etag)],
         &[],
         StatusCode::NO_CONTENT,
@@ -114,13 +95,8 @@ async fn verify_cache_headers_and_read_preconditions(ts: &TestServer, base: &str
     .await;
 }
 
-async fn verify_read_preconditions_for_resource(
-    ts: &TestServer,
-    tok: &str,
-    label: &str,
-    path: &str,
-) {
-    let g200 = send(ts, "GET", path, tok, &[]).await;
+async fn verify_read_preconditions_for_resource(dav: Mount<'_>, label: &str, path: &str) {
+    let g200 = dav.send("GET", path, &[]).await;
     assert_eq!(g200.status, StatusCode::OK, "{label} 200");
     assert_private_no_store(&g200, label);
     let etag = g200.header("etag").expect("etag").to_owned();
@@ -129,35 +105,35 @@ async fn verify_read_preconditions_for_resource(
         .expect("last-modified")
         .to_owned();
 
-    let g206 = send_hdr(
-        ts,
-        "GET",
-        path,
-        tok,
-        &[("range", "bytes=0-3"), ("if-range", &etag)],
-        &[],
-    )
-    .await;
+    let g206 = dav
+        .send_hdr(
+            "GET",
+            path,
+            &[("range", "bytes=0-3"), ("if-range", &etag)],
+            &[],
+        )
+        .await;
     assert_eq!(g206.status, StatusCode::PARTIAL_CONTENT, "{label} 206");
     assert_private_no_store(&g206, label);
 
-    let g304 = send_hdr(ts, "GET", path, tok, &[("if-none-match", &etag)], &[]).await;
+    let g304 = dav
+        .send_hdr("GET", path, &[("if-none-match", &etag)], &[])
+        .await;
     assert_eq!(g304.status, StatusCode::NOT_MODIFIED, "{label} 304");
     assert_private_no_store(&g304, label);
 
     // RFC 9110 §13.1.4: matching If-Match overrides an ancient If-Unmodified-Since.
-    let im_wins = send_hdr(
-        ts,
-        "GET",
-        path,
-        tok,
-        &[
-            ("if-match", &etag),
-            ("if-unmodified-since", "Thu, 01 Jan 1970 00:00:00 GMT"),
-        ],
-        &[],
-    )
-    .await;
+    let im_wins = dav
+        .send_hdr(
+            "GET",
+            path,
+            &[
+                ("if-match", &etag),
+                ("if-unmodified-since", "Thu, 01 Jan 1970 00:00:00 GMT"),
+            ],
+            &[],
+        )
+        .await;
     assert_eq!(
         im_wins.status,
         StatusCode::OK,
@@ -166,47 +142,44 @@ async fn verify_read_preconditions_for_resource(
 
     // RFC 9110 §13.1.5: weak ETag and stale HTTP-date If-Range must return full 200.
     let weak_etag = format!("W/{etag}");
-    let weak_range = send_hdr(
-        ts,
-        "GET",
-        path,
-        tok,
-        &[("range", "bytes=0-3"), ("if-range", &weak_etag)],
-        &[],
-    )
-    .await;
+    let weak_range = dav
+        .send_hdr(
+            "GET",
+            path,
+            &[("range", "bytes=0-3"), ("if-range", &weak_etag)],
+            &[],
+        )
+        .await;
     assert_eq!(
         weak_range.status,
         StatusCode::OK,
         "{label} weak ETag If-Range must return full 200"
     );
-    let stale_date = send_hdr(
-        ts,
-        "GET",
-        path,
-        tok,
-        &[
-            ("range", "bytes=0-3"),
-            ("if-range", "Thu, 01 Jan 1970 00:00:00 GMT"),
-        ],
-        &[],
-    )
-    .await;
+    let stale_date = dav
+        .send_hdr(
+            "GET",
+            path,
+            &[
+                ("range", "bytes=0-3"),
+                ("if-range", "Thu, 01 Jan 1970 00:00:00 GMT"),
+            ],
+            &[],
+        )
+        .await;
     assert_eq!(
         stale_date.status,
         StatusCode::OK,
         "{label} stale HTTP-date If-Range must return full 200"
     );
     if label == "note" {
-        let note_date_range = send_hdr(
-            ts,
-            "GET",
-            path,
-            tok,
-            &[("range", "bytes=0-3"), ("if-range", &lm)],
-            &[],
-        )
-        .await;
+        let note_date_range = dav
+            .send_hdr(
+                "GET",
+                path,
+                &[("range", "bytes=0-3"), ("if-range", &lm)],
+                &[],
+            )
+            .await;
         assert_eq!(
             note_date_range.status,
             StatusCode::OK,
@@ -216,10 +189,9 @@ async fn verify_read_preconditions_for_resource(
 }
 
 async fn verify_if_amplification_cap_and_collection_if_match(
-    ts: &TestServer,
     _wiki_id: &str,
     base: &str,
-    tok: &str,
+    dav: Mount<'_>,
 ) {
     let note = format!("{base}/CacheWiki/Doc.md");
     // 9 distinct <Resource-Tag> ETag assertions exceed MAX_TAGGED_ETAG_LOOKUPS (8) -> 400.
@@ -229,106 +201,90 @@ async fn verify_if_amplification_cap_and_collection_if_match(
         let _ = write!(big_if, "<{base}/CacheWiki/N{i}.md> ([\"deadbeef\"]) ");
     }
     let with = [("if", big_if.trim())];
-    check_hdr(ts, "GET", &note, tok, &with, &[], StatusCode::BAD_REQUEST).await;
+    dav.check_hdr("GET", &note, &with, &[], StatusCode::BAD_REQUEST)
+        .await;
 
     // RFC 9110 §13.1.1: If-Match: * succeeds on existing collections and returns 412 on absent.
     let sub = format!("{base}/CacheWiki/ColStar");
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "MKCOL",
         &sub,
-        tok,
         &[("if-match", "*")],
         &[],
         StatusCode::PRECONDITION_FAILED,
     )
     .await;
-    check(ts, "MKCOL", &sub, tok, &[], StatusCode::CREATED).await;
-    check_hdr(
-        ts,
+    dav.check("MKCOL", &sub, &[], StatusCode::CREATED).await;
+    dav.check_hdr(
         "PROPPATCH",
         &sub,
-        tok,
         &[("if-match", "*")],
         PROPPATCH_XML,
         StatusCode::MULTI_STATUS,
     )
     .await;
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "DELETE",
         &sub,
-        tok,
         &[("if-match", "\"not-a-tag\"")],
         &[],
         StatusCode::PRECONDITION_FAILED,
     )
     .await;
     let with = [("if-match", "*")];
-    check_hdr(ts, "DELETE", &sub, tok, &with, &[], StatusCode::NO_CONTENT).await;
+    dav.check_hdr("DELETE", &sub, &with, &[], StatusCode::NO_CONTENT)
+        .await;
 }
 
 async fn verify_draft_tmp_container_rbac_and_root_mkcol(
-    ts: &TestServer,
     base: &str,
-    alice: &str,
-    bob: &str,
+    alice: Mount<'_>,
+    bob: Mount<'_>,
 ) {
     let draft_root = format!("{base}/Draft.tmp");
-    let pf = propfind(ts, &format!("{draft_root}/"), alice, "0").await;
+    let pf = alice.propfind(&format!("{draft_root}/"), "0").await;
     assert_eq!(
         pf.status,
         StatusCode::MULTI_STATUS,
         "real container named Draft.tmp must open as a collection"
     );
     // Viewer Bob cannot LOCK or PUT inside real container `Draft.tmp` (never bypassed as scratch).
-    check(
-        ts,
-        "LOCK",
-        &draft_root,
-        bob,
-        LOCK_XML,
-        StatusCode::FORBIDDEN,
-    )
-    .await;
+    bob.check("LOCK", &draft_root, LOCK_XML, StatusCode::FORBIDDEN)
+        .await;
     let at = format!("{draft_root}/Note.md");
-    check(ts, "LOCK", &at, bob, LOCK_XML, StatusCode::FORBIDDEN).await;
+    bob.check("LOCK", &at, LOCK_XML, StatusCode::FORBIDDEN)
+        .await;
     let at = format!("{draft_root}/.swap.tmp");
-    check(ts, "LOCK", &at, bob, LOCK_XML, StatusCode::FORBIDDEN).await;
+    bob.check("LOCK", &at, LOCK_XML, StatusCode::FORBIDDEN)
+        .await;
     let at = format!("{draft_root}/Note.md");
-    check(ts, "PUT", &at, bob, b"blocked early", StatusCode::FORBIDDEN).await;
+    bob.check("PUT", &at, b"blocked early", StatusCode::FORBIDDEN)
+        .await;
 
     // Root MKCOL with name whose sanitized projection differs (`A#B` -> `A_B`) fails 400.
     let at = format!("{base}/{}", enc("A#B"));
-    check(ts, "MKCOL", &at, alice, &[], StatusCode::BAD_REQUEST).await;
+    alice
+        .check("MKCOL", &at, &[], StatusCode::BAD_REQUEST)
+        .await;
 }
 
-async fn verify_scratch_recursive_transfer_and_cleanup(ts: &TestServer, base: &str, tok: &str) {
+async fn verify_scratch_recursive_transfer_and_cleanup(base: &str, dav: Mount<'_>) {
     let obs = format!("{base}/.obsidian");
     let leaf = format!("{obs}/plugins/config.json");
-    check(
-        ts,
-        "PUT",
-        &leaf,
-        tok,
-        br#"{"theme":"dark"}"#,
-        StatusCode::CREATED,
-    )
-    .await;
+    dav.check("PUT", &leaf, br#"{"theme":"dark"}"#, StatusCode::CREATED)
+        .await;
 
     let copy_dst = format!("{base}/.remotely-save-copy");
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "COPY",
         &obs,
-        tok,
         &[("destination", &copy_dst)],
         &[],
         StatusCode::CREATED,
     )
     .await;
     let at = format!("{copy_dst}/plugins/config.json");
-    let copied = send(ts, "GET", &at, tok, &[]).await;
+    let copied = dav.send("GET", &at, &[]).await;
     assert_eq!(
         copied.status,
         StatusCode::OK,
@@ -340,37 +296,27 @@ async fn verify_scratch_recursive_transfer_and_cleanup(ts: &TestServer, base: &s
     );
 
     let moved_dst = format!("{base}/.remotely-save-moved");
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "MOVE",
         &obs,
-        tok,
         &[("destination", &moved_dst)],
         &[],
         StatusCode::CREATED,
     )
     .await;
-    check(ts, "GET", &leaf, tok, &[], StatusCode::NOT_FOUND).await;
+    dav.check("GET", &leaf, &[], StatusCode::NOT_FOUND).await;
     assert_eq!(
-        send(
-            ts,
-            "GET",
-            &format!("{moved_dst}/plugins/config.json"),
-            tok,
-            &[]
-        )
-        .await
-        .body,
+        dav.send("GET", &format!("{moved_dst}/plugins/config.json"), &[])
+            .await
+            .body,
         br#"{"theme":"dark"}"#,
         "recursive scratch MOVE must preserve descendant file contents"
     );
 
     // Moving collection into its own descendant -> 403 Forbidden.
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "MOVE",
         &moved_dst,
-        tok,
         &[("destination", &format!("{moved_dst}/sub"))],
         &[],
         StatusCode::FORBIDDEN,

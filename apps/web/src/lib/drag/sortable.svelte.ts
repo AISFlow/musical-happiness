@@ -41,28 +41,24 @@ import { tick } from 'svelte';
 import {
   carriedItems,
   dropChanges,
-  dropRegion,
-  dropTarget,
   gapFor,
-  intersectRect,
   keyboardDestination,
   locateItem,
   sameDestination,
   type Destination,
-  type KeyboardStep,
   type Point,
-  type Rect,
   windowChanged,
   type WindowSize,
 } from '$lib/logic/drop-target.ts';
 
-import { AutoScroller, EMPTY_IDS, idSet, rectMap, type ScrollBox } from './auto-scroll.ts';
+import { AutoScroller, EMPTY_IDS, idSet, type ScrollBox } from './auto-scroll.ts';
 import { DropFocus } from './drop-focus.ts';
 import { pointerDrag, type PointerDragHandle, type PointerDragSession } from './pointer-drag.ts';
 import { DRAG_SETTINGS } from './settings.ts';
 
 import { sortableWords } from './sortable-announcement.ts';
-import { CARRIED, HANDLE, ITEM, LIST, placeAmong, ZONE, SortableDom } from './sortable-dom.ts';
+import { CARRIED, HANDLE, ITEM, SortableDom } from './sortable-dom.ts';
+import { pointedAt, stepFor } from './sortable-target.ts';
 import type { SortableActive, SortableOptions } from './sortable-types.ts';
 
 export type {
@@ -76,10 +72,6 @@ export type {
 
 /** A space that is not shown and not trimmed away: it makes the same announcement a new one. */
 const NO_BREAK_SPACE = String.fromCodePoint(0xa0);
-
-function viewport(): Rect {
-  return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
-}
 
 const windowSize = (): WindowSize => ({ width: window.innerWidth, height: window.innerHeight });
 
@@ -188,8 +180,6 @@ export class Sortable {
     this.#pointer?.cancel();
     this.#finish(false);
   }
-
-  // ------------------------------------------------------------ the page
 
   // -------------------------------------------------------------- pick up
 
@@ -306,49 +296,13 @@ export class Sortable {
     const active = this.#active;
     if (!root || !active) return undefined;
     this.#stale = false;
-
-    // The boxes of the lists and zones first, and then the items of the one
-    // list the pointer picks: the cost of a frame does not grow with the
-    // other lists. Reuse the measured rects for same-frame auto-scroll.
-    const measured = rectMap();
-    const rootRect = root.getBoundingClientRect();
-    measured.set(root, rootRect);
-    const bounds = intersectRect(rootRect, viewport());
-    const axis = this.#options.axis;
-    const lists: { element: HTMLElement; id: string; rect: DOMRect }[] = [];
-    const zones: { id: string; rect: DOMRect }[] = [];
-    for (const element of this.#page.all(LIST, ZONE)) {
-      const rect = element.getBoundingClientRect();
-      measured.set(element, rect);
-      const listId = element.getAttribute(LIST);
-      if (listId === null) zones.push({ id: element.getAttribute(ZONE) ?? '', rect });
-      else lists.push({ element, id: listId, rect });
-    }
-    const region = dropRegion(this.#point, { bounds, zones, lists, axis });
-    if (!region) return measured;
-
-    if (region.kind === 'outside') {
-      this.#aim(undefined);
-    } else if (region.kind === 'zone') {
-      this.#aim({ kind: 'zone', zoneId: region.zoneId });
-    } else if (active.placement === 'list') {
-      this.#aim({ kind: 'list', listId: region.list.id });
-    } else {
-      const { element, id, rect } = region.list;
-      const nested = lists.some(
-        (other) => other.element !== element && element.contains(other.element),
-      );
-      const staying = this.#page
-        .itemsOf(element, nested)
-        .filter((item) => !this.#carriedSet.has(item.getAttribute(ITEM) ?? ''));
-      const items = staying.map((item) => item.getBoundingClientRect());
-      const place = dropTarget(this.#point, [{ id, rect, items }], {
-        axis,
-        bounds,
-        reversed: this.#rtl,
-      });
-      if (place) this.#aim({ kind: 'index', ...place, index: placeAmong(staying, place.index) });
-    }
+    const { measured, over } = pointedAt(this.#point, this.#page, root, {
+      axis: this.#options.axis,
+      placement: active.placement,
+      carried: this.#carriedSet,
+      reversed: this.#rtl,
+    });
+    if (over) this.#aim(over.to);
     return measured;
   }
 
@@ -382,7 +336,7 @@ export class Sortable {
   readonly #onCarryKey = (event: KeyboardEvent): void => {
     const active = this.#active;
     if (active?.mode !== 'keyboard' || !active.to) return;
-    const step = this.#stepFor(event.key);
+    const step = stepFor(event.key, this.#options.axis, this.#page);
     if (step) {
       const to = keyboardDestination(active.to, step, {
         lists: this.#options.order(),
@@ -414,29 +368,6 @@ export class Sortable {
   readonly #onCarryPointer = (): void => {
     if (this.#active?.mode === 'keyboard') this.#finish(false);
   };
-
-  /** The step a key stands for: along the axis within a list, across it between lists. */
-  #stepFor(key: string): KeyboardStep | undefined {
-    const vertical = (this.#options.axis ?? 'y') === 'y';
-    switch (key) {
-      case 'ArrowUp':
-        return vertical ? 'previous' : 'previousList';
-      case 'ArrowDown':
-        return vertical ? 'next' : 'nextList';
-      case 'ArrowLeft':
-      case 'ArrowRight': {
-        const forward = (key === 'ArrowRight') !== this.#page.rtl();
-        if (vertical) return forward ? 'nextList' : 'previousList';
-        return forward ? 'next' : 'previous';
-      }
-      case 'Home':
-        return 'first';
-      case 'End':
-        return 'last';
-      default:
-        return undefined;
-    }
-  }
 
   /** Moves the focus to the stand-in once the page has drawn it at its new place. */
   async #focusCarried(): Promise<void> {

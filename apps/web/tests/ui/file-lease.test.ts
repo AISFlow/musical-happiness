@@ -31,6 +31,8 @@ function sourceOf(me = 'me') {
     lease: { editing: false, editorId: '' } as FileLease,
     /** What the next holds answer: a lease, another's, or no answer. */
     holding: 'held' as 'held' | 'editing' | 'unreached',
+    /** What letting a lease go answers. */
+    letGo: (): Promise<void> => Promise.resolve(),
     taken: 0,
     learned: [] as string[],
   };
@@ -46,7 +48,7 @@ function sourceOf(me = 'me') {
     },
     releaseLease: (leaseId, keepalive) => {
       asked.push(`release ${leaseId}${keepalive ? ' keepalive' : ''}`);
-      return Promise.resolve();
+      return state.letGo();
     },
     learnUsers: (ids) => {
       state.learned.push(...ids);
@@ -55,6 +57,14 @@ function sourceOf(me = 'me') {
     refusalOf: () => 'failed',
   };
   return { source, asked, state };
+}
+
+/** A lease the editor took of a file nobody else edits, and that file's source. */
+async function taken() {
+  const made = sourceOf();
+  const lease = new EditLease(made.source, TIMES);
+  await lease.take();
+  return { ...made, lease };
 }
 
 beforeEach(() => {
@@ -86,9 +96,7 @@ describe('the lease of a file open in the editor', () => {
   });
 
   it('goes with the page, by a request that outlives it', async () => {
-    const { source, asked } = sourceOf();
-    const lease = new EditLease(source, TIMES);
-    await lease.take();
+    const { asked, lease } = await taken();
     window.dispatchEvent(new Event('pagehide'));
     await vi.advanceTimersByTimeAsync(0);
     expect(asked.at(-1)).toBe('release l1 keepalive');
@@ -97,9 +105,7 @@ describe('the lease of a file open in the editor', () => {
   });
 
   it('says so when another took the file’s meanwhile, and not while it is only unreached', async () => {
-    const { source, state } = sourceOf();
-    const lease = new EditLease(source, TIMES);
-    await lease.take();
+    const { state, lease } = await taken();
     state.holding = 'unreached';
     await vi.advanceTimersByTimeAsync(1_000);
     expect(lease.lost).toBe(false);
@@ -126,9 +132,7 @@ describe('the lease of a file open in the editor', () => {
 
 describe('the lease of an editor nobody puts anything into', () => {
   it('is let go of after a while, said before, and not held on to since', async () => {
-    const { source, asked } = sourceOf();
-    const lease = new EditLease(source, TIMES);
-    await lease.take();
+    const { asked, lease } = await taken();
     await vi.advanceTimersByTimeAsync(6_000);
     expect(lease.idleSoon).toBe(false);
     await vi.advanceTimersByTimeAsync(1_000);
@@ -150,9 +154,7 @@ describe('the lease of an editor nobody puts anything into', () => {
   });
 
   it('is held on to while input comes, however long the editor is open', async () => {
-    const { source, asked } = sourceOf();
-    const lease = new EditLease(source, TIMES);
-    await lease.take();
+    const { asked, lease } = await taken();
     for (let turn = 0; turn < 4; turn += 1) {
       await vi.advanceTimersByTimeAsync(8_000);
       expect(lease.idleSoon).toBe(true);
@@ -165,9 +167,7 @@ describe('the lease of an editor nobody puts anything into', () => {
   });
 
   it('is taken again at the next input, where nobody else took it meanwhile', async () => {
-    const { source, asked } = sourceOf();
-    const lease = new EditLease(source, TIMES);
-    await lease.take();
+    const { asked, lease } = await taken();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(lease.resting).toBe(true);
     lease.touch();
@@ -182,16 +182,12 @@ describe('the lease of an editor nobody puts anything into', () => {
   });
 
   it('is taken again only once the server let it go, input coming however soon', async () => {
-    const { source, asked } = sourceOf();
+    const { state, asked, lease } = await taken();
     let answer = (): void => undefined;
-    source.releaseLease = (leaseId) => {
-      asked.push(`release ${leaseId}`);
-      return new Promise((resolve) => {
+    state.letGo = () =>
+      new Promise((resolve) => {
         answer = resolve;
       });
-    };
-    const lease = new EditLease(source, TIMES);
-    await lease.take();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(lease.resting).toBe(true);
     lease.touch();
@@ -207,13 +203,8 @@ describe('the lease of an editor nobody puts anything into', () => {
   });
 
   it('is held on to by its name at the next input where letting it go did not reach the server', async () => {
-    const { source, asked } = sourceOf();
-    source.releaseLease = (leaseId) => {
-      asked.push(`release ${leaseId}`);
-      return Promise.reject(new Error('unreached'));
-    };
-    const lease = new EditLease(source, TIMES);
-    await lease.take();
+    const { state, asked, lease } = await taken();
+    state.letGo = () => Promise.reject(new Error('unreached'));
     await vi.advanceTimersByTimeAsync(10_000);
     expect(lease.resting).toBe(true);
     lease.touch();
@@ -225,9 +216,7 @@ describe('the lease of an editor nobody puts anything into', () => {
   });
 
   it('says still that somebody else took it, where they had as it went', async () => {
-    const { source, state } = sourceOf();
-    const lease = new EditLease(source, TIMES);
-    await lease.take();
+    const { state, lease } = await taken();
     state.holding = 'editing';
     await vi.advanceTimersByTimeAsync(1_000);
     expect(lease.lost).toBe(true);
@@ -264,9 +253,7 @@ describe('the lease of an editor nobody puts anything into', () => {
   });
 
   it('asks again at the next turn where a request was not answered within one', async () => {
-    const { source, asked } = sourceOf();
-    const lease = new EditLease(source, TIMES);
-    await lease.take();
+    const { source, asked, lease } = await taken();
     source.holdLease = (leaseId) => {
       asked.push(`hold ${leaseId}`);
       return new Promise(() => undefined);
@@ -277,13 +264,8 @@ describe('the lease of an editor nobody puts anything into', () => {
   });
 
   it('is held on to by its name a turn after the input where letting it go is not answered', async () => {
-    const { source, asked } = sourceOf();
-    source.releaseLease = (leaseId) => {
-      asked.push(`release ${leaseId}`);
-      return new Promise(() => undefined);
-    };
-    const lease = new EditLease(source, TIMES);
-    await lease.take();
+    const { state, asked, lease } = await taken();
+    state.letGo = () => new Promise(() => undefined);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(lease.resting).toBe(true);
     lease.touch();
@@ -295,18 +277,14 @@ describe('the lease of an editor nobody puts anything into', () => {
   });
 
   it('is let go of once more where the editor closed while letting it go failed', async () => {
-    const { source, asked } = sourceOf();
+    const { state, asked, lease } = await taken();
     let fail = (): void => undefined;
-    source.releaseLease = (leaseId) => {
-      asked.push(`release ${leaseId}`);
-      return new Promise((_, reject) => {
+    state.letGo = () =>
+      new Promise((_, reject) => {
         fail = () => {
           reject(new Error('unreached'));
         };
       });
-    };
-    const lease = new EditLease(source, TIMES);
-    await lease.take();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(lease.resting).toBe(true);
     await lease.release();
@@ -317,9 +295,7 @@ describe('the lease of an editor nobody puts anything into', () => {
   });
 
   it('says somebody else holds it where they took it meanwhile, and is the editor’s once they let go', async () => {
-    const { source, state } = sourceOf();
-    const lease = new EditLease(source, TIMES);
-    await lease.take();
+    const { state, lease } = await taken();
     await vi.advanceTimersByTimeAsync(10_000);
     state.holding = 'editing';
     lease.touch();
@@ -333,9 +309,7 @@ describe('the lease of an editor nobody puts anything into', () => {
   });
 
   it('is let go of as a window asleep past the while wakes, not held on to first', async () => {
-    const { source, asked } = sourceOf();
-    const lease = new EditLease(source, TIMES);
-    await lease.take();
+    const { asked, lease } = await taken();
     // Asleep: no turn came, and the clock went on.
     vi.setSystemTime(Date.now() + 60_000);
     document.dispatchEvent(new Event('visibilitychange'));

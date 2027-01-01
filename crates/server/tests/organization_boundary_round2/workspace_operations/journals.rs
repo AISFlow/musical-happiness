@@ -17,8 +17,8 @@ pub(super) async fn exercise(case: &mut Case, server: &TestServer) {
 }
 
 async fn create_journal(case: &mut Case) -> String {
-    let made = case
-        .run(
+    let journal = case
+        .make(
             "createJournal",
             &[],
             json!({
@@ -26,16 +26,14 @@ async fn create_journal(case: &mut Case) -> String {
                 "visibility": "private"
             }),
         )
-        .await
-        .value();
-    let journal = case.remember(&made, "id");
+        .await;
     case.present("getJournals", &[], &journal).await;
     journal
 }
 
 async fn create_and_edit_entry(case: &mut Case, journal: &str) -> String {
-    let made = case
-        .run(
+    let entry = case
+        .make(
             "createJournalEntry",
             &[("journalId", journal)],
             json!({
@@ -49,9 +47,7 @@ async fn create_and_edit_entry(case: &mut Case, journal: &str) -> String {
                 }
             }),
         )
-        .await
-        .value();
-    let entry = case.remember(&made, "id");
+        .await;
     case.present("listJournalEntries", &[("journalId", journal)], &entry)
         .await;
     case.present("listJournalTags", &[("journalId", journal)], "lab")

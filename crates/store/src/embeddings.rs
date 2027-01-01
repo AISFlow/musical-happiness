@@ -31,7 +31,7 @@ use fvoci_model::{AuditAction, AuditSettingChange};
 
 use crate::Store;
 use crate::audit::{self, AuditEntry};
-use crate::db::{FromRow, OptId, Param, Row, Scope, Time};
+use crate::db::{FromRow, OptId, Param, Row, Scope, Time, parse_text_column};
 use crate::error::StoreError;
 use crate::org_admin::held_by_admin;
 use crate::org_ai::ApiKeyChange;
@@ -112,14 +112,6 @@ impl std::fmt::Debug for OrgEmbeddings {
     }
 }
 
-/// `text` as `T`, or the column's corruption.
-fn parsed<T: std::str::FromStr>(column: &'static str, text: &str) -> Result<T, StoreError> {
-    text.parse().map_err(|_| StoreError::Corrupt {
-        column,
-        reason: format!("{text:?} is not one"),
-    })
-}
-
 /// The active model of three columns, all or none.
 fn active_model(
     provider: Option<String>,
@@ -129,8 +121,8 @@ fn active_model(
     match (provider, model, dimensions) {
         (None, None, None) => Ok(None),
         (Some(provider), Some(model), Some(1024)) => Ok(Some(ModelId {
-            provider: parsed("active_provider", &provider)?,
-            model: parsed("active_model", &model)?,
+            provider: parse_text_column(&provider, "active_provider")?,
+            model: parse_text_column(&model, "active_model")?,
         })),
         _ => Err(StoreError::Corrupt {
             column: "active_model",
@@ -144,9 +136,9 @@ impl OrgEmbeddings {
     pub(crate) fn from_row_at(row: &Row, at: usize) -> Result<Self, StoreError> {
         let model = row.text(at + 1)?;
         Ok(Self {
-            provider: parsed("provider", &row.text(at)?)?,
+            provider: parse_text_column(&row.text(at)?, "provider")?,
             model: (!model.is_empty())
-                .then(|| parsed("model", &model))
+                .then(|| parse_text_column(&model, "model"))
                 .transpose()?,
             endpoint: row.opt_text(at + 2)?,
             sealed_api_key: row.opt_text(at + 3)?,

@@ -89,6 +89,18 @@ const titles = () =>
     .queryAllByTestId('library-item-row')
     .map((row) => row.querySelector('span')?.textContent.trim());
 
+/** Waits until the papers listed are `wanted`. */
+const listed = (wanted: string[]) =>
+  waitFor(() => {
+    expect(titles()).toEqual(wanted);
+  });
+
+/** Waits until the notice of an export says `text`. */
+const exported = (text: string) =>
+  waitFor(() => {
+    expect(screen.getByTestId('library-export-notice')).toHaveTextContent(text);
+  });
+
 const choose = (testId: string, value: string) =>
   fireEvent.change(screen.getByTestId(testId), { target: { value } });
 
@@ -219,9 +231,7 @@ describe('the list of the library', () => {
     });
     expect(titles()).toEqual([]);
     await fireEvent.click(screen.getByTestId('library-filter-retry'));
-    await waitFor(() => {
-      expect(titles()).toEqual(['Paper 140']);
-    });
+    await listed(['Paper 140']);
     expect(screen.queryByTestId('library-filter-retry')).toBeNull();
   });
 
@@ -236,9 +246,7 @@ describe('the list of the library', () => {
       return Promise.resolve({ items, total: 230 });
     });
     await fireEvent.click(screen.getByTestId('library-export-filtered'));
-    await waitFor(() => {
-      expect(screen.getByTestId('library-export-notice')).toHaveTextContent('Exported 230 papers');
-    });
+    await exported('Exported 230 papers');
     expect(await saved.text()).toContain('{kim210,');
     expect(listItems.mock.calls.map(([, query]) => query?.offset)).toEqual([
       undefined,
@@ -256,9 +264,7 @@ describe('the list of the library', () => {
     papers.splice(50, 1);
     papers.unshift(paper(500), paper(501));
     await fireEvent.click(screen.getByTestId('library-export-filtered'));
-    await waitFor(() => {
-      expect(screen.getByTestId('library-export-notice')).toHaveTextContent('Exported 131 papers');
-    });
+    await exported('Exported 131 papers');
     expect(screen.getByTestId('library-shown-count')).toHaveTextContent('131 of 131 papers');
     const text = await saved.text();
     expect(text).toContain('{kim500,');
@@ -316,9 +322,7 @@ describe('the list of the library', () => {
       });
     expect(listAnnotations).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByTestId('library-filter-notes'));
-    await waitFor(() => {
-      expect(titles()).toEqual(['Zeta', 'Mu']);
-    });
+    await listed(['Zeta', 'Mu']);
     expect(listAnnotations.mock.calls.map(([, query]) => query)).toEqual([
       { limit: 200 },
       { limit: 200, after: 'next' },
@@ -389,22 +393,16 @@ describe('the list of the library', () => {
     await choose('library-filter-year', '2026');
     expect(titles()).toEqual(['Personal 2026']);
     await fireEvent.click(screen.getByTestId('library-export-filtered'));
-    await waitFor(() => {
-      expect(screen.getByTestId('library-export-notice')).toHaveTextContent('fvoci-library.bib');
-    });
+    await exported('fvoci-library.bib');
     expect((await saved.text()).match(/^@misc\{.*$/gm)).toEqual(['@misc{key-b,']);
     // Already in scope: 'all' with the whole list loaded — zero extra listItems calls.
     expect(listItems).toHaveBeenCalledTimes(1);
 
     await fireEvent.click(screen.getByTestId('library-filter-all'));
     await fireEvent.click(screen.getByTestId('library-scope-mine'));
-    await waitFor(() => {
-      expect(titles()).toEqual(['Personal 2026']);
-    });
+    await listed(['Personal 2026']);
     await fireEvent.click(screen.getByTestId('library-export-filtered'));
-    await waitFor(() => {
-      expect(screen.getByTestId('library-export-notice')).toHaveTextContent('fvoci-library.bib');
-    });
+    await exported('fvoci-library.bib');
     expect(listItems).toHaveBeenLastCalledWith(
       expect.any(String),
       { scope: 'all', limit: 200, offset: 0 },
@@ -426,15 +424,11 @@ describe('the list of the library', () => {
         nextCursor: null,
       });
     await fireEvent.click(screen.getByTestId('library-filter-notes'));
-    await waitFor(() => {
-      expect(titles()).toEqual(['First']);
-    });
+    await listed(['First']);
     expect(listAnnotations).toHaveBeenCalledTimes(1);
 
     await fireEvent.click(screen.getByTestId('library-scope-mine'));
-    await waitFor(() => {
-      expect(titles()).toEqual(['First', 'Second']);
-    });
+    await listed(['First', 'Second']);
     expect(listAnnotations).toHaveBeenCalledTimes(2);
   });
 });
@@ -448,9 +442,7 @@ describe('the export of a library not read to its end', () => {
     expect(listItems).toHaveBeenCalledTimes(1);
     await fireEvent.click(screen.getByTestId('library-export-filtered'));
     expect(screen.getByTestId('library-export-filtered')).toBeDisabled();
-    await waitFor(() => {
-      expect(screen.getByTestId('library-export-notice')).toHaveTextContent('Exported 130 papers');
-    });
+    await exported('Exported 130 papers');
     expect((await saved.text()).match(/^@/gm)).toHaveLength(130);
     expect(saved.names).toHaveLength(1);
   });
@@ -470,9 +462,7 @@ describe('the export of a library not read to its end', () => {
     });
     expect(saved.names).toEqual([]);
     await fireEvent.click(screen.getByTestId('library-export-filtered'));
-    await waitFor(() => {
-      expect(screen.getByTestId('library-export-notice')).toHaveTextContent('Exported 130 papers');
-    });
+    await exported('Exported 130 papers');
   });
 });
 
@@ -521,9 +511,7 @@ describe('the bound of fifty requests', () => {
       }),
     );
     await fireEvent.click(screen.getByTestId('library-export-filtered'));
-    await waitFor(() => {
-      expect(screen.getByTestId('library-export-notice')).toHaveTextContent('Exported 140 papers');
-    });
+    await exported('Exported 140 papers');
     expect(listItems.mock.calls.length).toBeGreaterThan(50);
     expect((await saved.text()).match(/^@/gm)).toHaveLength(140);
   });
@@ -535,9 +523,7 @@ describe('the bound of fifty requests', () => {
       nextCursor: 'next',
     });
     await fireEvent.click(screen.getByTestId('library-filter-notes'));
-    await waitFor(() => {
-      expect(titles()).toEqual(['Paper 1']);
-    });
+    await listed(['Paper 1']);
     expect(listAnnotations).toHaveBeenCalledTimes(50);
     expect(screen.getByTestId('library-export-filtered')).toBeDisabled();
     expect(screen.queryByTestId('library-filter-retry')).toBeNull();
@@ -620,9 +606,7 @@ describe('the export of the papers with notes', () => {
       nextCursor: null,
     });
     await fireEvent.click(retry);
-    await waitFor(() => {
-      expect(titles()).toEqual(['Paper 1', 'Paper 2']);
-    });
+    await listed(['Paper 1', 'Paper 2']);
     expect(screen.getByTestId('library-export-filtered')).toBeEnabled();
   });
 });

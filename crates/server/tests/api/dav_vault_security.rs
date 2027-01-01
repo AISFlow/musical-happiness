@@ -13,10 +13,7 @@ use serde_json::json;
 
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::dav_client::issue_dav_token;
-use crate::dav_vault_helpers::{
-    LOCK_XML, PROPPATCH_XML, check, check_hdr, enc, propfind, send, send_hdr, set_member_role,
-    user_id_of,
-};
+use crate::dav_vault_helpers::{LOCK_XML, Mount, PROPPATCH_XML, enc, set_member_role, user_id_of};
 
 async fn create_private_wiki(ts: &TestServer, title: &str) -> Container {
     ts.client
@@ -47,21 +44,24 @@ async fn dav_vault_scratch_privacy_rbac_csp_and_diary_isolation() {
     let pinned = json!({"name": "Vault", "workspaceId": TEST_WORKSPACE_ID});
     let alice = issue_dav_token(&ts.client, pinned.clone()).await.token;
     let bob = issue_dav_token(&ts.client2, pinned).await.token;
+    let (alice, bob) = (Mount::new(&ts, &alice), Mount::new(&ts, &bob));
     let base = format!("/dav/vault/w/{TEST_WORKSPACE_ID}");
 
-    verify_scratch_csp_and_isolation(&ts, &base, &alice, &bob).await;
-    verify_viewer_scratch_and_empty_dir_rbac(&ts, &base, &alice, &bob).await;
+    verify_scratch_csp_and_isolation(&base, alice, bob).await;
+    verify_viewer_scratch_and_empty_dir_rbac(&base, alice, bob).await;
     verify_diary_scratch_404(&ts).await;
     ts.teardown().await;
 }
 
-async fn verify_scratch_csp_and_isolation(ts: &TestServer, base: &str, alice: &str, bob: &str) {
+async fn verify_scratch_csp_and_isolation(base: &str, alice: Mount<'_>, bob: Mount<'_>) {
     let tmp = format!("{base}/SharedWiki/.secret.md.tmp");
     let with = [("content-type", "text/html; charset=utf-8")];
-    let put_tmp = send_hdr(ts, "PUT", &tmp, alice, &with, b"<script>alert(1)</script>").await;
+    let put_tmp = alice
+        .send_hdr("PUT", &tmp, &with, b"<script>alert(1)</script>")
+        .await;
     assert_eq!(put_tmp.status, StatusCode::CREATED, "scratch PUT creates");
 
-    let get_tmp = send(ts, "GET", &tmp, alice, &[]).await;
+    let get_tmp = alice.send("GET", &tmp, &[]).await;
     assert_eq!(get_tmp.status, StatusCode::OK, "owner GET scratch succeeds");
     assert_eq!(
         get_tmp.header("content-type"),
@@ -82,8 +82,10 @@ async fn verify_scratch_csp_and_isolation(ts: &TestServer, base: &str, alice: &s
     );
 
     let note = format!("{base}/SharedWiki/Note.md");
-    check(ts, "PUT", &note, alice, b"Hello\n", StatusCode::CREATED).await;
-    let get_note = send(ts, "GET", &note, alice, &[]).await;
+    alice
+        .check("PUT", &note, b"Hello\n", StatusCode::CREATED)
+        .await;
+    let get_note = alice.send("GET", &note, &[]).await;
     assert_eq!(get_note.status, StatusCode::OK, "note GET succeeds");
     assert_eq!(
         get_note.header("content-type"),
@@ -96,9 +98,9 @@ async fn verify_scratch_csp_and_isolation(ts: &TestServer, base: &str, alice: &s
         "rendered notes must emit CSP sandbox"
     );
 
-    check(ts, "GET", &tmp, bob, &[], StatusCode::NOT_FOUND).await;
-    check(ts, "DELETE", &tmp, bob, &[], StatusCode::NOT_FOUND).await;
-    let bob_pf = propfind(ts, &format!("{base}/SharedWiki/"), bob, "1").await;
+    bob.check("GET", &tmp, &[], StatusCode::NOT_FOUND).await;
+    bob.check("DELETE", &tmp, &[], StatusCode::NOT_FOUND).await;
+    let bob_pf = bob.propfind(&format!("{base}/SharedWiki/"), "1").await;
     assert_eq!(
         bob_pf.status,
         StatusCode::MULTI_STATUS,
@@ -109,28 +111,24 @@ async fn verify_scratch_csp_and_isolation(ts: &TestServer, base: &str, alice: &s
         "User B must not list User A's scratch: {}",
         bob_pf.text()
     );
-    check(ts, "PUT", &tmp, bob, b"bob-only", StatusCode::CREATED).await;
+    bob.check("PUT", &tmp, b"bob-only", StatusCode::CREATED)
+        .await;
     assert_eq!(
-        send(ts, "GET", &tmp, alice, &[]).await.body,
+        alice.send("GET", &tmp, &[]).await.body,
         b"<script>alert(1)</script>",
         "User A's scratch buffer must remain intact"
     );
 }
 
-async fn verify_viewer_scratch_and_empty_dir_rbac(
-    ts: &TestServer,
-    base: &str,
-    alice: &str,
-    bob: &str,
-) {
+async fn verify_viewer_scratch_and_empty_dir_rbac(base: &str, alice: Mount<'_>, bob: Mount<'_>) {
     let at = format!("{base}/ViewerWiki/EmptyDir");
-    check(ts, "MKCOL", &at, alice, &[], StatusCode::CREATED).await;
+    alice.check("MKCOL", &at, &[], StatusCode::CREATED).await;
     let at = format!("{base}/ViewerWiki/.draft.tmp");
-    check(ts, "PUT", &at, bob, b"nope", StatusCode::FORBIDDEN).await;
+    bob.check("PUT", &at, b"nope", StatusCode::FORBIDDEN).await;
     let at = format!("{base}/ViewerWiki/.obsidian");
-    check(ts, "MKCOL", &at, bob, &[], StatusCode::FORBIDDEN).await;
+    bob.check("MKCOL", &at, &[], StatusCode::FORBIDDEN).await;
     let at = format!("{base}/ViewerWiki/EmptyDir");
-    check(ts, "DELETE", &at, bob, &[], StatusCode::FORBIDDEN).await;
+    bob.check("DELETE", &at, &[], StatusCode::FORBIDDEN).await;
 }
 
 async fn verify_diary_scratch_404(ts: &TestServer) {
@@ -149,54 +147,22 @@ async fn verify_diary_scratch_404(ts: &TestServer) {
     let personal_tok = issue_dav_token(&ts.client, json!({"name": "Personal"}))
         .await
         .token;
+    let personal = Mount::new(ts, &personal_tok);
     let diary_tmp = format!("/dav/vault/personal/{}/.entry.tmp", enc("Hidden Diary"));
-    check(
-        ts,
-        "PUT",
-        &diary_tmp,
-        &personal_tok,
-        b"x",
-        StatusCode::NOT_FOUND,
-    )
-    .await;
-    check(
-        ts,
-        "GET",
-        &diary_tmp,
-        &personal_tok,
-        &[],
-        StatusCode::NOT_FOUND,
-    )
-    .await;
-    check(
-        ts,
-        "DELETE",
-        &diary_tmp,
-        &personal_tok,
-        &[],
-        StatusCode::NOT_FOUND,
-    )
-    .await;
-    check(
-        ts,
-        "LOCK",
-        &diary_tmp,
-        &personal_tok,
-        LOCK_XML,
-        StatusCode::NOT_FOUND,
-    )
-    .await;
-    check(
-        ts,
-        "PROPPATCH",
-        &diary_tmp,
-        &personal_tok,
-        PROPPATCH_XML,
-        StatusCode::NOT_FOUND,
-    )
-    .await;
+    let asked: [(&str, &[u8]); 5] = [
+        ("PUT", b"x"),
+        ("GET", &[]),
+        ("DELETE", &[]),
+        ("LOCK", LOCK_XML),
+        ("PROPPATCH", PROPPATCH_XML),
+    ];
+    for (method, body) in asked {
+        personal
+            .check(method, &diary_tmp, body, StatusCode::NOT_FOUND)
+            .await;
+    }
     assert_eq!(
-        propfind(ts, &diary_tmp, &personal_tok, "0").await.status,
+        personal.propfind(&diary_tmp, "0").await.status,
         StatusCode::NOT_FOUND,
         "Diary scratch PROPFIND must 404"
     );
@@ -214,32 +180,24 @@ async fn dav_vault_lock_rbac_shared_root_and_exclusive_owner_check() {
     let pinned = json!({"name": "Locks", "workspaceId": TEST_WORKSPACE_ID});
     let alice = issue_dav_token(&ts.client, pinned.clone()).await.token;
     let bob = issue_dav_token(&ts.client2, pinned).await.token;
+    let (alice, bob) = (Mount::new(&ts, &alice), Mount::new(&ts, &bob));
     let base = format!("/dav/vault/w/{TEST_WORKSPACE_ID}");
 
     // Shared workspace root LOCK -> 403; missing -> 404; Viewer -> 403.
-    check(
-        &ts,
-        "LOCK",
-        &format!("{base}/"),
-        &alice,
-        LOCK_XML,
-        StatusCode::FORBIDDEN,
-    )
-    .await;
-    check(
-        &ts,
-        "LOCK",
-        &format!("{base}/NoSuchWiki/Note.md"),
-        &alice,
-        LOCK_XML,
-        StatusCode::NOT_FOUND,
-    )
-    .await;
-    check(
-        &ts,
+    alice
+        .check("LOCK", &format!("{base}/"), LOCK_XML, StatusCode::FORBIDDEN)
+        .await;
+    alice
+        .check(
+            "LOCK",
+            &format!("{base}/NoSuchWiki/Note.md"),
+            LOCK_XML,
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    bob.check(
         "LOCK",
         &format!("{base}/RoLockWiki/Note.md"),
-        &bob,
         LOCK_XML,
         StatusCode::FORBIDDEN,
     )
@@ -247,8 +205,8 @@ async fn dav_vault_lock_rbac_shared_root_and_exclusive_owner_check() {
 
     // Collection lock root emits trailing `/` in <D:lockroot><D:href>.
     let sub = format!("{base}/LockWiki/Sub");
-    check(&ts, "MKCOL", &sub, &alice, &[], StatusCode::CREATED).await;
-    let col_lock = send(&ts, "LOCK", &sub, &alice, LOCK_XML).await;
+    alice.check("MKCOL", &sub, &[], StatusCode::CREATED).await;
+    let col_lock = alice.send("LOCK", &sub, LOCK_XML).await;
     assert_eq!(col_lock.status, StatusCode::OK);
     let col_xml = col_lock.text();
     assert!(
@@ -256,88 +214,74 @@ async fn dav_vault_lock_rbac_shared_root_and_exclusive_owner_check() {
         "collection lockroot must end with '/': {col_xml}"
     );
     let col_tok = col_lock.header("lock-token").expect("col token").to_owned();
-    check_hdr(
-        &ts,
-        "UNLOCK",
-        &sub,
-        &alice,
-        &[("lock-token", &col_tok)],
-        &[],
-        StatusCode::NO_CONTENT,
-    )
-    .await;
+    alice
+        .check_hdr(
+            "UNLOCK",
+            &sub,
+            &[("lock-token", &col_tok)],
+            &[],
+            StatusCode::NO_CONTENT,
+        )
+        .await;
 
-    verify_exclusive_lock_owner_enforcement(&ts, &base, &alice, &bob).await;
+    verify_exclusive_lock_owner_enforcement(&base, alice, bob).await;
     ts.teardown().await;
 }
 
-async fn verify_exclusive_lock_owner_enforcement(
-    ts: &TestServer,
-    base: &str,
-    alice: &str,
-    bob: &str,
-) {
+async fn verify_exclusive_lock_owner_enforcement(base: &str, alice: Mount<'_>, bob: Mount<'_>) {
     let doc = format!("{base}/LockWiki/Doc.md");
-    check(ts, "PUT", &doc, alice, b"v1\n", StatusCode::CREATED).await;
-    let locked = send(ts, "LOCK", &doc, alice, LOCK_XML).await;
+    alice.check("PUT", &doc, b"v1\n", StatusCode::CREATED).await;
+    let locked = alice.send("LOCK", &doc, LOCK_XML).await;
     assert_eq!(locked.status, StatusCode::OK, "Alice LOCK succeeds");
 
-    let pf = propfind(ts, &doc, bob, "0").await;
+    let pf = bob.propfind(&doc, "0").await;
     assert_eq!(pf.status, StatusCode::MULTI_STATUS, "Bob PROPFIND succeeds");
     let leaked_uri = extract_first_lock_token_uri(&pf.text());
     let if_stolen = format!("(<{leaked_uri}>)");
     let coded_stolen = format!("<{leaked_uri}>");
 
-    check_hdr(
-        ts,
+    bob.check_hdr(
         "PUT",
         &doc,
-        bob,
         &[("if", &if_stolen)],
         b"hijacked\n",
         StatusCode::LOCKED,
     )
     .await;
-    check_hdr(
-        ts,
+    bob.check_hdr(
         "LOCK",
         &doc,
-        bob,
         &[("if", &if_stolen)],
         &[],
         StatusCode::FORBIDDEN,
     )
     .await;
-    check_hdr(
-        ts,
+    bob.check_hdr(
         "UNLOCK",
         &doc,
-        bob,
         &[("lock-token", &coded_stolen)],
         &[],
         StatusCode::FORBIDDEN,
     )
     .await;
-    check_hdr(
-        ts,
-        "PUT",
-        &doc,
-        alice,
-        &[("if", &if_stolen)],
-        b"alice-v2\n",
-        StatusCode::NO_CONTENT,
-    )
-    .await;
-    check_hdr(
-        ts,
-        "UNLOCK",
-        &doc,
-        alice,
-        &[("lock-token", &coded_stolen)],
-        &[],
-        StatusCode::NO_CONTENT,
-    )
-    .await;
+    alice
+        .check_hdr(
+            "PUT",
+            &doc,
+            &[("if", &if_stolen)],
+            b"alice-v2\n",
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+    alice
+        .check_hdr(
+            "UNLOCK",
+            &doc,
+            &[("lock-token", &coded_stolen)],
+            &[],
+            StatusCode::NO_CONTENT,
+        )
+        .await;
 }
 
 #[tokio::test]
@@ -349,45 +293,39 @@ async fn dav_vault_attachment_delete_protects_trash_and_version_history() {
     )
     .await
     .token;
+    let dav = Mount::new(&ts, &tok);
     let base = format!("/dav/vault/w/{TEST_WORKSPACE_ID}");
     let wiki = create_private_wiki(&ts, "AttWiki").await;
 
     let trash_att = format!("{base}/AttWiki/attachments/trashed.png");
     let hist_att = format!("{base}/AttWiki/attachments/history.png");
     let free_att = format!("{base}/AttWiki/attachments/orphan.png");
-    check(&ts, "PUT", &trash_att, &tok, b"png-t", StatusCode::CREATED).await;
-    check(&ts, "PUT", &hist_att, &tok, b"png-h", StatusCode::CREATED).await;
-    check(&ts, "PUT", &free_att, &tok, b"png-o", StatusCode::CREATED).await;
+    dav.check("PUT", &trash_att, b"png-t", StatusCode::CREATED)
+        .await;
+    dav.check("PUT", &hist_att, b"png-h", StatusCode::CREATED)
+        .await;
+    dav.check("PUT", &free_att, b"png-o", StatusCode::CREATED)
+        .await;
 
     // 1) Trash-only reference must return 409 Conflict.
     let trash_note = format!("{base}/AttWiki/TrashNote.md");
-    check(
-        &ts,
+    dav.check(
         "PUT",
         &trash_note,
-        &tok,
         b"![t](attachments/trashed.png)\n",
         StatusCode::CREATED,
     )
     .await;
-    check(
-        &ts,
-        "DELETE",
-        &trash_note,
-        &tok,
-        &[],
-        StatusCode::NO_CONTENT,
-    )
-    .await;
-    check(&ts, "DELETE", &trash_att, &tok, &[], StatusCode::CONFLICT).await;
+    dav.check("DELETE", &trash_note, &[], StatusCode::NO_CONTENT)
+        .await;
+    dav.check("DELETE", &trash_att, &[], StatusCode::CONFLICT)
+        .await;
 
     // 2) Version-history-only reference (in_block = false) must return 409 Conflict.
     let hist_note = format!("{base}/AttWiki/HistNote.md");
-    check(
-        &ts,
+    dav.check(
         "PUT",
         &hist_note,
-        &tok,
         b"![h](attachments/history.png)\n",
         StatusCode::CREATED,
     )
@@ -420,10 +358,13 @@ async fn dav_vault_attachment_delete_protects_trash_and_version_history() {
         )
         .await
         .check_ok();
-    check(&ts, "DELETE", &hist_att, &tok, &[], StatusCode::CONFLICT).await;
+    dav.check("DELETE", &hist_att, &[], StatusCode::CONFLICT)
+        .await;
 
     // 3) Truly unreferenced attachment deletes cleanly (204) and then returns 404.
-    check(&ts, "DELETE", &free_att, &tok, &[], StatusCode::NO_CONTENT).await;
-    check(&ts, "GET", &free_att, &tok, &[], StatusCode::NOT_FOUND).await;
+    dav.check("DELETE", &free_att, &[], StatusCode::NO_CONTENT)
+        .await;
+    dav.check("GET", &free_att, &[], StatusCode::NOT_FOUND)
+        .await;
     ts.teardown().await;
 }

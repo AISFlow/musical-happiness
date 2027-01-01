@@ -11,8 +11,12 @@ import { afterOwnSteps, isOverlayEntry, stepBack } from '$lib/layout/back.svelte
 
 import { overlay, type Overlay } from './overlay-host.svelte.ts';
 
-/** Lets a `history.back()` and its `popstate` happen. */
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
+/** Lets a `history.back()` and its `popstate` happen: `times` of them, one after the other. */
+const settle = async (times = 1): Promise<void> => {
+  for (let turn = 0; turn < times; turn += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+};
 
 const nextPop = (): Promise<void> =>
   new Promise((resolve) => {
@@ -24,6 +28,21 @@ const nextPop = (): Promise<void> =>
       { once: true },
     );
   });
+
+/** One step back of the reader's, and the `popstate` it brings. */
+async function backOnce(): Promise<void> {
+  const popped = nextPop();
+  history.back();
+  await popped;
+}
+
+/** What stops the routers a test set listening: when it ends, before its overlays go. */
+const stops: (() => void)[] = [];
+const listening = (): Router => {
+  const router = new Router('');
+  stops.push(router.listen());
+  return router;
+};
 
 let made: Overlay[] = [];
 const open = (): Overlay => {
@@ -39,6 +58,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  for (const stop of stops.splice(0)) stop();
   for (const one of made) one.destroy();
   made = [];
   await settle();
@@ -84,8 +104,7 @@ describe('closing on back', () => {
 
 describe('going somewhere else from inside a drawer', () => {
   it('puts the new address in place of the drawer\'s entry, so "back" is one step', async () => {
-    const router = new Router('');
-    const stop = router.listen();
+    const router = listening();
     const drawer = open();
     router.openContainer({ id: 'other', workspaceId: 't', kind: 'board' });
     drawer.open = false;
@@ -100,12 +119,10 @@ describe('going somewhere else from inside a drawer', () => {
     await settle();
     expect(location.pathname).toBe('/w/t/boards/b/v');
     expect(router.route).toMatchObject({ boardId: 'b', viewId: 'v' });
-    stop();
   });
 
   it('leaves the address alone when a sheet over a card closes on "back"', async () => {
-    const router = new Router('');
-    const stop = router.listen();
+    const router = listening();
     router.openCard('c');
     const sheet = open();
     history.back();
@@ -117,12 +134,10 @@ describe('going somewhere else from inside a drawer', () => {
     history.back();
     await settle();
     expect(cardIdOf(router.route)).toBeUndefined();
-    stop();
   });
 
   it('cleans up all stacked overlay history entries (fvociOverlay >= 2) when navigating away', async () => {
-    const router = new Router('');
-    const stop = router.listen();
+    const router = listening();
     const drawer = open();
     const sheet = open();
     await settle();
@@ -141,7 +156,6 @@ describe('going somewhere else from inside a drawer', () => {
     expect(location.pathname).toBe('/w/t/boards/b/v');
     expect(isOverlayEntry(history.state)).toBe(false);
     expect(router.route).toMatchObject({ kind: 'board', boardId: 'b', viewId: 'v' });
-    stop();
   });
 });
 
@@ -204,8 +218,7 @@ describe('opening right after closing', () => {
   });
 
   it('keeps a card open when a sheet in it closes and another opens at once, and one "back" then closes the card', async () => {
-    const router = new Router('');
-    const stop = router.listen();
+    const router = listening();
     router.openCard('c');
     const menu = open();
     await settle();
@@ -223,12 +236,10 @@ describe('opening right after closing', () => {
     await settle();
     expect(cardIdOf(router.route)).toBeUndefined();
     expect(location.pathname).toBe('/w/t/boards/b/v');
-    stop();
   });
 
   it('writes an address the reader went to only after the step back of a sheet that just closed', async () => {
-    const router = new Router('');
-    const stop = router.listen();
+    const router = listening();
     const sheet = open();
     await settle();
     const pushed = vi.spyOn(history, 'pushState');
@@ -252,12 +263,10 @@ describe('opening right after closing', () => {
     expect(location.pathname).toBe('/w/t/boards/b/v');
     expect(router.route).toMatchObject({ kind: 'board', viewId: 'v' });
     pushed.mockRestore();
-    stop();
   });
 
   it('holds subsequent view/overlay writes until closeCard() history.back() completes (W2.2)', async () => {
-    const router = new Router('');
-    const stop = router.listen();
+    const router = listening();
     router.openCard('c');
     await settle();
 
@@ -267,18 +276,15 @@ describe('opening right after closing', () => {
     // Opening another view or overlay right after closeCard() is not clobbered by closeCard's popstate:
     router.openView('other');
     const sheet = open();
-    await settle();
-    await settle();
+    await settle(2);
     expect(sheet.open).toBe(true);
     expect(sheet.closedByBack).toBe(0);
     expect(location.pathname).toBe('/w/t/boards/b/other');
     expect(router.route).toMatchObject({ kind: 'board', viewId: 'other' });
-    stop();
   });
 
   it('closes a card that was opened and closed while its address was still waiting', async () => {
-    const router = new Router('');
-    const stop = router.listen();
+    const router = listening();
     const sheet = open();
     await settle();
 
@@ -286,16 +292,13 @@ describe('opening right after closing', () => {
     flushSync();
     router.openCard('c');
     router.closeCard();
-    await settle();
-    await settle();
+    await settle(2);
     expect(cardIdOf(router.route)).toBeUndefined();
     expect(location.pathname).toBe('/w/t/boards/b/v');
-    stop();
   });
 
   it('peels one layer at a time through Card A -> Card B -> overlay -> overlay and exits cleanly on closeCard()', async () => {
-    const router = new Router('');
-    const stop = router.listen();
+    const router = listening();
     router.openCard('c1');
     router.openCard('c2');
     const viewer = open();
@@ -332,17 +335,14 @@ describe('opening right after closing', () => {
     router.closeCard();
     sheet.open = false;
     flushSync();
-    await settle();
-    await settle();
+    await settle(2);
     expect(cardIdOf(router.route)).toBeUndefined();
     expect(location.pathname).toBe('/w/t/boards/b/v');
     expect(isOverlayEntry(history.state)).toBe(false);
-    stop();
   });
 
   it('serializes simultaneous overlay closes in one flush so both overlay history entries are removed', async () => {
-    const router = new Router('');
-    const stop = router.listen();
+    const router = listening();
     const outer = open();
     const inner = open();
     await settle();
@@ -352,8 +352,7 @@ describe('opening right after closing', () => {
     outer.open = false;
     inner.open = false;
     flushSync();
-    await settle();
-    await settle();
+    await settle(2);
 
     expect(isOverlayEntry(history.state)).toBe(false);
     expect(location.pathname).toBe('/w/t/boards/b/v');
@@ -367,12 +366,10 @@ describe('opening right after closing', () => {
     history.back();
     await settle();
     expect(location.pathname).toBe('/w/t/boards/b/v');
-    stop();
   });
 
   it('releases queued writes after WAIT_LIMIT when popstate never arrives', () => {
-    const router = new Router('');
-    const stop = router.listen();
+    const router = listening();
     const sheet = open();
     vi.useFakeTimers();
     const backSpy = vi.spyOn(history, 'back').mockImplementation(() => {
@@ -397,79 +394,60 @@ describe('opening right after closing', () => {
     } finally {
       backSpy.mockRestore();
       vi.useRealTimers();
-      stop();
     }
   });
 
   it('does not over-step past the board when an overlay closes in the same task as closeCard() (P2 / SF-4)', async () => {
     history.replaceState(null, '', '/start');
     history.pushState(null, '', '/w/t/boards/b/v');
-    const router = new Router('');
-    const stop = router.listen();
-    try {
-      router.openCard('c1');
-      const outer = open();
-      const inner = open();
-      await settle();
+    const router = listening();
+    router.openCard('c1');
+    const outer = open();
+    const inner = open();
+    await settle();
 
-      // Inner overlay starts stepping back (ownSteps = 1), closeCard() queues behind it,
-      // and outer overlay closes in the same task — its queued removal step must be cancelled
-      // rather than firing after closeCard() and over-stepping to /start.
-      outer.open = true;
-      inner.open = false;
-      flushSync();
-      router.closeCard();
-      outer.open = false;
-      flushSync();
+    // Inner overlay starts stepping back (ownSteps = 1), closeCard() queues behind it,
+    // and outer overlay closes in the same task — its queued removal step must be cancelled
+    // rather than firing after closeCard() and over-stepping to /start.
+    outer.open = true;
+    inner.open = false;
+    flushSync();
+    router.closeCard();
+    outer.open = false;
+    flushSync();
 
-      await settle();
-      await settle();
-      await settle();
+    await settle(3);
 
-      expect(cardIdOf(router.route)).toBeUndefined();
-      expect(location.pathname).toBe('/w/t/boards/b/v');
-      expect(isOverlayEntry(history.state)).toBe(false);
+    expect(cardIdOf(router.route)).toBeUndefined();
+    expect(location.pathname).toBe('/w/t/boards/b/v');
+    expect(isOverlayEntry(history.state)).toBe(false);
 
-      // Next user Back leaves the board cleanly for /start.
-      const popped = nextPop();
-      history.back();
-      await popped;
-      expect(location.pathname).toBe('/start');
-    } finally {
-      stop();
-    }
+    // Next user Back leaves the board cleanly for /start.
+    await backOnce();
+    expect(location.pathname).toBe('/start');
   });
 
   it('does not revert openView() when a sibling overlay closes in the same task (P6 / SF-4)', async () => {
-    const router = new Router('');
-    const stop = router.listen();
-    try {
-      const outer = open();
-      const inner = open();
-      await settle();
+    const router = listening();
+    const outer = open();
+    const inner = open();
+    await settle();
 
-      inner.open = false;
-      flushSync();
-      router.openView('v2');
-      outer.open = false;
-      flushSync();
+    inner.open = false;
+    flushSync();
+    router.openView('v2');
+    outer.open = false;
+    flushSync();
 
-      await settle();
-      await settle();
-      await settle();
+    await settle(3);
 
-      expect(location.pathname).toBe('/w/t/boards/b/v2');
-      expect(router.route).toMatchObject({ kind: 'board', viewId: 'v2' });
-      expect(isOverlayEntry(history.state)).toBe(false);
+    expect(location.pathname).toBe('/w/t/boards/b/v2');
+    expect(router.route).toMatchObject({ kind: 'board', viewId: 'v2' });
+    expect(isOverlayEntry(history.state)).toBe(false);
 
-      // One Back goes straight back to v without any leftover overlay entry.
-      const popped = nextPop();
-      history.back();
-      await popped;
-      expect(location.pathname).toBe('/w/t/boards/b/v');
-    } finally {
-      stop();
-    }
+    // One Back goes straight back to v without any leftover overlay entry.
+    await backOnce();
+    expect(location.pathname).toBe('/w/t/boards/b/v');
   });
 
   it('closes a card cleanly after page reload over an overlay entry and lets the next Back leave (M5)', async () => {
@@ -483,28 +461,20 @@ describe('opening right after closing', () => {
       '/w/t/boards/b/v/c1',
     );
 
-    const router = new Router('');
-    const stop = router.listen();
-    try {
-      const popped = nextPop();
-      router.closeCard();
-      await popped;
-      expect(location.pathname).toBe('/w/t/boards/b/v');
-      expect(cardIdOf(router.route)).toBeUndefined();
-      expect(isOverlayEntry(history.state)).toBe(false);
+    const router = listening();
+    const popped = nextPop();
+    router.closeCard();
+    await popped;
+    expect(location.pathname).toBe('/w/t/boards/b/v');
+    expect(cardIdOf(router.route)).toBeUndefined();
+    expect(isOverlayEntry(history.state)).toBe(false);
 
-      const leftBoard = nextPop();
-      history.back();
-      await leftBoard;
-      expect(location.pathname).toBe('/start');
-    } finally {
-      stop();
-    }
+    await backOnce();
+    expect(location.pathname).toBe('/start');
   });
 
   it('runs stepBackThen write ahead of subsequent writes queued behind go() over stacked overlays (M6)', async () => {
-    const router = new Router('');
-    const stop = router.listen();
+    const router = listening();
     const order: string[] = [];
     const replaceOrig = history.replaceState.bind(history);
     const replaceSpy = vi.spyOn(history, 'replaceState').mockImplementation((...args) => {
@@ -526,14 +496,12 @@ describe('opening right after closing', () => {
       outer.open = false;
       flushSync();
 
-      await settle();
-      await settle();
+      await settle(2);
 
       expect(order).toEqual(['replace:/w/t/boards/other', 'after-go']);
       expect(location.pathname).toBe('/w/t/boards/other');
     } finally {
       replaceSpy.mockRestore();
-      stop();
     }
   });
 
@@ -576,58 +544,44 @@ describe('opening right after closing', () => {
   it('replaces the underlying entry when go(..., { replace: true }) runs over entered overlays (M17)', async () => {
     history.replaceState(null, '', '/start');
     history.pushState(null, '', '/w/t/boards/b/v');
-    const router = new Router('');
-    const stop = router.listen();
-    try {
-      const outer = open();
-      const inner = open();
-      await settle();
+    const router = listening();
+    const outer = open();
+    const inner = open();
+    await settle();
 
-      router.go({ workspaceId: 't', boardId: 'b', viewId: 'v2' }, { replace: true });
-      inner.open = false;
-      outer.open = false;
-      flushSync();
+    router.go({ workspaceId: 't', boardId: 'b', viewId: 'v2' }, { replace: true });
+    inner.open = false;
+    outer.open = false;
+    flushSync();
 
-      await settle();
-      await settle();
-      expect(location.pathname).toBe('/w/t/boards/b/v2');
-      expect(isOverlayEntry(history.state)).toBe(false);
+    await settle(2);
+    expect(location.pathname).toBe('/w/t/boards/b/v2');
+    expect(isOverlayEntry(history.state)).toBe(false);
 
-      // Because /w/t/boards/b/v was replaced (not kept beneath the overlays), one Back lands on /start.
-      const popped = nextPop();
-      history.back();
-      await popped;
-      expect(location.pathname).toBe('/start');
-    } finally {
-      stop();
-    }
+    // Because /w/t/boards/b/v was replaced (not kept beneath the overlays), one Back lands on /start.
+    await backOnce();
+    expect(location.pathname).toBe('/start');
   });
 
   it('flushes coalesced board search onto the board entry before an overlay pushes over it', async () => {
     const router = new Router('');
     router.setActiveUser('user-1');
-    const stop = router.listen();
-    try {
-      // Type into board search (coalesced on a 350 ms timer, not yet stamped), then immediately open drawer overlay.
-      router.setBoardSearch('Write in the body');
-      const drawer = open();
-      await settle();
+    stops.push(router.listen());
+    // Type into board search (coalesced on a 350 ms timer, not yet stamped), then immediately open drawer overlay.
+    router.setBoardSearch('Write in the body');
+    const drawer = open();
+    await settle();
 
-      // Navigate away from inside the drawer: drawer entry is replaced, board entry beneath must keep the search.
-      router.openContainer({ id: 'other', workspaceId: 't', kind: 'board' });
-      drawer.open = false;
-      flushSync();
-      await settle();
-      expect(location.pathname).toBe('/w/t/boards/other');
+    // Navigate away from inside the drawer: drawer entry is replaced, board entry beneath must keep the search.
+    router.openContainer({ id: 'other', workspaceId: 't', kind: 'board' });
+    drawer.open = false;
+    flushSync();
+    await settle();
+    expect(location.pathname).toBe('/w/t/boards/other');
 
-      const popped = nextPop();
-      history.back();
-      await popped;
-      expect(location.pathname).toBe('/w/t/boards/b/v');
-      expect(router.boardSearch).toBe('Write in the body');
-      expect(router.boardSearchUser).toBe('user-1');
-    } finally {
-      stop();
-    }
+    await backOnce();
+    expect(location.pathname).toBe('/w/t/boards/b/v');
+    expect(router.boardSearch).toBe('Write in the body');
+    expect(router.boardSearchUser).toBe('user-1');
   });
 });

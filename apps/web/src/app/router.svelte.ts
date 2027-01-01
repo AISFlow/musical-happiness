@@ -320,7 +320,10 @@ export class Router {
     }
     const shown = this.#address();
     if (path !== shown) {
-      const replace = options.replace === true;
+      // Today asked for on the hub, which its address named a workspace for: no step to go back.
+      const isSameHub =
+        previous.kind === 'todayHub' && next.kind === 'todayHub' && !next.workspaceId;
+      const replace = options.replace === true || isSameHub;
       const kept = replace ? this.#currentEntryKey : undefined;
       const entryKey = (this.#currentEntryKey = kept ?? routeHistory.nextEntryKey());
       const nextState = routeHistory.buildRouteHistoryState(next, this.#snapshot(), entryKey);

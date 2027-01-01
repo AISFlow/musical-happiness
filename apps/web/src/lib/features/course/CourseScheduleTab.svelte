@@ -109,7 +109,9 @@
   let limit = $state(PAGE);
   /** The day the list begins with, where one gone to was past the rows drawn. */
   let first = $state<string | null>();
-  const days = $derived(roadmapDays(units, exams, { filter, completed, today }));
+  /** With no lecture there is no filter to be seen: it leaves out no exam. */
+  const shownBy = $derived(units.length > 0 ? filter : 'all');
+  const days = $derived(roadmapDays(units, exams, { filter: shownBy, completed, today }));
   const before = $derived(
     Math.max(
       0,
@@ -203,6 +205,11 @@
       <p class="mt-0.5 text-sm text-muted-foreground tabular-nums" data-testid="plan-runtime">
         {m.course_pace_runtime()}: {runtimeText(load, pace)}
       </p>
+      {#if load.timed < load.lectures}
+        <p class="mt-0.5 text-xs text-muted-foreground" data-testid="plan-untimed">
+          {m.course_pace_untimed({ count: load.lectures - load.timed })}
+        </p>
+      {/if}
     </div>
     <div class="flex flex-wrap items-center gap-2" data-print-hide>
       {#if course.canEdit || course.canTrackProgress}
@@ -265,7 +272,7 @@
   {/if}
 {/snippet}
 
-{#snippet tools()}
+{#snippet filters()}
   <div class="flex flex-wrap items-center gap-1.5" data-print-hide>
     <div
       class="flex min-w-0 flex-wrap items-center gap-1.5"
@@ -296,26 +303,32 @@
       <span>{m.course_plan_show_completed()}</span>
     </label>
   </div>
+{/snippet}
+
+<!-- What takes the schedule along: of exams alone the calendar file would have nothing. -->
+{#snippet exports()}
   <div
     class="flex flex-wrap items-center gap-2"
     role="group"
     aria-label={m.course_plan_export()}
     data-print-hide
   >
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      class="gap-1.5 roomy:min-h-touch"
-      disabled={!hasCalendar}
-      title={hasCalendar ? undefined : m.course_plan_export_ics_none()}
-      aria-describedby={hasCalendar ? undefined : `${uid}-no-calendar`}
-      data-testid="plan-export-ics"
-      onclick={saveCalendar}
-    >
-      <CalendarPlusIcon class="size-3.5" aria-hidden="true" />
-      {m.course_plan_export_ics()}
-    </Button>
+    {#if units.length > 0}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        class="gap-1.5 roomy:min-h-touch"
+        disabled={!hasCalendar}
+        title={hasCalendar ? undefined : m.course_plan_export_ics_none()}
+        aria-describedby={hasCalendar ? undefined : `${uid}-no-calendar`}
+        data-testid="plan-export-ics"
+        onclick={saveCalendar}
+      >
+        <CalendarPlusIcon class="size-3.5" aria-hidden="true" />
+        {m.course_plan_export_ics()}
+      </Button>
+    {/if}
     <CopyButton
       text={plannerMarkdown(planner)}
       label={m.markdown_copy()}
@@ -340,18 +353,20 @@
       <DownloadIcon class="size-3.5" aria-hidden="true" />
       {m.course_plan_export_download()}
     </Button>
-    <label class="flex cursor-pointer items-center gap-2 text-sm roomy:min-h-touch">
-      <Checkbox bind:checked={incompleteOnly} data-testid="plan-export-incomplete" />
-      <span>{m.course_plan_export_incomplete()}</span>
-    </label>
-    {#if !hasCalendar}
-      <p
-        id="{uid}-no-calendar"
-        class="text-xs text-muted-foreground"
-        data-testid="plan-export-ics-none"
-      >
-        {m.course_plan_export_ics_none()}
-      </p>
+    {#if units.length > 0}
+      <label class="flex cursor-pointer items-center gap-2 text-sm roomy:min-h-touch">
+        <Checkbox bind:checked={incompleteOnly} data-testid="plan-export-incomplete" />
+        <span>{m.course_plan_export_incomplete()}</span>
+      </label>
+      {#if !hasCalendar}
+        <p
+          id="{uid}-no-calendar"
+          class="text-xs text-muted-foreground"
+          data-testid="plan-export-ics-none"
+        >
+          {m.course_plan_export_ics_none()}
+        </p>
+      {/if}
     {/if}
   </div>
 {/snippet}
@@ -376,7 +391,8 @@
     {#if dayPlan?.date === today && leftToday.length > 0}
       <PlanLecturesButton lectures={leftToday} {pace} planner={dayPlan} busy={isChanging} />
     {/if}
-    {@render tools()}
+    {#if units.length > 0}{@render filters()}{/if}
+    {@render exports()}
     {#if failed !== ''}<p class="text-xs text-destructive" role="alert">{failed}</p>{/if}
     {#if before > 0}
       <Button

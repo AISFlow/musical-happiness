@@ -141,15 +141,26 @@ async fn a_login_reads_alike_whether_its_name_is_an_account() {
     // The scrapes after the first read the same each: within five seconds the
     // readiness is kept, and the live sessions within a minute.
     scrape(&server).await;
-    let before = reads(&scrape(&server).await);
-    attempt(USER1_USERNAME).await;
-    let between = reads(&scrape(&server).await);
-    attempt("nobody-at-all").await;
-    let after = reads(&scrape(&server).await);
-    assert_eq!(
-        between - before,
-        after - between,
-        "an account and no account read alike"
-    );
+    // Past those five seconds a scrape reads what it keeps anew, in the turn of whichever
+    // login it follows: what else reads meanwhile only adds to a login's reads, so a login
+    // costs the fewest of its turns. Each has two, the account's the first and the last,
+    // and the costlier a third if the two differ by then. Five turns and no more: the
+    // logins give one email address, which has five failures for free.
+    let names = [USER1_USERNAME, "nobody-at-all"];
+    let mut fewest = [f64::INFINITY; 2];
+    let mut before = reads(&scrape(&server).await);
+    for turn in [Some(0), Some(1), Some(1), Some(0), None] {
+        let name = match (turn, fewest[0].total_cmp(&fewest[1])) {
+            (Some(name), _) => name,
+            (None, std::cmp::Ordering::Equal) => break,
+            (None, account) => usize::from(account.is_lt()),
+        };
+        attempt(names[name]).await;
+        let after = reads(&scrape(&server).await);
+        fewest[name] = fewest[name].min(after - before);
+        before = after;
+    }
+    assert!(fewest[0] > 0.0, "a login reads the database: {fewest:?}");
+    assert_eq!(fewest[0], fewest[1], "an account and no account read alike");
     server.teardown().await;
 }

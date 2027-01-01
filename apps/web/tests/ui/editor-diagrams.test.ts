@@ -75,6 +75,18 @@ const figure = (target: Editor): HTMLElement => {
 };
 const isOpen = (target: Editor): boolean => block(target).hasAttribute('data-open');
 
+/** Waits until the diagram is in `state`: drawn, or said to be wrong. */
+const settles = (target: Editor, state: 'drawn' | 'error') =>
+  vi.waitFor(() => {
+    expect(block(target).getAttribute('data-state')).toBe(state);
+  });
+
+/** Waits until a diagram was drawn `times` times since the test began. */
+const drawnTimes = (times: number) =>
+  vi.waitFor(() => {
+    expect(drawDiagram).toHaveBeenCalledTimes(times);
+  });
+
 /** A key pressed in the editor, the way the page hands it over. Whether something took it. */
 function press(target: Editor, init: KeyboardEventInit): boolean {
   const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
@@ -134,9 +146,7 @@ describe('a closed diagram', () => {
 
   it('shows the source and what went wrong in place of a picture it cannot draw', async () => {
     const target = create(doc(code('mermaid', 'flowchart LR\n  bad -->')));
-    await vi.waitFor(() => {
-      expect(block(target).getAttribute('data-state')).toBe('error');
-    });
+    await settles(target, 'error');
     expect(figure(target).querySelector('[role="note"]')?.textContent).toBe(
       'This diagram cannot be drawn.',
     );
@@ -433,9 +443,7 @@ describe('editing the source', () => {
 
   it('redraws for a changed theme when an open diagram view is rebuilt mid-switch', async () => {
     const target = create(BODY);
-    await vi.waitFor(() => {
-      expect(block(target).getAttribute('data-state')).toBe('drawn');
-    });
+    await settles(target, 'drawn');
     expect(drawDiagram).toHaveBeenCalledTimes(1);
     document.documentElement.classList.add('dark');
     try {
@@ -448,9 +456,7 @@ describe('editing the source', () => {
       // Trigger a ProseMirror update without changing the diagram source.
       target.view.dispatch(target.state.tr.insertText(' ', 1));
       expect(block(target)).not.toBe(original);
-      await vi.waitFor(() => {
-        expect(drawDiagram).toHaveBeenCalledTimes(2);
-      });
+      await drawnTimes(2);
     } finally {
       document.documentElement.classList.remove('dark');
     }
@@ -458,9 +464,7 @@ describe('editing the source', () => {
 
   it('keeps the last picture when an open diagram view is rebuilt before an invalid edit', async () => {
     const target = create(BODY);
-    await vi.waitFor(() => {
-      expect(block(target).getAttribute('data-state')).toBe('drawn');
-    });
+    await settles(target, 'drawn');
     figure(target).click();
     const original = block(target);
     // Simulate ProseMirror marking the node view NODE_DIRTY (for example after native DOM mutation
@@ -473,9 +477,7 @@ describe('editing the source', () => {
     expect(block(target).getAttribute('data-state')).toBe('drawn');
     expect(figure(target).querySelector('svg')?.getAttribute('data-source')).toBe(FLOW);
     type(target, '  bad -->');
-    await vi.waitFor(() => {
-      expect(block(target).getAttribute('data-state')).toBe('error');
-    });
+    await settles(target, 'error');
     expect(figure(target).hasAttribute('data-stale')).toBe(true);
     expect(figure(target).querySelector('svg')?.getAttribute('data-source')).toBe(FLOW);
   });
@@ -498,17 +500,13 @@ describe('editing the source', () => {
 
   it('does not say the same error again when the next drawing fails the same way', async () => {
     const target = create(doc(code('mermaid', 'flowchart LR\n  bad -->')));
-    await vi.waitFor(() => {
-      expect(block(target).getAttribute('data-state')).toBe('error');
-    });
+    await settles(target, 'error');
     figure(target).click();
     const problem = block(target).querySelector('.doc-diagram-problem');
     const said = problem?.firstChild;
     expect(said?.textContent).toBe('This diagram cannot be drawn.');
     type(target, ' ');
-    await vi.waitFor(() => {
-      expect(drawDiagram).toHaveBeenCalledTimes(2);
-    });
+    await drawnTimes(2);
     // After that drawing has been shown: the words in the live region are the same ones.
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(problem?.firstChild).toBe(said);
@@ -521,9 +519,7 @@ describe('editing the source', () => {
     expect(figure(target).textContent).toBe('');
     expect(figure(target).getAttribute('aria-busy')).toBe('true');
     // The drawing that never ends is the one asked for here, not by a later test.
-    await vi.waitFor(() => {
-      expect(drawDiagram).toHaveBeenCalledTimes(1);
-    });
+    await drawnTimes(1);
   });
 
   it('draws again once the drawing under way is done, when the page turned dark meanwhile', async () => {
@@ -535,16 +531,12 @@ describe('editing the source', () => {
         }),
     );
     create(BODY);
-    await vi.waitFor(() => {
-      expect(drawDiagram).toHaveBeenCalledTimes(1);
-    });
+    await drawnTimes(1);
     document.documentElement.classList.add('dark');
     try {
       await new Promise((resolve) => setTimeout(resolve, 20));
       finish({ ok: true, picture: picture(FLOW) });
-      await vi.waitFor(() => {
-        expect(drawDiagram).toHaveBeenCalledTimes(2);
-      });
+      await drawnTimes(2);
     } finally {
       document.documentElement.classList.remove('dark');
     }
@@ -552,20 +544,14 @@ describe('editing the source', () => {
 
   it('draws again when entering and leaving print media', async () => {
     const target = create(BODY);
-    await vi.waitFor(() => {
-      expect(block(target).getAttribute('data-state')).toBe('drawn');
-    });
+    await settles(target, 'drawn');
     expect(drawDiagram).toHaveBeenCalledTimes(1);
 
     window.dispatchEvent(new Event('beforeprint'));
-    await vi.waitFor(() => {
-      expect(drawDiagram).toHaveBeenCalledTimes(2);
-    });
+    await drawnTimes(2);
 
     window.dispatchEvent(new Event('afterprint'));
-    await vi.waitFor(() => {
-      expect(drawDiagram).toHaveBeenCalledTimes(3);
-    });
+    await drawnTimes(3);
   });
 
   it('draws again a moment after the typing stops, once for a burst', async () => {
@@ -591,9 +577,7 @@ describe('editing the source', () => {
 
   it('never puts an old picture over a newer one', async () => {
     const target = create(doc(code('mermaid', 'pie')));
-    await vi.waitFor(() => {
-      expect(block(target).getAttribute('data-state')).toBe('drawn');
-    });
+    await settles(target, 'drawn');
     // The first drawing is slow; the source changes twice meanwhile.
     let finish: (value: Drawn) => void = () => undefined;
     drawDiagram.mockImplementationOnce(
@@ -616,14 +600,10 @@ describe('editing the source', () => {
 
   it('keeps the last picture, dimmed, while the source cannot be drawn, and says why under it', async () => {
     const target = create(BODY);
-    await vi.waitFor(() => {
-      expect(block(target).getAttribute('data-state')).toBe('drawn');
-    });
+    await settles(target, 'drawn');
     figure(target).click();
     type(target, ' bad');
-    await vi.waitFor(() => {
-      expect(block(target).getAttribute('data-state')).toBe('error');
-    });
+    await settles(target, 'error');
     expect(figure(target).hasAttribute('data-stale')).toBe(true);
     expect(figure(target).querySelector('svg')?.getAttribute('data-source')).toBe(FLOW);
     const problem = block(target).querySelector('.doc-diagram-problem');

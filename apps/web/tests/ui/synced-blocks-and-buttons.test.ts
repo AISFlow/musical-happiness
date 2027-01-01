@@ -59,6 +59,12 @@ async function typeInSyncedBlock(value: string): Promise<void> {
   editor.view.dispatch(editor.state.tr.setSelection(end).insertText(value, end.from));
 }
 
+/** Waits until `store` holds version `version` of the block `id`. */
+const versionIs = (store: ReturnType<typeof syncedBlocksStore>, id: string, version: number) =>
+  vi.waitFor(() => {
+    expect(store.entry(id).view?.version).toBe(version);
+  });
+
 /** Gives a block of the memory world `body`, as a save of it would. */
 function writeBody(world: World, blockId: string, body: DocNode): void {
   const block = world.blocks.get(blockId);
@@ -272,9 +278,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
   it('sends a second save after the first, from the version the first lands on', async () => {
     const { id, store } = await shownBlock();
     const release = store.acquire(id);
-    await vi.waitFor(() => {
-      expect(store.entry(id).view?.version).toBe(1);
-    });
+    await versionIs(store, id, 1);
     const base = { version: 1 };
     const [first, second] = await Promise.all([
       store.save(id, docWithText('typed'), 'editor', base),
@@ -290,16 +294,12 @@ describe('Synced Blocks saves, cache and bodies', () => {
   it('meets a write from elsewhere as a conflict instead of writing over it', async () => {
     const { wsId, id, api, store } = await shownBlock();
     const release = store.acquire(id);
-    await vi.waitFor(() => {
-      expect(store.entry(id).view?.version).toBe(1);
-    });
+    await versionIs(store, id, 1);
     // What this editor typed was made on version 1; another place saves version 2,
     // which reaches this store before the typing is saved.
     const base = { version: 1 };
     await api.update(wsId, id, { expectedVersion: 1, bodyJson: docWithText('from B') });
-    await vi.waitFor(() => {
-      expect(store.entry(id).view?.version).toBe(2);
-    });
+    await versionIs(store, id, 2);
     const saved = await store.save(id, docWithText('from A'), 'editor', base);
     expect(saved).toBeUndefined();
     expect(store.entry(id).conflict).toBe(true);
@@ -311,9 +311,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
   it('starts a block shown again with no conflict of the editor that went away', async () => {
     const { wsId, id, api, store } = await shownBlock();
     const release = store.acquire(id);
-    await vi.waitFor(() => {
-      expect(store.entry(id).view?.version).toBe(1);
-    });
+    await versionIs(store, id, 1);
     await api.update(wsId, id, { expectedVersion: 1, bodyJson: docWithText('from B') });
     await store.save(id, docWithText('from A'), 'editor', { version: 1 });
     expect(store.entry(id).conflict).toBe(true);
@@ -351,9 +349,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
     const detach = vi.fn();
     const { store, wsId, id, api } = await shownInView(detach);
     await typeInSyncedBlock(' typed here');
-    await vi.waitFor(() => {
-      expect(store.entry(id).view?.version).toBe(2);
-    });
+    await versionIs(store, id, 2);
     await api.update(wsId, id, { expectedVersion: 2, bodyJson: docWithText('from B') });
     await vi.waitFor(() => {
       expect(screen.getByTestId('synced-block-body').textContent).toContain('from B');
@@ -467,9 +463,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
       expect(failed).toHaveBeenCalledTimes(1);
     });
     await api.update(wsId, id, { expectedVersion: 1, bodyJson: docWithText('from B') });
-    await vi.waitFor(() => {
-      expect(store.entry(id).view?.version).toBe(2);
-    });
+    await versionIs(store, id, 2);
     expect(screen.getByTestId('synced-block-body').textContent).toContain('v1 typed here');
   });
 
@@ -487,9 +481,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
     });
 
     await workspace.keptSaves.saveAgain();
-    await vi.waitFor(() => {
-      expect(store.entry(id).view?.version).toBe(2);
-    });
+    await versionIs(store, id, 2);
     expect(JSON.stringify(store.entry(id).view?.bodyJson)).toContain('v1 typed here');
     expect(workspace.keptSaves.count).toBe(0);
   });
@@ -535,15 +527,11 @@ describe('Synced Blocks saves, cache and bodies', () => {
   it('reads a cached block again when it is shown again after nobody showed it', async () => {
     const { wsId, id, api, store } = await shownBlock();
     const release = store.acquire(id);
-    await vi.waitFor(() => {
-      expect(store.entry(id).view?.version).toBe(1);
-    });
+    await versionIs(store, id, 1);
     release();
     await api.update(wsId, id, { expectedVersion: 1, bodyJson: docWithText('while away') });
     const again = store.acquire(id);
-    await vi.waitFor(() => {
-      expect(store.entry(id).view?.version).toBe(2);
-    });
+    await versionIs(store, id, 2);
     again();
   });
 

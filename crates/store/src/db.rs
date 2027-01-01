@@ -303,6 +303,18 @@ fn is_sql_ident(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
+/// What the text of `column` names. A text that names nothing is a corrupt row: its
+/// reason is the text, and why it names nothing in the words of the value's own error.
+pub(crate) fn parse_text_column<T>(text: &str, column: &'static str) -> Result<T, StoreError>
+where
+    T: std::str::FromStr<Err: std::fmt::Display>,
+{
+    text.parse().map_err(|error: T::Err| StoreError::Corrupt {
+        column,
+        reason: format!("{text:?}: {error}"),
+    })
+}
+
 mod json;
 mod reads;
 mod row;

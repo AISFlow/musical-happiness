@@ -1,5 +1,5 @@
 /** A day of the hub of today to test its tools on, over the backend in memory. */
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 
 import { FocusSession } from '$lib/features/today/focus-session.svelte.ts';
 import type { FocusTarget } from '$lib/logic/today-plan-items.ts';
@@ -37,6 +37,57 @@ export function stopClock({ now = NOON_IN_SEOUL, ticks = false } = {}): void {
     now,
     toFake: ticks ? ['Date', 'setInterval', 'clearInterval'] : ['Date'],
   });
+}
+
+/**
+ * The locks a browser has for its tabs, which jsdom has not: one at a time by name, in the order
+ * asked for, and none for who gives up before. `hold` is another tab, from when it has one of
+ * them; what it gives lets go of it, and waits until everyone who has asked for one has had it.
+ */
+export function browserLocks() {
+  const last = new Map<string, Promise<unknown>>();
+  const request = vi.fn(
+    (name: string, { signal }: LockOptions, work: () => unknown): Promise<unknown> => {
+      const before = last.get(name);
+      const givenUp = new Promise<void>((resolve) => {
+        signal?.addEventListener('abort', () => {
+          resolve();
+        });
+      });
+      const turn = Promise.race([Promise.allSettled([before]), givenUp]).then(() => {
+        signal?.throwIfAborted();
+        return work();
+      });
+      last.set(name, Promise.allSettled([before, turn]));
+      return turn;
+    },
+  );
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+  const held: (() => void)[] = [];
+  const allHad = (): Promise<unknown> => Promise.allSettled(last.values());
+  onTestFinished(async () => {
+    for (const letGo of held) letGo();
+    await allHad();
+    Reflect.deleteProperty(navigator, 'locks');
+  });
+  const hold = async (name: string): Promise<() => Promise<unknown>> => {
+    let letGo: () => void = () => undefined;
+    const turn = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    held.push(letGo);
+    await new Promise<void>((resolve) => {
+      void request(name, {}, () => {
+        resolve();
+        return turn;
+      });
+    });
+    return () => {
+      letGo();
+      return allHad();
+    };
+  };
+  return { request, hold };
 }
 
 /** The first board with a due date, what done is, and the reader's cards, in `zone`. */

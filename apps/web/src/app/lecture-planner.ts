@@ -27,6 +27,8 @@ export function lecturePlanner(
   if (!me || info?.id !== workspaceId || !isOpen(info) || isGuest(workspace)) return undefined;
   const { timeZone } = workspace.regional;
   const place = { userId: me.id, workspaceId, date };
+  // Named: another tab may have gone to another workspace since, and a new one begins where it is.
+  const hub = { todayHub: true, workspaceId };
 
   const itemsOf = (lectures: readonly PlannedLecture[]) => {
     const units = lectures.map(({ unitId, minutes }) => ({
@@ -39,18 +41,18 @@ export function lecturePlanner(
 
   return {
     date,
-    href: router.href({ todayHub: true }),
+    href: router.href(hub),
     onOpen: () => {
-      router.go({ todayHub: true });
+      router.go(hub);
     },
-    add: (lectures) => {
+    add: async (lectures) => {
       const from = minuteOfDay(Date.now(), timeZone);
       // The hub reads what the browser keeps: so does each press, one after a refusal too.
       const plan = new DayPlan(place);
       let told = { added: 0, already: 0, left: 0 };
       // In one change: what another tab has put in by now is among `blocks`, and stays. It is
       // made anew where that tab puts in more meanwhile, and told of from the start then.
-      plan.change((blocks) => {
+      const came = await plan.changeInTurn((blocks) => {
         told = { added: 0, already: 0, left: 0 };
         let there = blocks;
         for (const { key, kind, refId, durationMin } of itemsOf(lectures)) {
@@ -68,7 +70,8 @@ export function lecturePlanner(
         }
         return there;
       });
-      return plan.kept ? { ...told, kept: true } : { added: 0, already: 0, left: 0, kept: false };
+      if (came === 'refused') return { added: 0, already: 0, left: 0, kept: false };
+      return { ...told, kept: true };
     },
   };
 }

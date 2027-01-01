@@ -27,9 +27,11 @@
   const nothingOf = (_which: string): LecturesPlanned | undefined => undefined;
   /** Of the lectures there were as it was pressed: nothing is said of others. */
   let told = $derived(nothingOf(which));
+  /** Pressed, and waiting for its turn: another tab may be at the plan. */
+  let planning = $state(false);
 
   function textOf({ added, left, kept }: LecturesPlanned): string {
-    if (!kept) return m.today_plan_not_kept();
+    if (!kept) return m.course_today_plan_not_saved();
     return [
       added > 0 && m.course_today_plan_added({ count: added }),
       left > 0 && m.course_today_plan_left({ count: left }),
@@ -39,13 +41,22 @@
       .join(' ');
   }
 
-  function add(): void {
-    told = planner.add(
-      lectures.map((unit) => ({
-        unitId: unit.unitId,
-        minutes: studyLoad([unit], pace).minutes,
-      })),
-    );
+  async function add(): Promise<void> {
+    if (planning) return;
+    const asked = which;
+    // Taken away first: the same words said again are heard again.
+    [told, planning] = [undefined, true];
+    try {
+      const came = await planner.add(
+        lectures.map((unit) => ({
+          unitId: unit.unitId,
+          minutes: studyLoad([unit], pace).minutes,
+        })),
+      );
+      if (which === asked) told = came;
+    } finally {
+      planning = false;
+    }
   }
 </script>
 
@@ -55,8 +66,9 @@
     size="sm"
     class="gap-1.5 roomy:min-h-touch"
     disabled={busy}
+    aria-busy={planning}
     data-testid="plan-today-lectures"
-    onclick={add}
+    onclick={() => void add()}
   >
     <CalendarPlusIcon class="size-3.5" aria-hidden="true" />
     {m.course_today_plan_add()}

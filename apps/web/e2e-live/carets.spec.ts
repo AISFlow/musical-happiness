@@ -180,6 +180,47 @@ test('two people see where the other is, by the name the server knows them by; a
   expect(watched.flat()).toEqual([]);
 });
 
+/**
+ * The sockets of `page` from here on, which go through the test: `held`, nothing passes
+ * either way though the connection stands (a line gone quiet); `away`, a new one is closed
+ * at once, and counted in `refused`. `drop` closes the one that is open and stays away.
+ * `joins` is what the page says to come into a room, and the binary frames it is sent
+ * after each.
+ */
+async function lineOf(page: Page) {
+  let open: WebSocketRoute | undefined;
+  const line = {
+    held: false,
+    away: false,
+    refused: 0,
+    joins: [] as { said: string; frames: Buffer[] }[],
+    drop: async (): Promise<void> => {
+      line.away = true;
+      await open?.close();
+    },
+  };
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    if (line.away) {
+      line.refused += 1;
+      void socket.close();
+      return;
+    }
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      if (typeof message === 'string' && message.includes('joinDoc')) {
+        line.joins.push({ said: message, frames: [] });
+      }
+      if (!line.held) server.send(message);
+    });
+    server.onMessage((message) => {
+      if (typeof message !== 'string') line.joins.at(-1)?.frames.push(message);
+      if (!line.held) socket.send(message);
+    });
+    open = socket;
+  });
+  return line;
+}
+
 test('a connection cut for five seconds: the body is read-only meanwhile, and both hold the same once it is back, also after a reload', async ({
   browser,
   baseURL,
@@ -200,31 +241,7 @@ test('a connection cut for five seconds: the body is read-only meanwhile, and bo
   const first = await pageOf(browser, address, ada);
   const second = await (await browser.newContext({ locale: 'en-US' })).newPage();
   const watched = [first, second].map((page) => watchErrors(page));
-  // Bora's sockets go through here: `held`, nothing passes either way though the
-  // connection stands (a line gone quiet); `away`, a new one is closed at once.
-  let open: { page: WebSocketRoute; server: WebSocketRoute } | undefined;
-  let held = false;
-  let away = false;
-  // What her page says to come into the room, and the binary frames it is sent after each.
-  const joins: { said: string; frames: Buffer[] }[] = [];
-  await second.routeWebSocket(/\/ws$/, (socket) => {
-    if (away) {
-      void socket.close();
-      return;
-    }
-    const server = socket.connectToServer();
-    socket.onMessage((message) => {
-      if (typeof message === 'string' && message.includes('joinDoc')) {
-        joins.push({ said: message, frames: [] });
-      }
-      if (!held) server.send(message);
-    });
-    server.onMessage((message) => {
-      if (typeof message !== 'string') joins.at(-1)?.frames.push(message);
-      if (!held) socket.send(message);
-    });
-    open = { page: socket, server };
-  });
+  const line = await lineOf(second);
   await second.goto(address);
   await signInOnPage(second, bora);
   await ready(first);
@@ -243,16 +260,17 @@ test('a connection cut for five seconds: the body is read-only meanwhile, and bo
 
   // The line goes quiet. What Bora writes and deletes now reaches nobody yet.
   // She deletes a word both hold, and writes on.
-  held = true;
+  line.held = true;
   for (const _letter of 'tunnel.') await second.keyboard.press('Backspace');
   await second.keyboard.type('cave. In the tunnel.');
   await expect(editor(second).locator('p')).toHaveText([
     'Shared line: one two three.',
     'Bora: before the cave. In the tunnel.',
   ]);
-  // Then it drops, and stays away for five seconds: the body can be read, not written.
-  away = true;
-  await open?.page.close();
+  // Then it drops, and stays away while her page asks for it three times and is let down
+  // (after 0.5, 1 and 2 seconds; then it waits 5: `WAITS` of `src/lib/api/live.ts`), which
+  // is more than five seconds in all. The body can be read, not written.
+  await line.drop();
   const body = second.getByTestId('card-body');
   await expect(body).toHaveAttribute('data-room', 'offline');
   await expect(second.getByTestId('body-room-note')).toContainText('The connection is lost');
@@ -264,14 +282,20 @@ test('a connection cut for five seconds: the body is read-only meanwhile, and bo
   await editor(first).locator('p').first().click();
   await lineBoundary(first, 'end');
   await first.keyboard.type(' Ada meanwhile.');
-  await second.waitForTimeout(5000);
+  await expect.poll(() => line.refused, { timeout: 20_000 }).toBeGreaterThanOrEqual(3);
+  // The server has what Ada wrote by now, and would have told Bora's page of it.
+  await expect
+    .poll(async () => (await stored(api, board.workspaceId, cardId))[0], { timeout: 15_000 })
+    .toBe('Shared line: one two three. Ada meanwhile.');
+  await expect(body).toHaveAttribute('data-room', 'offline');
+  await expect(body.locator('[contenteditable="true"]')).toHaveCount(0);
   // Nothing of the other's reached either.
   await expect(editor(first).locator('p').nth(1)).toHaveText('Bora: before the tunnel.');
   await expect(editor(second).locator('p').first()).toHaveText('Shared line: one two three.');
 
   // Back: Bora's page joins again by itself, and what both wrote is in both.
-  held = false;
-  away = false;
+  line.held = false;
+  line.away = false;
   let together = [
     'Shared line: one two three. Ada meanwhile.',
     'Bora: before the cave. In the tunnel.',
@@ -285,7 +309,7 @@ test('a connection cut for five seconds: the body is read-only meanwhile, and bo
   // She came in the first time holding nothing, and was sent the whole (a sync step 2); the
   // second time she named the document she held, and was sent the server's state vector (a
   // step 1) and then what she lacked. (A frame: room, kind, epoch, kind of sync message.)
-  const [firstJoin, again] = [joins[0], joins.at(-1)];
+  const [firstJoin, again] = [line.joins[0], line.joins.at(-1)];
   expect(firstJoin?.said).not.toContain('stateVector');
   expect(firstJoin?.frames[0]?.[3]).toBe(1);
   expect(JSON.parse(again?.said ?? '{}')).toMatchObject({ epoch: 1, stateVector: /^[\w+/]+=*$/ });

@@ -12,9 +12,7 @@ use serde_json::{Value, json};
 
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::dav_client::issue_dav_token;
-use crate::dav_vault_helpers::{
-    LOCK_XML, check, check_hdr, enc, parse_propfind_entries, private, propfind, send,
-};
+use crate::dav_vault_helpers::{LOCK_XML, Mount, enc, parse_propfind_entries, private};
 
 async fn setup_personal_diary_and_wiki(ts: &TestServer) -> String {
     let workspaces: Vec<UserWorkspace> = ts.client.get("/users/me/workspaces").await.ok_json();
@@ -60,20 +58,21 @@ async fn vault_diary_five_layer_isolation_and_discovery() {
     let personal_tok = issue_dav_token(&ts.client, json!({"name": "Personal Vault"}))
         .await
         .token;
+    let personal = Mount::new(&ts, &personal_tok);
 
     // 1) OPTIONS /dav/vault -> 200 OK with DAV: 1, 2 and Allow.
-    let opts = send(&ts, "OPTIONS", "/dav/vault", &personal_tok, &[]).await;
+    let opts = personal.send("OPTIONS", "/dav/vault", &[]).await;
     assert_eq!(opts.status, StatusCode::OK);
     assert_eq!(opts.header("dav"), Some("1, 2"));
     let allow = opts.header("allow").expect("Allow header");
     assert!(allow.contains("PROPFIND") && allow.contains("LOCK") && allow.contains("UNLOCK"));
 
     // 2) PROPFIND Depth: infinity -> 403 Forbidden.
-    let inf = propfind(&ts, "/dav/vault/personal/", &personal_tok, "infinity").await;
+    let inf = personal.propfind("/dav/vault/personal/", "infinity").await;
     assert_eq!(inf.status, StatusCode::FORBIDDEN);
 
     // 3) PROPFIND /dav/vault/personal/ lists Personal Notes and ZERO trace of Diary!
-    let pf = propfind(&ts, "/dav/vault/personal/", &personal_tok, "1").await;
+    let pf = personal.propfind("/dav/vault/personal/", "1").await;
     assert_eq!(pf.status, StatusCode::MULTI_STATUS);
     let body = pf.text();
     assert!(
@@ -86,34 +85,16 @@ async fn vault_diary_five_layer_isolation_and_discovery() {
     // 4) Direct GET / PUT / DELETE guessing the Diary folder or entry -> 404 / 409.
     let diary_dir = format!("/dav/vault/personal/{}/", enc("Secret Diary"));
     let diary_file = format!("/dav/vault/personal/{}/2026-01-15.md", enc("Secret Diary"));
-    check(
-        &ts,
-        "GET",
-        &diary_dir,
-        &personal_tok,
-        &[],
-        StatusCode::NOT_FOUND,
-    )
-    .await;
-    check(
-        &ts,
-        "GET",
-        &diary_file,
-        &personal_tok,
-        &[],
-        StatusCode::NOT_FOUND,
-    )
-    .await;
-    check(
-        &ts,
-        "DELETE",
-        &diary_dir,
-        &personal_tok,
-        &[],
-        StatusCode::NOT_FOUND,
-    )
-    .await;
-    let put_diary = send(&ts, "PUT", &diary_file, &personal_tok, b"sneaky").await;
+    personal
+        .check("GET", &diary_dir, &[], StatusCode::NOT_FOUND)
+        .await;
+    personal
+        .check("GET", &diary_file, &[], StatusCode::NOT_FOUND)
+        .await;
+    personal
+        .check("DELETE", &diary_dir, &[], StatusCode::NOT_FOUND)
+        .await;
+    let put_diary = personal.send("PUT", &diary_file, b"sneaky").await;
     assert!(
         matches!(
             put_diary.status,
@@ -130,10 +111,9 @@ async fn vault_diary_five_layer_isolation_and_discovery() {
     )
     .await
     .token;
+    let ws = Mount::new(&ts, &ws_tok);
     assert_eq!(
-        propfind(&ts, "/dav/vault/personal/", &ws_tok, "0")
-            .await
-            .status,
+        ws.propfind("/dav/vault/personal/", "0").await.status,
         StatusCode::FORBIDDEN
     );
     ts.teardown().await;
@@ -154,23 +134,24 @@ async fn vault_real_clients_finder_obsidian_atomic_save_locks_and_trash() {
     )
     .await
     .token;
+    let (dav, ro) = (Mount::new(&ts, &tok), Mount::new(&ts, &ro_tok));
     let base = format!("/dav/vault/w/{TEST_WORKSPACE_ID}");
 
     let wiki = private(&ts, "wikis", "ClientWiki").await;
     let board = private(&ts, "boards", "ClientBoard").await;
 
-    verify_finder_and_obsidian_flows(&ts, &wiki.id, &board.id, &base, &tok).await;
+    verify_finder_and_obsidian_flows(&ts, &wiki.id, &board.id, &base, dav).await;
     let (note_path, orig_id, orig_etag) =
-        verify_atomic_save_preserves_id(&ts, &wiki.id, &base, &tok).await;
+        verify_atomic_save_preserves_id(&ts, &wiki.id, &base, dav).await;
     verify_preconditions_and_complex_block(
         &ts,
         &wiki.id,
-        &tok,
-        &ro_tok,
+        dav,
+        ro,
         (&note_path, &orig_id, &orig_etag),
     )
     .await;
-    verify_copy_move_and_trash(&ts, &wiki.id, &base, &tok, &note_path).await;
+    verify_copy_move_and_trash(&ts, &wiki.id, &base, dav, &note_path).await;
     ts.teardown().await;
 }
 
@@ -179,47 +160,34 @@ async fn verify_finder_and_obsidian_flows(
     wiki_id: &str,
     board_id: &str,
     base: &str,
-    tok: &str,
+    dav: Mount<'_>,
 ) {
     // 1) Finder (.DS_Store, ._photo.jpg) + Obsidian (.obsidian/workspace.json) quarantined cleanly.
-    check(
-        ts,
+    dav.check(
         "PUT",
         &format!("{base}/.DS_Store"),
-        tok,
         b"\x00\x01DS",
         StatusCode::CREATED,
     )
     .await;
-    check(
-        ts,
+    dav.check(
         "PUT",
         &format!("{base}/ClientWiki/._photo.jpg"),
-        tok,
         b"appledouble",
         StatusCode::CREATED,
     )
     .await;
-    check(
-        ts,
+    dav.check(
         "MKCOL",
         &format!("{base}/.obsidian"),
-        tok,
         &[],
         StatusCode::CREATED,
     )
     .await;
     let obs_path = format!("{base}/.obsidian/workspace.json");
-    check(
-        ts,
-        "PUT",
-        &obs_path,
-        tok,
-        br#"{"main":{}}"#,
-        StatusCode::CREATED,
-    )
-    .await;
-    let obs_get = send(ts, "GET", &obs_path, tok, &[]).await;
+    dav.check("PUT", &obs_path, br#"{"main":{}}"#, StatusCode::CREATED)
+        .await;
+    let obs_get = dav.send("GET", &obs_path, &[]).await;
     assert_eq!(obs_get.status, StatusCode::OK, "read quarantined obsidian");
     assert_eq!(obs_get.body, br#"{"main":{}}"#, "quarantined body match");
     let pages: Vec<PageNode> = ts
@@ -234,27 +202,25 @@ async fn verify_finder_and_obsidian_flows(
 
     // 2) Finder 0-byte PUT -> LOCK -> PUT (with If token) -> UNLOCK on Board (no duplicate cards!).
     let finder_card = format!("{base}/ClientBoard/FinderNote.md");
-    check(ts, "PUT", &finder_card, tok, &[], StatusCode::CREATED).await;
-    let lock = send(ts, "LOCK", &finder_card, tok, LOCK_XML).await;
+    dav.check("PUT", &finder_card, &[], StatusCode::CREATED)
+        .await;
+    let lock = dav.send("LOCK", &finder_card, LOCK_XML).await;
     assert_eq!(lock.status, StatusCode::OK, "LOCK FinderNote.md");
     let lock_tok = lock.header("lock-token").expect("Lock-Token").to_owned();
-    check(ts, "PUT", &finder_card, tok, b"blocked", StatusCode::LOCKED).await;
+    dav.check("PUT", &finder_card, b"blocked", StatusCode::LOCKED)
+        .await;
     let if_hdr = format!("({lock_tok})");
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "PUT",
         &finder_card,
-        tok,
         &[("if", &if_hdr)],
         b"Final Finder body.\n",
         StatusCode::NO_CONTENT,
     )
     .await;
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "UNLOCK",
         &finder_card,
-        tok,
         &[("lock-token", &lock_tok)],
         &[],
         StatusCode::NO_CONTENT,
@@ -276,11 +242,11 @@ async fn verify_atomic_save_preserves_id(
     ts: &TestServer,
     wiki_id: &str,
     base: &str,
-    tok: &str,
+    dav: Mount<'_>,
 ) -> (String, String, String) {
     // 3) Atomic save: PUT .Note.md.tmp -> MOVE onto existing Note.md preserves block id & clears temp.
     let note_path = format!("{base}/ClientWiki/Note.md");
-    let r1 = send(ts, "PUT", &note_path, tok, b"Version one.\n").await;
+    let r1 = dav.send("PUT", &note_path, b"Version one.\n").await;
     assert_eq!(r1.status, StatusCode::CREATED, "initial Note.md PUT");
     let orig_etag = r1.header("etag").expect("etag").to_owned();
     let pages1: Vec<PageNode> = ts
@@ -291,27 +257,19 @@ async fn verify_atomic_save_preserves_id(
     let orig_id = pages1[0].id.clone();
 
     let tmp_path = format!("{base}/ClientWiki/.Note.md.tmp");
-    check(
-        ts,
-        "PUT",
-        &tmp_path,
-        tok,
-        b"Atomic v2 body.\n",
-        StatusCode::CREATED,
-    )
-    .await;
-    check_hdr(
-        ts,
+    dav.check("PUT", &tmp_path, b"Atomic v2 body.\n", StatusCode::CREATED)
+        .await;
+    dav.check_hdr(
         "MOVE",
         &tmp_path,
-        tok,
         &[("destination", &note_path), ("overwrite", "T")],
         &[],
         StatusCode::NO_CONTENT,
     )
     .await;
-    check(ts, "GET", &tmp_path, tok, &[], StatusCode::NOT_FOUND).await;
-    let after_atomic = send(ts, "GET", &note_path, tok, &[]).await;
+    dav.check("GET", &tmp_path, &[], StatusCode::NOT_FOUND)
+        .await;
+    let after_atomic = dav.send("GET", &note_path, &[]).await;
     assert!(
         after_atomic.text().contains(&orig_id),
         "atomic MOVE must preserve block id"
@@ -326,23 +284,22 @@ async fn verify_atomic_save_preserves_id(
 async fn verify_preconditions_and_complex_block(
     ts: &TestServer,
     wiki_id: &str,
-    tok: &str,
-    ro_tok: &str,
+    dav: Mount<'_>,
+    ro: Mount<'_>,
     (note_path, orig_id, orig_etag): (&str, &str, &str),
 ) {
     // 4) Stale If-Match -> 412; Read-only token -> 200 on read, 403 on write.
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "PUT",
         note_path,
-        tok,
         &[("if-match", orig_etag)],
         b"stale overwrite",
         StatusCode::PRECONDITION_FAILED,
     )
     .await;
-    check(ts, "GET", note_path, ro_tok, &[], StatusCode::OK).await;
-    check(ts, "PUT", note_path, ro_tok, b"ro", StatusCode::FORBIDDEN).await;
+    ro.check("GET", note_path, &[], StatusCode::OK).await;
+    ro.check("PUT", note_path, b"ro", StatusCode::FORBIDDEN)
+        .await;
 
     // 5) Complex-block protection: syncedBlock node -> PUT returns 409 Conflict.
     let synced: Value = ts
@@ -372,63 +329,45 @@ async fn verify_preconditions_and_complex_block(
         )
         .await
         .check_ok();
-    check(
-        ts,
-        "PUT",
-        note_path,
-        tok,
-        b"wipe rich",
-        StatusCode::CONFLICT,
-    )
-    .await;
+    dav.check("PUT", note_path, b"wipe rich", StatusCode::CONFLICT)
+        .await;
 }
 
 async fn verify_copy_move_and_trash(
     ts: &TestServer,
     wiki_id: &str,
     base: &str,
-    tok: &str,
+    dav: Mount<'_>,
     note_path: &str,
 ) {
     // 6) COPY + MOVE rename + DELETE -> FVOCI Trash.
     let copy_path = format!("{base}/ClientWiki/Copied.md");
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "COPY",
         note_path,
-        tok,
         &[("destination", &copy_path)],
         &[],
         StatusCode::CREATED,
     )
     .await;
     let renamed_path = format!("{base}/ClientWiki/Renamed.md");
-    check_hdr(
-        ts,
+    dav.check_hdr(
         "MOVE",
         &copy_path,
-        tok,
         &[("destination", &renamed_path)],
         &[],
         StatusCode::CREATED,
     )
     .await;
-    let pf = propfind(ts, &format!("{base}/ClientWiki/"), tok, "1").await;
+    let pf = dav.propfind(&format!("{base}/ClientWiki/"), "1").await;
     assert!(
         parse_propfind_entries(&pf.text())
             .iter()
             .any(|e| e.href.rsplit('/').next() == Some("Renamed.md")),
         "Renamed.md listed in ClientWiki PROPFIND"
     );
-    check(
-        ts,
-        "DELETE",
-        &renamed_path,
-        tok,
-        &[],
-        StatusCode::NO_CONTENT,
-    )
-    .await;
+    dav.check("DELETE", &renamed_path, &[], StatusCode::NO_CONTENT)
+        .await;
     let trash: Vec<DeletedPage> = ts
         .client
         .get(&format!("{TEST_WS}/wikis/{wiki_id}/trash/pages"))

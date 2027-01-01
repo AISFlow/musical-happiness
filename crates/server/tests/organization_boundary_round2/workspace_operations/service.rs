@@ -6,19 +6,23 @@ use super::super::fake_oidc::FakeProvider;
 use super::super::fake_smtp::FakeSmtp;
 use super::{Case, Client, PASSWORD, TestServer, identity, shared};
 
+#[path = "service/operator.rs"]
+mod operator;
+
+use operator::operator_compliance;
+pub(super) use operator::send_operator_case;
+
 /// The founder is told that somebody of their organization named them in a card, and
 /// lists it, counts it, and marks it as read, by itself and with all.
 async fn notifications(case: &mut Case, server: &TestServer) {
     let title = format!("{} told", case.label);
     let board = case
-        .run(
+        .make(
             "createBoard",
             &[],
             json!({"title": title, "visibility": "private"}),
         )
-        .await
-        .value();
-    let board = case.remember(&board, "id");
+        .await;
     let body = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
         {"type": "mention", "attrs": {"userId": case.user}}]}]});
     let mut card = fvoci_model::Block {
@@ -30,11 +34,7 @@ async fn notifications(case: &mut Case, server: &TestServer) {
         ..fvoci_model::Block::default()
     };
     // Written by the other member, who never signs in: past the API, in the store.
-    server
-        .app
-        .store()
-        .for_org(&case.org)
-        .expect("organization scope")
+    org_store(case, server)
         .insert_block(&mut card, &case.peer)
         .await
         .expect("the card that names the founder is stored");
@@ -93,8 +93,8 @@ async fn time_entries(case: &mut Case) {
         }),
     )
     .await;
-    let manual = case
-        .run(
+    let manual_id = case
+        .make(
             "createTimeEntry",
             &[],
             json!({
@@ -105,9 +105,7 @@ async fn time_entries(case: &mut Case) {
                 "note": format!("{} manual", case.label),
             }),
         )
-        .await
-        .value();
-    let manual_id = case.remember(&manual, "id");
+        .await;
     case.present("listTimeEntries", &[], &manual_id).await;
     case.run("deleteTimeEntry", &[("entryId", &manual_id)], json!({}))
         .await;
@@ -140,25 +138,21 @@ async fn calendar_feed(case: &mut Case, server: &TestServer) {
 }
 
 async fn exam_publication(case: &mut Case, server: &TestServer) {
-    let course = case
-        .run(
+    let course_id = case
+        .make(
             "createCourse",
             &[],
             json!({"title": format!("{} pub course", case.label), "visibility": "private"}),
         )
-        .await
-        .value();
-    let course_id = case.remember(&course, "id");
+        .await;
     let at = &[("courseId", course_id.as_str())];
-    let exam = case
-        .run(
+    let exam_id = case
+        .make(
             "createCourseExam",
             at,
             json!({"title": format!("{} pub exam", case.label), "maxScore": 100.0}),
         )
-        .await
-        .value();
-    let exam_id = case.remember(&exam, "id");
+        .await;
     let of_exam = &[
         ("courseId", course_id.as_str()),
         ("examId", exam_id.as_str()),
@@ -166,11 +160,7 @@ async fn exam_publication(case: &mut Case, server: &TestServer) {
     case.run("putMyExamScore", of_exam, json!({"score": 80.0}))
         .await;
 
-    let store = server
-        .app
-        .store()
-        .for_org(&case.org)
-        .expect("organization scope");
+    let store = org_store(case, server);
     let score_input = fvoci_model::MyExamScoreUpdate {
         score: 90.0,
         note: String::new(),
@@ -325,162 +315,41 @@ pub(super) async fn exercise(
     case.record("revertEmailChange", &reverted);
 }
 
-/// Exercises the 12 SaaS operator compliance endpoints and the 2 of the organizations'
-/// plans: Founder 1 (instance admin after `confirmPassword`) succeeds on every operation,
-/// whereas Founder 2 (organization owner without instance authority) receives
-/// `403 Forbidden` (`admin_required`) on every one.
-async fn operator_compliance(case: &mut Case, server: &TestServer) {
-    type OperatorCase<'a> = (&'static str, Vec<(&'a str, &'a str)>, serde_json::Value);
-    let mut disposable = fvoci_model::User {
-        id: fvoci_model::new_id(),
-        username: format!("{}-disposable", case.label),
-        email: format!("{}-disposable@example.test", case.label),
-        ..fvoci_model::User::default()
-    };
-    server
-        .app
-        .store()
-        .for_org(&case.org)
-        .expect("org scope")
-        .create_user(&mut disposable)
-        .await
-        .expect("disposable user created");
-    let target = disposable.id.clone();
-    let org = case.org.clone();
-    let reason = json!({"reason": "parity compliance check"});
-
-    let cases: [OperatorCase<'_>; 16] = [
-        ("operatorOverview", vec![], json!({})),
-        (
-            "operatorUpdatePolicies",
-            vec![],
-            json!({"termsVersion": "", "privacyVersion": "", "reason": "parity policy check"}),
-        ),
-        (
-            "operatorSearchUsers",
-            vec![],
-            json!({"query": disposable.username, "reason": "parity lookup"}),
-        ),
-        (
-            "operatorGetPersonalDataPackage",
-            vec![("userId", target.as_str())],
-            reason.clone(),
-        ),
-        (
-            "operatorSetUserSuspension",
-            vec![("userId", target.as_str())],
-            json!({"suspended": true, "reason": "parity suspend"}),
-        ),
-        (
-            "operatorVerifyUserEmail",
-            vec![("userId", target.as_str())],
-            reason.clone(),
-        ),
-        (
-            "operatorEraseUser",
-            vec![("userId", target.as_str())],
-            reason.clone(),
-        ),
-        (
-            "operatorGetOrgEntitlements",
-            vec![("orgId", org.as_str())],
-            json!({}),
-        ),
-        (
-            "operatorSetOrgEntitlements",
-            vec![("orgId", org.as_str())],
-            json!({"tier": "free", "alphaEarlyAdopter": false, "reason": "parity plan"}),
-        ),
-        (
-            "operatorQuotePlan",
-            vec![],
-            json!({"tier": "team", "billingMode": "per_seat", "seats": 3}),
-        ),
-        ("operatorListPendingOrgDeletions", vec![], json!({})),
-        ("operatorProductStats", vec![], json!({})),
-        (
-            "operatorReleaseOrgSso",
-            vec![("orgId", org.as_str())],
-            reason.clone(),
-        ),
-        ("operatorListPrivilegeRegister", vec![], json!({})),
-        ("operatorListDestructionRegister", vec![], json!({})),
-        ("operatorListAuditRegister", vec![], json!({})),
-    ];
-
-    let mut newest_audit_id = fvoci_model::new_id();
-    for (op, params, body) in cases {
-        let res = send_operator_case(case, op, &params, &body).await;
-        if case.instance_admin
-            && op == "operatorListAuditRegister"
-            && let Some(id) = res.value()["entries"][0]["id"].as_str()
-        {
-            id.clone_into(&mut newest_audit_id);
-        }
-    }
-    send_operator_case(
-        case,
-        "operatorInspectAuditRegister",
-        &[],
-        &json!({
-            "upToId": newest_audit_id,
-            "note": "parity monthly inspection"
-        }),
-    )
-    .await;
-}
-
-pub(super) async fn send_operator_case(
-    case: &mut Case,
-    op: &'static str,
-    params: &[(&str, &str)],
-    body: &serde_json::Value,
-) -> super::ApiResponse {
-    let req = case.request(op, params).json(body);
-    let res = Client::send(req).await;
-    if case.instance_admin {
-        assert!(
-            res.status.is_success(),
-            "{op} failed for instance admin: {} {}",
-            res.status,
-            res.text()
-        );
-    } else {
-        assert_eq!(
-            res.status.as_u16(),
-            403,
-            "{op} must deny non-admin org founder: {}",
-            res.text()
-        );
-    }
-    case.record(op, &res);
-    res
-}
-
 /// The link that gives an account an address back, and that address.
 struct Back {
     token: String,
     email: String,
 }
 
-/// The founder leaves the organization once somebody else administers it, and the
-/// instance: a founder is the only administrator of theirs, who does not leave.
-async fn leaving(case: &mut Case, server: &TestServer) {
-    let store = server
+/// The store of the founder's organization, for what a case writes past the API.
+fn org_store(case: &Case, server: &TestServer) -> fvoci_store::Store {
+    server
         .app
         .store()
         .for_org(&case.org)
-        .expect("organization scope");
-    let peer = case.peer.clone();
+        .expect("organization scope")
+}
+
+/// The peer comes to hold `role` in the founder's organization, and administers the
+/// instance as well when that role is `admin`.
+async fn stand_in(case: &Case, server: &TestServer, role: &str) {
+    let (store, peer) = (org_store(case, server), &case.peer);
+    let administers = role == "admin";
     for statement in [
-        format!("UPDATE organization_members SET role = 'admin' WHERE user_id = '{peer}'"),
-        format!("UPDATE users SET is_admin = true WHERE id = '{peer}'"),
+        format!("UPDATE organization_members SET role = '{role}' WHERE user_id = '{peer}'"),
+        format!("UPDATE users SET is_admin = {administers} WHERE id = '{peer}'"),
     ] {
         store
             .execute_unchecked(&statement)
             .await
             .expect("the peer stands in");
     }
+}
+
+/// The founder leaves the organization once somebody else administers it, and the
+/// instance: a founder is the only administrator of theirs, who does not leave.
+async fn leaving(case: &mut Case, server: &TestServer) {
+    stand_in(case, server, "admin").await;
     case.run("leaveOrganization", &[], json!({})).await;
 }
 
@@ -489,24 +358,7 @@ async fn leaving(case: &mut Case, server: &TestServer) {
 /// instance: a founder is the only administrator of theirs, who does not go.
 async fn deletion(case: &mut Case, server: &TestServer) {
     const CHANGED: &str = "changed parity password";
-    let store = server
-        .app
-        .store()
-        .for_org(&case.org)
-        .expect("organization scope");
-    let peer = case.peer.clone();
-    let stand_in = async |role: &str, administers: bool| {
-        for statement in [
-            format!("UPDATE organization_members SET role = '{role}' WHERE user_id = '{peer}'"),
-            format!("UPDATE users SET is_admin = {administers} WHERE id = '{peer}'"),
-        ] {
-            store
-                .execute_unchecked(&statement)
-                .await
-                .expect("the peer stands in");
-        }
-    };
-    stand_in("admin", true).await;
+    stand_in(case, server, "admin").await;
     let standing = case.run("getAccountDeletion", &[], json!({})).await.value();
     assert_eq!(
         standing["soleAdminOf"],
@@ -529,7 +381,7 @@ async fn deletion(case: &mut Case, server: &TestServer) {
     assert_eq!(back.status.as_u16(), 204, "an account that waits signs in");
     case.client.token = back.session_cookie().expect("login cookie");
     case.run("cancelAccountDeletion", &[], json!({})).await;
-    stand_in("member", false).await;
+    stand_in(case, server, "member").await;
 }
 
 async fn account(case: &mut Case) {
@@ -658,11 +510,9 @@ async fn organization(case: &mut Case) {
         case.run("putOrgRole", &[("userId", &peer)], json!({"role": role}))
             .await;
     }
-    let made = case
-        .run("createOrgWorkspace", &[], json!({"name": "Additional"}))
-        .await
-        .value();
-    let workspace = case.remember(&made, "id");
+    let workspace = case
+        .make("createOrgWorkspace", &[], json!({"name": "Additional"}))
+        .await;
     let at = &[("workspaceId", workspace.as_str())];
     let joined = case.run("joinOrgWorkspace", at, json!({})).await.value();
     assert_eq!(
@@ -802,11 +652,7 @@ pub(super) async fn confirm(
             "mail to {recipient} leaked first-organization data {value}"
         );
     }
-    let link = letter
-        .lines()
-        .find(|line| line.starts_with("http") && line.contains("/verify-email#"))
-        .expect("the confirmation mail has its link");
-    let token = link.split_once('#').expect("a fragment").1.trim();
+    let token = link_token(&letter, "/verify-email#");
     // Not the browser that registered: the link alone confirms nothing, in either
     // organization, and a wrong password is a failed login.
     let asked = server
@@ -849,11 +695,7 @@ async fn recovery(case: &mut Case, server: &TestServer, smtp: &FakeSmtp) {
     requested.check_no_content();
     case.record("requestPasswordReset", &requested);
     let letter = mail_to(case, smtp, &email, "/reset-password#").await;
-    let link = letter
-        .lines()
-        .find(|line| line.starts_with("http") && line.contains("/reset-password#"))
-        .expect("the reset mail has its link");
-    let token = link.split_once('#').expect("a fragment").1.trim();
+    let token = link_token(&letter, "/reset-password#");
     let completed = server
         .anonymous()
         .post(
@@ -893,11 +735,7 @@ async fn address(case: &mut Case, server: &TestServer, smtp: &FakeSmtp) -> Back 
     case.run("requestEmailChange", &[], ask(moved.clone()))
         .await;
     let letter = mail_to(case, smtp, &moved, "/confirm-email#").await;
-    let link = letter
-        .lines()
-        .find(|line| line.starts_with("http") && line.contains("/confirm-email#"))
-        .expect("the mail has its link");
-    let token = link.split_once('#').expect("a fragment").1.trim();
+    let token = link_token(&letter, "/confirm-email#");
     let confirmed = server
         .anonymous()
         .post("/email-change/confirm", &json!({"token": token}))
@@ -907,17 +745,8 @@ async fn address(case: &mut Case, server: &TestServer, smtp: &FakeSmtp) -> Back 
     let me = case.run("getMe", &[], json!({})).await.value();
     assert_eq!(me["email"], moved, "the address is the confirmed one: {me}");
     let notice = mail_to(case, smtp, &before, "/revert-email#").await;
-    let link = notice
-        .lines()
-        .find(|line| line.starts_with("http") && line.contains("/revert-email#"))
-        .expect("the notice has the link back");
     Back {
-        token: link
-            .split_once('#')
-            .expect("a fragment")
-            .1
-            .trim()
-            .to_owned(),
+        token: link_token(&notice, "/revert-email#").to_owned(),
         email: before,
     }
 }
@@ -929,17 +758,23 @@ async fn edu_verification(case: &mut Case, server: &TestServer, smtp: &FakeSmtp)
         .await
         .check_no_content();
     let letter = mail_to(case, smtp, &academic, "/confirm-email?edu=1#").await;
-    let link = letter
-        .lines()
-        .find(|line| line.starts_with("http") && line.contains("/confirm-email?edu=1#"))
-        .expect("EDU verification mail has its link");
-    let token = link.split_once('#').expect("a fragment").1.trim();
+    let token = link_token(&letter, "/confirm-email?edu=1#");
     let completed = server
         .anonymous()
         .post("/edu-verification/complete", &json!({"token": token}))
         .await;
     completed.check_no_content();
     case.record("completeEduVerification", &completed);
+}
+
+/// The token after the `#` of the link in `letter` that holds `marker`.
+#[track_caller]
+fn link_token<'a>(letter: &'a str, marker: &str) -> &'a str {
+    let link = letter
+        .lines()
+        .find(|line| line.starts_with("http") && line.contains(marker))
+        .unwrap_or_else(|| panic!("the mail has no link with {marker}"));
+    link.split_once('#').expect("a fragment").1.trim()
 }
 
 /// The decoded mail to `recipient` that holds `containing`, which must name nothing of

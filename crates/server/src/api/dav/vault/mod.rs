@@ -10,6 +10,8 @@ mod propfind;
 mod put;
 mod read;
 mod read_headers;
+#[cfg(test)]
+mod tests;
 mod transfer;
 mod transfer_cross;
 mod transfer_scratch;

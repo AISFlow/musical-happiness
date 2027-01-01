@@ -11,15 +11,13 @@ use super::Case;
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0";
 
 pub(super) async fn exercise(case: &mut Case) {
-    let catalog = case
-        .run(
+    let catalog_id = case
+        .make(
             "createCatalog",
             &[],
             json!({"title": format!("{} 맛집", case.label), "category": "dining", "icon": "🍜"}),
         )
-        .await
-        .value();
-    let catalog_id = case.remember(&catalog, "id");
+        .await;
     let at_catalog = &[("catalogId", catalog_id.as_str())];
     case.present("listCatalogs", &[], &catalog_id).await;
     case.run(
@@ -34,8 +32,8 @@ pub(super) async fn exercise(case: &mut Case) {
         json!({"text": "https://www.google.com/maps/place/Seoul/@37.5665,126.978,15z"}),
     )
     .await;
-    let entry = case
-        .run(
+    let entry_id = case
+        .make(
             "createCatalogEntry",
             at_catalog,
             json!({
@@ -46,9 +44,7 @@ pub(super) async fn exercise(case: &mut Case) {
                 "locationText": "37.5665, 126.9780",
             }),
         )
-        .await
-        .value();
-    let entry_id = case.remember(&entry, "id");
+        .await;
     let at_entry = &[
         ("catalogId", catalog_id.as_str()),
         ("entryId", entry_id.as_str()),
