@@ -30,7 +30,8 @@ export function indented({ text, start, end }: Selected, outdent: boolean): Sele
     const at = start + INDENT.length;
     return { text: `${text.slice(0, start)}${INDENT}${text.slice(end)}`, start: at, end: at };
   }
-  const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+  // `lastIndexOf` takes a place before the text for its start, where a line break may be.
+  const lineStart = start === 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1;
   const lines = text.slice(lineStart, end).split('\n');
   const moved = lines.map((line) => (outdent ? line.replace(/^ {1,2}/, '') : `${INDENT}${line}`));
   const block = moved.join('\n');

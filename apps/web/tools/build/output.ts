@@ -15,12 +15,14 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, constants, gzip, zstdCompress } from 'node:zlib';
 
-import type { AST } from 'svelte/compiler';
 import type { Plugin } from 'vite';
 
 import { testCpus } from '../test-cpus.ts';
 
+import { BOOT_CSS_MAX_BYTES, bootStylesheet } from './boot-stylesheet.ts';
 import { ENCODINGS, type Encoding } from './encodings.ts';
+
+export { BOOT_CSS_MAX_BYTES, bootStylesheet } from './boot-stylesheet.ts';
 
 const brotli = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
@@ -90,14 +92,9 @@ const COMPRESSED = new Set<string>(ENCODINGS.map((encoding) => encoding.extensio
 const isCompressedForm = (file: string): boolean => COMPRESSED.has(path.extname(file));
 
 async function walk(directory: string): Promise<string[]> {
-  const entries = await readdir(directory, { withFileTypes: true });
-  const files: string[] = [];
-  for (const entry of entries) {
-    const full = path.join(directory, entry.name);
-    if (entry.isDirectory()) files.push(...(await walk(full)));
-    else if (entry.isFile()) files.push(full);
-  }
-  return files.sort();
+  const entries = await readdir(directory, { recursive: true, withFileTypes: true });
+  const files = entries.filter((entry) => entry.isFile());
+  return files.map((file) => path.join(file.parentPath, file.name)).sort();
 }
 
 function outputDirectory(plugin: {
@@ -357,65 +354,6 @@ export function missingStylesheetEncodings(
 }
 
 /**
- * The most bytes the stylesheet every page waits for (`static/index-*.css`) may have, before
- * compression. It was 181,966 when this was set; it is only ever lowered.
- */
-export const BOOT_CSS_MAX_BYTES = 186_000;
-
-const AUTOFILL = ':-webkit-autofill';
-
-/**
- * Where a sheet has more than one rule for the vendor's autofill name, by at-rule and by what
- * a selector has before the field (`.dark`). One rule is written for every field there: a list
- * with a vendor's name in it is built as a rule for each of its selectors, which once was 72.
- */
-function repeatedAutofill(css: string, sheet: Pick<AST.CSS.StyleSheet, 'children'>): string[] {
-  const rules = new Map<string, number>();
-  const read = (nodes: readonly AST.CSS.Node[], within: string): void => {
-    for (const node of nodes) {
-      if (node.type === 'Atrule') {
-        read(node.block?.children ?? [], `${within}@${node.name} ${node.prelude} `);
-      } else if (node.type === 'Rule') {
-        const places = node.prelude.children
-          .filter(({ start, end }) => css.slice(start, end).includes(AUTOFILL))
-          .map(({ start, children }) => css.slice(start, children.at(-1)?.start).trim());
-        for (const place of new Set(places)) {
-          const key = `${within}${place} ${AUTOFILL}`.replace(/\s+/g, ' ').trim();
-          rules.set(key, (rules.get(key) ?? 0) + 1);
-        }
-        read(node.block.children, `${within}${css.slice(node.prelude.start, node.prelude.end)} `);
-      }
-    }
-  };
-  read(sheet.children, '');
-  return [...rules].filter(([, count]) => count > 1).map(([key, count]) => `${count} × ${key}`);
-}
-
-/** The size of the boot stylesheet of a build, and what is wrong with it. */
-export async function bootStylesheet(
-  staticDirectory: string,
-): Promise<{ bytes: number; problems: string[] }> {
-  const { parseCss } = await import('svelte/compiler');
-  const names = (await readdir(staticDirectory)).filter((name) => /^index-.*\.css$/.test(name));
-  const sheets = await Promise.all(names.map((name) => readFile(path.join(staticDirectory, name))));
-  const bytes = sheets.reduce((sum, sheet) => sum + sheet.length, 0);
-  const problems: string[] = [];
-  if (names.length === 0) problems.push('no boot stylesheet static/index-*.css to measure');
-  if (bytes > BOOT_CSS_MAX_BYTES) {
-    problems.push(
-      `the boot stylesheet (${names.join(', ')}) has ${bytes} bytes, ${bytes - BOOT_CSS_MAX_BYTES} more than the ${BOOT_CSS_MAX_BYTES} it may have (BOOT_CSS_MAX_BYTES); rules only a lazy feature needs go into a sheet that feature imports`,
-    );
-  }
-  const repeated = sheets.map(String).flatMap((css) => repeatedAutofill(css, parseCss(css)));
-  if (repeated.length > 0) {
-    problems.push(
-      `the boot stylesheet repeats rules for ${AUTOFILL}; write one for every field:\n  ${repeated.join('\n  ')}`,
-    );
-  }
-  return { bytes, problems };
-}
-
-/**
  * Writes the compressed forms of the files under `static/` (see
  * `precompressDirectory`), and fails the build if any `src/` JS chunk or any
  * stylesheet was too small to produce all three compressed forms, or if the
@@ -425,24 +363,27 @@ export async function bootStylesheet(
  * request and never sends a file from disk for it.
  */
 export function precompress(): Plugin {
-  const chunks: AppChunkRecord[] = [];
+  let chunks: AppChunkRecord[] = [];
+  let wrote = false;
   return {
     name: 'fvoci:precompress',
     apply: 'build',
     generateBundle(_options, bundle) {
-      chunks.length = 0;
-      for (const item of Object.values(bundle)) {
-        if (item.type === 'chunk') {
-          chunks.push({ fileName: item.fileName, moduleIds: item.moduleIds });
-        }
-      }
+      chunks = Object.values(bundle).flatMap((item) =>
+        item.type === 'chunk' ? [{ fileName: item.fileName, moduleIds: item.moduleIds }] : [],
+      );
+    },
+    writeBundle() {
+      wrote = true;
     },
     async closeBundle() {
+      // This hook also runs after a build that failed, and an error here would be told in place
+      // of that one. What is in the folder then is the public files, or an older build.
+      if (!wrote) return;
+      wrote = false;
       const started = performance.now();
       const outDir = outputDirectory(this);
       const staticDirectory = path.join(outDir, 'static');
-      // As above: nothing to do after a build that wrote nothing.
-      if (!existsSync(staticDirectory)) return;
       const emitted = new Set(await walk(staticDirectory));
       const written = new Set(await precompressDirectory(staticDirectory));
       const extensions = ENCODINGS.map((encoding) => encoding.extension).join('/');
@@ -486,11 +427,8 @@ export async function outputSizes(directory: string): Promise<FileSizes[]> {
     for (const { name, extension } of ENCODINGS) {
       if (files.includes(file + extension)) compressed[name] = (await stat(file + extension)).size;
     }
-    sizes.push({
-      file: path.relative(directory, file),
-      bytes: (await stat(file)).size,
-      compressed,
-    });
+    const { size: bytes } = await stat(file);
+    sizes.push({ file: path.relative(directory, file), bytes, compressed });
   }
   return sizes;
 }

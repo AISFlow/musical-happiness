@@ -23,13 +23,9 @@ export function fetchMarkdownSource(): Promise<MarkdownSourceModule> {
   return inflight;
 }
 
-/** Fetches it ahead; whether that was of use. A failure is not said: the press fetches it again. */
-export async function prefetchMarkdownSource(): Promise<boolean> {
-  if (loaded || inflight) return true;
-  try {
-    await fetchMarkdownSource();
-    return true;
-  } catch {
-    return false;
-  }
-}
+/** Fetches it ahead. A failure is not said: the press fetches it again. */
+export const prefetchMarkdownSource = (): Promise<void> =>
+  fetchMarkdownSource().then(
+    () => undefined,
+    () => undefined,
+  );

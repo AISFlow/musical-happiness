@@ -116,7 +116,7 @@
     class={['flex flex-wrap items-center gap-1.5', className]}
     data-testid="reactions"
     data-block={blockId}
-    data-print-hide={reactions.canReact ? '' : undefined}
+    data-print-hide={shown.length === 0 ? '' : undefined}
   >
     {#each shown as reaction (reaction.emoji)}
       {@const mine = hasReacted(shown, reaction.emoji, me)}
@@ -171,6 +171,7 @@
             label={addLabel}
             class="h-7 w-9 rounded-full text-muted-foreground"
             data-action="react"
+            data-print-hide
           >
             <SmilePlusIcon aria-hidden="true" />
           </IconButton>

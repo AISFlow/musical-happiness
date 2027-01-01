@@ -1,6 +1,6 @@
 /**
- * The reactions to a comment, on paper (CommentReactions.svelte): who may react has buttons,
- * which are not printed (`data-print-hide`); who may not reads them, on paper as well.
+ * The reactions to a comment, on paper (CommentReactions.svelte): the same whether the reader
+ * may react or not, without the button that adds one (`data-print-hide`).
  */
 import { cleanup, render, screen } from '@testing-library/svelte';
 import { afterEach, expect, it } from 'vitest';
@@ -10,22 +10,30 @@ import type { ThreadReactions } from '$lib/state/comment-thread.svelte.ts';
 
 afterEach(cleanup);
 
-const reactionsFor = (canReact: boolean) =>
+const reactionsFor = (canReact: boolean, userIds: readonly string[]) =>
   ({
     workspace: { locale: 'en', me: { id: 'u1' }, userName: () => 'Somebody' },
     canReact,
-    reactionsOf: () => [{ emoji: '👍', userIds: ['u1', 'u2'] }],
+    reactionsOf: () => (userIds.length > 0 ? [{ emoji: '👍', userIds }] : []),
     toggleReaction: () => Promise.resolve(),
   }) as unknown as ThreadReactions;
 
+const isPrinted = (element: Element) => element.closest('[data-print-hide]') === null;
+
 it.each([
-  ['buttons, kept off paper', true, 2],
-  ['something to read, and printed', false, 0],
-])('are %s', (_, canReact, buttons) => {
-  render(CommentReactions, { reactions: reactionsFor(canReact), blockId: 'c1' });
+  ['who may react, without the button that adds one', true, ['👍']],
+  ['who may not', false, []],
+])('are printed for %s', (_, canReact, pressed) => {
+  render(CommentReactions, { reactions: reactionsFor(canReact, ['u1', 'u2']), blockId: 'c1' });
   const all = screen.getByTestId('reactions');
-  expect(all.querySelectorAll('button')).toHaveLength(buttons);
-  const thumbs = all.querySelector('[data-reaction="👍"]');
-  expect(thumbs).toHaveTextContent('👍 2');
-  expect(thumbs?.closest('[data-print-hide]')).toBe(canReact ? all : null);
+  const thumbs = [...all.querySelectorAll('[data-reaction="👍"]')].filter(isPrinted);
+  expect(thumbs.map((thumb) => thumb.textContent.trim())).toEqual(['👍 2']);
+  const buttons = [...all.querySelectorAll('button')].filter(isPrinted);
+  expect(buttons.map((button) => button.dataset.reaction)).toEqual(pressed);
+  expect(all.querySelectorAll('[data-action="react"]')).toHaveLength(canReact ? 1 : 0);
+});
+
+it('leave nothing on paper where there is only the button that adds one', () => {
+  render(CommentReactions, { reactions: reactionsFor(true, []), blockId: 'c1' });
+  expect(isPrinted(screen.getByTestId('reactions'))).toBe(false);
 });
