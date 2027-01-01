@@ -32,6 +32,7 @@ pub use crate::card::{
 };
 pub use crate::card_event::{
     CardChange, CardEvent, CardEventAutomation, CardEventKind, ParseCardEventKindError,
+    card_changes,
 };
 pub use crate::card_order::{
     CARD_ORDER_MAX_CHARS, CARD_ORDER_STORED_MAX_CHARS, CardPlacing, PlacedCard, card_order_of,
@@ -45,7 +46,9 @@ pub use crate::card_property::{
     validate_card_property_shapes, validate_card_property_values,
 };
 pub use crate::card_revert::{CardRevertBatch, CardRevertItem, RevertedCards, TakeBackNext};
-pub use crate::view_canvas::{CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX};
+pub use crate::view_canvas::{
+    CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX, CanvasPoint,
+};
 pub use crate::view_fields::{
     BoardViewDuplicate, BoardViewMove, BoardViewWrite, FILTER_DATE_TODAY, FILTER_PERSON_ME,
     GanttZoom, NewBoardView, ParseViewTypeError, SHARED_VIEW_MEMBERS, VIEW_ORDER_MAX_CHARS,
