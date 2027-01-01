@@ -9,7 +9,6 @@ pub mod inline_citation;
 pub mod passages;
 mod wire;
 
-use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
@@ -199,41 +198,21 @@ pub enum IngestStatus {
     DeadLetter,
 }
 
-impl IngestStatus {
-    /// Canonical database text representation.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Pending => "pending",
-            Self::Running => "running",
-            Self::Done => "done",
-            Self::Skipped => "skipped",
-            Self::DeadLetter => "dead_letter",
-        }
-    }
-}
-
 /// Error parsing [`IngestStatus`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("unknown ingest status {0:?}")]
 pub struct ParseIngestStatusError(String);
 
-impl FromStr for IngestStatus {
-    type Err = ParseIngestStatusError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "none" => Ok(Self::None),
-            "pending" => Ok(Self::Pending),
-            "running" => Ok(Self::Running),
-            "done" => Ok(Self::Done),
-            "skipped" => Ok(Self::Skipped),
-            "dead_letter" => Ok(Self::DeadLetter),
-            other => Err(ParseIngestStatusError(other.to_owned())),
-        }
-    }
-}
+words!(
+    IngestStatus,
+    ParseIngestStatusError,
+    None => "none",
+    Pending => "pending",
+    Running => "running",
+    Done => "done",
+    Skipped => "skipped",
+    DeadLetter => "dead_letter",
+);
 
 /// Recorded reason a document was skipped during extraction (no OCR).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
@@ -257,51 +236,23 @@ pub enum SkipReason {
     PlanLimit,
 }
 
-impl SkipReason {
-    /// Canonical database text value.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Encrypted => "encrypted",
-            Self::ScannedNoText => "scanned_no_text",
-            Self::OverSize => "over_size",
-            Self::UnsupportedFormat => "unsupported_format",
-            Self::OsJunk => "os_junk",
-            Self::EmptyFile => "empty_file",
-            Self::NotAPdf => "not_a_pdf",
-            Self::PlanLimit => "plan_limit",
-        }
-    }
-}
-
-impl fmt::Display for SkipReason {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 /// Error parsing [`SkipReason`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("unknown skip reason {0:?}")]
 pub struct ParseSkipReasonError(String);
 
-impl FromStr for SkipReason {
-    type Err = ParseSkipReasonError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "encrypted" => Ok(Self::Encrypted),
-            "scanned_no_text" => Ok(Self::ScannedNoText),
-            "over_size" => Ok(Self::OverSize),
-            "unsupported_format" => Ok(Self::UnsupportedFormat),
-            "os_junk" => Ok(Self::OsJunk),
-            "empty_file" => Ok(Self::EmptyFile),
-            "not_a_pdf" => Ok(Self::NotAPdf),
-            "plan_limit" => Ok(Self::PlanLimit),
-            other => Err(ParseSkipReasonError(other.to_owned())),
-        }
-    }
-}
+words!(
+    SkipReason,
+    ParseSkipReasonError,
+    Encrypted => "encrypted",
+    ScannedNoText => "scanned_no_text",
+    OverSize => "over_size",
+    UnsupportedFormat => "unsupported_format",
+    OsJunk => "os_junk",
+    EmptyFile => "empty_file",
+    NotAPdf => "not_a_pdf",
+    PlanLimit => "plan_limit",
+);
 
 /// Kind of workspace item that cites a paper (`paper_citations.target_kind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
@@ -313,33 +264,12 @@ pub enum CitationTargetKind {
     WikiPage,
 }
 
-impl CitationTargetKind {
-    /// Canonical database text value.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Card => "card",
-            Self::WikiPage => "wiki_page",
-        }
-    }
-}
-
 /// Error parsing [`CitationTargetKind`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("unknown citation target kind {0:?}")]
 pub struct ParseCitationTargetKindError(String);
 
-impl FromStr for CitationTargetKind {
-    type Err = ParseCitationTargetKindError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "card" => Ok(Self::Card),
-            "wiki_page" => Ok(Self::WikiPage),
-            other => Err(ParseCitationTargetKindError(other.to_owned())),
-        }
-    }
-}
+words!(CitationTargetKind, ParseCitationTargetKindError, Card => "card", WikiPage => "wiki_page");
 
 /// Alphabet used for deterministic 8-character uppercase Zotero item keys (matches Zotero's
 /// Base32-like key character set, subset of `^[A-Z0-9]{8}$`).

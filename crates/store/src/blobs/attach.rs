@@ -1,16 +1,17 @@
 //! What the transaction that commits an uploaded blob records with it: a `files` row
 //! (and the TUS upload it completes), or the cover of a catalog entry.
 
+use std::collections::{BTreeSet, HashSet};
+
 use fvoci_model::catalog::CatalogCoverTarget;
 use fvoci_model::{BlobRef, FileRecord, Sha256Digest};
 
-use super::CompleteTusUpload;
+use super::{CompleteTusUpload, inc_refs_in_tx, lock_blobs_in_tx, staged};
 use crate::catalogs::{self, HeldCover};
-use crate::db::{Scope, Time};
+use crate::db::{Id, Scope, Time};
 use crate::error::StoreError;
-use crate::files;
-use crate::loose_objects::LooseState;
-use crate::uploads;
+use crate::loose_objects::{BlobAccounting, LooseState};
+use crate::{files, storage_quota, uploads};
 
 /// What a committed blob is recorded as, in the transaction that commits it.
 #[derive(Debug, Clone, Copy)]
@@ -203,4 +204,80 @@ async fn save_attached_file_in_tx(
     files::check_new_path(&record.path)?;
     files::save_file_record(scope, &record).await?;
     Ok(record.stored_name)
+}
+
+/// Completes a staged file batch at the end of a transaction: takes one sorted
+/// `LockRank::Blob` pass, attaches `files.blob_id`, and settles quota unless already done.
+pub(crate) async fn attach_staged_files_in_tx(
+    scope: &mut Scope<'_>,
+    staged: &[FileRecord],
+    settlement: Option<storage_quota::SettleReservation<'_>>,
+    accounting: BlobAccounting,
+) -> Result<(), StoreError> {
+    let already_committed = accounting != BlobAccounting::IncrementNew;
+    let blob_links: Vec<(&str, &str)> = staged
+        .iter()
+        .filter_map(|file| Some((file.id.as_str(), file.blob_id.as_deref()?)))
+        .collect();
+    if !blob_links.is_empty() {
+        let blob_ids: Vec<&str> = blob_links.iter().map(|(_, blob_id)| *blob_id).collect();
+        if already_committed {
+            if accounting == BlobAccounting::Staged {
+                take_staged_in_tx(scope, staged, &blob_links).await?;
+            }
+            let locked = lock_blobs_in_tx(scope, &blob_ids).await?;
+            let unique: BTreeSet<&str> = blob_ids.iter().copied().collect();
+            if locked.len() != unique.len() {
+                return Err(StoreError::not_found("blob"));
+            }
+        } else if !inc_refs_in_tx(scope, &blob_ids).await? {
+            return Err(StoreError::not_found("blob"));
+        }
+        for chunk in blob_links.chunks(500) {
+            let mut sql = scope.sql("UPDATE files AS f SET blob_id = v.blob_id FROM (VALUES ");
+            for (index, &(file_id, blob_id)) in chunk.iter().enumerate() {
+                sql.push_bind(if index == 0 { "(" } else { ", (" }, Id(file_id))
+                    .push_bind(", ", Id(blob_id))
+                    .push(")");
+            }
+            sql.push(") AS v (id, blob_id) WHERE f.id = v.id");
+            scope.execute(sql).await?;
+        }
+    }
+    if already_committed {
+        return Ok(());
+    }
+    let total_bytes = staged
+        .iter()
+        .map(|file| file.size)
+        .fold(0_i64, i64::saturating_add);
+    if let Some(res) = settlement {
+        storage_quota::settle_in_tx(scope, res.id, total_bytes, res.cap).await
+    } else {
+        storage_quota::adjust_used_bytes_in_tx(scope, None, total_bytes).await
+    }
+}
+
+/// Takes off the listings of the references `blob_links` counted for their files before
+/// the transaction (`staged_blob_refs`): each must be there, for its file's blob, or the
+/// reference was given back and the file is not recorded.
+async fn take_staged_in_tx(
+    scope: &mut Scope<'_>,
+    staged: &[FileRecord],
+    blob_links: &[(&str, &str)],
+) -> Result<(), StoreError> {
+    let file_ids: Vec<&str> = blob_links.iter().map(|(file_id, _)| *file_id).collect();
+    let taken = staged::take_in_tx(scope, &file_ids).await?;
+    let listed: HashSet<(&str, &str)> = taken
+        .iter()
+        .map(|listing| (listing.file.as_str(), listing.blob.as_str()))
+        .collect();
+    match blob_links.iter().find(|link| !listed.contains(*link)) {
+        Some(&(file_id, _)) => {
+            let file = staged.iter().find(|file| file.id == file_id);
+            let path = file.map_or_default(|file| file.path.clone());
+            Err(StoreError::UploadGivenUp(path))
+        }
+        None => Ok(()),
+    }
 }
