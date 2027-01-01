@@ -117,8 +117,8 @@ function planCardDrop(board: BoardStore, view: BoardView, drop: CardDrop): Plann
     optionId,
     prevPlaces,
     prevValues,
+    prevPlacedAt: new Map(prevUpdatedAt),
     prevUpdatedAt,
-    needsOrderChange,
     needsGroupChange,
     forwardMove,
   };
@@ -137,8 +137,8 @@ function completedAdvancing(board: BoardStore, plan: PlannedCardDrop): string[] 
 
 /** What the last redo of a drop did that its undo gives back, by moved card. */
 interface DropDid {
-  /** The cards numbered anew, with their places before it. */
-  companions: Map<string, string>;
+  /** The cards numbered anew. */
+  companions: Set<string>;
   /** The next cards it made. */
   made: Map<string, MadeNext>;
   /** What it advanced of the cards it advanced in place. */
@@ -149,8 +149,8 @@ interface DropDid {
 
 /**
  * Takes back a drop in one write: the places of the moved cards and of those
- * numbered anew for them (`companions`, by their place before), the values,
- * and what the completions it made did (by moved card).
+ * numbered anew for them, the values, and what the completions it made did
+ * (by moved card).
  */
 async function undoCardDrop(board: BoardStore, plan: PlannedCardDrop, did: DropDid): Promise<void> {
   const groupBy = plan.needsGroupChange ? plan.groupBy : undefined;
@@ -164,13 +164,18 @@ async function undoCardDrop(board: BoardStore, plan: PlannedCardDrop, did: DropD
           : { updatedProperties: { [groupBy]: prev } };
     return {
       ...completionReverted(cardId, values, did.advanced.get(cardId), did.ended.get(cardId)),
-      ...(plan.needsOrderChange ? { order: plan.prevPlaces.get(cardId) ?? '' } : {}),
+      // The server gives a place wherever the move names a card to go after, also where the
+      // order stays as it was.
+      ...(plan.forwardMove.afterCardId === undefined
+        ? {}
+        : { order: plan.prevPlaces.get(cardId) ?? '' }),
       ...takingBack(did.made.get(cardId)),
     };
   });
-  const { companions } = did;
-  for (const [cardId, order] of companions) {
-    if (!plan.targetIds.includes(cardId)) items.push({ cardId, order });
+  for (const cardId of did.companions) {
+    if (!plan.targetIds.includes(cardId)) {
+      items.push({ cardId, order: plan.prevPlaces.get(cardId) ?? '' });
+    }
   }
   await revertCardsForUndo(board, items);
 }
@@ -184,7 +189,7 @@ export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<bo
 
   let said = false;
   const did: DropDid = {
-    companions: new Map(),
+    companions: new Set(),
     made: new Map(),
     advanced: new Map(),
     ended: new Map(),
@@ -228,13 +233,8 @@ export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<bo
           did.advanced,
           did.ended,
         );
-        for (const renumbered of res.companionCards) {
-          const was = byId.get(renumbered.id);
-          companions.set(renumbered.id, (was && cardPlace(was)) ?? '');
-        }
-        const all = [...res.cards, ...res.companionCards];
-        answerDrop(board, drop, all);
-        board.receiveCards(all);
+        for (const { id } of res.companionCards) companions.add(id);
+        answerDrop(board, drop, [...res.cards, ...res.companionCards]);
         return true;
       } catch (error) {
         takeBackDrop(board, drop);
