@@ -633,14 +633,14 @@ fn one_chunk(word: &str) -> String {
 
 #[tokio::test]
 async fn a_long_source_begun_in_a_mixed_batch_finishes_within_overrun() {
-    // Each call takes 150 ms of a call's 170: the long source's four calls after its
-    // first, begun at the turn's time, take longer than four calls of their own time.
+    // Each call takes 760 ms of a call's 900. The long source's four calls after its first end
+    // 640 + 4 * 760 = 3,680 ms past the turn's time: over four calls' 3,600, in the overrun's 13.
     let upstream = Upstream::start(|_| Reply {
-        after: Duration::from_millis(150),
+        after: Duration::from_millis(760),
         refused: None,
     })
     .await;
-    let embedder = reaching(upstream.port, "", Duration::from_millis(170));
+    let embedder = reaching(upstream.port, "", Duration::from_millis(900));
     let route = platform();
     let target = Target::index(&route, embedder.service(), "org").expect("a target");
     let model = route.model().expect("a model");
@@ -651,8 +651,8 @@ async fn a_long_source_begun_in_a_mixed_batch_finishes_within_overrun() {
     );
     let thirty_two = "낱말 ".repeat(10_000);
     let jobs = [taken("six", &six), taken("thirty_two", &thirty_two)];
-    // The turn's time is up while its first call, of both sources, is answered.
-    let by = Instant::now() + Duration::from_millis(100);
+    // The turn's time is up after the chunking, so both sources are begun, and long before 760 ms.
+    let by = Instant::now() + Duration::from_millis(120);
     let holds = Holds(usize::MAX.into());
     let (each, stopped) = embed_jobs(&embedder, &target, model, &jobs, by, &holds).await;
     assert_eq!(stopped, None, "must not time out on remaining calls");
