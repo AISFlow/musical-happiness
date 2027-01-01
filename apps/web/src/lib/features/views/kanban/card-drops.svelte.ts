@@ -6,7 +6,8 @@
  */
 import type { ListOrder } from '$lib/logic/drop-target.ts';
 import type { BoardGroup } from '$lib/logic/group.ts';
-import { cardPlace, type BoardView, type Card } from '$lib/logic/wire.ts';
+import type { BoardView, Card } from '$lib/logic/wire.ts';
+import type { CardDrop } from '$lib/state/board-parts.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 
 import type { Selection } from '../selection.svelte.ts';
@@ -23,92 +24,27 @@ interface Context {
   lists: readonly ListOrder[];
 }
 
-/** A card a drop carries, and the spots the store has it at (`spotOf`). */
-interface Carried {
-  id: string;
-  before: string | undefined;
-  /** Where the drop put it. None while the drop waits its turn in the store. */
-  after?: string | undefined;
-}
-
 /** A drop the store has yet to answer, or one that was answered before an earlier one. */
 interface Waiting {
-  /** Names it: another drop replaces the rest of it (`renumbered`). */
-  key: symbol;
-  cards: readonly Carried[];
-  /** The property the board was grouped by. */
-  groupBy: string | undefined;
+  /** Names it, as the store was told of it. */
+  drop: CardDrop;
+  /**
+   * Whether the store shows it, which it does before it has the answer. Never of one that waited
+   * its turn: the store did it after later ones, and here it comes before them.
+   */
+  isStored: () => boolean;
+  /** Its cards, in the order the store puts them. */
+  cardIds: readonly string[];
   listId: string;
   /** The cards of the column above the place it was dropped at, top to bottom. */
   above: readonly string[];
   /**
-   * An earlier drop was answered since. Its cards have the server's numbers then, or a refusal
-   * brought the old ones back: where the store has this drop's cards tells nothing any more.
+   * The server did an earlier drop since. Its cards have the server's numbers then, and those
+   * the store gave this drop's cards next to them tell nothing any more. A refusal does no such
+   * thing: the store takes the refused drop back alone, and does those after it again.
    */
   overtaken?: boolean;
   answered?: boolean;
-}
-
-/** Where the store has a card: its column and its place in the board's order. A drop changes one or both. */
-const spotOf = (card: Card, groupBy: string | undefined): string =>
-  JSON.stringify([groupBy && card.fields.properties[groupBy], cardPlace(card)]);
-
-/**
- * Whether the store shows a drop already, which it does before it has the answer: its cards
- * are where it put them. Asked of the cards it has now: one that takes another drop back may
- * take this one with it.
- */
-const isStored = (
-  { cards, groupBy, overtaken }: Waiting,
-  cardById: ReadonlyMap<string, Card>,
-): boolean =>
-  !overtaken &&
-  cards.every(({ id, after }) => {
-    const card = cardById.get(id);
-    return !card || spotOf(card, groupBy) === after;
-  });
-
-const idsOf = ({ cards }: Waiting): string[] => cards.map(({ id }) => id);
-
-/** Where the store has these cards now, in their order; none for one that is gone. */
-const spotsOf = (
-  cardIds: readonly string[],
-  groupBy: string | undefined,
-  board: BoardStore,
-): (string | undefined)[] =>
-  cardIds.map((id) => {
-    const card = board.card(id);
-    return card && spotOf(card, groupBy);
-  });
-
-/**
- * Whether a drop that was answered is in the store, and was not refused: its cards are in its
- * column, and not all where they were. A refusal may bring back other numbers than they had.
- */
-function wasDone({ cards, groupBy, listId }: Waiting, board: BoardStore): boolean {
-  const now = cards.flatMap(({ id }) => board.card(id) ?? []);
-  const isIn = ({ fields }: Card): boolean => {
-    const value = groupBy && fields.properties[groupBy];
-    return columnIdOf(typeof value === 'string' ? value : '') === listId;
-  };
-  const before = new Set(cards.map((card) => card.before));
-  return now.every(isIn) && now.some((card) => !before.has(spotOf(card, groupBy)));
-}
-
-/**
- * The drop after another that may have numbered the whole board anew, for want of room: a card
- * that was where the drop put it till then (`was`) still is.
- */
-function renumbered(
-  drop: Waiting,
-  was: readonly (string | undefined)[],
-  board: BoardStore,
-): Waiting {
-  const now = spotsOf(idsOf(drop), drop.groupBy, board);
-  const cards = drop.cards.map((card, at) =>
-    card.after !== undefined && card.after === was[at] ? { ...card, after: now[at] } : card,
-  );
-  return { ...drop, cards };
 }
 
 /**
@@ -116,12 +52,35 @@ function renumbered(
  * below. Not of those a `later` drop carries on: the store may have them there already.
  */
 function placeNow(column: readonly string[], drop: Waiting, later: readonly Waiting[]): number {
-  const carried = new Set(idsOf(drop));
-  const staying = column.filter((id) => !carried.has(id));
-  const goOn = new Set(later.flatMap(idsOf));
+  const staying = column.filter((id) => !drop.cardIds.includes(id));
+  const goOn = new Set(later.flatMap(({ cardIds }) => cardIds));
   const there = new Set(staying.filter((id) => !goOn.has(id)));
   const nearest = drop.above.findLast((id) => there.has(id));
   return nearest === undefined ? 0 : staying.indexOf(nearest) + 1;
+}
+
+/**
+ * The columns with a drop done again, its cards in the order the store put them: the answer to
+ * an earlier drop may have set some of them back for a moment, and above one another.
+ */
+function doneAgain(
+  lists: readonly ListOrder[],
+  drop: Waiting,
+  later: readonly Waiting[],
+): readonly ListOrder[] {
+  const { cardIds, listId } = drop;
+  const column = lists.find((list) => list.id === listId)?.items ?? [];
+  const carried = new Set(cardIds);
+  const there = new Set(lists.flatMap((list) => list.items));
+  const inOrder = cardIds.filter((id) => there.has(id));
+  if (inOrder.length === 0) return lists;
+  // Cards moved together keep the order the lists have them in: that one is made theirs first.
+  const ordered = lists.map((list) =>
+    list.items.some((id) => carried.has(id))
+      ? { ...list, items: list.items.map((id) => (carried.has(id) ? (inOrder.shift() ?? id) : id)) }
+      : list,
+  );
+  return listsAfterDrop(ordered, cardIds, listId, placeNow(column, drop, later));
 }
 
 export class CardDrops {
@@ -146,20 +105,17 @@ export class CardDrops {
    * been moved since.
    */
   shown(groups: BoardGroup[], cardById: ReadonlyMap<string, Card>): BoardGroup[] {
-    const first = this.#waiting.findIndex((drop) => !isStored(drop, cardById));
+    const first = this.#waiting.findIndex(
+      ({ answered, overtaken, isStored }) => !answered && (overtaken || !isStored()),
+    );
     if (first === -1) return groups;
     const stored = cardLists(groups);
     const missing = this.#waiting.slice(first);
-    let lists = stored;
+    let lists: readonly ListOrder[] = stored;
     for (const [at, drop] of missing.entries()) {
-      const column = lists.find((list) => list.id === drop.listId)?.items ?? [];
-      lists = listsAfterDrop(
-        lists,
-        idsOf(drop),
-        drop.listId,
-        placeNow(column, drop, missing.slice(at + 1)),
-      );
+      lists = doneAgain(lists, drop, missing.slice(at + 1));
     }
+    if (lists === stored) return groups;
     return groups.map((group, at) => {
       const list = lists[at];
       if (!list || list === stored[at]) return group;
@@ -168,15 +124,15 @@ export class CardDrops {
   }
 
   /**
-   * A drop was answered. It stays until every one before it was: those are done again without
-   * it otherwise, below a card it carried on. A refused one goes, its cards are back.
+   * A drop was answered. One the server did stays until every one before it was answered: those
+   * are done again without it otherwise, below a card it carried on. A refused one goes, as one
+   * that moved nothing does.
    */
-  #answer(key: symbol, board: BoardStore): void {
-    const at = this.#waiting.findIndex((one) => one.key === key);
+  #answer(drop: CardDrop, accepted: boolean): void {
+    const at = this.#waiting.findIndex((one) => one.drop === drop);
     const left = this.#waiting.flatMap((one, no) => {
-      if (no > at) return { ...one, overtaken: true };
-      if (no < at) return one;
-      return wasDone(one, board) ? { ...one, answered: true } : [];
+      if (no === at) return accepted ? { ...one, answered: true } : [];
+      return accepted && no > at ? { ...one, overtaken: true } : one;
     });
     const first = left.findIndex(({ answered }) => !answered);
     this.#waiting = first === -1 ? [] : left.slice(first);
@@ -195,35 +151,29 @@ export class CardDrops {
     if (cardIds.some((id) => selection.has(id))) selection.clear();
     const place = index ?? sortedIndex(order, shown, cardIds[0] ?? '', cardIds);
     const staying = shown.filter((id) => !cardIds.includes(id));
-    const groupBy = board.groupingOf(view)?.id;
-    const key = Symbol('drop');
+    // The store puts them in the order of the board, whatever order they were chosen in.
+    const inOrder = [
+      ...order.filter((id) => cardIds.includes(id)),
+      ...cardIds.filter((id) => !order.includes(id)),
+    ];
+    const drop: CardDrop = {
+      viewId: view.id,
+      cardIds,
+      ...(changeColumn ? { optionId } : {}),
+      // A place among the cards the column shows: the store counts the hidden ones in.
+      ...(index === undefined ? {} : { index, shown }),
+    };
+    let waits = true;
+    const isStored = (): boolean => !waits && board.showsDrop(drop);
     const above = staying.slice(0, place);
-    const from = spotsOf(cardIds, groupBy, board);
-    const cards = cardIds.map((id, at): Carried => ({ id, before: from[at] }));
-    const mine: Waiting = { key, cards, groupBy, listId, above };
-    const others = this.#waiting;
-    const was = others.map((one) => spotsOf(idsOf(one), one.groupBy, board));
-    this.#waiting = [...others, mine];
+    this.#waiting = [...this.#waiting, { drop, isStored, cardIds: inOrder, listId, above }];
+    let accepted = false;
     try {
-      const answered = board.dropCards({
-        viewId: view.id,
-        cardIds,
-        ...(changeColumn ? { optionId } : {}),
-        // A place among the cards the column shows: the store counts the hidden ones in.
-        ...(index === undefined ? {} : { index, shown }),
-      });
-      // Most are shown by the store at once, before its answer; of one that is, every card is
-      // where it goes, also one that was there before.
-      const now = spotsOf(cardIds, groupBy, board);
-      const waits = now.every((spot, at) => spot === from[at]);
-      const put = cards.map((card, at): Carried => ({ ...card, after: now[at] }));
-      this.#waiting = [
-        ...others.map((one, at) => renumbered(one, was[at] ?? [], board)),
-        waits ? mine : { ...mine, cards: put },
-      ];
-      await answered;
+      const answered = board.dropCards(drop);
+      waits = !board.showsDrop(drop);
+      accepted = await answered;
     } finally {
-      this.#answer(key, board);
+      this.#answer(drop, accepted);
     }
   }
 }
