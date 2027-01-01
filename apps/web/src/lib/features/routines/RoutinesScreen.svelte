@@ -113,16 +113,20 @@
     }, SAID_MS);
   }
 
-  function planToday({ id, title }: RoutineView, { onPlanToday }: RoutineLoop): void {
-    const planned = onPlanToday(id);
-    if (!planned) {
-      say(m.today_plan_no_room({ title }));
-      return;
+  async function planToday(
+    { id, title }: RoutineView,
+    { onPlanToday }: RoutineLoop,
+  ): Promise<void> {
+    // Taken away first: the same words said again are heard again.
+    said = '';
+    const planned = await onPlanToday(id);
+    if (planned === 'no-room') say(m.today_plan_no_room({ title }));
+    else if (planned === 'refused') say(m.today_plan_not_saved());
+    else {
+      const { timeZone, hourCycle } = workspace.regional;
+      const time = displayTime(planned.at, { locale, timeZone, hourCycle });
+      say(m.my_work_plan_added({ title, time }));
     }
-    const { timeZone, hourCycle } = workspace.regional;
-    const time = displayTime(planned.at, { locale, timeZone, hourCycle });
-    const added = m.my_work_plan_added({ title, time });
-    say(planned.kept ? added : `${added} ${m.today_plan_not_kept()}`);
   }
 
   async function focusOn({ id, title }: RoutineView, { onFocus }: RoutineLoop): Promise<void> {
@@ -221,9 +225,7 @@
                   timeZone={workspace.regional.timeZone}
                   loop={loop && {
                     planned: loop.isPlannedToday(routine.id),
-                    onPlan: () => {
-                      planToday(routine, loop);
-                    },
+                    onPlan: () => void planToday(routine, loop),
                     onFocus: () => void focusOn(routine, loop),
                   }}
                   onEdit={edit}

@@ -7,20 +7,30 @@
  * this page's alone, and `kept` says so for the screen to tell the reader:
  * another tab's plan does not take its place then, nor does this one take the
  * place of what another tab has kept since. A change made in turn
- * (`changeInTurn`) is not made at all there.
+ * (`changeInTurn`) is not made at all there, nor once the reader has signed out.
  */
 import { on } from 'svelte/events';
 
-import { forgetStored, lookStored, parseStored, writeStored } from '$lib/device-storage.ts';
-import { addDays, type CalendarDate } from '$lib/logic/dates.ts';
+import {
+  forgetStored,
+  lookStored,
+  parseStored,
+  readStored,
+  writeStored,
+} from '$lib/device-storage.ts';
+import { addDays, dateOfInstant, type CalendarDate } from '$lib/logic/dates.ts';
+import { wallClockTime } from '$lib/logic/time.ts';
+import { minuteOfDay } from '$lib/logic/today-plan-items.ts';
 import {
   blockKey,
+  freeStart,
   keptPlan,
   placeBlock,
   readPlan,
   removeBlock,
   type TimeBlock,
 } from '$lib/logic/today-time-blocks.ts';
+import { VIEW_READER } from '$lib/state/view-looks.ts';
 
 const PREFIX = 'fvoci:day-plan:';
 /** Days a plan is kept past its own: a reader who flies west is on the day before again. */
@@ -45,6 +55,9 @@ export interface PlanPlace {
 /** What came of a change made in turn: the browser would not have it where it is `refused`. */
 export type PlanChange = 'kept' | 'same' | 'refused';
 
+/** When a thing planned for the next free time starts, or why it is not in the plan. */
+export type PlannedNext = { readonly at: number } | 'no-room' | 'refused';
+
 type PlanEdit = (blocks: readonly TimeBlock[]) => readonly TimeBlock[];
 
 const planOf = (text: string | null): readonly TimeBlock[] => readPlan(parseStored(text));
@@ -66,6 +79,8 @@ export const putIn =
 const turns = new Map<string, Promise<PlanChange>>();
 /** Makes the turn this page has at a plan go on for longer. */
 const lasting = new Map<string, () => void>();
+/** The plans whose turn did not come in time: until one comes again, it is asked for with no wait. */
+const hung = new Set<string>();
 /** The plans that follow what is kept: the browser tells a page of every write but its own. */
 const following = new Set<DayPlan>();
 /* eslint-enable svelte/prefer-svelte-reactivity */
@@ -87,7 +102,7 @@ async function handOn(key: string): Promise<void> {
 /**
  * Runs `work` in the turn this page has at the plan at `key`, or else in its next one. In no turn
  * where the browser has no locks (it has them over HTTPS alone), refuses them, or has given this
- * one to a tab that hangs.
+ * one to a tab that hangs: that one is waited for once, and not again by each change after it.
  */
 async function amongTabs(key: string, work: () => PlanChange): Promise<PlanChange> {
   const { locks } = navigator as { readonly locks?: Partial<LockManager> };
@@ -99,26 +114,30 @@ async function amongTabs(key: string, work: () => PlanChange): Promise<PlanChang
     return came;
   }
   return new Promise((resolve) => {
-    let isGiven = false;
-    const waiting = new AbortController();
-    const limit = setTimeout(() => {
-      waiting.abort();
-    }, TURN_WAIT_MS);
+    let isBegun = false;
     const begin = (): Promise<PlanChange> => {
+      isBegun = true;
       const made = Promise.resolve().then(work);
       resolve(made);
       return made;
     };
+    const waiting = new AbortController();
+    const limit = setTimeout(() => {
+      hung.add(key);
+      waiting.abort();
+    }, TURN_WAIT_MS);
+    const options = hung.has(key) ? { ifAvailable: true } : { signal: waiting.signal };
     navigator.locks
-      .request(key, { signal: waiting.signal }, async () => {
-        isGiven = true;
+      .request(key, options, async (lock) => {
         clearTimeout(limit);
-        if ((await begin()) === 'kept') await handOn(key);
+        if (lock) hung.delete(key);
+        const came = await begin();
+        if (lock && came === 'kept') await handOn(key);
       })
       .catch(() => {
-        // No lock was given. Where one was, `work` threw, and who asked for it is told.
+        // No lock was given. Where `work` was begun it threw, and who asked for it is told.
         clearTimeout(limit);
-        if (!isGiven) void begin();
+        if (!isBegun) void begin();
       });
   });
 }
@@ -141,6 +160,8 @@ export class DayPlan {
   readonly #key: string;
   /** What the browser had of the plan when this page last read it or wrote it. */
   #seen: string | null = null;
+  /** Whether the browser was signed in as the reader of the plan while it has been open. */
+  #wasReader: boolean;
   blocks = $state.raw<readonly TimeBlock[]>([]);
   /** Whether the browser has the plan as it is here. */
   kept = $state(true);
@@ -148,6 +169,7 @@ export class DayPlan {
   constructor(place: PlanPlace) {
     this.place = place;
     this.#key = `${PREFIX}${place.userId}:${place.workspaceId}:${place.date}`;
+    this.#wasReader = readStored(VIEW_READER) === place.userId;
     this.#read();
     this.startedPlanned = this.blocks.length > 0;
   }
@@ -189,11 +211,24 @@ export class DayPlan {
   }
 
   /**
+   * Whether the plan is still its reader's here: not once they have signed out, in this tab or
+   * another, nor while someone else is signed in. What they had kept is gone by then
+   * (`forgetTodayKept`), and a change that waited for its turn is not to bring any of it back.
+   * Where the browser could not note who is signed in, there is nobody to tell it by.
+   */
+  #isReaders(): boolean {
+    const reader = readStored(VIEW_READER);
+    if (reader === this.place.userId) this.#wasReader = true;
+    return reader === this.place.userId || (reader === null && !this.#wasReader);
+  }
+
+  /**
    * `change`, one tab after another: each edit is made to what the one before has kept. Where the
-   * browser does not keep it, the plan is again the one the edit was made to.
+   * browser does not keep it, or the reader has signed out, the plan is the one it was.
    */
   changeInTurn(edit: PlanEdit): Promise<PlanChange> {
     return inTurn(this.#key, () => {
+      if (!this.#isReaders()) return 'refused';
       const wasKept = this.kept;
       let before = this.blocks;
       const isChanged = this.change((blocks) => {
@@ -208,12 +243,33 @@ export class DayPlan {
   }
 
   /**
-   * Plans a thing where `startIn` says among the blocks that are there as it is put in, those
-   * another tab has just added with them. Gives when it starts; undefined where it was not
-   * put in, for want of a free time or because the day holds no more.
+   * The next time `durationMin` minutes are free among `blocks`, from this moment on: read as the
+   * turn comes, as the minute may be another by then. None where that is on another day.
    */
-  add(item: Omit<TimeBlock, 'startMin'>, startIn: Parameters<typeof putIn>[1]): number | undefined {
-    return this.change(putIn(item, startIn)) ? this.startOf(item) : undefined;
+  nextFree(
+    blocks: readonly TimeBlock[],
+    durationMin: number,
+    timeZone: string,
+  ): number | undefined {
+    const now = Date.now();
+    if (dateOfInstant(now, timeZone) !== this.place.date) return undefined;
+    return freeStart(blocks, durationMin, minuteOfDay(now, timeZone));
+  }
+
+  /** Plans a thing for the next free time, in turn. One that is planned by then stays where it is. */
+  async planNext(item: Omit<TimeBlock, 'startMin'>, timeZone: string): Promise<PlannedNext> {
+    const isIt = (block: TimeBlock): boolean => blockKey(block) === blockKey(item);
+    const put = putIn(item, (others) => this.nextFree(others, item.durationMin, timeZone));
+    let startMin: number | undefined;
+    const came = await this.changeInTurn((blocks) => {
+      const next = blocks.some(isIt) ? blocks : put(blocks);
+      startMin = next.find(isIt)?.startMin;
+      return next;
+    });
+    if (came === 'refused') return came;
+    if (startMin === undefined) return 'no-room';
+    const [hour, minute] = [Math.floor(startMin / 60), startMin % 60];
+    return { at: wallClockTime(this.place.date, hour, minute, timeZone) };
   }
 
   /** When a thing starts; undefined for one that is not planned. */

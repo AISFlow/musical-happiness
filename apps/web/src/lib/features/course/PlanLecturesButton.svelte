@@ -43,17 +43,18 @@
 
   async function add(): Promise<void> {
     if (planning) return;
-    const asked = which;
+    const asked = new Set(lectures.map(({ unitId }) => unitId));
     // Taken away first: the same words said again are heard again.
     [told, planning] = [undefined, true];
     try {
-      const came = await planner.add(
-        lectures.map((unit) => ({
-          unitId: unit.unitId,
-          minutes: studyLoad([unit], pace).minutes,
-        })),
+      // Those asked for that are still shown as the turn comes: one finished or moved by then is
+      // no longer to do today, and one that has come since was not asked for.
+      const came = await planner.add(() =>
+        lectures
+          .filter(({ unitId }) => asked.has(unitId))
+          .map((unit) => ({ unitId: unit.unitId, minutes: studyLoad([unit], pace).minutes })),
       );
-      if (which === asked) told = came;
+      if (lectures.every(({ unitId }) => asked.has(unitId))) told = came;
     } finally {
       planning = false;
     }

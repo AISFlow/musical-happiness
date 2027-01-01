@@ -24,8 +24,11 @@ export interface LecturesPlanned {
 export interface LecturePlanner {
   /** The day the plan is of. */
   readonly date: CalendarDate;
-  /** Gives each lecture that is not in the plan the next free time from now on. */
-  readonly add: (lectures: readonly PlannedLecture[]) => Promise<LecturesPlanned>;
+  /**
+   * Gives each lecture that is not in the plan the next free time. Another tab may be at the plan:
+   * which lectures they are is asked as the turn comes, and the time is the one it is by then.
+   */
+  readonly add: (lectures: () => readonly PlannedLecture[]) => Promise<LecturesPlanned>;
   /** The hub of today in the workspace the plan is of. */
   readonly href: string;
   readonly onOpen: () => void;

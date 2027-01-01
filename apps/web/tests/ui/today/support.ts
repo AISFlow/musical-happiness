@@ -41,14 +41,20 @@ export function stopClock({ now = NOON_IN_SEOUL, ticks = false } = {}): void {
 
 /**
  * The locks a browser has for its tabs, which jsdom has not: one at a time by name, in the order
- * asked for, and none for who gives up before. `hold` is another tab, from when it has one of
+ * asked for, none for who gives up before, and none (null) at once for who asks for one only if
+ * it is there to be had (`ifAvailable`) while it is not. `hold` is another tab, from when it has one of
  * them; what it gives lets go of it, and waits until everyone who has asked for one has had it.
  */
 export function browserLocks() {
   const last = new Map<string, Promise<unknown>>();
   const request = vi.fn(
-    (name: string, { signal }: LockOptions, work: () => unknown): Promise<unknown> => {
+    (
+      name: string,
+      { signal, ifAvailable = false }: LockOptions,
+      work: (lock: Lock | null) => unknown,
+    ): Promise<unknown> => {
       const before = last.get(name);
+      if (ifAvailable && before) return Promise.resolve().then(() => work(null));
       const givenUp = new Promise<void>((resolve) => {
         signal?.addEventListener('abort', () => {
           resolve();
@@ -56,9 +62,13 @@ export function browserLocks() {
       });
       const turn = Promise.race([Promise.allSettled([before]), givenUp]).then(() => {
         signal?.throwIfAborted();
-        return work();
+        return work({ name, mode: 'exclusive' });
       });
-      last.set(name, Promise.allSettled([before, turn]));
+      const over = Promise.allSettled([before, turn]);
+      last.set(name, over);
+      void over.then(() => {
+        if (last.get(name) === over) last.delete(name);
+      });
       return turn;
     },
   );

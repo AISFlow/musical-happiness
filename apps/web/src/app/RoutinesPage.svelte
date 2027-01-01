@@ -10,12 +10,10 @@
 -->
 <script lang="ts">
   import { loadModule } from '$lib/chunk-reload.svelte.ts';
-  import type { PlannedRoutine, RoutineLoop } from '$lib/features/routines/routine-loop.ts';
+  import type { RoutineLoop } from '$lib/features/routines/routine-loop.ts';
   import RoutinesScreen from '$lib/features/routines/RoutinesScreen.svelte';
   import { DayPlan } from '$lib/features/today/day-plan.svelte.ts';
-  import { wallClockTime } from '$lib/logic/time.ts';
-  import { minuteOfDay } from '$lib/logic/today-plan-items.ts';
-  import { blockKey, freeStart } from '$lib/logic/today-time-blocks.ts';
+  import { blockKey } from '$lib/logic/today-time-blocks.ts';
   import { DeviceToday } from '$lib/state/device-today.svelte.ts';
   import { isOpen } from '$lib/state/workspace-entry.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -40,17 +38,6 @@
   const planned = $derived(new Set(plan?.blocks.map(blockKey)));
   const keyOf = (routineId: string): string => blockKey({ kind: 'routine', refId: routineId });
 
-  function planRoutine(routineId: string): PlannedRoutine | undefined {
-    if (!plan) return undefined;
-    const { timeZone } = workspace.regional;
-    const from = minuteOfDay(Date.now(), timeZone);
-    const routine = { kind: 'routine', refId: routineId, durationMin: ROUTINE_MIN } as const;
-    const startMin = plan.add(routine, (blocks) => freeStart(blocks, ROUTINE_MIN, from));
-    if (startMin === undefined) return undefined;
-    const [hour, minute] = [Math.floor(startMin / 60), startMin % 60];
-    return { at: wallClockTime(plan.place.date, hour, minute, timeZone), kept: plan.kept };
-  }
-
   async function focusRoutine({ id, title }: { id: string; title: string }): Promise<boolean> {
     const [at, by] = [workspaceId, reader];
     const module = await loadModule(
@@ -71,13 +58,19 @@
     return true;
   }
 
-  const loop: RoutineLoop = {
-    isPlannedToday: (routineId) => planned.has(keyOf(routineId)),
-    onPlanToday: planRoutine,
-    onFocus: focusRoutine,
-  };
+  const loop = $derived<RoutineLoop | undefined>(
+    plan && {
+      isPlannedToday: (routineId: string) => planned.has(keyOf(routineId)),
+      onPlanToday: (routineId: string) =>
+        plan.planNext(
+          { kind: 'routine', refId: routineId, durationMin: ROUTINE_MIN },
+          workspace.regional.timeZone,
+        ),
+      onFocus: focusRoutine,
+    },
+  );
 </script>
 
 {#key `${workspaceId} ${workspace.me?.id ?? ''}`}
-  <RoutinesScreen {workspace} {workspaceId} loop={reader ? loop : undefined} />
+  <RoutinesScreen {workspace} {workspaceId} {loop} />
 {/key}

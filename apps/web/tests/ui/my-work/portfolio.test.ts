@@ -14,7 +14,7 @@ import { blockKey, MAX_BLOCKS, type TimeBlock } from '$lib/logic/today-time-bloc
 import { READ_ONLY_PERMISSIONS } from '$lib/state/backend.ts';
 
 import { settle } from '../../state/support.ts';
-import { NOON_IN_SEOUL, stopClock } from '../today/support.ts';
+import { browserLocks, NOON_IN_SEOUL, stopClock } from '../today/support.ts';
 
 import {
   choose,
@@ -336,6 +336,11 @@ describe('several cards together', () => {
 
 describe('the reader’s own day', () => {
   const plans = () => screen.queryAllByTestId('my-work-plan');
+  /** Presses the first card's, and waits for its turn at the plan to have come. */
+  const plan = async (): Promise<void> => {
+    await fireEvent.click(firstOf(plans()));
+    await settle();
+  };
   const planKey = ({ me, workspaceId }: { me: string; workspaceId: string }) =>
     `fvoci:day-plan:${me}:${workspaceId}:2026-12-27`;
   const blocksOf = (made: { me: string; workspaceId: string }) => {
@@ -356,12 +361,14 @@ describe('the reader’s own day', () => {
     expect([titles().length, plans().length]).toEqual([4, 2]);
     expect(screen.getAllByTestId('my-work-focus')).toHaveLength(4);
     for (const button of plans()) await fireEvent.click(button);
+    await settle();
     expect(plans().map((one) => one.getAttribute('aria-label'))).toEqual([
       'Planned today: Late',
       'Planned today: Soon',
     ]);
     expect(said()).toContain('Soon is planned today at 12:30');
     await fireEvent.click(firstOf(plans()));
+    await settle();
     expect(blocksOf(made).map(({ startMin }) => startMin)).toEqual([720, 750]);
     expect(localStorage.getItem(planKey(made))).not.toContain('Late');
     const hub = planItems(await made.backend.accountToday(), [], {
@@ -385,21 +392,32 @@ describe('the reader’s own day', () => {
     if (count > 0) localStorage.setItem(planKey(made), JSON.stringify({ blocks }));
     openPage(made);
     await list();
-    await press('my-work-plan');
+    await plan();
     expect(said()).toBe('There is no free time long enough for Late');
     expect(firstOf(plans()).dataset.planned).toBe('false');
     expect(blocksOf(made)).toHaveLength(count);
   });
 
-  it('says so when the browser keeps no plan', async () => {
-    openPage(await world());
+  it('says so when the browser keeps no plan, and nothing once the page is gone', async () => {
+    const made = await world();
+    const { unmount } = openPage(made);
     await list();
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('full');
     });
-    await press('my-work-plan');
-    expect(said()).toMatch(/^Late is planned today at 12:00/);
-    expect(said()).toContain(m.today_plan_not_kept());
+    await plan();
+    expect(said()).toBe(m.today_plan_not_saved());
+    expect([firstOf(plans()).dataset.planned, blocksOf(made)]).toEqual(['false', []]);
+    write.mockRestore();
+    // Another tab is at the plan. What was said is taken away: said again, it is heard again.
+    const letGo = await browserLocks().hold(planKey(made));
+    await plan();
+    expect(said()).toBe('');
+    unmount();
+    const wait = vi.spyOn(globalThis, 'setTimeout');
+    await letGo();
+    expect(blocksOf(made)).toHaveLength(1);
+    expect(wait.mock.calls.filter(([, ms]) => ms === 8000)).toEqual([]);
   });
 
   it('starts the focus timer on a card, and keeps what the browser has of the one before', async () => {
