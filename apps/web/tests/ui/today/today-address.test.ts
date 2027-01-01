@@ -27,19 +27,20 @@ function refuse(backend: Backend, workspaceId: string, error: BackendError) {
 }
 
 /**
- * The app on `address`, as it starts: loaded in the shared space unless the address says another.
- * `prepare` comes before it starts.
+ * The app on `address`, as it starts: loaded in the space the reader was in `last`, the shared
+ * one, unless the address says another. `prepare` comes before it starts.
  */
 async function openAt(
   address: (own: string, shared: string) => string,
   prepare?: (backend: Backend, own: string, shared: string) => void,
+  last: 'own' | 'shared' = 'shared',
 ) {
   const made = setup();
   const { workspace, backend } = made;
   const spaces = await backend.workspaces();
   const own = spaces.find(isOwnSpace)?.id ?? '';
   const shared = spaces.find((one) => !isOwnSpace(one))?.id ?? '';
-  vi.spyOn(workspace, 'firstChoice').mockReturnValue(shared);
+  vi.spyOn(workspace, 'firstChoice').mockReturnValue(last === 'own' ? own : shared);
   prepare?.(backend, own, shared);
   history.replaceState(null, '', address(own, shared));
   const router = new Router('');
@@ -139,8 +140,51 @@ describe('the hub of today in a workspace', () => {
     },
   );
 
+  const closed = new BackendError(401, { reason: 'sso_required', orgId: 'o' });
+
+  it('is shown in the one last used, not just any that is open, where the one named asks for its single sign-on', async () => {
+    const { workspace, router, own, entered } = await openAt(
+      (_own, shared) => `/today?ws=${shared}`,
+      (backend, _own, shared) => {
+        const list = backend.workspaces.bind(backend);
+        vi.spyOn(backend, 'workspaces').mockImplementation(async () => {
+          const spaces = await list();
+          const more = spaces
+            .filter((one) => one.id === shared)
+            .map((one) => ({ ...one, id: 'b' }));
+          return [...more, ...spaces];
+        });
+        refuse(backend, shared, closed);
+      },
+      'own',
+    );
+    expect(workspace.workspaces).toHaveLength(3);
+    expect([workspace.info?.id, workspace.entered]).toEqual([own, 'ready']);
+    expect(entered.mock.calls).toEqual([[own]]);
+    expect(router.historyWorkspaceId).toBe(own);
+  });
+
+  it('comes back in the one it is shown in once the one it was shown in before has closed', async () => {
+    const { workspace, backend, router, own, shared, rest } = await openAt(
+      (id) => `/today?ws=${id}`,
+    );
+    const stamp = (): unknown =>
+      (history.state as Record<string, unknown> | null)?.fvociWorkspaceId;
+    expect([workspace.info?.id, stamp()]).toEqual([own, own]);
+    router.go({ workspaceId: shared });
+    await rest();
+    refuse(backend, own, new BackendError(401, { reason: 'password_sign_in_required' }));
+    await back();
+    await rest();
+    expect([workspace.info?.id, workspace.entered]).toEqual([shared, 'ready']);
+    expect([router.historyWorkspaceId, stamp()]).toEqual([shared, shared]);
+    // What is opened from there is in it too.
+    router.go({ meTime: true });
+    await rest();
+    expect([workspace.info?.id, stamp()]).toEqual([shared, shared]);
+  });
+
   it('goes to no other by itself where the one the reader was last in closes', async () => {
-    const closed = new BackendError(401, { reason: 'sso_required', orgId: 'o' });
     const { workspace, shared, entered } = await openAt(
       () => '/today',
       (backend, _own, last) => refuse(backend, last, closed),
