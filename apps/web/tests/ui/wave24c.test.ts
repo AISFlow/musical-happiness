@@ -141,22 +141,22 @@ const SAMPLE_METERS_INPUT = {
 
 /**
  * A row of the server's table of tiers. `perSeat` is what a tier sold by the seat says of
- * it: the seats from which a flat price is the cheaper, then the storage, the mail a month
- * and the forms a month a seat brings.
+ * it: the `seats` from which a flat price is the cheaper, and the bytes of `storage`, the
+ * `mail` a month and the `forms` a month that a seat brings.
  */
 const tierRow = (
   tier: Tier,
   entitlements: EntitlementsView,
-  perSeat?: [breakEvenSeats: number, storageBytes: number, mail: number, forms: number],
+  perSeat?: { seats: number; storage: number; mail: number; forms: number },
 ): TierEntitlements => ({
   tier,
   entitlements,
   supportsPerSeat: perSeat !== undefined,
   allowsAlphaEarlyAdopter: perSeat !== undefined,
-  perSeatBreakEvenSeats: perSeat?.[0] ?? null,
-  perSeatStorageBytes: perSeat?.[1] ?? null,
-  perSeatMailPerMonth: perSeat?.[2] ?? null,
-  perSeatFormsPerMonth: perSeat?.[3] ?? null,
+  perSeatBreakEvenSeats: perSeat?.seats ?? null,
+  perSeatStorageBytes: perSeat?.storage ?? null,
+  perSeatMailPerMonth: perSeat?.mail ?? null,
+  perSeatFormsPerMonth: perSeat?.forms ?? null,
 });
 
 const SAMPLE_USAGE: OrgUsageData = {
@@ -171,9 +171,9 @@ const SAMPLE_USAGE: OrgUsageData = {
   resetsAt: Date.UTC(2027, 0, 1),
   tiers: [
     tierRow('free', FREE_ENTS),
-    tierRow('edu_pro', EDU_PRO_ENTS, [7, 40 * GiB, 1_500, 1_500]),
-    tierRow('team', TEAM_ENTS, [5, 50 * GiB, 2_500, 2_500]),
-    tierRow('team_pro', TEAM_PRO_ENTS, [6, 120 * GiB, 6_000, 6_000]),
+    tierRow('edu_pro', EDU_PRO_ENTS, { seats: 7, storage: 40 * GiB, mail: 1_500, forms: 1_500 }),
+    tierRow('team', TEAM_ENTS, { seats: 5, storage: 50 * GiB, mail: 2_500, forms: 2_500 }),
+    tierRow('team_pro', TEAM_PRO_ENTS, { seats: 6, storage: 120 * GiB, mail: 6_000, forms: 6_000 }),
   ],
   canRequestEdu: true,
   eduVerifiedAt: null,

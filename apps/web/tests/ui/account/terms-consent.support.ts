@@ -13,8 +13,22 @@ export const AGREE =
 export const REQUIRED =
   'To create an account, confirm that you are 14 or older and that you agree.';
 
+/** The account the forms are filled in with (`fillAccount`), as they send it. */
+export const ACCOUNT = {
+  displayName: '',
+  email: 'grace@example.test',
+  password: 'a long password',
+};
+
 export async function fill(label: RegExp, value: string): Promise<void> {
   await fireEvent.input(screen.getByLabelText(label), { target: { value } });
+}
+
+/** Fills the form on the page in with `ACCOUNT`, its password twice. */
+export async function fillAccount(): Promise<void> {
+  await fill(/email/i, ACCOUNT.email);
+  await fill(/^password$/i, ACCOUNT.password);
+  await fill(/^confirm password$/i, ACCOUNT.password);
 }
 
 /** The sign-in page, its registration form shown and filled in. */
@@ -30,8 +44,6 @@ export async function registering(legalOf?: (reading?: PolicyReading) => Promise
     },
   });
   await fireEvent.click(await screen.findByRole('button', { name: 'New here? Create an account' }));
-  await fill(/email/i, 'grace@example.test');
-  await fill(/^password$/i, 'a long password');
-  await fill(/^confirm password$/i, 'a long password');
+  await fillAccount();
   return { onRegister, onSignIn };
 }

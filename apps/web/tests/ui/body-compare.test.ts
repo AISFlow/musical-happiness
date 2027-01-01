@@ -401,21 +401,21 @@ afterEach(() => {
   editor = undefined;
 });
 
-function drawWithEditor(doc: DocNode): Editor {
+function drawWithEditor(body: DocNode): Editor {
   editor = new Editor({
     element: document.createElement('div'),
     extensions: bodyExtensions({
       mention: { search: () => [], labelOf: (userId) => PEOPLE[userId] ?? userId },
     }),
-    content: doc,
+    content: body,
   });
   return editor;
 }
 
-const drawWithView = (doc: DocNode) =>
-  renderBody(doc, {
+const drawWithView = (body: DocNode) =>
+  renderBody(body, {
     resolveUser: (userId) => PEOPLE[userId],
-    taskLabel: (text) => `Task: ${text || 'empty'}`,
+    taskLabel: (said) => `Task: ${said || 'empty'}`,
   });
 
 /** The documents that were compared and came out equal, and how often each kind of node and mark occurs in them. */
@@ -432,15 +432,15 @@ function count(node: DocNode): void {
   for (const child of node.content ?? []) count(child);
 }
 
-function expectSameShape(doc: DocNode): void {
-  expect(validateDoc(doc)).toEqual([]);
-  const drawn = drawWithEditor(doc);
-  const view = drawWithView(doc);
+function expectSameShape(body: DocNode): void {
+  expect(validateDoc(body)).toEqual([]);
+  const drawn = drawWithEditor(body);
+  const view = drawWithView(body);
   if (!view.ok) throw new Error(`not drawn: ${view.problems.join(' / ')}`);
   expect(view.empty).toBe(false);
   expect(shapesOf(view.fragment, 'view')).toEqual(shapesOf(drawn.view.dom, 'editor'));
   compared.documents += 1;
-  count(doc);
+  count(body);
 }
 
 const templates = templateDocuments();
@@ -452,22 +452,22 @@ describe('the view draws what the editor draws', () => {
 
   it.each(
     templates.map((entry, index) => [`${index + 1}. ${entry.template} / ${entry.card}`, entry.doc]),
-  )('template document %s', (_name, doc) => {
-    expectSameShape(doc);
+  )('template document %s', (_name, body) => {
+    expectSameShape(body);
     // The editor took the document as it is, so both drew the same thing. In
     // the stored form: some templates write the start of a list at 1, which
     // the stored form leaves out.
-    expect(toStoredDoc(editor?.getJSON() as DocNode)).toEqual(toStoredDoc(doc));
+    expect(toStoredDoc(editor?.getJSON() as DocNode)).toEqual(toStoredDoc(body));
   });
 
-  it.each(Object.entries(HAND_MADE))('hand-made document: %s', (_name, doc) => {
-    expectSameShape(doc);
+  it.each(Object.entries(HAND_MADE))('hand-made document: %s', (_name, body) => {
+    expectSameShape(body);
   });
 
-  it.each(Object.entries(WITH_DIAGRAMS))('document with diagrams: %s', (_name, doc) => {
-    expectSameShape(doc);
+  it.each(Object.entries(WITH_DIAGRAMS))('document with diagrams: %s', (_name, body) => {
+    expectSameShape(body);
     // The editor took the document as it is: a diagram is an ordinary code block to it.
-    expect(toStoredDoc(editor?.getJSON() as DocNode)).toEqual(doc);
+    expect(toStoredDoc(editor?.getJSON() as DocNode)).toEqual(body);
   });
 
   it('the sample of every node and mark', () => {
@@ -500,7 +500,7 @@ describe('the view draws what the editor draws', () => {
     const anywhere = (node: DocNode, test: (node: DocNode) => boolean): boolean =>
       test(node) || (node.content ?? []).some((child) => anywhere(child, test));
     const has = (test: (node: DocNode) => boolean): boolean =>
-      Object.values(HAND_MADE).some((doc) => anywhere(doc, test));
+      Object.values(HAND_MADE).some((body) => anywhere(body, test));
     const marked = (type: string) => (node: DocNode) =>
       (node.marks ?? []).some((mark) => mark.type === type);
     expect({
