@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { DocNode } from '$lib/editor/schema.ts';
+import { createBoardView } from '$lib/logic/wire.ts';
 import { BackendError, isConflict, type Change } from '$lib/state/backend.ts';
 import { LIMITS } from '$lib/state/memory/backend.ts';
 
@@ -303,10 +304,13 @@ describe('file blocks', () => {
       size: 4,
     });
     expect((await rejection(backend.fileDetails(boardId, 'nowhere'))).status).toBe(404);
-    const other = (await backend.boards(workspaceId)).find((one) => one.id !== boardId);
-    expect((await rejection(backend.fileDetails(other?.id ?? '', uploaded.fileId))).status).toBe(
-      404,
+    // Asked for through another board the reader is on, it is not there either.
+    const { board: other } = await backend.createBoard(
+      workspaceId,
+      { title: 'Other' },
+      { title: 'View', fields: createBoardView().fields },
     );
+    expect((await rejection(backend.fileDetails(other.id, uploaded.fileId))).status).toBe(404);
   });
 
   it('stores a card body naming a file of the board, and refuses one of no board', async () => {

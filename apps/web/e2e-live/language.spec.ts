@@ -3,7 +3,14 @@
  * kept by the account, so that another device signs in to the same language;
  * `auto` following the browser; chosen in the settings and saved there.
  */
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+  type Request,
+  type WebSocket,
+} from '@playwright/test';
 
 import { untilRead } from '../e2e/shell.support.ts';
 
@@ -25,16 +32,34 @@ function kindOf(payload: string | Buffer): unknown {
 }
 
 /**
- * The next live connection the page opens, told that it hears of its workspace. On that word
- * the page reads its workspace anew, at once (`live-messages.ts`): a wait that looks only
- * after it finds those readings begun.
+ * A live connection of the document the page loads next, told that it hears of its
+ * workspace. On that word the page reads its workspace anew (`live-messages.ts`), at once
+ * but for the computed values of a board, of which the board shown here has none: a wait
+ * that looks only after it finds those readings begun. A connection opened before the
+ * page set out for that document is the former document's, and is passed over; one that
+ * takes the place of another is as good.
  */
 async function subscribed(page: Page): Promise<void> {
-  const socket = await page.waitForEvent('websocket', { timeout: 15_000 });
-  await socket.waitForEvent('framereceived', {
-    predicate: ({ payload }) => kindOf(payload) === 'workspaceSubscribed',
-    timeout: 15_000,
-  });
+  let leaving = false;
+  let heard = false;
+  const sockets: WebSocket[] = [];
+  const told = ({ payload }: { payload: string | Buffer }): void => {
+    heard ||= kindOf(payload) === 'workspaceSubscribed';
+  };
+  const asked = (request: Request): void => {
+    leaving ||= request.isNavigationRequest();
+  };
+  const opened = (socket: WebSocket): void => {
+    if (leaving) sockets.push(socket.on('framereceived', told));
+  };
+  page.on('request', asked).on('websocket', opened);
+  try {
+    const message = 'a live connection of the page loaded anew hears of its workspace';
+    await expect.poll(() => heard, { message, timeout: 15_000 }).toBe(true);
+  } finally {
+    page.off('request', asked).off('websocket', opened);
+    for (const socket of sockets) socket.off('framereceived', told);
+  }
 }
 
 test('the account keeps the language: another device signs in to it, and auto follows the browser', async ({

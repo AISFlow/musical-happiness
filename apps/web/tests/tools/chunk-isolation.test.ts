@@ -63,6 +63,71 @@ function pagesOf(stems: readonly string[], imports: Record<string, string[]> = {
   return { chunkOf, graph };
 }
 
+/** The chunks of a build that keeps every lazy feature out, with what each imports. */
+const CLEAN_GRAPH: ChunkGraphNode[] = [
+  {
+    fileName: 'static/index-0000000000000001.js',
+    imports: ['static/svelte-0000000000000002.js'],
+    moduleIds: ['/repo/apps/web/src/app/main.ts'],
+  },
+  {
+    fileName: 'static/svelte-0000000000000002.js',
+    imports: [],
+    moduleIds: ['/repo/node_modules/svelte/src/index-client.js'],
+  },
+  {
+    fileName: 'static/App-0000000000000003.js',
+    imports: ['static/i18n-auth-0000000000000004.js'],
+    moduleIds: ['/repo/apps/web/src/app/App.svelte'],
+  },
+  {
+    fileName: 'static/SignInPage-0000000000000008.js',
+    imports: ['static/i18n-auth-0000000000000004.js'],
+    moduleIds: ['/repo/apps/web/src/app/SignInPage.svelte'],
+  },
+  {
+    fileName: 'static/InvitePage-0000000000000009.js',
+    imports: ['static/i18n-auth-0000000000000004.js'],
+    moduleIds: ['/repo/apps/web/src/app/InvitePage.svelte'],
+  },
+  {
+    fileName: 'static/AccountLeaving-000000000000000a.js',
+    imports: ['static/i18n-auth-0000000000000004.js'],
+    moduleIds: ['/repo/apps/web/src/app/AccountLeaving.svelte'],
+  },
+  {
+    fileName: 'static/i18n-auth-0000000000000004.js',
+    imports: [],
+    moduleIds: ['/repo/apps/web/src/lib/i18n/paraglide/messages/login_title.js'],
+  },
+  {
+    fileName: 'static/WorkspaceShellHost-0000000000000005.js',
+    imports: ['static/i18n-0000000000000006.js'],
+    moduleIds: ['/repo/apps/web/src/app/WorkspaceShellHost.svelte'],
+  },
+  {
+    fileName: 'static/i18n-0000000000000006.js',
+    imports: [],
+    moduleIds: ['/repo/apps/web/src/lib/i18n/paraglide/messages/shell_search.js'],
+  },
+  {
+    fileName: 'static/BoardPage-0000000000000007.js',
+    imports: [],
+    moduleIds: ['/repo/apps/web/src/app/BoardPage.svelte'],
+  },
+  {
+    fileName: 'static/WikiPage-0000000000000008.js',
+    imports: [],
+    moduleIds: ['/repo/apps/web/src/app/WikiPage.svelte'],
+  },
+  {
+    fileName: 'static/FileViewer-000000000000000b.js',
+    imports: [],
+    moduleIds: ['/repo/apps/web/src/lib/components/file-viewer/FileViewer.svelte'],
+  },
+  ...linkPageChunks(0x20),
+];
+
 describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
   it('pins the exact ordered codeSplitting groups with includeDependenciesRecursively: false and minShareCount >= 2', () => {
     const resolved =
@@ -186,77 +251,14 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
   it('detects Tarjan SCC cycles, unexpected index.html preloads, pre-auth leaks, and lazy-module leaks', () => {
     expect(chunkStem('static/chunk-reload.svelte-481f36c3a2b16276.js')).toBe('chunk-reload.svelte');
 
-    const cleanGraph: ChunkGraphNode[] = [
-      {
-        fileName: 'static/index-0000000000000001.js',
-        imports: ['static/svelte-0000000000000002.js'],
-        moduleIds: ['/repo/apps/web/src/app/main.ts'],
-      },
-      {
-        fileName: 'static/svelte-0000000000000002.js',
-        imports: [],
-        moduleIds: ['/repo/node_modules/svelte/src/index-client.js'],
-      },
-      {
-        fileName: 'static/App-0000000000000003.js',
-        imports: ['static/i18n-auth-0000000000000004.js'],
-        moduleIds: ['/repo/apps/web/src/app/App.svelte'],
-      },
-      {
-        fileName: 'static/SignInPage-0000000000000008.js',
-        imports: ['static/i18n-auth-0000000000000004.js'],
-        moduleIds: ['/repo/apps/web/src/app/SignInPage.svelte'],
-      },
-      {
-        fileName: 'static/InvitePage-0000000000000009.js',
-        imports: ['static/i18n-auth-0000000000000004.js'],
-        moduleIds: ['/repo/apps/web/src/app/InvitePage.svelte'],
-      },
-      {
-        fileName: 'static/AccountLeaving-000000000000000a.js',
-        imports: ['static/i18n-auth-0000000000000004.js'],
-        moduleIds: ['/repo/apps/web/src/app/AccountLeaving.svelte'],
-      },
-      {
-        fileName: 'static/i18n-auth-0000000000000004.js',
-        imports: [],
-        moduleIds: ['/repo/apps/web/src/lib/i18n/paraglide/messages/login_title.js'],
-      },
-      {
-        fileName: 'static/WorkspaceShellHost-0000000000000005.js',
-        imports: ['static/i18n-0000000000000006.js'],
-        moduleIds: ['/repo/apps/web/src/app/WorkspaceShellHost.svelte'],
-      },
-      {
-        fileName: 'static/i18n-0000000000000006.js',
-        imports: [],
-        moduleIds: ['/repo/apps/web/src/lib/i18n/paraglide/messages/shell_search.js'],
-      },
-      {
-        fileName: 'static/BoardPage-0000000000000007.js',
-        imports: [],
-        moduleIds: ['/repo/apps/web/src/app/BoardPage.svelte'],
-      },
-      {
-        fileName: 'static/WikiPage-0000000000000008.js',
-        imports: [],
-        moduleIds: ['/repo/apps/web/src/app/WikiPage.svelte'],
-      },
-      {
-        fileName: 'static/FileViewer-000000000000000b.js',
-        imports: [],
-        moduleIds: ['/repo/apps/web/src/lib/components/file-viewer/FileViewer.svelte'],
-      },
-      ...linkPageChunks(0x20),
-    ];
     /** The clean graph with `added` among what the chunk whose file begins with `prefix` holds under `key`. */
     const leaking = (prefix: string, key: 'imports' | 'moduleIds', added: string) =>
-      cleanGraph.map((node) =>
+      CLEAN_GRAPH.map((node) =>
         node.fileName.startsWith(prefix) ? { ...node, [key]: [...node[key], added] } : node,
       );
     const validHtml =
       '<link rel="modulepreload" crossorigin href="{{.BaseURL}}/static/svelte-0000000000000002.js">';
-    expect(verifyChunkIsolation(cleanGraph, validHtml)).toEqual([]);
+    expect(verifyChunkIsolation(CLEAN_GRAPH, validHtml)).toEqual([]);
 
     // (a) Tarjan SCC cycle & self-loop
     expect(
@@ -286,7 +288,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     // (b) Unexpected preload in index.html
     const badPreloadHtml =
       '<link rel="modulepreload" href="{{.BaseURL}}/static/WorkspaceShellHost-0000000000000005.js">';
-    expect(verifyChunkIsolation(cleanGraph, badPreloadHtml)[0]).toContain(
+    expect(verifyChunkIsolation(CLEAN_GRAPH, badPreloadHtml)[0]).toContain(
       'unexpected modulepreload',
     );
 
@@ -308,7 +310,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     );
 
     // A page a mailed link opens is held to the same: it reaches no shell.
-    const linkPageLeak = cleanGraph.map((node) =>
+    const linkPageLeak = CLEAN_GRAPH.map((node) =>
       node.fileName.startsWith('static/VerifyEmailApp-')
         ? { ...node, imports: ['static/WorkspaceShellHost-0000000000000005.js'] }
         : node,
@@ -320,12 +322,12 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     // (e) Missing required pre-auth or host stems fail closed
     expect(
       verifyChunkIsolation(
-        cleanGraph.filter((node) => !node.fileName.startsWith('static/SignInPage-')),
+        CLEAN_GRAPH.filter((node) => !node.fileName.startsWith('static/SignInPage-')),
       )[0],
     ).toContain('missing expected pre-auth chunk stem "SignInPage"');
     expect(
       verifyChunkIsolation(
-        cleanGraph.filter((node) => !node.fileName.startsWith('static/BoardPage-')),
+        CLEAN_GRAPH.filter((node) => !node.fileName.startsWith('static/BoardPage-')),
       )[0],
     ).toContain('missing expected host chunk stem "BoardPage"');
 

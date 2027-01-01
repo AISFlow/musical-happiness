@@ -146,7 +146,9 @@ async function setupWikiWithColleague(
 
   /** What is under each mark of the page's body, in one reading of it as the server holds it. */
   const stored = async (): Promise<Record<string, string>> => {
-    const read: unknown = await (await api.get(`${pages}/${created.id}`)).json();
+    const answer = await api.get(`${pages}/${created.id}`);
+    if (!answer.ok()) throw new Error(`the page read: ${answer.status()} ${await answer.text()}`);
+    const read: unknown = await answer.json();
     // A page never written has no body: nothing is marked in it.
     const body = isRecord(read) ? (read.body ?? { type: 'doc' }) : undefined;
     if (!isNode(body)) throw new Error('the page read has no body to look for marks in');
