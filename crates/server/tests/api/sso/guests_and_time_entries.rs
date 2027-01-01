@@ -18,12 +18,12 @@ async fn a_guest_signs_in_through_the_provider_as_a_guest() {
         let scene = Scene::start().await;
         let (ts, org_id) = (&scene.ts, &scene.org_id);
         let board = json!({"visibility": "private", "title": "For a guest"});
-        let board = id_of(&made(&ts.client, &boards(), board).await);
+        let board = id_of(&made(&ts.client, &boards(), &board).await);
         let guests = format!("{ROOT_WS}/guest-invitations");
         let guests = ts.client.put(&guests, &json!({"enabled": true})).await;
         guests.check_ok();
         let link = json!({"role": "guest", "containerId": board});
-        let link = made(&ts.client, &format!("{ROOT_WS}/invitations"), link).await;
+        let link = made(&ts.client, &format!("{ROOT_WS}/invitations"), &link).await;
         let accept = json!({"token": link["token"], "account": {
             "username": "guest", "email": "guest@example.com", "password": PASSWORD,
         }});
@@ -97,9 +97,9 @@ async fn time_entries_obey_the_sso_wall() {
     // Provider session succeeds for both manual log and active timer.
     let manual = json!({"blockId": unit, "kind": "lecture",
         "startedAt": 1_000, "endedAt": 6_000, "note": "sso unit"});
-    let manual = id_of(&made(&admin, ENTRIES, manual).await);
+    let manual = id_of(&made(&admin, ENTRIES, &manual).await);
     let active = json!({"blockId": card, "kind": "work", "note": "sso active"});
-    let active = id_of(&made(&admin, START, active).await["entry"]);
+    let active = id_of(&made(&admin, START, &active).await["entry"]);
 
     // Password session sees nothing of the walled organization's entries and cannot
     // stop, edit, or delete them.
@@ -120,7 +120,7 @@ async fn time_entries_obey_the_sso_wall() {
         refused.check_not_found();
     }
     // Starting a personal timer stops the walled active timer without leaking it in `stopped`.
-    let own = made(client, START, json!({"kind": "study"})).await;
+    let own = made(client, START, &json!({"kind": "study"})).await;
     assert!(
         own.get("stopped").is_none(),
         "leaks the closed timer: {own}"
