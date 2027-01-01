@@ -16,13 +16,12 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy, tick, untrack, type Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
   import type { Container } from '$lib/logic/wire.ts';
-  import { closeOnBack } from '$lib/layout/back.svelte.ts';
-  import { focusRevealed, Opener } from '$lib/focus.ts';
+  import { focusRevealed } from '$lib/focus.ts';
   import { sidebarShape } from '$lib/layout/presentation.ts';
   import { paneWidths, SIDEBAR_WIDTH } from '$lib/layout/pane-widths.svelte.ts';
   import PaneResizer from '$lib/layout/PaneResizer.svelte';
@@ -40,7 +39,7 @@
 
   import './shell-print.css';
   import { devReadout } from './dev.svelte.ts';
-  import { DrawerHandoff, otherOverlayOpen } from './drawer-handoff.ts';
+  import { otherOverlayOpen } from './drawer-handoff.ts';
   import { shellLayout } from './layout.ts';
   import { makeNew } from './new-container.ts';
   import type { PasswordChangeActions } from './password-change.ts';
@@ -48,9 +47,11 @@
   import { providePeopleOpener } from './people-opener.svelte.ts';
   import { provideSearchOpener } from './search-opener.svelte.ts';
   import { togglesShortcuts } from './shortcuts-keys.ts';
+  import { SidebarDrawer } from './sidebar-drawer.svelte.ts';
   import { SidebarState } from './sidebar-state.svelte.ts';
   import Sidebar from './Sidebar.svelte';
   import type { NavPage } from './SidebarPages.svelte';
+  import SidebarPanel from './SidebarPanel.svelte';
   import type { FavoritePlaces } from './favorite-places.ts';
   import SidebarStrip from './SidebarStrip.svelte';
   import TopBar from './TopBar.svelte';
@@ -153,10 +154,15 @@
   const searching = provideSearchOpener();
   const stage = $derived(page.stage);
   const layout = $derived(shellLayout(sidebarShape(stage), sidebar.collapsed));
-  const drawerOut = $derived(layout.drawer && sidebar.drawerOpen);
 
   let shell = $state<HTMLElement | null>(null);
   let panel = $state<HTMLElement | null>(null);
+  const drawer = new SidebarDrawer(
+    sidebar,
+    () => layout.drawer,
+    () => panel,
+  );
+  const drawerOut = $derived(drawer.out);
   let mainPane = $state<HTMLElement | null>(null);
   let recordsOpen = $state(false);
   const worksHere = $derived(workspace.workspaces.some((one) => one.id === workspace.info?.id));
@@ -169,35 +175,6 @@
     focusRevealed(mainPane, { preventScroll: true });
   }
 
-  $effect(() => {
-    if (!layout.drawer) sidebar.drawerOpen = false;
-  });
-
-  closeOnBack(
-    () => drawerOut,
-    () => {
-      sidebar.drawerOpen = false;
-    },
-  );
-
-  const opener = new Opener();
-  $effect(() => {
-    if (!drawerOut) return;
-    focusRevealed(panel, { preventScroll: true });
-    return () => {
-      const from = opener.take();
-      const lost = document.activeElement;
-      if (!from) return;
-      if (lost === null || lost === document.body || panel?.contains(lost)) focusRevealed(from);
-    };
-  });
-
-  function openDrawer(event: Event): void {
-    handoff.cancel();
-    opener.remember(event);
-    sidebar.drawerOpen = true;
-  }
-
   async function focusOn(testId: string): Promise<void> {
     await tick();
     focusRevealed(shell?.querySelector<HTMLElement>(`[data-testid="${testId}"]`));
@@ -205,7 +182,7 @@
 
   function expand(event: Event): void {
     if (layout.drawer) {
-      openDrawer(event);
+      drawer.open(event);
     } else {
       sidebar.setCollapsed(false);
       void focusOn('close-sidebar');
@@ -217,43 +194,24 @@
       sidebar.setCollapsed(true);
       void focusOn('expand-sidebar');
     } else {
-      sidebar.drawerOpen = false;
+      drawer.close();
     }
   }
 
   function openContainer(container: ContainerPlace): void {
     onOpenContainer(container);
-    sidebar.drawerOpen = false;
-  }
-
-  const handoff = new DrawerHandoff();
-  onDestroy(() => void handoff.cancel());
-
-  /** Closes the drawer, then does `then` (`DrawerHandoff`) unless something else was
-   * opened while it waited; at once where the drawer is not out. */
-  function afterDrawerClosed(then: () => void): void {
-    handoff.cancel();
-    if (!drawerOut) {
-      then();
-      return;
-    }
-    handoff.start(
-      () => (sidebar.drawerOpen = false),
-      () => {
-        if (!otherOverlayOpen()) then();
-      },
-    );
+    drawer.close();
   }
 
   function openSettings(): void {
-    afterDrawerClosed(() => {
+    drawer.afterClosed(() => {
       settingsOpen = true;
     });
   }
 
   /** From a drawer the focus goes back to what opened the drawer: the button is gone with it. */
   function openSearch(from: HTMLElement): void {
-    if (drawerOut) afterDrawerClosed(() => void searching.open());
+    if (drawerOut) drawer.afterClosed(() => void searching.open());
     else searching.open(from);
   }
 
@@ -280,18 +238,7 @@
   });
 
   function onkeydown(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && handoff.pending) {
-      event.preventDefault();
-      handoff.cancel();
-      return;
-    }
-    if (event.key === 'Escape' && drawerOut && !event.defaultPrevented) {
-      if (event.target instanceof Node && panel?.contains(event.target)) {
-        event.preventDefault();
-        sidebar.drawerOpen = false;
-      }
-      return;
-    }
+    if (event.key === 'Escape' && drawer.escape(event)) return;
     if (togglesShortcuts(event)) {
       if (shortcutsOpen) {
         event.preventDefault();
@@ -348,38 +295,13 @@
     onOpenSettings={openSettings}
   />
 
-  {#if drawerOut}
-    <button
-      type="button"
-      tabindex="-1"
-      data-testid="sidebar-scrim"
-      data-print-hide
-      aria-label={m.shell_close_sidebar()}
-      class="fixed inset-0 z-40 animate-in cursor-default scrim duration-200 fade-in-0"
-      onclick={() => (sidebar.drawerOpen = false)}
-    ></button>
-  {/if}
-
-  <div
-    bind:this={panel}
-    data-testid="sidebar"
-    data-print-hide
-    role={drawerOut ? 'dialog' : undefined}
-    aria-modal={drawerOut ? 'true' : undefined}
-    aria-label={m.ui_sidebar_title()}
-    tabindex="-1"
-    inert={(layout.list === 'over' && !drawerOut) || shellCovered()}
-    style:width={layout.list === 'beside' ? `${paneWidths.sidebar}px` : undefined}
-    class={[
-      'flex flex-col bg-sidebar text-sidebar-foreground outline-none',
-      layout.list === 'beside'
-        ? 'shrink-0 border-r'
-        : 'fixed inset-y-0 left-0 z-40 w-[calc(min(18rem,75vw)+var(--safe-left))] border-r pt-(--safe-top) pl-(--safe-left) shadow-lg',
-      layout.list === 'over' &&
-        (drawerOut
-          ? '[transition:translate_200ms_ease-out]'
-          : 'invisible -translate-x-full [transition:translate_200ms_ease-in,visibility_0s_200ms]'),
-    ]}
+  <SidebarPanel
+    list={layout.list}
+    {drawerOut}
+    bind:panel
+    onCloseDrawer={() => {
+      drawer.close();
+    }}
   >
     <Sidebar
       {workspace}
@@ -394,7 +316,9 @@
       goals={sidebar.drawerEntry(goals)}
       catalog={sidebar.drawerEntry(catalog)}
       {secretNav}
-      onSecretNavOpened={() => void (sidebar.drawerOpen = false)}
+      onSecretNavOpened={() => {
+        drawer.close();
+      }}
       reader={sidebar.drawerEntry(reader)}
       library={sidebar.drawerEntry(library)}
       {containerHref}
@@ -418,7 +342,7 @@
       }}
       {onWarm}
     />
-  </div>
+  </SidebarPanel>
 
   <!-- Not while something covers the shell (the document studio): it would take the focus. -->
   {#if layout.list === 'beside' && !shellCovered()}
@@ -454,7 +378,9 @@
       {learningToday}
       {sharedHref}
       menuButton={layout.menuButton}
-      onOpenSidebar={openDrawer}
+      onOpenSidebar={(event: Event) => {
+        drawer.open(event);
+      }}
       {search}
       onOpenShortcuts={workspace.entered === 'ready' && workspace.info
         ? () => {
