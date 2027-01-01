@@ -33,7 +33,43 @@ async function stepHistory(direction: 'back' | 'forward'): Promise<void> {
   });
 }
 
+/** What a test started and its end undoes, the last first, before anything else is put back. */
+const undo: (() => void)[] = [];
+
+/** A router over the address as it is, which follows Back and Forward until the test ends. */
+function listening(): Router {
+  const router = new Router('');
+  undo.push(router.listen());
+  return router;
+}
+
+/** What the entry of the history holds beside the address. */
+const stamped = (): Record<string, unknown> | null =>
+  history.state as Record<string, unknown> | null;
+
+/** The stamp `/today` keeps of the workspace open, and of the account it is open for. */
+const stampOf = (workspaceId: string, userId: string | undefined) => ({
+  fvociWorkspaceId: workspaceId,
+  fvociWorkspaceUserId: userId,
+});
+
+/** A world that is loaded, and its two workspaces: the shared one and the reader's own. */
+async function twoSpaces() {
+  const made = setup();
+  await made.workspace.load();
+  const workspaces = await made.backend.workspaces();
+  const wsA = workspaces.find((one) => one.kind !== 'personal');
+  const wsB = workspaces.find((one) => one.kind === 'personal');
+  if (!wsA || !wsB) throw new Error('expected two workspaces in seed');
+  return { made, wsA, wsB };
+}
+
+/** The cell of a day of the diary, of the year `date` is in. */
+const yearCell = (date: string): HTMLElement | null =>
+  document.querySelector<HTMLElement>(`[data-testid="diary-year"][data-date="${date}"]`);
+
 afterEach(() => {
+  while (undo.length > 0) undo.pop()?.();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -42,64 +78,53 @@ afterEach(() => {
 
 describe('non-workspace routes (/today, /me/time) workspace context restoration', () => {
   it('restores workspace A on Back to /today and /me/time after visiting workspace B', async () => {
-    const made = setup();
-    await made.workspace.load();
-    const workspaces = await made.backend.workspaces();
-    const wsA = workspaces.find((one) => one.kind !== 'personal');
-    const wsB = workspaces.find((one) => one.kind === 'personal');
-    if (!wsA || !wsB) throw new Error('expected two workspaces in seed');
+    const { made, wsA, wsB } = await twoSpaces();
 
     history.replaceState(null, '', `/w/${wsA.id}`);
-    const router = new Router('');
-    const stopRouter = router.listen();
-    const stopFollow = mountFollowAddress(router, made.workspace);
-    try {
-      flushSync();
-      expect(made.workspace.info?.id).toBe(wsA.id);
+    const router = listening();
+    undo.push(mountFollowAddress(router, made.workspace));
+    flushSync();
+    expect(made.workspace.info?.id).toBe(wsA.id);
 
-      // Move to /today from wsA: stamps wsA without adding extra entries.
-      const beforeToday = history.length;
-      router.go({ todayHub: true });
-      flushSync();
-      expect(history.length).toBe(beforeToday + 1);
+    // Move to /today from wsA: stamps wsA without adding extra entries.
+    const beforeToday = history.length;
+    router.go({ todayHub: true });
+    flushSync();
+    expect(history.length).toBe(beforeToday + 1);
+    expect(location.pathname).toBe('/today');
+    expect(stamped()?.fvociWorkspaceId).toBe(wsA.id);
+
+    // Cross-workspace jump into wsB.
+    router.go({ workspaceId: wsB.id });
+    flushSync();
+    await waitFor(() => {
+      expect(made.workspace.info?.id).toBe(wsB.id);
+    });
+
+    // Back to /today restores wsA.
+    await stepHistory('back');
+    flushSync();
+    await waitFor(() => {
       expect(location.pathname).toBe('/today');
-      expect((history.state as Record<string, unknown> | null)?.fvociWorkspaceId).toBe(wsA.id);
+      expect(made.workspace.info?.id).toBe(wsA.id);
+    });
 
-      // Cross-workspace jump into wsB.
-      router.go({ workspaceId: wsB.id });
-      flushSync();
-      await waitFor(() => {
-        expect(made.workspace.info?.id).toBe(wsB.id);
-      });
+    // Same contract for /me/time.
+    router.go({ meTime: true });
+    flushSync();
+    expect(stamped()?.fvociWorkspaceId).toBe(wsA.id);
+    router.go({ workspaceId: wsB.id });
+    flushSync();
+    await waitFor(() => {
+      expect(made.workspace.info?.id).toBe(wsB.id);
+    });
 
-      // Back to /today restores wsA.
-      await stepHistory('back');
-      flushSync();
-      await waitFor(() => {
-        expect(location.pathname).toBe('/today');
-        expect(made.workspace.info?.id).toBe(wsA.id);
-      });
-
-      // Same contract for /me/time.
-      router.go({ meTime: true });
-      flushSync();
-      expect((history.state as Record<string, unknown> | null)?.fvociWorkspaceId).toBe(wsA.id);
-      router.go({ workspaceId: wsB.id });
-      flushSync();
-      await waitFor(() => {
-        expect(made.workspace.info?.id).toBe(wsB.id);
-      });
-
-      await stepHistory('back');
-      flushSync();
-      await waitFor(() => {
-        expect(location.pathname).toBe('/me/time');
-        expect(made.workspace.info?.id).toBe(wsA.id);
-      });
-    } finally {
-      stopFollow();
-      stopRouter();
-    }
+    await stepHistory('back');
+    flushSync();
+    await waitFor(() => {
+      expect(location.pathname).toBe('/me/time');
+      expect(made.workspace.info?.id).toBe(wsA.id);
+    });
   });
 
   it('stamps an open workspace via replaceState on direct /today visit without growing history', async () => {
@@ -111,23 +136,14 @@ describe('non-workspace routes (/today, /me/time) workspace context restoration'
     history.replaceState(null, '', '/today');
     const before = history.length;
     const router = new Router('');
-    const stopFollow = mountFollowAddress(router, made.workspace);
-    try {
-      flushSync();
-      expect(history.length).toBe(before);
-      expect((history.state as Record<string, unknown> | null)?.fvociWorkspaceId).toBe(activeId);
-    } finally {
-      stopFollow();
-    }
+    undo.push(mountFollowAddress(router, made.workspace));
+    flushSync();
+    expect(history.length).toBe(before);
+    expect(stamped()?.fvociWorkspaceId).toBe(activeId);
   });
 
   it('refuses to restore locked, foreign-account, or signed-out workspace context on /today', async () => {
-    const made = setup();
-    await made.workspace.load();
-    const workspaces = await made.backend.workspaces();
-    const wsA = workspaces.find((one) => one.kind !== 'personal');
-    const wsB = workspaces.find((one) => one.kind === 'personal');
-    if (!wsA || !wsB) throw new Error('expected two workspaces in seed');
+    const { made, wsA, wsB } = await twoSpaces();
 
     await made.workspace.enter(wsB.id);
     const enterSpy = vi.spyOn(made.workspace, 'enter');
@@ -136,67 +152,46 @@ describe('non-workspace routes (/today, /me/time) workspace context restoration'
     made.workspace.workspaces = made.workspace.workspaces.map((one): WorkspaceInfo =>
       one.id === wsA.id ? { ...one, ssoRequired: true } : one,
     );
-    history.replaceState(
-      { fvociWorkspaceId: wsA.id, fvociWorkspaceUserId: made.workspace.me?.id },
+    history.replaceState(stampOf(wsA.id, made.workspace.me?.id), '', '/today');
+    const router = listening();
+    undo.push(mountFollowAddress(router, made.workspace));
+    flushSync();
+    expect(enterSpy).not.toHaveBeenCalledWith(wsA.id, expect.anything());
+    expect(made.workspace.info?.id).toBe(wsB.id);
+
+    // 2. Unlock wsA, but stamp a different user's ID in history.state: must never restore.
+    made.workspace.workspaces = made.workspace.workspaces.map((one): WorkspaceInfo =>
+      one.id === wsA.id ? { ...one, ssoRequired: false } : one,
+    );
+    history.pushState(
+      { fvociWorkspaceId: wsA.id, fvociWorkspaceUserId: 'another-account' },
       '',
       '/today',
     );
-    const router = new Router('');
-    const stopRouter = router.listen();
-    const stopFollow = mountFollowAddress(router, made.workspace);
-    try {
-      flushSync();
-      expect(enterSpy).not.toHaveBeenCalledWith(wsA.id, expect.anything());
-      expect(made.workspace.info?.id).toBe(wsB.id);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    flushSync();
+    expect(enterSpy).not.toHaveBeenCalledWith(wsA.id, expect.anything());
+    expect(made.workspace.info?.id).toBe(wsB.id);
 
-      // 2. Unlock wsA, but stamp a different user's ID in history.state: must never restore.
-      made.workspace.workspaces = made.workspace.workspaces.map((one): WorkspaceInfo =>
-        one.id === wsA.id ? { ...one, ssoRequired: false } : one,
-      );
-      history.pushState(
-        { fvociWorkspaceId: wsA.id, fvociWorkspaceUserId: 'another-account' },
-        '',
-        '/today',
-      );
-      window.dispatchEvent(new PopStateEvent('popstate'));
-      flushSync();
-      expect(enterSpy).not.toHaveBeenCalledWith(wsA.id, expect.anything());
-      expect(made.workspace.info?.id).toBe(wsB.id);
+    // 3. Unowned stamp (missing fvociWorkspaceUserId) is treated as foreign and re-stamped with active workspace.
+    history.pushState({ fvociWorkspaceId: wsA.id }, '', '/today');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    flushSync();
+    expect(enterSpy).not.toHaveBeenCalledWith(wsA.id, expect.anything());
+    expect(made.workspace.info?.id).toBe(wsB.id);
+    expect(stamped()?.fvociWorkspaceId).toBe(wsB.id);
+    expect(stamped()?.fvociWorkspaceUserId).toBe(made.workspace.me?.id);
 
-      // 3. Unowned stamp (missing fvociWorkspaceUserId) is treated as foreign and re-stamped with active workspace.
-      history.pushState({ fvociWorkspaceId: wsA.id }, '', '/today');
-      window.dispatchEvent(new PopStateEvent('popstate'));
-      flushSync();
-      expect(enterSpy).not.toHaveBeenCalledWith(wsA.id, expect.anything());
-      expect(made.workspace.info?.id).toBe(wsB.id);
-      expect((history.state as Record<string, unknown> | null)?.fvociWorkspaceId).toBe(wsB.id);
-      expect((history.state as Record<string, unknown> | null)?.fvociWorkspaceUserId).toBe(
-        made.workspace.me?.id,
-      );
-
-      // 4. Signed out: must never restore.
-      made.workspace.status = 'signedOut';
-      history.pushState(
-        { fvociWorkspaceId: wsA.id, fvociWorkspaceUserId: made.workspace.me?.id },
-        '',
-        '/today',
-      );
-      window.dispatchEvent(new PopStateEvent('popstate'));
-      flushSync();
-      expect(enterSpy).not.toHaveBeenCalledWith(wsA.id, expect.anything());
-    } finally {
-      stopFollow();
-      stopRouter();
-    }
+    // 4. Signed out: must never restore.
+    made.workspace.status = 'signedOut';
+    history.pushState(stampOf(wsA.id, made.workspace.me?.id), '', '/today');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    flushSync();
+    expect(enterSpy).not.toHaveBeenCalledWith(wsA.id, expect.anything());
   });
 
   it('bounds retries to once per server list revision on missing workspace and falls back to another open workspace (P1 / MF-1)', async () => {
-    const made = setup();
-    await made.workspace.load();
-    const workspaces = await made.backend.workspaces();
-    const wsA = workspaces.find((one) => one.kind !== 'personal');
-    const wsB = workspaces.find((one) => one.kind === 'personal');
-    if (!wsA || !wsB) throw new Error('expected two workspaces in seed');
+    const { made, wsA, wsB } = await twoSpaces();
 
     // Make firstChoice() return wsA (the failing target) to prove fallback picks wsB, not firstChoice().
     vi.spyOn(made.workspace, 'firstChoice').mockReturnValue(wsA.id);
@@ -218,40 +213,26 @@ describe('non-workspace routes (/today, /me/time) workspace context restoration'
     await made.workspace.enter(wsB.id);
     const enterSpy = vi.spyOn(made.workspace, 'enter');
 
-    history.replaceState(
-      { fvociWorkspaceId: wsA.id, fvociWorkspaceUserId: made.workspace.me?.id },
-      '',
-      '/today',
-    );
-    const router = new Router('');
-    const stopRouter = router.listen();
-    const stopFollow = mountFollowAddress(router, made.workspace);
-    try {
-      flushSync();
-      await waitFor(() => {
-        expect(made.workspace.info?.id).toBe(wsB.id);
-        expect(made.workspace.entered).toBe('ready');
-      });
-      // Give microtasks a turn to prove the effect does NOT loop back into wsA.
-      await new Promise((resolve) => setTimeout(resolve, 30));
-
-      const wsACalls = enterSpy.mock.calls.filter(([id]) => id === wsA.id);
-      expect(wsACalls.length).toBeLessThanOrEqual(2);
+    history.replaceState(stampOf(wsA.id, made.workspace.me?.id), '', '/today');
+    const router = listening();
+    undo.push(mountFollowAddress(router, made.workspace));
+    flushSync();
+    await waitFor(() => {
       expect(made.workspace.info?.id).toBe(wsB.id);
-    } finally {
-      stopFollow();
-      stopRouter();
-    }
+      expect(made.workspace.entered).toBe('ready');
+    });
+    // Give microtasks a turn to prove the effect does NOT loop back into wsA.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const wsACalls = enterSpy.mock.calls.filter(([id]) => id === wsA.id);
+    expect(wsACalls.length).toBeLessThanOrEqual(2);
+    expect(made.workspace.info?.id).toBe(wsB.id);
   });
 
   it('enters only the stamped workspace on /today reload without entering firstChoice() first (P5 / SF-3)', async () => {
-    const first = setup();
-    await first.workspace.load();
-    const workspaces = await first.backend.workspaces();
-    const wsA = workspaces.find((one) => one.kind !== 'personal');
-    const wsB = workspaces.find((one) => one.kind === 'personal');
+    const { made: first, wsA, wsB } = await twoSpaces();
     const meId = first.workspace.me?.id;
-    if (!wsA || !wsB || !meId) throw new Error('expected two workspaces and user');
+    if (!meId) throw new Error('expected a signed-in user');
 
     // Simulate a fresh page reload on /today stamped with wsB while firstChoice() would pick wsA.
     const reloaded = setup();
@@ -263,58 +244,35 @@ describe('non-workspace routes (/today, /me/time) workspace context restoration'
       return origUsers(workspaceId);
     });
 
-    history.replaceState({ fvociWorkspaceId: wsB.id, fvociWorkspaceUserId: meId }, '', '/today');
+    history.replaceState(stampOf(wsB.id, meId), '', '/today');
     const router = new Router('');
-    const stopFollow = mountFollowAddress(router, reloaded.workspace);
-    try {
-      await reloaded.workspace.load(workspaceIdOf(router.route), undefined, () =>
-        restorableWorkspace(router, reloaded.workspace),
-      );
-      flushSync();
-      expect(reloaded.workspace.info?.id).toBe(wsB.id);
-      expect(enteredSpaces).toEqual([wsB.id]);
-    } finally {
-      stopFollow();
-    }
+    undo.push(mountFollowAddress(router, reloaded.workspace));
+    await reloaded.workspace.load(workspaceIdOf(router.route), undefined, () =>
+      restorableWorkspace(router, reloaded.workspace),
+    );
+    flushSync();
+    expect(reloaded.workspace.info?.id).toBe(wsB.id);
+    expect(enteredSpaces).toEqual([wsB.id]);
   });
 
   it('restores workspace A on Back between two /today entries with different workspace contexts', async () => {
-    const made = setup();
-    await made.workspace.load();
-    const workspaces = await made.backend.workspaces();
-    const wsA = workspaces.find((one) => one.kind !== 'personal');
-    const wsB = workspaces.find((one) => one.kind === 'personal');
-    if (!wsA || !wsB) throw new Error('expected two workspaces in seed');
+    const { made, wsA, wsB } = await twoSpaces();
 
-    history.replaceState(
-      { fvociWorkspaceId: wsA.id, fvociWorkspaceUserId: made.workspace.me?.id },
-      '',
-      '/today',
-    );
-    history.pushState(
-      { fvociWorkspaceId: wsB.id, fvociWorkspaceUserId: made.workspace.me?.id },
-      '',
-      '/today',
-    );
-    const router = new Router('');
-    const stopRouter = router.listen();
-    const stopFollow = mountFollowAddress(router, made.workspace);
-    try {
-      flushSync();
-      await waitFor(() => {
-        expect(made.workspace.info?.id).toBe(wsB.id);
-      });
+    history.replaceState(stampOf(wsA.id, made.workspace.me?.id), '', '/today');
+    history.pushState(stampOf(wsB.id, made.workspace.me?.id), '', '/today');
+    const router = listening();
+    undo.push(mountFollowAddress(router, made.workspace));
+    flushSync();
+    await waitFor(() => {
+      expect(made.workspace.info?.id).toBe(wsB.id);
+    });
 
-      await stepHistory('back');
-      flushSync();
-      await waitFor(() => {
-        expect(location.pathname).toBe('/today');
-        expect(made.workspace.info?.id).toBe(wsA.id);
-      });
-    } finally {
-      stopFollow();
-      stopRouter();
-    }
+    await stepHistory('back');
+    flushSync();
+    await waitFor(() => {
+      expect(location.pathname).toBe('/today');
+      expect(made.workspace.info?.id).toBe(wsA.id);
+    });
   });
 });
 
@@ -333,66 +291,56 @@ describe('BoardPage view search history preservation', () => {
     if (!view2) throw new Error('expected second view');
 
     history.replaceState(null, '', `/w/${wsId}/boards/${board.boardId}/${view1.id}`);
-    const router = new Router('');
-    const stopRouter = router.listen();
+    const router = listening();
     const rendered = render(BoardPage, { workspace, router });
-    try {
-      await screen.findByTestId('board-page');
-      const searchToggle = screen.getByTestId('view-header').querySelector('[data-tool="search"]');
-      if (!(searchToggle instanceof HTMLElement)) throw new Error('missing search toggle');
-      await fireEvent.click(searchToggle);
-      const input = screen.getByTestId('view-search').querySelector('input');
-      if (!(input instanceof HTMLInputElement)) throw new Error('missing search input');
-      await fireEvent.input(input, { target: { value: 'Alpha' } });
-      expect(input.value).toBe('Alpha');
-      expect(router.boardSearch).toBe('Alpha');
-      expect(router.boardSearchUser).toBe(workspace.me?.id);
+    await screen.findByTestId('board-page');
+    const searchToggle = screen.getByTestId('view-header').querySelector('[data-tool="search"]');
+    if (!(searchToggle instanceof HTMLElement)) throw new Error('missing search toggle');
+    await fireEvent.click(searchToggle);
+    const input = screen.getByTestId('view-search').querySelector('input');
+    if (!(input instanceof HTMLInputElement)) throw new Error('missing search input');
+    await fireEvent.input(input, { target: { value: 'Alpha' } });
+    expect(input.value).toBe('Alpha');
+    expect(router.boardSearch).toBe('Alpha');
+    expect(router.boardSearchUser).toBe(workspace.me?.id);
 
-      // Navigate away to another route (flushes coalesced search onto board entry), unmount, then Back.
-      router.go({ todayHub: true });
-      await waitFor(() => {
-        expect(location.pathname).toBe('/today');
-      });
-      rendered.unmount();
+    // Navigate away to another route (flushes coalesced search onto board entry), unmount, then Back.
+    router.go({ todayHub: true });
+    await waitFor(() => {
+      expect(location.pathname).toBe('/today');
+    });
+    rendered.unmount();
 
-      await stepHistory('back');
-      expect(router.route).toEqual({
-        kind: 'board',
-        workspaceId: wsId,
-        boardId: board.boardId,
-        viewId: view1.id,
-      });
-      expect(router.boardSearch).toBe('Alpha');
-      expect((history.state as Record<string, unknown> | null)?.fvociBoardSearch).toBe('Alpha');
-      expect((history.state as Record<string, unknown> | null)?.fvociBoardSearchUser).toBe(
-        workspace.me?.id,
-      );
+    await stepHistory('back');
+    expect(router.route).toEqual({
+      kind: 'board',
+      workspaceId: wsId,
+      boardId: board.boardId,
+      viewId: view1.id,
+    });
+    expect(router.boardSearch).toBe('Alpha');
+    expect(stamped()?.fvociBoardSearch).toBe('Alpha');
+    expect(stamped()?.fvociBoardSearchUser).toBe(workspace.me?.id);
 
-      const remounted = render(BoardPage, { workspace, router });
-      try {
-        await screen.findByTestId('board-page');
-        const restored = screen.getByTestId('view-search').querySelector('input');
-        expect(restored).toHaveValue('Alpha');
+    const remounted = render(BoardPage, { workspace, router });
+    await screen.findByTestId('board-page');
+    const restored = screen.getByTestId('view-search').querySelector('input');
+    expect(restored).toHaveValue('Alpha');
 
-        // Switching to another view clears the search query.
-        router.openView(view2.id);
-        await waitFor(() => {
-          expect(router.boardSearch).toBe('');
-          expect(location.pathname).toBe(`/w/${wsId}/boards/${board.boardId}/${view2.id}`);
-        });
-        expect(screen.getByTestId('view-search').querySelector('input')).toHaveValue('');
+    // Switching to another view clears the search query.
+    router.openView(view2.id);
+    await waitFor(() => {
+      expect(router.boardSearch).toBe('');
+      expect(location.pathname).toBe(`/w/${wsId}/boards/${board.boardId}/${view2.id}`);
+    });
+    expect(screen.getByTestId('view-search').querySelector('input')).toHaveValue('');
 
-        // Going Back to view 1 restores its search query again.
-        await stepHistory('back');
-        await waitFor(() => {
-          expect(screen.getByTestId('view-search').querySelector('input')).toHaveValue('Alpha');
-        });
-      } finally {
-        remounted.unmount();
-      }
-    } finally {
-      stopRouter();
-    }
+    // Going Back to view 1 restores its search query again.
+    await stepHistory('back');
+    await waitFor(() => {
+      expect(screen.getByTestId('view-search').querySelector('input')).toHaveValue('Alpha');
+    });
+    remounted.unmount();
   });
 
   it('does not leak Account A board search to Account B or honor unowned search stamps (P4 / SF-2)', async () => {
@@ -409,30 +357,25 @@ describe('BoardPage view search history preservation', () => {
       '',
       `/w/${wsId}/boards/${board.boardId}/${view1.id}`,
     );
-    const router = new Router('');
-    const stopRouter = router.listen();
+    const router = listening();
     const rendered = render(BoardPage, { workspace, router });
-    try {
-      await screen.findByTestId('board-page');
-      // Search bar stays hidden and empty for Account B even though history.state carries Account A's query.
-      const searchBox = screen.getByTestId('view-search');
-      expect(searchBox).toHaveClass('hidden');
-      expect(searchBox.querySelector('input')).toHaveValue('');
+    await screen.findByTestId('board-page');
+    // Search bar stays hidden and empty for Account B even though history.state carries Account A's query.
+    const searchBox = screen.getByTestId('view-search');
+    expect(searchBox).toHaveClass('hidden');
+    expect(searchBox.querySelector('input')).toHaveValue('');
 
-      // Unowned board search stamp (missing fvociBoardSearchUser) is also rejected on authenticated boards.
-      history.pushState(
-        { fvociBoardSearch: 'Legacy-Unowned' },
-        '',
-        `/w/${wsId}/boards/${board.boardId}/${view1.id}`,
-      );
-      window.dispatchEvent(new PopStateEvent('popstate'));
-      await tick();
-      expect(screen.getByTestId('view-search')).toHaveClass('hidden');
-      expect(screen.getByTestId('view-search').querySelector('input')).toHaveValue('');
-    } finally {
-      rendered.unmount();
-      stopRouter();
-    }
+    // Unowned board search stamp (missing fvociBoardSearchUser) is also rejected on authenticated boards.
+    history.pushState(
+      { fvociBoardSearch: 'Legacy-Unowned' },
+      '',
+      `/w/${wsId}/boards/${board.boardId}/${view1.id}`,
+    );
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await tick();
+    expect(screen.getByTestId('view-search')).toHaveClass('hidden');
+    expect(screen.getByTestId('view-search').querySelector('input')).toHaveValue('');
+    rendered.unmount();
   });
 });
 
@@ -450,101 +393,78 @@ describe('DiaryPage past-year expansion preservation across Back', () => {
     await made.workspace.enter(ownWs.id);
 
     history.replaceState(null, '', `/w/${ownWs.id}/diaries/${diary.id}/06-15`);
-    const router = new Router('');
-    const stopRouter = router.listen();
+    const router = listening();
     const rendered = render(DiaryPage, { workspace: made.workspace, router });
-    try {
-      await screen.findByTestId('diary-page');
-      const earlierButton = await screen.findByTestId('diary-earlier');
-      const beforeOpenPast = history.length;
-      await fireEvent.click(earlierButton);
+    await screen.findByTestId('diary-page');
+    const earlierButton = await screen.findByTestId('diary-earlier');
+    const beforeOpenPast = history.length;
+    await fireEvent.click(earlierButton);
 
-      const pastCell = document.querySelector<HTMLElement>(
-        '[data-testid="diary-year"][data-date="2025-06-15"]',
-      );
-      if (!pastCell) throw new Error('expected 2025-06-15 cell');
-      const blankBtn = pastCell.querySelector<HTMLElement>('[data-testid="entry-blank"]');
-      if (!blankBtn) throw new Error('expected blank button for 2025-06-15');
-      await fireEvent.click(blankBtn);
+    const pastCell = yearCell('2025-06-15');
+    if (!pastCell) throw new Error('expected 2025-06-15 cell');
+    const blankBtn = pastCell.querySelector<HTMLElement>('[data-testid="entry-blank"]');
+    if (!blankBtn) throw new Error('expected blank button for 2025-06-15');
+    await fireEvent.click(blankBtn);
 
-      await waitFor(() => {
-        expect(pastCell).toHaveAttribute('data-open', '');
-      });
-      // Inline open keeps URL clean (no ?year=2025) and records state via replaceState only.
-      expect(history.length).toBe(beforeOpenPast);
-      expect(location.search).toBe('');
-      expect((history.state as Record<string, unknown> | null)?.fvociDiaryOpenYear).toBe('2025');
-      expect((history.state as Record<string, unknown> | null)?.fvociDiaryReach).toBe(2025);
+    await waitFor(() => {
+      expect(pastCell).toHaveAttribute('data-open', '');
+    });
+    // Inline open keeps URL clean (no ?year=2025) and records state via replaceState only.
+    expect(history.length).toBe(beforeOpenPast);
+    expect(location.search).toBe('');
+    expect(stamped()?.fvociDiaryOpenYear).toBe('2025');
+    expect(stamped()?.fvociDiaryReach).toBe(2025);
 
-      // Navigating to another day resets local reach (2025 does NOT leak onto 06-16).
-      router.openDay('06-16');
-      await waitFor(() => {
-        expect(location.pathname).toBe(`/w/${ownWs.id}/diaries/${diary.id}/06-16`);
-      });
-      expect(
-        document.querySelector('[data-testid="diary-year"][data-date="2025-06-16"]'),
-      ).toBeNull();
-      // Clicking this year's cell (>= made) must not persist fvociDiaryReach or fvociDiaryOpenYear.
-      expect((history.state as Record<string, unknown> | null)?.fvociDiaryReach).toBeUndefined();
-      expect((history.state as Record<string, unknown> | null)?.fvociDiaryOpenYear).toBeUndefined();
+    // Navigating to another day resets local reach (2025 does NOT leak onto 06-16).
+    router.openDay('06-16');
+    await waitFor(() => {
+      expect(location.pathname).toBe(`/w/${ownWs.id}/diaries/${diary.id}/06-16`);
+    });
+    expect(yearCell('2025-06-16')).toBeNull();
+    // Clicking this year's cell (>= made) must not persist fvociDiaryReach or fvociDiaryOpenYear.
+    expect(stamped()?.fvociDiaryReach).toBeUndefined();
+    expect(stamped()?.fvociDiaryOpenYear).toBeUndefined();
 
-      // Going Back to 06-15 restores 2025-06-15 open from history.state.
-      await stepHistory('back');
-      await waitFor(() => {
-        const backPast = document.querySelector<HTMLElement>(
-          '[data-testid="diary-year"][data-date="2025-06-15"]',
-        );
-        expect(backPast).not.toBeNull();
-        expect(backPast).toHaveAttribute('data-open', '');
-      });
+    // Going Back to 06-15 restores 2025-06-15 open from history.state.
+    await stepHistory('back');
+    await waitFor(() => {
+      const backPast = yearCell('2025-06-15');
+      expect(backPast).not.toBeNull();
+      expect(backPast).toHaveAttribute('data-open', '');
+    });
 
-      // Leave the diary completely (unmounting DiaryPage) and return via Back.
-      router.go({ todayHub: true });
-      await waitFor(() => {
-        expect(location.pathname).toBe('/today');
-      });
-      rendered.unmount();
+    // Leave the diary completely (unmounting DiaryPage) and return via Back.
+    router.go({ todayHub: true });
+    await waitFor(() => {
+      expect(location.pathname).toBe('/today');
+    });
+    rendered.unmount();
 
-      await stepHistory('back');
-      expect(location.pathname).toBe(`/w/${ownWs.id}/diaries/${diary.id}/06-15`);
-      expect(location.search).toBe('');
+    await stepHistory('back');
+    expect(location.pathname).toBe(`/w/${ownWs.id}/diaries/${diary.id}/06-15`);
+    expect(location.search).toBe('');
 
-      const remounted = render(DiaryPage, { workspace: made.workspace, router });
-      try {
-        await screen.findByTestId('diary-page');
-        await waitFor(() => {
-          const restoredPast = document.querySelector<HTMLElement>(
-            '[data-testid="diary-year"][data-date="2025-06-15"]',
-          );
-          expect(restoredPast).not.toBeNull();
-          expect(restoredPast).toHaveAttribute('data-open', '');
-        });
-      } finally {
-        remounted.unmount();
-      }
+    const remounted = render(DiaryPage, { workspace: made.workspace, router });
+    await screen.findByTestId('diary-page');
+    await waitFor(() => {
+      const restoredPast = yearCell('2025-06-15');
+      expect(restoredPast).not.toBeNull();
+      expect(restoredPast).toHaveAttribute('data-open', '');
+    });
+    remounted.unmount();
 
-      // Simulating a browser reload (new Router over the same stamped history.state) opens today on top.
-      const reloadedRouter = new Router('');
-      const reloadedView = render(DiaryPage, { workspace: made.workspace, router: reloadedRouter });
-      try {
-        await screen.findByTestId('diary-page');
-        await waitFor(() => {
-          const todayCell = document.querySelector<HTMLElement>(
-            '[data-testid="diary-year"][data-date="2026-06-15"]',
-          );
-          expect(todayCell).not.toBeNull();
-          expect(todayCell).toHaveAttribute('data-open', '');
-        });
-        const pastAfterReload = document.querySelector<HTMLElement>(
-          '[data-testid="diary-year"][data-date="2025-06-15"]',
-        );
-        expect(pastAfterReload).not.toHaveAttribute('data-open');
-      } finally {
-        reloadedView.unmount();
-      }
-    } finally {
-      stopRouter();
-    }
+    // Simulating a browser reload (new Router over the same stamped history.state) opens today on top.
+    const reloadedRouter = new Router('');
+    const reloadedView = render(DiaryPage, { workspace: made.workspace, router: reloadedRouter });
+    await screen.findByTestId('diary-page');
+    await waitFor(() => {
+      const todayCell = yearCell('2026-06-15');
+      expect(todayCell).not.toBeNull();
+      expect(todayCell).toHaveAttribute('data-open', '');
+    });
+    const pastAfterReload = yearCell('2025-06-15');
+    expect(pastAfterReload).not.toHaveAttribute('data-open');
+    reloadedView.unmount();
   });
 });
 
@@ -561,41 +481,36 @@ describe('WikiPage and CoursePage Back/Forward context integrity', () => {
     const page2 = await made.backend.wiki.createPage(wiki.id, { title: 'Page Two' });
 
     history.replaceState(null, '', `/w/${wsId}/wikis/${wiki.id}/${page1.id}`);
-    const router = new Router('');
-    const stopRouter = router.listen();
+    const router = listening();
     const view = render(WikiPage, { workspace: made.workspace, router });
-    try {
-      await waitFor(() => {
-        expect(screen.getByTestId('page-menu')).toBeInTheDocument();
-      });
-      await fireEvent.click(screen.getByTestId('page-menu'));
-      const versionsAction = await screen.findByRole('menuitem', { name: /version/iu });
-      await fireEvent.click(versionsAction);
-      expect(await screen.findByTestId('body-versions')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('page-menu')).toBeInTheDocument();
+    });
+    await fireEvent.click(screen.getByTestId('page-menu'));
+    const versionsAction = await screen.findByRole('menuitem', { name: /version/iu });
+    await fireEvent.click(versionsAction);
+    expect(await screen.findByTestId('body-versions')).toBeInTheDocument();
 
-      // Navigating to page 2 while versions was open closes it and clears its state.
-      router.openPage(page2.id);
-      await waitFor(() => {
-        expect(screen.queryByTestId('body-versions')).toBeNull();
-        expect(location.pathname).toBe(`/w/${wsId}/wikis/${wiki.id}/${page2.id}`);
-      });
-
-      // Returning via Back to page 1 must NOT spontaneously reopen BodyVersions.
-      await stepHistory('back');
-      await tick();
-      await waitFor(() => {
-        expect(router.route).toEqual({
-          kind: 'wiki',
-          workspaceId: wsId,
-          wikiId: wiki.id,
-          pageId: page1.id,
-        });
-      });
+    // Navigating to page 2 while versions was open closes it and clears its state.
+    router.openPage(page2.id);
+    await waitFor(() => {
       expect(screen.queryByTestId('body-versions')).toBeNull();
-    } finally {
-      view.unmount();
-      stopRouter();
-    }
+      expect(location.pathname).toBe(`/w/${wsId}/wikis/${wiki.id}/${page2.id}`);
+    });
+
+    // Returning via Back to page 1 must NOT spontaneously reopen BodyVersions.
+    await stepHistory('back');
+    await tick();
+    await waitFor(() => {
+      expect(router.route).toEqual({
+        kind: 'wiki',
+        workspaceId: wsId,
+        wikiId: wiki.id,
+        pageId: page1.id,
+      });
+    });
+    expect(screen.queryByTestId('body-versions')).toBeNull();
+    view.unmount();
   });
 
   it('preserves course unit and tab (units -> meetings -> exams) across Back/Forward', async () => {
@@ -614,44 +529,39 @@ describe('WikiPage and CoursePage Back/Forward context integrity', () => {
     });
 
     history.replaceState(null, '', `/w/${wsId}/courses/${course.id}/${u1.id}`);
-    const router = new Router('');
-    const stopRouter = router.listen();
+    const router = listening();
     const view = render(CoursePage, { workspace: made.workspace, router });
-    try {
-      await screen.findByTestId('course-screen');
-      router.openUnit(u2.id);
-      await waitFor(() => {
-        expect(screen.getByTestId('unit-body')).toHaveTextContent('BFS and DFS');
-      });
+    await screen.findByTestId('course-screen');
+    router.openUnit(u2.id);
+    await waitFor(() => {
+      expect(screen.getByTestId('unit-body')).toHaveTextContent('BFS and DFS');
+    });
 
-      router.openCourseTab('meetings');
-      await waitFor(() => {
-        expect(screen.getByTestId('course-tab-meetings')).toHaveAttribute('aria-selected', 'true');
-      });
-      router.openCourseTab('exams');
-      await waitFor(() => {
-        expect(screen.getByTestId('course-tab-exams')).toHaveAttribute('aria-selected', 'true');
-      });
+    router.openCourseTab('meetings');
+    await waitFor(() => {
+      expect(screen.getByTestId('course-tab-meetings')).toHaveAttribute('aria-selected', 'true');
+    });
+    router.openCourseTab('exams');
+    await waitFor(() => {
+      expect(screen.getByTestId('course-tab-exams')).toHaveAttribute('aria-selected', 'true');
+    });
 
-      await stepHistory('back');
-      await waitFor(() => {
-        expect(screen.getByTestId('course-tab-meetings')).toHaveAttribute('aria-selected', 'true');
-      });
+    await stepHistory('back');
+    await waitFor(() => {
+      expect(screen.getByTestId('course-tab-meetings')).toHaveAttribute('aria-selected', 'true');
+    });
 
-      await stepHistory('back');
-      await waitFor(() => {
-        expect(screen.getByTestId('unit-body')).toHaveTextContent('BFS and DFS');
-      });
-      expect(router.route).toMatchObject({ kind: 'course', unitId: u2.id });
+    await stepHistory('back');
+    await waitFor(() => {
+      expect(screen.getByTestId('unit-body')).toHaveTextContent('BFS and DFS');
+    });
+    expect(router.route).toMatchObject({ kind: 'course', unitId: u2.id });
 
-      await stepHistory('forward');
-      await waitFor(() => {
-        expect(screen.getByTestId('course-tab-meetings')).toHaveAttribute('aria-selected', 'true');
-      });
-    } finally {
-      view.unmount();
-      stopRouter();
-    }
+    await stepHistory('forward');
+    await waitFor(() => {
+      expect(screen.getByTestId('course-tab-meetings')).toHaveAttribute('aria-selected', 'true');
+    });
+    view.unmount();
   });
 
   it('resets and hides Course BodyVersions when switching from Units tab to Meetings tab and back (M13a/M13b)', async () => {
@@ -668,42 +578,37 @@ describe('WikiPage and CoursePage Back/Forward context integrity', () => {
     });
 
     history.replaceState(null, '', `/w/${wsId}/courses/${course.id}/${u1.id}`);
-    const router = new Router('');
-    const stopRouter = router.listen();
+    const router = listening();
     const view = render(CoursePage, { workspace: made.workspace, router });
-    try {
-      await waitFor(() => {
-        expect(screen.getByTestId('unit-menu')).toBeInTheDocument();
-      });
-      await fireEvent.click(screen.getByTestId('unit-menu'));
-      const versionsAction = await screen.findByRole('menuitem', { name: /version/iu });
-      await fireEvent.click(versionsAction);
-      expect(await screen.findByTestId('body-versions')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('unit-menu')).toBeInTheDocument();
+    });
+    await fireEvent.click(screen.getByTestId('unit-menu'));
+    const versionsAction = await screen.findByRole('menuitem', { name: /version/iu });
+    await fireEvent.click(versionsAction);
+    expect(await screen.findByTestId('body-versions')).toBeInTheDocument();
 
-      // Switching from Units to Meetings hides and resets BodyVersions.
-      router.openCourseTab('meetings');
-      await waitFor(() => {
-        expect(screen.getByTestId('course-tab-meetings')).toHaveAttribute('aria-selected', 'true');
-        expect(screen.queryByTestId('body-versions')).toBeNull();
-      });
-
-      // Returning to Units tab (via Back) must NOT resurrect BodyVersions.
-      await stepHistory('back');
-      await tick();
-      await waitFor(() => {
-        expect(router.route).toEqual({
-          kind: 'course',
-          workspaceId: wsId,
-          courseId: course.id,
-          unitId: u1.id,
-        });
-        expect(screen.getByTestId('unit-menu')).toBeInTheDocument();
-      });
+    // Switching from Units to Meetings hides and resets BodyVersions.
+    router.openCourseTab('meetings');
+    await waitFor(() => {
+      expect(screen.getByTestId('course-tab-meetings')).toHaveAttribute('aria-selected', 'true');
       expect(screen.queryByTestId('body-versions')).toBeNull();
-    } finally {
-      view.unmount();
-      stopRouter();
-    }
+    });
+
+    // Returning to Units tab (via Back) must NOT resurrect BodyVersions.
+    await stepHistory('back');
+    await tick();
+    await waitFor(() => {
+      expect(router.route).toEqual({
+        kind: 'course',
+        workspaceId: wsId,
+        courseId: course.id,
+        unitId: u1.id,
+      });
+      expect(screen.getByTestId('unit-menu')).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId('body-versions')).toBeNull();
+    view.unmount();
   });
 });
 
@@ -733,6 +638,9 @@ describe('CardDialog focus restoration when closing from a subcard', () => {
     parentEl.setAttribute('data-card', parentCard.id);
     parentEl.tabIndex = 0;
     document.body.append(parentEl);
+    undo.push(() => {
+      parentEl.remove();
+    });
 
     let activeCardId: string | undefined = parentCard.id;
     const view = render(CardDialog, {
@@ -744,27 +652,23 @@ describe('CardDialog focus restoration when closing from a subcard', () => {
         activeCardId = undefined;
       },
     });
-    try {
-      const dialog = await screen.findByTestId('card-dialog');
-      // Focus an inner control inside `{#key card}` that will be unmounted on card switch (M21).
-      const innerControl = await screen.findByTestId('card-close');
-      innerControl.focus();
-      expect(document.activeElement).toBe(innerControl);
+    const dialog = await screen.findByTestId('card-dialog');
+    // Focus an inner control inside `{#key card}` that will be unmounted on card switch (M21).
+    const innerControl = await screen.findByTestId('card-close');
+    innerControl.focus();
+    expect(document.activeElement).toBe(innerControl);
 
-      // Navigate inside the open dialog to the subcard: focus recovers to the dialog instead of body.
-      await view.rerender({ cardId: childCard.id });
-      await tick();
-      await waitFor(() => {
-        expect(document.activeElement).toBe(dialog);
-      });
+    // Navigate inside the open dialog to the subcard: focus recovers to the dialog instead of body.
+    await view.rerender({ cardId: childCard.id });
+    await tick();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(dialog);
+    });
 
-      await view.rerender({ cardId: undefined });
-      await waitFor(() => {
-        expect(document.activeElement).toBe(parentEl);
-      });
-    } finally {
-      view.unmount();
-      parentEl.remove();
-    }
+    await view.rerender({ cardId: undefined });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(parentEl);
+    });
+    view.unmount();
   });
 });

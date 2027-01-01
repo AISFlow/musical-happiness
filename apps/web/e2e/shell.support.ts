@@ -12,7 +12,6 @@ import { expect, type CDPSession, type JSHandle, type Locator, type Page } from 
 import type { MemoryBackend } from '../src/lib/state/memory/backend.ts';
 import type { Workspace } from '../src/lib/state/workspace.svelte.ts';
 
-import { SETTLED } from './address.ts';
 import { touchScreen } from './touch.support.ts';
 
 export type Stage = 'compact' | 'medium' | 'expanded';
@@ -44,72 +43,8 @@ export async function openFirstBoard(page: Page): Promise<void> {
   await page.goto('/');
 }
 
-/**
- * Does `open`, then waits until the page, idle, asks for nothing more. What the app puts off
- * until it is idle has begun by then (the card's dialog, the other fonts' rules), every style
- * sheet linked is read, and no font is on its way. Not for a page whose clock is paused: it is
- * never idle, and the wait fails.
- */
-export async function untilRead(page: Page, open: () => Promise<unknown>): Promise<void> {
-  const going = new Set<{ url: () => string }>();
-  const began = (request: { url: () => string }): void => void going.add(request);
-  const ended = (request: { url: () => string }): void => void going.delete(request);
-  page.on('request', began).on('requestfinished', ended).on('requestfailed', ended);
-  try {
-    await open();
-    // Idle, the page gives the test its turn after the app's own (asked first) and after a part
-    // that came asked for the next; with no such call a timer of 200 ms stands in, as in the app.
-    const still = async (): Promise<string[]> => {
-      await page.evaluate(async () => {
-        const idle = typeof requestIdleCallback === 'function' ? requestIdleCallback : undefined;
-        await new Promise((turn) => (idle ? idle(turn) : setTimeout(turn, 200)));
-      });
-      return [...going].map((request) => request.url());
-    };
-    await expect.poll(still, { message: 'still asked for', timeout: 15_000 }).toEqual([]);
-    await page.locator('link[rel="stylesheet"]').evaluateAll(async (links: HTMLLinkElement[]) => {
-      // A sheet that could not be had is a sheet with no rules, in both engines: not waited for.
-      const read = (link: HTMLLinkElement): unknown =>
-        link.sheet ?? new Promise((resolve) => (link.onload = link.onerror = resolve));
-      await Promise.all(links.map(read));
-      await document.fonts.ready;
-    });
-  } finally {
-    page.off('request', began).off('requestfinished', ended).off('requestfailed', ended);
-  }
-}
-
-/**
- * Lets what a page was set to show ask for what it shows: drawn twice over, it has, and a
- * request of the test's own made then is heard after any of those.
- */
-export async function heardOut(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    for (let frame = 0; frame < 2; frame += 1) await new Promise(requestAnimationFrame);
-    await fetch(location.href, { cache: 'no-store' });
-  });
-}
-
-/** Opens the app and waits for the board; fails on anything the page throws while it loads. */
-export async function openApp(page: Page, address = '/'): Promise<void> {
-  const errors: string[] = [];
-  const onPageError = (error: Error): void => {
-    errors.push(error.message);
-  };
-  page.on('pageerror', onPageError);
-  try {
-    await untilRead(page, async () => {
-      await page.goto(address);
-      // The whole app is read here for the first time: on a busy machine that takes its time.
-      await expect(page.getByTestId('board-page')).toBeVisible({ timeout: 20_000 });
-      // The address has settled on the first view of the board; then lazy chunks finish arriving.
-      await expect(page).toHaveURL(SETTLED);
-    });
-  } finally {
-    page.off('pageerror', onPageError);
-  }
-  expect(errors).toEqual([]);
-}
+/** Opening the app, and waiting for what a page reads: kept in `read.support.ts`. */
+export { heardOut, openApp, untilRead } from './read.support.ts';
 
 export async function stageOf(page: Page): Promise<Stage> {
   return (await shell(page).getAttribute('data-stage')) as Stage;

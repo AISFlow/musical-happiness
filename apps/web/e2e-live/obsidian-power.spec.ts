@@ -10,7 +10,9 @@
  * the reader may not see (their own diary's entry, a colleague's private
  * wiki) is shown, previewed and graphed as nothing.
  */
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page, type Request } from '@playwright/test';
+
+import { untilRead } from '../e2e/shell.support.ts';
 
 import {
   makeBoard,
@@ -419,12 +421,29 @@ test('what the reader may not see, their own diary’s entry or a colleague’s 
   await expect(body).not.toContainText('Their secret plan');
   const chips = body.locator('[data-reference]');
   await expect(chips).toHaveCount(2);
-  for (const chip of await chips.all()) {
-    await expect(chip).toHaveAttribute('data-state', 'unseen');
-    await chip.hover();
-    await page.waitForTimeout(600);
-    await expect(page.getByTestId('reference-preview')).toHaveCount(0);
+  // A preview opens once the pointer has rested a quarter of a second, by a timer of the
+  // page's: set from here on the test's clock, which is moved past it, the pointer come anew
+  // from off every reference. Its window and its reading are asked for when the timer has run
+  // out, not before, so that is waited for too. None opens, and the page asks for neither.
+  await page.clock.install();
+  const asked: string[] = [];
+  const noted = (request: Request): void =>
+    void asked.push(request.url(), request.postData() ?? '');
+  page.on('request', noted);
+  try {
+    for (const chip of await chips.all()) {
+      await expect(chip).toHaveAttribute('data-state', 'unseen');
+      await page.mouse.move(0, 0);
+      await untilRead(page, async () => {
+        await chip.hover();
+        await page.clock.runFor(600);
+      });
+      await expect(page.getByTestId('reference-preview')).toHaveCount(0);
+    }
+  } finally {
+    page.off('request', noted);
   }
+  expect(asked.filter((what) => [entry.id, secret.id].some((id) => what.includes(id)))).toEqual([]);
   // The local graph is the page alone, one link out and two: it says nothing links here.
   const graph = page.getByTestId('local-graph');
   for (const depth of ['1', '2']) {

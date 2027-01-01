@@ -9,6 +9,8 @@
  */
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 
+import type { DocNode } from '../src/lib/editor/schema-rules.ts';
+
 import {
   boardPath,
   makeBoard,
@@ -21,6 +23,13 @@ import {
 } from './support.ts';
 
 test.use({ locale: 'en-US' });
+
+/** The text under each mark of `node` and of what it holds, by the mark's name. */
+function marked(node: DocNode, found: Record<string, string> = {}): Record<string, string> {
+  for (const { type } of node.marks ?? []) found[type] = (found[type] ?? '') + (node.text ?? '');
+  for (const child of node.content ?? []) marked(child, found);
+  return found;
+}
 
 const paragraph = (text: string): object => ({
   type: 'doc',
@@ -118,7 +127,13 @@ async function setupWikiWithColleague(
     return p;
   };
 
-  return { api, board, owner, colleague, pageUrl, openPage };
+  /** What is under each mark of the page's body, in one reading of it as the server holds it. */
+  const stored = async (): Promise<Record<string, string>> => {
+    const read = (await (await api.get(`${pages}/${created.id}`)).json()) as Schemas['Page'];
+    return marked((read.body as DocNode | null) ?? { type: 'doc' });
+  };
+
+  return { api, board, owner, colleague, pageUrl, openPage, stored };
 }
 
 async function createBoardCard(
@@ -237,7 +252,7 @@ test('Suggest Edits mode: tracked inserts/deletes, popover Accept/Reject, bulk a
   baseURL,
 }) => {
   const base = baseURL ?? '';
-  const { api, owner, openPage } = await setupWikiWithColleague(
+  const { api, owner, openPage, stored } = await setupWikiWithColleague(
     browser,
     base,
     'ir-suggest',
@@ -275,12 +290,14 @@ test('Suggest Edits mode: tracked inserts/deletes, popover Accept/Reject, bulk a
   await expect(prose.locator('del[data-suggestion-delete]')).toHaveCount(1);
   await expect(prose.locator('ins[data-suggestion-insert]')).toHaveCount(1);
 
-  // Wait briefly for Yjs sync flush, reload, and verify tracked marks survived reload!
-  await page.waitForTimeout(800);
+  // The server holds both tracked changes in one reading of the page (the room's document,
+  // written to it), each on its own letter; a reload, which reads them from there, shows them.
+  const tracked = { suggestionDelete: 'd', suggestionInsert: '!' };
+  await expect.poll(stored, { timeout: 20_000 }).toEqual(tracked);
   await page.reload();
   await expect(page.getByTestId('page-body')).toHaveAttribute('data-editor', 'ready');
-  await expect(prose.locator('del[data-suggestion-delete]')).toHaveCount(1);
-  await expect(prose.locator('ins[data-suggestion-insert]')).toHaveCount(1);
+  await expect(prose.locator('del[data-suggestion-delete]')).toHaveText(tracked.suggestionDelete);
+  await expect(prose.locator('ins[data-suggestion-insert]')).toHaveText(tracked.suggestionInsert);
 
   // Switch to Suggestions tab and click Reject all -> reverts cleanly.
   await page.getByTestId('inline-review-tab-suggestions').click();
