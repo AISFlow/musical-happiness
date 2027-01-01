@@ -4,16 +4,16 @@
 
 use reqwest::StatusCode;
 
-use super::locks::{lock, shared, unlock};
-use super::moves::text_at;
-use super::mv;
-use crate::common::{Setup, TestServer};
+use super::locks::shared;
+use crate::common::Setup;
 use crate::dav_client::DavResp;
-use crate::dav_vault_helpers::{check, check_hdr, send_hdr};
+use crate::dav_vault_helpers::Mount;
 
 /// A `MOVE` of `src` to `dst`, which must be refused because of a lock on `locked`.
-async fn mv_past_lock(ts: &TestServer, src: &str, dst: &str, tok: &str, locked: &str) {
-    let refused = send_hdr(ts, "MOVE", src, tok, &[("destination", dst)], &[]).await;
+async fn mv_past_lock(dav: Mount<'_>, src: &str, dst: &str, locked: &str) {
+    let refused = dav
+        .send_hdr("MOVE", src, &[("destination", dst)], &[])
+        .await;
     assert_locked(&refused, &format!("MOVE {src} to {dst}"), locked);
 }
 
@@ -33,46 +33,46 @@ fn assert_locked(refused: &DavResp, request: &str, locked: &str) {
 async fn dav_vault_r3_folder_does_not_take_the_name_of_another_page() {
     let ts = Setup::native().start().await.init_basic().await;
     let (wiki, alice, bob) = shared(&ts, "wikis", "Shared").await;
+    let (alice, bob) = (Mount::new(&ts, &alice), Mount::new(&ts, &bob));
     let (guide, handbook) = (format!("{wiki}/Guide"), format!("{wiki}/Handbook"));
     let (sub, page) = (format!("{guide}/Sub.md"), format!("{handbook}.md"));
-    check(&ts, "MKCOL", &guide, &alice, &[], StatusCode::CREATED).await;
-    check(&ts, "PUT", &sub, &alice, b"sub\n", StatusCode::CREATED).await;
-    check(
-        &ts,
-        "PUT",
-        &page,
-        &alice,
-        b"handbook\n",
-        StatusCode::CREATED,
-    )
-    .await;
+    alice.check("MKCOL", &guide, &[], StatusCode::CREATED).await;
+    alice
+        .check("PUT", &sub, b"sub\n", StatusCode::CREATED)
+        .await;
+    alice
+        .check("PUT", &page, b"handbook\n", StatusCode::CREATED)
+        .await;
 
     // The lock of the note is looked at first, though nothing is locked at `Handbook/`.
-    let bobs = lock(&ts, &page, &bob).await;
-    mv_past_lock(&ts, &guide, &handbook, &alice, &page).await;
-    unlock(&ts, &page, &bob, &bobs).await;
+    let bobs = bob.lock(&page).await;
+    mv_past_lock(alice, &guide, &handbook, &page).await;
+    bob.unlock(&page, &bobs).await;
 
     // Without a lock the name is still the other page's, in any case of its letters.
     let handbook_in_capitals = format!("{wiki}/HANDBOOK");
     for taken in [&handbook, &handbook_in_capitals] {
-        mv(&ts, &guide, taken, &alice, StatusCode::CONFLICT).await;
+        alice.mv(&guide, taken, StatusCode::CONFLICT).await;
     }
-    assert!(text_at(&ts, &page, &alice).await.contains("handbook"));
-    assert!(text_at(&ts, &sub, &alice).await.contains("sub"));
+    assert!(alice.text_at(&page).await.contains("handbook"));
+    assert!(alice.text_at(&sub).await.contains("sub"));
 
     // Nor may it be one that only the caller sees there: `Draft.md`, listed by its title.
     let (draft, titled) = (format!("{wiki}/Draft"), b"---\ntitle: Final\n---\nfinal\n");
     let written = format!("{draft}.md");
-    check(&ts, "PUT", &written, &alice, titled, StatusCode::CREATED).await;
+    alice
+        .check("PUT", &written, titled, StatusCode::CREATED)
+        .await;
     let listed = format!("{wiki}/Final.md");
-    assert!(text_at(&ts, &listed, &bob).await.contains("final"));
-    mv(&ts, &guide, &draft, &alice, StatusCode::CONFLICT).await;
-    assert!(text_at(&ts, &written, &alice).await.contains("final"));
+    assert!(bob.text_at(&listed).await.contains("final"));
+    alice.mv(&guide, &draft, StatusCode::CONFLICT).await;
+    assert!(alice.text_at(&written).await.contains("final"));
 
     let free = format!("{wiki}/Manual");
-    mv(&ts, &guide, &free, &alice, StatusCode::CREATED).await;
+    alice.mv(&guide, &free, StatusCode::CREATED).await;
     assert!(
-        text_at(&ts, &format!("{free}/Sub.md"), &alice)
+        alice
+            .text_at(&format!("{free}/Sub.md"))
             .await
             .contains("sub")
     );
@@ -85,34 +85,33 @@ async fn dav_vault_r3_folder_does_not_take_the_name_of_another_page() {
 async fn dav_vault_r3_note_moved_onto_a_page_meets_the_locks_of_its_folder() {
     let ts = Setup::native().start().await.init_basic().await;
     let (wiki, alice, bob) = shared(&ts, "wikis", "Shared").await;
+    let (alice, bob) = (Mount::new(&ts, &alice), Mount::new(&ts, &bob));
     let (note, folder) = (format!("{wiki}/Note.md"), format!("{wiki}/Handbook"));
     let page = format!("{folder}.md");
-    check(&ts, "PUT", &note, &alice, b"note\n", StatusCode::CREATED).await;
-    check(
-        &ts,
-        "PUT",
-        &page,
-        &alice,
-        b"handbook\n",
-        StatusCode::CREATED,
-    )
-    .await;
+    alice
+        .check("PUT", &note, b"note\n", StatusCode::CREATED)
+        .await;
+    alice
+        .check("PUT", &page, b"handbook\n", StatusCode::CREATED)
+        .await;
 
     // The page has no folder yet, but a client may lock what it is about to write there.
     let below = format!("{folder}/New.md");
-    let bobs = lock(&ts, &below, &bob).await;
-    mv_past_lock(&ts, &note, &page, &alice, &below).await;
-    unlock(&ts, &below, &bob, &bobs).await;
+    let bobs = bob.lock(&below).await;
+    mv_past_lock(alice, &note, &page, &below).await;
+    bob.unlock(&below, &bobs).await;
 
-    check(&ts, "MKCOL", &folder, &alice, &[], StatusCode::CREATED).await;
-    let bobs = lock(&ts, &folder, &bob).await;
-    mv_past_lock(&ts, &note, &page, &alice, &folder).await;
-    assert!(text_at(&ts, &page, &alice).await.contains("handbook"));
-    assert!(text_at(&ts, &note, &alice).await.contains("note"));
-    unlock(&ts, &folder, &bob, &bobs).await;
+    alice
+        .check("MKCOL", &folder, &[], StatusCode::CREATED)
+        .await;
+    let bobs = bob.lock(&folder).await;
+    mv_past_lock(alice, &note, &page, &folder).await;
+    assert!(alice.text_at(&page).await.contains("handbook"));
+    assert!(alice.text_at(&note).await.contains("note"));
+    bob.unlock(&folder, &bobs).await;
 
-    mv(&ts, &note, &page, &alice, StatusCode::NO_CONTENT).await;
-    assert!(text_at(&ts, &page, &alice).await.contains("note"));
+    alice.mv(&note, &page, StatusCode::NO_CONTENT).await;
+    assert!(alice.text_at(&page).await.contains("note"));
     ts.teardown().await;
 }
 
@@ -122,18 +121,23 @@ async fn dav_vault_r3_note_moved_onto_a_page_meets_the_locks_of_its_folder() {
 async fn dav_vault_r3_lock_below_a_page_without_a_folder_keeps_the_page() {
     let ts = Setup::native().start().await.init_basic().await;
     let (wiki, alice, bob) = shared(&ts, "wikis", "Shared").await;
+    let (alice, bob) = (Mount::new(&ts, &alice), Mount::new(&ts, &bob));
     let (page, below) = (format!("{wiki}/Guide.md"), format!("{wiki}/Guide/New.md"));
-    check(&ts, "PUT", &page, &alice, b"guide\n", StatusCode::CREATED).await;
-    let bobs = lock(&ts, &below, &bob).await;
+    alice
+        .check("PUT", &page, b"guide\n", StatusCode::CREATED)
+        .await;
+    let bobs = bob.lock(&below).await;
 
-    let refused = send_hdr(&ts, "DELETE", &page, &alice, &[], &[]).await;
+    let refused = alice.send_hdr("DELETE", &page, &[], &[]).await;
     assert_locked(&refused, "DELETE", &below);
     let renamed = format!("{wiki}/Manual.md");
-    mv_past_lock(&ts, &page, &renamed, &alice, &below).await;
-    assert!(text_at(&ts, &page, &alice).await.contains("guide"));
+    mv_past_lock(alice, &page, &renamed, &below).await;
+    assert!(alice.text_at(&page).await.contains("guide"));
 
-    unlock(&ts, &below, &bob, &bobs).await;
-    check(&ts, "DELETE", &page, &alice, &[], StatusCode::NO_CONTENT).await;
+    bob.unlock(&below, &bobs).await;
+    alice
+        .check("DELETE", &page, &[], StatusCode::NO_CONTENT)
+        .await;
     ts.teardown().await;
 }
 
@@ -143,68 +147,62 @@ async fn dav_vault_r3_lock_below_a_page_without_a_folder_keeps_the_page() {
 async fn dav_vault_r3_title_in_front_matter_does_not_rename_a_page_past_a_lock() {
     let ts = Setup::native().start().await.init_basic().await;
     let (wiki, alice, bob) = shared(&ts, "wikis", "Shared").await;
+    let (alice, bob) = (Mount::new(&ts, &alice), Mount::new(&ts, &bob));
     let (folder, page) = (format!("{wiki}/Guide"), format!("{wiki}/Guide.md"));
     let below = format!("{folder}/Sub.md");
-    check(&ts, "MKCOL", &folder, &alice, &[], StatusCode::CREATED).await;
-    check(&ts, "PUT", &below, &alice, b"sub\n", StatusCode::CREATED).await;
+    alice
+        .check("MKCOL", &folder, &[], StatusCode::CREATED)
+        .await;
+    alice
+        .check("PUT", &below, b"sub\n", StatusCode::CREATED)
+        .await;
 
     let renaming = b"---\ntitle: Manual\n---\nrenamed\n";
     let temporary = format!("{wiki}/.Guide.md.tmp");
-    check(
-        &ts,
-        "PUT",
-        &temporary,
-        &alice,
-        renaming,
-        StatusCode::CREATED,
-    )
-    .await;
+    alice
+        .check("PUT", &temporary, renaming, StatusCode::CREATED)
+        .await;
     // Below the page as it is called, and at either name it would have.
     for locked in [
         below.clone(),
         format!("{wiki}/Manual.md"),
         format!("{wiki}/Manual/New.md"),
     ] {
-        let bobs = lock(&ts, &locked, &bob).await;
-        let refused = send_hdr(&ts, "PUT", &page, &alice, &[], renaming).await;
+        let bobs = bob.lock(&locked).await;
+        let refused = alice.send_hdr("PUT", &page, &[], renaming).await;
         assert_locked(&refused, "PUT", &locked);
-        mv_past_lock(&ts, &temporary, &page, &alice, &locked).await;
+        mv_past_lock(alice, &temporary, &page, &locked).await;
         // A `PUT` that leaves the title renames nothing.
         let unchanged = b"---\ntitle: Guide\n---\nkept\n";
-        check(&ts, "PUT", &page, &alice, unchanged, StatusCode::NO_CONTENT).await;
-        assert!(text_at(&ts, &page, &alice).await.contains("kept"));
-        unlock(&ts, &locked, &bob, &bobs).await;
+        alice
+            .check("PUT", &page, unchanged, StatusCode::NO_CONTENT)
+            .await;
+        assert!(alice.text_at(&page).await.contains("kept"));
+        bob.unlock(&locked, &bobs).await;
     }
 
     // The holder of the locks renames the page by submitting their tokens, both ways.
     let done = StatusCode::NO_CONTENT;
-    let alices = lock(&ts, &below, &alice).await;
+    let alices = alice.lock(&below).await;
     let submitted = format!("<{below}> ({alices})");
     let holds = [("if", submitted.as_str())];
-    check_hdr(&ts, "PUT", &page, &alice, &holds, renaming, done).await;
+    alice.check_hdr("PUT", &page, &holds, renaming, done).await;
     let (renamed, moved_along) = (format!("{wiki}/Manual.md"), format!("{wiki}/Manual/Sub.md"));
-    assert!(text_at(&ts, &renamed, &bob).await.contains("renamed"));
-    assert!(text_at(&ts, &moved_along, &bob).await.contains("sub"));
+    assert!(bob.text_at(&renamed).await.contains("renamed"));
+    assert!(bob.text_at(&moved_along).await.contains("sub"));
 
-    let alices = lock(&ts, &moved_along, &alice).await;
+    let alices = alice.lock(&moved_along).await;
     let submitted = format!("<{moved_along}> ({alices})");
     let saved = b"---\ntitle: Handbook\n---\nsaved\n";
-    check(&ts, "PUT", &temporary, &alice, saved, done).await;
+    alice.check("PUT", &temporary, saved, done).await;
     let onto = ("destination", renamed.as_str());
-    check_hdr(
-        &ts,
-        "MOVE",
-        &temporary,
-        &alice,
-        &[onto],
-        &[],
-        StatusCode::LOCKED,
-    )
-    .await;
+    alice
+        .check_hdr("MOVE", &temporary, &[onto], &[], StatusCode::LOCKED)
+        .await;
     let holds = [onto, ("if", submitted.as_str())];
-    check_hdr(&ts, "MOVE", &temporary, &alice, &holds, &[], done).await;
+    alice.check_hdr("MOVE", &temporary, &holds, &[], done).await;
     let handbook = format!("{wiki}/Handbook.md");
-    assert!(text_at(&ts, &handbook, &bob).await.contains("saved"));
+    assert!(bob.text_at(&handbook).await.contains("saved"));
     ts.teardown().await;
 }
 
@@ -214,49 +212,50 @@ async fn dav_vault_r3_title_in_front_matter_does_not_rename_a_page_past_a_lock()
 async fn dav_vault_r3_title_in_front_matter_does_not_take_the_name_of_another_page() {
     let ts = Setup::native().start().await.init_basic().await;
     let (wiki, alice, _bob) = shared(&ts, "wikis", "Shared").await;
+    let alice = Mount::new(&ts, &alice);
     let at = |name: &str| format!("{wiki}/{name}.md");
     let (guide, handbook) = (at("Guide"), at("Handbook"));
     let (created, done) = (StatusCode::CREATED, StatusCode::NO_CONTENT);
     let taken = StatusCode::CONFLICT;
-    check(&ts, "PUT", &guide, &alice, b"guide\n", created).await;
-    check(&ts, "PUT", &handbook, &alice, b"handbook\n", created).await;
+    alice.check("PUT", &guide, b"guide\n", created).await;
+    alice.check("PUT", &handbook, b"handbook\n", created).await;
     // Listed as `Final.md`, and `Draft.md` too for the client that wrote it.
     let titled = b"---\ntitle: Final\n---\nfinal\n";
-    check(&ts, "PUT", &at("Draft"), &alice, titled, created).await;
+    alice.check("PUT", &at("Draft"), titled, created).await;
 
     let temporary = format!("{wiki}/.Guide.md.tmp");
     let to_guide = [("destination", guide.as_str())];
     for title in ["Handbook", "HANDBOOK", "attachments", "Draft"] {
         let renaming = format!("---\ntitle: {title}\n---\nrenamed\n");
         let renaming = renaming.as_bytes();
-        check(&ts, "PUT", &guide, &alice, renaming, taken).await;
+        alice.check("PUT", &guide, renaming, taken).await;
         // The name is taken whichever version the client read, so this is no `412`.
         let any = [("if-match", "*")];
-        check_hdr(&ts, "PUT", &guide, &alice, &any, renaming, taken).await;
-        send_hdr(&ts, "PUT", &temporary, &alice, &[], renaming).await;
-        check_hdr(&ts, "MOVE", &temporary, &alice, &to_guide, &[], taken).await;
+        alice.check_hdr("PUT", &guide, &any, renaming, taken).await;
+        alice.send_hdr("PUT", &temporary, &[], renaming).await;
+        alice
+            .check_hdr("MOVE", &temporary, &to_guide, &[], taken)
+            .await;
     }
     for (path, text) in [(&guide, "guide"), (&handbook, "handbook")] {
-        assert!(text_at(&ts, path, &alice).await.contains(text), "{path}");
+        assert!(alice.text_at(path).await.contains(text), "{path}");
     }
 
     // Titles may repeat all the same, and a page saved as it was read is not renamed.
     for (name, title) in [("New", "Handbook"), ("Blank", "''"), ("Blank2", "''")] {
         let text = format!("---\ntitle: {title}\n---\nsecond\n");
-        check(&ts, "PUT", &at(name), &alice, text.as_bytes(), created).await;
+        alice
+            .check("PUT", &at(name), text.as_bytes(), created)
+            .await;
     }
     for name in ["Handbook%20%282%29", "page", "page%20%282%29"] {
-        let read = text_at(&ts, &at(name), &alice).await;
+        let read = alice.text_at(&at(name)).await;
         assert!(read.contains("second"), "{name}: {read}");
-        check(&ts, "PUT", &at(name), &alice, read.as_bytes(), done).await;
+        alice.check("PUT", &at(name), read.as_bytes(), done).await;
     }
     let free = b"---\ntitle: Manual\n---\nrenamed\n";
-    check(&ts, "PUT", &guide, &alice, free, done).await;
-    assert!(
-        text_at(&ts, &at("Manual"), &alice)
-            .await
-            .contains("renamed")
-    );
+    alice.check("PUT", &guide, free, done).await;
+    assert!(alice.text_at(&at("Manual")).await.contains("renamed"));
     ts.teardown().await;
 }
 
@@ -266,34 +265,28 @@ async fn dav_vault_r3_title_in_front_matter_does_not_take_the_name_of_another_pa
 async fn dav_vault_r3_note_moved_onto_an_alias_meets_the_locks_of_the_name_it_takes() {
     let ts = Setup::native().start().await.init_basic().await;
     let (wiki, alice, bob) = shared(&ts, "wikis", "Shared").await;
+    let (alice, bob) = (Mount::new(&ts, &alice), Mount::new(&ts, &bob));
     let at = |name: &str| format!("{wiki}/{name}");
     let (note, draft) = (at("Note.md"), at("Draft.md"));
     let created = StatusCode::CREATED;
-    check(&ts, "PUT", &note, &alice, b"note\n", created).await;
+    alice.check("PUT", &note, b"note\n", created).await;
     let titled = b"---\ntitle: Final\n---\nfinal\n";
-    check(&ts, "PUT", &draft, &alice, titled, created).await;
+    alice.check("PUT", &draft, titled, created).await;
 
     for name in ["Draft.md", "Draft/New.md", "Final.md", "Final/New.md"] {
-        let bobs = lock(&ts, &at(name), &bob).await;
-        mv_past_lock(&ts, &note, &draft, &alice, &at(name)).await;
-        unlock(&ts, &at(name), &bob, &bobs).await;
+        let bobs = bob.lock(&at(name)).await;
+        mv_past_lock(alice, &note, &draft, &at(name)).await;
+        bob.unlock(&at(name), &bobs).await;
     }
-    let bobs = lock(&ts, &draft, &bob).await;
+    let bobs = bob.lock(&draft).await;
     let onto = [("destination", draft.as_str())];
-    let refused = send_hdr(&ts, "COPY", &note, &alice, &onto, &[]).await;
+    let refused = alice.send_hdr("COPY", &note, &onto, &[]).await;
     assert_locked(&refused, "COPY", &draft);
-    unlock(&ts, &draft, &bob, &bobs).await;
+    bob.unlock(&draft, &bobs).await;
 
-    mv(&ts, &note, &draft, &alice, StatusCode::NO_CONTENT).await;
-    assert!(text_at(&ts, &draft, &bob).await.contains("note"));
-    check(
-        &ts,
-        "GET",
-        &at("Final.md"),
-        &bob,
-        &[],
-        StatusCode::NOT_FOUND,
-    )
-    .await;
+    alice.mv(&note, &draft, StatusCode::NO_CONTENT).await;
+    assert!(bob.text_at(&draft).await.contains("note"));
+    bob.check("GET", &at("Final.md"), &[], StatusCode::NOT_FOUND)
+        .await;
     ts.teardown().await;
 }
