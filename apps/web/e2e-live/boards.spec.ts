@@ -81,18 +81,18 @@ async function views(
 
 /**
  * What a board hidden from its menu is waited for by, listened for from now on so that
- * nothing is missed. Two writes to one address file the board first and then hide it
- * (`write` is the answer to the second). Told of the first by the server while it still
- * writes, the page leaves that word, and reads its list once its write has ended
- * (`sidebar-writes.ts`): `readAgain` is a reading begun after that write ended, which
- * says the board is hidden. One begun earlier is older than the write, or may be.
+ * nothing is missed: `write` is the answer to the write that hides it, `readAgain` a
+ * reading of the list begun after that answer, which says the board is hidden. Told of
+ * the change by the server, the page reads its list 200 ms later (`live.ts`); a reading
+ * that ended while it still wrote it leaves, and reads again as the write ends
+ * (`sidebar-writes.ts`). One begun before the answer is older than the write, or may be.
  */
 function hiding(page: Page, workspaceId: string, boardId: string) {
   const reads = (request: Request): boolean =>
     request.method() === 'GET' &&
     new URL(request.url()).pathname === `/api/v1/w/${workspaceId}/entry`;
   // The page ends its write as the answer comes, which has no more than its first bytes,
-  // and reads at once: set in that event, so that the reading is heard to begin after it.
+  // and may read at once: set in that event, so that such a reading is heard to begin after.
   let written = false;
   const after = new Set<Request>();
   const began = (request: Request): void => {
@@ -207,9 +207,9 @@ test('a board is made with its first view, changed, deleted and brought back', a
   expect((await api.get(`/api/v1/w/${workspaceId}/containers/${boardId}`)).status()).toBe(200);
   expect(await views(api, { workspaceId, boardId })).toHaveLength(2);
 
-  // Brought back, it is filed nowhere; hidden, it is filed first and stays hidden.
-  // The page reads its list again once its write has ended: once a reading begun after
-  // the write says the board is hidden, the list shows what the server holds.
+  // Brought back, it is filed and not hidden; hidden from its menu, it stays hidden.
+  // The page reads its list again after its write: once a reading begun after the
+  // write's answer says the board is hidden, the list shows what the server holds.
   const { write, readAgain } = hiding(page, workspaceId, boardId);
   await chooseFromMenu(page, boardMenu(page, 'Launch plan'), 'hide');
   await expect
