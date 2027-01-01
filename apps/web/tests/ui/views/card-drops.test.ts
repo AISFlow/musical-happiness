@@ -131,10 +131,10 @@ type Drop = [title: string, to: string, at?: number];
  * A board of the store itself, `a` in "To do" and `b` above `c` in "Done". The backend does
  * the moves in their turn, all but the one it refuses, no sooner than one of them is answered.
  */
-async function openStore(refused?: number) {
+async function openStore(refused?: number, orders = 'VWX') {
   const cards = Array.from('abc', (id, at) => {
     const properties = { [STATUS]: id === 'a' ? 'todo' : 'done' };
-    const fields = { icon: '', isTemplate: false, order: 'VWX'.charAt(at), properties };
+    const fields = { icon: '', isTemplate: false, order: orders.charAt(at), properties };
     return { id, title: id, body: null, fields };
   });
   const { backend, board } = await openFirstBoard(setup([{ ...SMALL, cards }]));
@@ -203,6 +203,29 @@ describe('a drop the store shows before it has the answer', () => {
       }
     },
   );
+
+  it('is shown until the store does it, also when the board is numbered anew for another', async () => {
+    // `a` and `b` have one number: nothing fits between them, and all are given another.
+    const { answer, board, drop, shown } = await openStore(undefined, 'WWX');
+    const dropCards = board.dropCards.bind(board);
+    let ready = (): void => undefined;
+    const waited = new Promise<void>((resolve) => (ready = resolve));
+    // As a card that repeats does, which waits for what is being written of it.
+    board.dropCards = (asked) => waited.then(() => dropCards(asked));
+    expect(drop('a', 'done', 1)).toEqual(['', '', 'bac', true]);
+    board.dropCards = dropCards;
+    const number = () => board.cards.find(({ title }) => title === 'a')?.fields.order;
+    expect(number()).toBe('W');
+    expect(drop('c', 'done', 0)).toEqual(['', '', 'cba', true]);
+    expect(number()).not.toBe('W');
+    ready();
+    await waited;
+    await Promise.resolve();
+    expect(shown()).toEqual(['', '', 'cba', true]);
+    // The store asks for `c` first.
+    await Promise.all([answer(0), answer(1)]);
+    expect(shown()).toEqual(['', '', 'cba', false]);
+  });
 
   it('leaves a card that comes in meanwhile where the store has it', async () => {
     const { answer, board, drop, shown } = await openStore();

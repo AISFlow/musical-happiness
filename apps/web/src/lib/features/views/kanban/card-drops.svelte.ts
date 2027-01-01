@@ -61,6 +61,31 @@ const without = (drop: Waiting, cardIds: readonly string[]): Waiting => ({
   cards: drop.cards.filter(({ id }) => !cardIds.includes(id)),
 });
 
+/** Where the store has the cards of a drop now, in their order; none for one that is gone. */
+const spotsOf = ({ cards, groupBy }: Waiting, board: BoardStore): (string | undefined)[] =>
+  cards.map(({ id }) => {
+    const card = board.card(id);
+    return card && spotOf(card, groupBy);
+  });
+
+/**
+ * The drop after another that may have numbered the whole board anew, for want of room: a card
+ * the store had not moved yet, at one of its spots till then (`was`), is still where it was.
+ */
+function renumbered(
+  drop: Waiting,
+  was: readonly (string | undefined)[],
+  board: BoardStore,
+): Waiting {
+  const now = spotsOf(drop, board);
+  const cards = drop.cards.map(({ id, before }, at): Carried => {
+    const [old, spot] = [was[at], now[at]];
+    const waits = old !== undefined && spot !== undefined && before.includes(old);
+    return { id, before: waits ? [...before, spot] : before };
+  });
+  return { ...drop, cards };
+}
+
 /** The place of a drop in its column as it is now: below the nearest of those it was dropped below. */
 function placeNow(column: readonly string[], { cards, above }: Waiting): number {
   const carried = new Set(cards.map(({ id }) => id));
@@ -128,18 +153,21 @@ export class CardDrops {
       return { id, before: [...earlier.flatMap(({ before }) => before), ...now] };
     });
     const key = Symbol('drop');
-    this.#waiting = [
-      ...this.#waiting.map((one) => without(one, cardIds)),
-      { key, cards, groupBy, listId, above: staying.slice(0, place) },
-    ];
+    const others = this.#waiting.map((one) => without(one, cardIds));
+    const spots = others.map((one) => spotsOf(one, board));
+    const mine = { key, cards, groupBy, listId, above: staying.slice(0, place) };
+    this.#waiting = [...others, mine];
     try {
-      await board.dropCards({
+      const answered = board.dropCards({
         viewId: view.id,
         cardIds,
         ...(changeColumn ? { optionId } : {}),
         // A place among the cards the column shows: the store counts the hidden ones in.
         ...(index === undefined ? {} : { index, shown }),
       });
+      // Most are shown by the store at once, before its answer.
+      this.#waiting = [...others.map((one, at) => renumbered(one, spots[at] ?? [], board)), mine];
+      await answered;
     } finally {
       this.#waiting = this.#waiting.filter((one) => one.key !== key);
     }
