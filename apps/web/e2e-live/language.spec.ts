@@ -17,6 +17,26 @@ async function language(api: APIRequestContext): Promise<string> {
 const languageSetting = (page: Page) =>
   page.getByTestId('settings-dialog').locator('[data-setting="language"]');
 
+/** What kind of word a frame of the live connection is: none for bytes, which are a room's. */
+function kindOf(payload: string | Buffer): unknown {
+  if (typeof payload !== 'string' || !payload.startsWith('{')) return undefined;
+  const told: unknown = JSON.parse(payload);
+  return typeof told === 'object' && told !== null && 'type' in told ? told.type : undefined;
+}
+
+/**
+ * The next live connection the page opens, told that it hears of its workspace. On that word
+ * the page reads its workspace anew, at once (`live-messages.ts`): a wait that looks only
+ * after it finds those readings begun.
+ */
+async function subscribed(page: Page): Promise<void> {
+  const socket = await page.waitForEvent('websocket', { timeout: 15_000 });
+  await socket.waitForEvent('framereceived', {
+    predicate: ({ payload }) => kindOf(payload) === 'workspaceSubscribed',
+    timeout: 15_000,
+  });
+}
+
 test('the account keeps the language: another device signs in to it, and auto follows the browser', async ({
   browser,
   baseURL,
@@ -56,9 +76,10 @@ test('the account keeps the language: another device signs in to it, and auto fo
   // The page that loads again for it is up, and has an answer to all it asked for since the
   // choice, before it is loaded once more: what a load cuts off on its way (the test's own
   // doing here) is told as errors by Safari's engine. The live connection is no request of
-  // the page's that waits for an answer, and is not waited for.
+  // the page's that waits for an answer; what the page reads once it is told that the
+  // connection hears of the workspace is, so that word is waited for first.
   await untilRead(page, async () => {
-    await page.getByRole('option', { name: '한국어' }).click();
+    await Promise.all([subscribed(page), page.getByRole('option', { name: '한국어' }).click()]);
     await expect.poll(() => language(api)).toBe('ko');
     await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
     await expect(page.getByTestId('app-shell')).toBeVisible();

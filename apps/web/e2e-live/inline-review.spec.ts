@@ -24,6 +24,23 @@ import {
 
 test.use({ locale: 'en-US' });
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+/** Whether `value` is a node of a body as far as `marked` reads one: its marks, its text, what it holds. */
+function isNode(value: unknown): value is DocNode {
+  if (!isRecord(value) || typeof value.type !== 'string') return false;
+  const { marks = [], text = '', content = [] } = value;
+  return (
+    typeof text === 'string' &&
+    Array.isArray(marks) &&
+    marks.every((mark) => isRecord(mark) && typeof mark.type === 'string') &&
+    Array.isArray(content) &&
+    content.every(isNode)
+  );
+}
+
 /** The text under each mark of `node` and of what it holds, by the mark's name. */
 function marked(node: DocNode, found: Record<string, string> = {}): Record<string, string> {
   for (const { type } of node.marks ?? []) found[type] = (found[type] ?? '') + (node.text ?? '');
@@ -129,8 +146,11 @@ async function setupWikiWithColleague(
 
   /** What is under each mark of the page's body, in one reading of it as the server holds it. */
   const stored = async (): Promise<Record<string, string>> => {
-    const read = (await (await api.get(`${pages}/${created.id}`)).json()) as Schemas['Page'];
-    return marked((read.body as DocNode | null) ?? { type: 'doc' });
+    const read: unknown = await (await api.get(`${pages}/${created.id}`)).json();
+    // A page never written has no body: nothing is marked in it.
+    const body = isRecord(read) ? (read.body ?? { type: 'doc' }) : undefined;
+    if (!isNode(body)) throw new Error('the page read has no body to look for marks in');
+    return marked(body);
   };
 
   return { api, board, owner, colleague, pageUrl, openPage, stored };

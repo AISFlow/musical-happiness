@@ -3,7 +3,7 @@
  * makes the board and its first view in one request, its title and a new
  * view are kept, and a deleted board comes back with undo.
  */
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page, type Request } from '@playwright/test';
 
 import { ON_A_VIEW } from '../e2e/address.ts';
 import { boardLink, boardMenu, chooseFromMenu, heardOut, sidebar } from '../e2e/shell.support.ts';
@@ -22,20 +22,50 @@ import {
 
 test.use({ locale: 'en-US' });
 
-/** Where a workspace's entry files a board, and whether hidden: nothing where it files it nowhere. */
-function filed({ categories }: Schemas['WorkspaceEntry'], boardId: string) {
-  return categories
-    .flatMap((one) => one.containerMetadata)
-    .find((entry) => entry.containerId === boardId);
+/** What a category says of a board it files. */
+type Filing = Schemas['CategoryContainerMetadata'];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
 }
 
-async function entryOf(
-  api: APIRequestContext,
-  workspaceId: string,
-): Promise<Schemas['WorkspaceEntry']> {
-  return (await (
-    await api.get(`/api/v1/w/${workspaceId}/entry`)
-  ).json()) as Schemas['WorkspaceEntry'];
+function isFiling(value: unknown): value is Filing {
+  return (
+    isRecord(value) && typeof value.containerId === 'string' && typeof value.hidden === 'boolean'
+  );
+}
+
+/**
+ * What the categories of a workspace's entry file, as the server answered it: the answer's
+ * own values, and an error where it is not an entry.
+ */
+function filings(entry: unknown): Filing[] {
+  const categories = isRecord(entry) ? entry.categories : undefined;
+  if (!Array.isArray(categories)) throw new Error('not the entry of a workspace: no categories');
+  return categories.flatMap((category: unknown) => {
+    const metadata = isRecord(category) ? category.containerMetadata : undefined;
+    if (!Array.isArray(metadata) || !metadata.every(isFiling)) {
+      throw new Error('not the entry of a workspace: a category that does not say what it files');
+    }
+    return metadata;
+  });
+}
+
+/** Where an entry files a board, and whether hidden: nothing where it files it nowhere. */
+function filed(entry: readonly Filing[], boardId: string): Filing | undefined {
+  return entry.find((filing) => filing.containerId === boardId);
+}
+
+async function entryOf(api: APIRequestContext, workspaceId: string): Promise<Filing[]> {
+  return filings(await (await api.get(`/api/v1/w/${workspaceId}/entry`)).json());
+}
+
+/** Whether `request` is the write that hides a board in the category that files it. */
+function hides(request: Request, boardId: string): boolean {
+  const filing = new RegExp(`/categories/[^/]+/containers/${boardId}$`);
+  if (request.method() !== 'PUT' || !filing.test(new URL(request.url()).pathname)) return false;
+  const sent: unknown = request.postDataJSON();
+  return isRecord(sent) && sent.hidden === true;
 }
 
 async function views(
@@ -45,6 +75,37 @@ async function views(
   const answer = await api.get(`/api/v1/w/${workspaceId}/boards/${boardId}/views`);
   expect(answer.ok()).toBe(true);
   return (await answer.json()) as Schemas['Block'][];
+}
+
+/**
+ * The answers a board hidden from its menu is waited for by, listened for from now on so
+ * that neither is missed. Two writes to one address file the board first and then hide it
+ * (`write` is the second). The page reads its list again when the server tells it of its
+ * own change, but a reading answered while it still writes is left, to be read once more
+ * when the write has ended (`sidebar-writes.ts`): so `readAgain` is a reading answered
+ * after that write was, which says the board is hidden.
+ */
+function hiding(page: Page, workspaceId: string, boardId: string) {
+  // Set as the test hears that the write ended, not a turn later: the reading that follows
+  // finds it set however close behind it is heard.
+  let written = false;
+  const write = page
+    .waitForEvent('requestfinished', (request) => {
+      written ||= hides(request, boardId);
+      return written;
+    })
+    .then(async (request) => {
+      expect((await request.response())?.ok()).toBe(true);
+    });
+  const readAgain = page.waitForResponse(
+    async (answer) =>
+      written &&
+      answer.request().method() === 'GET' &&
+      new URL(answer.url()).pathname === `/api/v1/w/${workspaceId}/entry` &&
+      filed(filings(await answer.json()), boardId)?.hidden === true,
+    { timeout: 20_000 },
+  );
+  return { write, readAgain };
 }
 
 test('a board is made with its first view, changed, deleted and brought back', async ({
@@ -131,16 +192,10 @@ test('a board is made with its first view, changed, deleted and brought back', a
   expect(await views(api, { workspaceId, boardId })).toHaveLength(2);
 
   // Brought back, it is filed nowhere; hidden, it is filed first and stays hidden.
-  // The page, told of its own change by the server, reads its list again: once that
-  // reading says the board is hidden, the list shows what the server holds.
-  const readAgain = page.waitForResponse(
-    async (answer) =>
-      answer.request().method() === 'GET' &&
-      new URL(answer.url()).pathname === `/api/v1/w/${workspaceId}/entry` &&
-      filed((await answer.json()) as Schemas['WorkspaceEntry'], boardId)?.hidden === true,
-    { timeout: 20_000 },
-  );
-  await chooseFromMenu(page, boardMenu(page, 'Launch plan'), 'hide');
+  // The page, told of its own change by the server, reads its list again: once a reading
+  // answered after its write says the board is hidden, the list shows what the server holds.
+  const { write, readAgain } = hiding(page, workspaceId, boardId);
+  await Promise.all([write, chooseFromMenu(page, boardMenu(page, 'Launch plan'), 'hide')]);
   await expect
     .poll(async () => filed(await entryOf(api, workspaceId), boardId))
     .toEqual({ containerId: boardId, hidden: true });
