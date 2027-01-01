@@ -215,7 +215,8 @@ export class StudioDocument {
       const plan = await hangulPlanOf(this.source);
       if (this.#staleOpen(turn)) return undefined;
       if (plan !== 'edits') this.canWrite = false;
-      [this.hwpPlanLimited, this.hwpPlanCheckFailed] = [plan === 'limited', plan === 'unchecked'];
+      if (plan === 'limited') this.hwpPlanLimited = true;
+      else if (plan === 'unchecked') this.hwpPlanCheckFailed = true;
     }
     this.#take(read);
     this.status = { name: 'ready' };

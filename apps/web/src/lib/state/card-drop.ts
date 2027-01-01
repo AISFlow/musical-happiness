@@ -13,24 +13,23 @@
  * their series (`card-advances.ts`).
  *
  * Drops go side by side, each a request of its own. A refused one is taken off the
- * board alone (`takeBackDrop`): what other drops, answers and people did to it since stays.
+ * board alone (`card-drop-shown.ts`).
  */
-import { placeCardsAt } from '../logic/card-places.ts';
 import type { Recurrence } from '../logic/recurrence.ts';
 import { manualComparator } from '../logic/sort.ts';
-import {
-  cardPlace,
-  cardProperty,
-  withCardPlace,
-  type BoardView,
-  type Card,
-  type PropertyValue,
-} from '../logic/wire.ts';
+import { cardPlace, type BoardView, type Card } from '../logic/wire.ts';
 
-import type { CardMovesInput, CardRevertInput, CardSummary } from './backend.ts';
+import type { CardMovesInput, CardRevertInput } from './backend.ts';
 import { withCardProperty, type CardDrop } from './board-parts.ts';
 import { performBoardAction } from './board-sync.ts';
 import type { BoardStore } from './board.svelte.ts';
+import {
+  answerDrop,
+  forgetAnswered,
+  showDrop,
+  takeBackDrop,
+  type PlannedCardDrop,
+} from './card-drop-shown.ts';
 import { droppedCardOrder, placeAmongAll } from './card-order.ts';
 import {
   completesAdvancing,
@@ -41,19 +40,6 @@ import {
 } from './card-advances.ts';
 import { revertCardsForUndo, takingBack } from './card-reverts.ts';
 import { nextCardNotices, nextMadeBy, type MadeNext } from './next-cards.svelte.ts';
-
-interface PlannedCardDrop {
-  viewId: string;
-  targetIds: string[];
-  groupBy: string | undefined;
-  optionId: string | undefined;
-  /** The places of the moved cards before the drop (`''` for none). */
-  prevPlaces: Map<string, string>;
-  prevValues: Map<string, string>;
-  needsOrderChange: boolean;
-  needsGroupChange: boolean;
-  forwardMove: CardMovesInput;
-}
 
 function planCardDrop(board: BoardStore, view: BoardView, drop: CardDrop): PlannedCardDrop | null {
   const groupBy = board.groupingOf(view)?.id;
@@ -130,171 +116,6 @@ function planCardDrop(board: BoardStore, view: BoardView, drop: CardDrop): Plann
     needsGroupChange,
     forwardMove,
   };
-}
-
-/** What a drop changed of a card before its answer, over the version of the card there was. */
-interface Change<T> {
-  readonly before: T | undefined;
-  readonly after: T | undefined;
-  readonly updatedAt: number;
-}
-
-/** What a drop the board shows before its answer changed, by card. */
-interface ShownDrop {
-  readonly plan: PlannedCardDrop;
-  readonly places: ReadonlyMap<string, Change<string>>;
-  /** The values of the property the cards are grouped by. */
-  readonly groups: ReadonlyMap<string, Change<PropertyValue>>;
-  /** The server did it, and one shown before it has no answer yet. */
-  answered?: boolean;
-}
-
-/** The drops each board shows, in the order they were shown, from the first with no answer yet. */
-const unanswered = new WeakMap<BoardStore, Map<CardDrop, ShownDrop>>();
-
-function unansweredOn(board: BoardStore): Map<CardDrop, ShownDrop> {
-  const drops = unanswered.get(board) ?? new Map<CardDrop, ShownDrop>();
-  unanswered.set(board, drops);
-  return drops;
-}
-
-/**
- * `cards` with a drop done as the server will do it: the moved cards' places,
- * right after the card the move names, those of the cards numbered anew for
- * them, and the moved cards' group.
- */
-function withDrop(
-  cards: readonly CardSummary[],
-  plan: PlannedCardDrop,
-): { cards: CardSummary[]; shown: ShownDrop } {
-  const moved = new Set(plan.targetIds);
-  const { afterCardId } = plan.forwardMove;
-  const orders = new Map<string, string>();
-  if (afterCardId !== undefined) {
-    const ordered = cards.filter((card) => !card.fields.isTemplate).sort(manualComparator);
-    const others = ordered
-      .filter((card) => !moved.has(card.id))
-      .map((card) => ({ id: card.id, order: cardPlace(card), createdAt: card.createdAt }));
-    const at = others.findIndex((card) => card.id === afterCardId) + 1;
-    if (plan.targetIds.some((id, index) => ordered[at + index]?.id !== id)) {
-      const placing = placeCardsAt(others, at, plan.targetIds.length);
-      for (const [index, id] of plan.targetIds.entries()) {
-        orders.set(id, placing.orders[index] ?? '');
-      }
-      for (const [id, order] of placing.renumbered) orders.set(id, order);
-    }
-  }
-  const groupBy = plan.needsGroupChange ? plan.groupBy : undefined;
-  const value = plan.optionId === '' ? undefined : plan.optionId;
-  const places = new Map<string, Change<string>>();
-  const groups = new Map<string, Change<PropertyValue>>();
-  const next = cards.map((card) => {
-    const { id, updatedAt } = card;
-    const order = orders.get(id);
-    if (order !== undefined) {
-      places.set(id, { before: cardPlace(card), after: order || undefined, updatedAt });
-    }
-    const placed = order === undefined ? card : withCardPlace(card, order);
-    if (groupBy === undefined || !moved.has(id)) return placed;
-    groups.set(id, { before: cardProperty(card, groupBy), after: value, updatedAt });
-    return { ...placed, ...withCardProperty(placed, groupBy, value) };
-  });
-  return { cards: next, shown: { plan, places, groups } };
-}
-
-/** Whether a card is as a drop left it: it has the value it gave, and the server sent none since. */
-const isAsLeft = <T>(
-  change: Change<T> | undefined,
-  { updatedAt }: Card,
-  value: T | undefined,
-): change is Change<T> => change?.updatedAt === updatedAt && change.after === value;
-
-/** `cards` without what a drop changed of those that still are as it left them; the same where none is. */
-function withoutDrop(
-  cards: readonly CardSummary[],
-  { plan: { groupBy }, places, groups }: ShownDrop,
-): readonly CardSummary[] {
-  const back = cards.map((card) => {
-    const place = places.get(card.id);
-    const placed = isAsLeft(place, card, cardPlace(card))
-      ? withCardPlace(card, place.before ?? '')
-      : card;
-    const group = groups.get(card.id);
-    if (groupBy === undefined || !isAsLeft(group, card, cardProperty(card, groupBy))) return placed;
-    const { [groupBy]: _left, ...others } = placed.fields.properties;
-    const properties = group.before === undefined ? others : { ...others, [groupBy]: group.before };
-    return { ...placed, fields: { ...placed.fields, properties } };
-  });
-  return back.some((card, at) => card !== cards[at]) ? back : cards;
-}
-
-/** Shows a drop before the server answers, the board's cards changed once for all it moves; what it changed. */
-function applyOptimisticCardDrop(board: BoardStore, plan: PlannedCardDrop): ShownDrop {
-  const { cards, shown } = withDrop(board.cards, plan);
-  if (shown.places.size + shown.groups.size > 0) board.cards = cards;
-  return shown;
-}
-
-/**
- * Whether the board shows `drop`, not answered yet: each card it changed is where it put it, or
- * is gone or was changed again by a drop shown after it. Not while it waits its turn, nor once
- * the server sent one of them as it was without it.
- */
-export function showsDrop(board: BoardStore, drop: CardDrop): boolean {
-  const drops = unansweredOn(board);
-  const shown = drops.get(drop);
-  if (!shown) return false;
-  const all = [...drops.values()];
-  const later = all.slice(all.indexOf(shown) + 1);
-  const { groupBy } = shown.plan;
-  const isThere = <T>(
-    of: 'places' | 'groups',
-    [id, change]: [string, Change<T>],
-    valueOf: (card: Card) => T | undefined,
-  ): boolean => {
-    const card = board.cardsById.get(id);
-    return !card || later.some((one) => one[of].has(id)) || change.after === valueOf(card);
-  };
-  return (
-    [...shown.places].every((one) => isThere('places', one, cardPlace)) &&
-    [...shown.groups].every((one) =>
-      isThere('groups', one, (card) => (groupBy ? cardProperty(card, groupBy) : undefined)),
-    )
-  );
-}
-
-/**
- * Takes a refused drop off the board, and it alone. Those shown after it were placed next to
- * where it had its cards: they are done again over what is left, as the server does them. A
- * card the server sent since is not touched, as it says itself where it is.
- */
-function takeBackDrop(board: BoardStore, refused: CardDrop): void {
-  const drops = unansweredOn(board);
-  const all = [...drops];
-  const again: [CardDrop, PlannedCardDrop][] = [];
-  let cards: readonly CardSummary[] = board.cards;
-  for (const [drop, shown] of all.slice([...drops.keys()].indexOf(refused)).reverse()) {
-    if (shown.answered) continue;
-    const without = withoutDrop(cards, shown);
-    if (without !== cards && drop !== refused) again.unshift([drop, shown.plan]);
-    cards = without;
-  }
-  for (const [drop, plan] of again) {
-    const done = withDrop(cards, plan);
-    drops.set(drop, done.shown);
-    cards = done.cards;
-  }
-  drops.delete(refused);
-  if (cards !== board.cards) board.cards = [...cards];
-}
-
-/** Forgets the drops that were answered, up to the first that was not: no other asks for them. */
-function forgetAnswered(board: BoardStore): void {
-  const drops = unansweredOn(board);
-  for (const [drop, { answered }] of drops) {
-    if (!answered) return;
-    drops.delete(drop);
-  }
 }
 
 /** The moved cards of `plan` it completes, as the board shows them now, that advance their own due date. */
@@ -375,10 +196,7 @@ export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<bo
           ? plan.forwardMove
           : { ...plan.forwardMove, readAt: await readNow(board, completing) };
       const prevCards = board.cards;
-      const drops = unansweredOn(board);
-      // Last of them, also where it is done again after an undo.
-      drops.delete(drop);
-      drops.set(drop, applyOptimisticCardDrop(board, plan));
+      showDrop(board, drop, plan);
       try {
         const res = await board.workspace.backend.moveViewCards(
           board.boardId,
@@ -408,10 +226,9 @@ export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<bo
           const was = byId.get(renumbered.id);
           companions.set(renumbered.id, (was && cardPlace(was)) ?? '');
         }
-        // What it changed by now: a refused one before it may have had it done again.
-        const shown = drops.get(drop);
-        if (shown) shown.answered = true;
-        board.receiveCards([...res.cards, ...res.companionCards]);
+        const all = [...res.cards, ...res.companionCards];
+        answerDrop(board, drop, all);
+        board.receiveCards(all);
         return true;
       } catch (error) {
         takeBackDrop(board, drop);

@@ -83,6 +83,15 @@ function doneAgain(
   return listsAfterDrop(ordered, cardIds, listId, placeNow(column, drop, later));
 }
 
+/**
+ * Whether the server did a drop and the card is not where it was dropped: one that advances its
+ * own due date goes back to "To do" when it is done, and others may have moved it since.
+ */
+function isElsewhere(stored: readonly ListOrder[], drop: Waiting, id: string): boolean {
+  if (!drop.answered || !drop.cardIds.includes(id)) return false;
+  return !stored.find((list) => list.id === drop.listId)?.items.includes(id);
+}
+
 export class CardDrops {
   readonly #context: () => Context;
   /**
@@ -102,7 +111,8 @@ export class CardDrops {
   /**
    * The columns as the store has them, with the first drop it does not show yet and every one
    * after it. Those it shows are not put there again: the cards they were dropped below may have
-   * been moved since.
+   * been moved since. Nor is a card the server answered a drop of and has in another column: not
+   * by that drop, nor by one before it.
    */
   shown(groups: BoardGroup[], cardById: ReadonlyMap<string, Card>): BoardGroup[] {
     const first = this.#waiting.findIndex(
@@ -113,7 +123,10 @@ export class CardDrops {
     const missing = this.#waiting.slice(first);
     let lists: readonly ListOrder[] = stored;
     for (const [at, drop] of missing.entries()) {
-      lists = doneAgain(lists, drop, missing.slice(at + 1));
+      const cardIds = drop.cardIds.filter(
+        (id) => !missing.slice(at).some((one) => isElsewhere(stored, one, id)),
+      );
+      lists = doneAgain(lists, { ...drop, cardIds }, missing.slice(at + 1));
     }
     if (lists === stored) return groups;
     return groups.map((group, at) => {

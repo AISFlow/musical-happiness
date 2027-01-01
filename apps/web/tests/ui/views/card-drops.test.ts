@@ -98,6 +98,22 @@ describe('cards dropped while an earlier drop waits', () => {
     expect([drops.settling, ...shown()]).toEqual([false, 'ab', 'c']);
   });
 
+  it.each([
+    ['another card', 'a', 'done', ['b', 'ca']],
+    ['the same', 'b', 'hidden', ['ab', 'c']],
+  ])('stay where the server put them, an earlier drop of %s waiting', async (_, card, to, now) => {
+    const { answers, drops, shown } = openBoard();
+    const waiting = drops.drop([card], 'done', 1, true);
+    const under = drops.drop(['b'], to, 0, true);
+    // Done, `b` is due another day: the server answers that it is to do.
+    answers[1]?.resolve(true);
+    await under;
+    expect([drops.settling, ...shown()]).toEqual([true, ...now]);
+    answers[0]?.resolve(false);
+    await waiting;
+    expect([drops.settling, ...shown()]).toEqual([false, 'ab', 'c']);
+  });
+
   it('keep their place among the cards that come and go meanwhile', async () => {
     const { answers, drops, groups, has, shown } = openBoard();
     has('a', 'bc');
@@ -124,12 +140,14 @@ describe('cards dropped while an earlier drop waits', () => {
 /**
  * A board of the store itself, its cards `a`, `b` and on with the places of `orders` in the
  * `columns`, or all in the one of who made them (`null`). The backend does the moves in their
- * turn, all but the one it refuses, no sooner than one of them is answered.
+ * turn, all but the one it refuses, no sooner than one of them is answered. The board hears of
+ * them by the answers alone where it is not told (`isHeard`), as when its connection is lost.
  */
 async function openStore(
   orders: string,
   refused?: number,
   columns: string | null = 'todo done done done',
+  isHeard = true,
 ) {
   const cards = Array.from('abcd'.slice(0, orders.length), (id, at) => {
     const properties = { [STATUS]: columns?.split(' ')[at] ?? '' };
@@ -144,6 +162,10 @@ async function openStore(
   const made = setup([template]);
   const [maker = ''] = made.world.users.keys();
   for (const block of made.world.blocks.values()) block.createdBy = maker;
+  // No two writes at one moment: the later version of a card is told by it.
+  let now = Date.now();
+  made.world.now = () => (now += 1);
+  if (!isHeard) made.backend.watchContainer = () => () => undefined;
   const { backend, board } = await openFirstBoard(made);
   const [view] = board.views;
   if (!view) throw new Error('the board has no view');
@@ -158,7 +180,7 @@ async function openStore(
     );
     return new Promise((resolve, reject) =>
       answers.push(() => {
-        for (const turn of turns.slice(0, no)) void turn();
+        void Promise.allSettled(turns.slice(0, no).map((turn) => turn()));
         turns[no]?.().then(resolve, reject);
       }),
     );
@@ -305,6 +327,17 @@ describe('a drop the store shows before it has the answer', () => {
     expect(tied.drop('a done 0')).toBe('b||acd.');
     expect(await tied.answer(1)).toBe('ab||cd.');
     expect(await tied.answer(0)).toBe('ab||cd');
+  });
+
+  it.each([
+    ['moved on', 'VWXY', 'todo todo todo todo', 'a done 0, bc doing 0, b done 0', 'ad|c|b'],
+    ['given a number', 'VVVV', 'doing done done todo', 'c todo 2, b done 2, a todo 1', 'da||cb'],
+  ])('leaves a card the server has %s since, the first refused', async (...of) => {
+    const [, orders, columns, steps, now] = of;
+    const { answer, drop } = await openStore(orders, 0, columns, false);
+    steps.split(', ').forEach(drop);
+    // The answer to the last has come when that to the one before it does.
+    expect([await answer(2), await answer(0), await answer(1)].at(-1)).toBe(now);
   });
 
   it('stays where it was dropped when the whole board is given other numbers', async () => {

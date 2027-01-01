@@ -57,7 +57,8 @@ import {
 } from './board-parts.ts';
 import { BoardRuntime, effectiveBoardPermissions, isBoardJoinable } from './board-runtime.ts';
 import { deleteBoardCards } from './board-sync.ts';
-import { dropCardsOn, showsDrop } from './card-drop.ts';
+import { showsDrop } from './card-drop-shown.ts';
+import { dropCardsOn } from './card-drop.ts';
 import type { CardPreviews } from './card-previews.svelte.ts';
 import type { CardStore } from './card.svelte.ts';
 import type { ComputedValues } from './computed-values.svelte.ts';
