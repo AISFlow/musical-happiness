@@ -75,13 +75,13 @@ export function signedInHere(me: { readonly id: string } | undefined): void {
 }
 
 /**
- * Whether this page has been `reader`'s, as far as that could be noted. With no note of them left
- * (`VIEW_READER`) they have signed out since, here or in another tab, or their session is over;
- * signing in again loads the page anew. Not asked of `ended`: who left in another tab before this
- * page was theirs may sign in here next, which loads nothing anew.
+ * Whether this page has been `reader`'s, by a note of it the browser kept, or by their leaving in
+ * another tab. With no note of them left (`VIEW_READER`) they have signed out since, or their
+ * session is over. Not for `ended` alone: who left in another tab before this page was theirs may
+ * sign in here next, is not noted then (`signedInHere`), and is not to be taken for gone.
  */
 export function wasSignedInHere(reader: string): boolean {
-  return kept.has(reader);
+  return kept.has(reader) || (noted === reader && ended.has(reader));
 }
 
 /** The key of how `reader` looks at the view `viewId`, by `what` (a calendar's scale, a canvas's viewport). */
