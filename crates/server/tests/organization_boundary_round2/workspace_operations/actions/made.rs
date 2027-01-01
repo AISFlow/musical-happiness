@@ -11,7 +11,8 @@ impl Case {
     /// `run` and `remember` do one after the other.
     ///
     /// It is no `async fn`, which `#[track_caller]` does not reach: the line that asked
-    /// is read before the future is made, and told with what fails in it.
+    /// is read before the future is made, and told when the answer has no JSON or no
+    /// `id`. A refused operation fails in `send`, without it.
     ///
     /// # Panics
     ///
@@ -27,7 +28,10 @@ impl Case {
         async move {
             let answer = self.run(operation, parameters, body).await;
             let made: Value = serde_json::from_slice(&answer.body).unwrap_or_else(|error| {
-                panic!("{operation}, asked at {asked_at}, answers no JSON: {error}")
+                panic!(
+                    "{operation}, asked at {asked_at}, answers no JSON ({error}): {}",
+                    answer.text()
+                )
             });
             assert!(
                 made["id"].is_string(),

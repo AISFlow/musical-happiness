@@ -12,9 +12,10 @@ use std::time::Duration;
 use fvoci_collab::testing::Editor;
 use fvoci_collab::{BodyDoc, READING_STEPS, UpdateLimits, reading_steps};
 use fvoci_model::ContainerVisibility;
-use fvoci_server::collab::DocChange;
-use fvoci_store::{BodyBefore, body_digest};
+use fvoci_server::collab::{DocChange, DocEvent};
+use fvoci_store::{BodyBefore, StoredDoc, body_digest};
 use serde_json::{Value, json};
+use tokio::sync::broadcast;
 
 use crate::body_versions::versions;
 use crate::collab::{Editing, body_of, card, editing, editing_app, joined, paragraphs};
@@ -135,6 +136,40 @@ pub(crate) fn paragraphs_of(body: Option<&Value>) -> usize {
         .map_or(0, Vec::len)
 }
 
+/// The steps the Y library takes to read a document from `state`.
+fn steps_of(state: &[u8]) -> u64 {
+    reading_steps(state, u64::MAX).expect("a state")
+}
+
+/// Whether `events` tell, so far, that the document of the card `card_id` was made again.
+fn told_remade(events: &mut broadcast::Receiver<DocEvent>, card_id: &str) -> bool {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .any(|event| event.card_id == card_id && event.change == DocChange::Remade)
+}
+
+/// Logs `updates` after the document of the card of `e` as `before` has it, past the
+/// server that holds it: with no files, and `editors` put down as having written the
+/// body. The numbers the updates were given.
+async fn logged(
+    e: &Editing,
+    updates: &[(&[u8], &str)],
+    before: &StoredDoc,
+    editors: &[&str],
+) -> Vec<i64> {
+    e.app
+        .store()
+        .append_body_updates(
+            &e.card_id,
+            updates,
+            before.as_read(),
+            &[],
+            editors,
+            BodyBefore::Leave,
+        )
+        .await
+        .expect("logged past the server")
+}
+
 /// An update that leaves a document at three quarters of the steps it may take to
 /// read is taken, and the document is made again from its body, which takes none: the
 /// room is told, and an editor that loads it again goes on.
@@ -157,29 +192,15 @@ async fn a_document_that_takes_many_steps_to_read_is_made_again_from_its_body() 
     let near = READING_STEPS * 3 / 4 / CHILDREN + 1;
     let taken = take(walking(0, near, CHILDREN)).await.expect("taken");
     assert!(taken.remade, "made again");
-    assert!(
-        std::iter::from_fn(|| events.try_recv().ok())
-            .any(|event| event.card_id == e.card_id && event.change == DocChange::Remade),
-        "the room is told"
-    );
+    assert!(told_remade(&mut events, &e.card_id), "the room is told");
     let made = stored(&e).await;
-    assert_eq!(
-        reading_steps(&made.state, u64::MAX).expect("a state"),
-        0,
-        "a body's own document"
-    );
+    assert_eq!(steps_of(&made.state), 0, "a body's own document");
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
     let body = again.body().map(|body| body.document().0.clone());
     assert_eq!(paragraphs_of(body.as_ref()), 10_001);
     assert_eq!(body_of(&card(&th.client, &e.card_id).await), body);
-    let on = collab
-        .take(
-            &e.app,
-            &e.card_id,
-            again_epoch,
-            &e.user1,
-            &again.append_paragraph("on"),
-        )
+    let on = e
+        .writes(collab, again_epoch, &e.user1, &again, "on")
         .await
         .expect("an editor that loaded it again goes on");
     assert!(!on.remade, "not made again at every update");
@@ -208,27 +229,17 @@ async fn a_document_whose_update_is_past_its_steps_is_taken_and_made_again_from_
         .expect("past the steps without repair is taken");
     assert!(taken.remade, "made again with the update");
     assert!(taken.repair.is_none(), "no repair needed");
-    assert!(
-        std::iter::from_fn(|| events.try_recv().ok())
-            .any(|ev| ev.card_id == e.card_id && ev.change == DocChange::Remade),
-        "the room is told"
-    );
+    assert!(told_remade(&mut events, &e.card_id), "the room is told");
     let made = stored(&e).await;
     assert_eq!(made.epoch, loaded.epoch + 1, "made again");
-    assert_eq!(reading_steps(&made.state, u64::MAX).expect("state"), 0);
+    assert_eq!(steps_of(&made.state), 0);
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
     assert_eq!(again_epoch, made.epoch, "rejoined at the remade epoch");
     let body = again.body().map(|body| body.document().0.clone());
     assert_eq!(paragraphs_of(body.as_ref()), 10_001);
     assert_eq!(body_of(&card(&th.client, &e.card_id).await), body);
-    let on = collab
-        .take(
-            &e.app,
-            &e.card_id,
-            again_epoch,
-            &e.user1,
-            &again.append_paragraph("on"),
-        )
+    let on = e
+        .writes(collab, again_epoch, &e.user1, &again, "on")
         .await
         .expect("an editor that loaded it again goes on");
     assert!(!on.remade, "not made again at every update");
@@ -287,15 +298,11 @@ async fn assert_repaired_past_steps_remakes(
         .expect("past the steps with repair is taken and remade");
     assert!(taken.remade, "remade after in-place repair");
     assert!(taken.repair.is_some(), "repair update returned");
-    assert!(
-        std::iter::from_fn(|| events.try_recv().ok())
-            .any(|ev| ev.card_id == e.card_id && ev.change == DocChange::Remade),
-        "the room is told"
-    );
+    assert!(told_remade(&mut events, &e.card_id), "the room is told");
     let after = stored(e).await;
     assert_eq!(after.epoch, loaded.epoch + 1, "made again");
     assert_eq!(
-        reading_steps(&after.state, u64::MAX).expect("state"),
+        steps_of(&after.state),
         0,
         "remade after repair takes 0 steps"
     );
@@ -363,17 +370,7 @@ pub(crate) async fn stored_before(
         .await
         .expect("stored past the server");
     let late = Editor::join(104, &state).append_paragraph("typed late");
-    store
-        .append_body_updates(
-            &e.card_id,
-            &[(late.as_slice(), e.user1.as_str())],
-            before.as_read(),
-            &[],
-            &[],
-            BodyBefore::Leave,
-        )
-        .await
-        .expect("logged past the server");
+    logged(&e, &[(late.as_slice(), e.user1.as_str())], &before, &[]).await;
     (e, state)
 }
 
@@ -404,7 +401,7 @@ fn last_text(body: Option<&Value>) -> Option<&str> {
 async fn a_stored_document_that_takes_many_steps_to_read_is_written_and_made_again() {
     let th = roomy().await;
     let (e, state) = stored_slow(&th, READING_STEPS * 9 / 10 / CHILDREN).await;
-    let steps = reading_steps(&state, u64::MAX).expect("a state");
+    let steps = steps_of(&state);
     assert!(
         steps * 4 > READING_STEPS * 3 && steps <= READING_STEPS,
         "{steps} steps"
@@ -424,15 +421,11 @@ async fn a_stored_document_that_takes_many_steps_to_read_is_written_and_made_aga
     assert_eq!(paragraphs_of(body.as_ref()), 20_002);
     assert_eq!(last_text(body.as_ref()), Some("typed late"));
     assert_eq!(body_of(&card(&th.client, &e.card_id).await), body);
-    assert!(
-        std::iter::from_fn(|| events.try_recv().ok())
-            .any(|event| event.card_id == e.card_id && event.change == DocChange::Remade),
-        "the room is told"
-    );
+    assert!(told_remade(&mut events, &e.card_id), "the room is told");
     let made = stored(&e).await;
     assert_eq!(made.epoch, again_epoch);
     assert_eq!(made.epoch, before.epoch + 1, "made again");
-    assert_eq!(reading_steps(&made.state, u64::MAX).expect("a state"), 0);
+    assert_eq!(steps_of(&made.state), 0);
     th.teardown().await;
 }
 
@@ -444,7 +437,7 @@ async fn a_stored_document_that_takes_many_steps_to_read_is_written_and_made_aga
 async fn a_stored_document_past_the_steps_it_may_take_is_made_again_from_its_card() {
     let th = roomy().await;
     let (e, state) = stored_slow(&th, READING_STEPS / CHILDREN + 8).await;
-    let steps = reading_steps(&state, u64::MAX).expect("a state");
+    let steps = steps_of(&state);
     assert!(steps > READING_STEPS, "{steps} steps");
     let before = stored(&e).await;
     let collab = e.app.collab();
@@ -466,15 +459,8 @@ async fn a_stored_document_past_the_steps_it_may_take_is_made_again_from_its_car
         (0, made.log_end),
         "the log is dropped"
     );
-    assert_eq!(reading_steps(&made.state, u64::MAX).expect("a state"), 0);
-    collab
-        .take(
-            &e.app,
-            &e.card_id,
-            again_epoch,
-            &e.user1,
-            &again.append_paragraph("on"),
-        )
+    assert_eq!(steps_of(&made.state), 0);
+    e.writes(collab, again_epoch, &e.user1, &again, "on")
         .await
         .expect("edited");
     th.teardown().await;
@@ -501,18 +487,7 @@ async fn logged_updates_that_leave_a_document_past_its_steps_are_kept_and_made_a
         .map(|update| (update.as_slice(), e.user1.as_str()))
         .collect();
     let before = stored(&e).await;
-    e.app
-        .store()
-        .append_body_updates(
-            &e.card_id,
-            &entries,
-            before.as_read(),
-            &[],
-            &[],
-            BodyBefore::Leave,
-        )
-        .await
-        .expect("logged past the server");
+    logged(&e, &entries, &before, &[]).await;
     let worker = worker_of(&th, &e).await;
 
     let (again, _) = joined(collab, &e.app, &e.card_id, 102).await;
@@ -531,7 +506,7 @@ async fn logged_updates_that_leave_a_document_past_its_steps_are_kept_and_made_a
     let made = stored(&e).await;
     assert_eq!(made.epoch, before.epoch + 1, "made again");
     assert_eq!(made.updates.len(), 0, "the log is cleared by remake");
-    assert_eq!(reading_steps(&made.state, u64::MAX).expect("a state"), 0);
+    assert_eq!(steps_of(&made.state), 0);
     th.teardown().await;
 }
 
@@ -721,18 +696,7 @@ async fn logged_updates_after_one_past_reading_steps_fall_back_to_card_without_e
         .iter()
         .map(|update| (update.as_slice(), e.user1.as_str()))
         .collect();
-    e.app
-        .store()
-        .append_body_updates(
-            &e.card_id,
-            &entries,
-            before.as_read(),
-            &[],
-            &[],
-            BodyBefore::Leave,
-        )
-        .await
-        .expect("logged past the server");
+    logged(&e, &entries, &before, &[]).await;
     let worker = worker_of(&th, &e).await;
 
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
@@ -756,11 +720,7 @@ async fn logged_updates_after_one_past_reading_steps_fall_back_to_card_without_e
     assert_eq!(made.epoch, before.epoch + 1, "remade from card");
     assert_eq!(again_epoch, made.epoch, "rejoined at remade epoch");
     assert_eq!(made.updates.len(), 0, "log cleared by fallback remake");
-    assert_eq!(
-        reading_steps(&made.state, u64::MAX).expect("a state"),
-        0,
-        "remade document takes 0 steps"
-    );
+    assert_eq!(steps_of(&made.state), 0, "remade document takes 0 steps");
     th.teardown().await;
 }
 
@@ -785,22 +745,16 @@ async fn close_finishes_a_forgotten_must_remake_log() {
     let before = stored(&edit_a).await;
     let typed = typed_in_order(LIST);
     let heavy = walking_with_mention(LIST, &b.id);
-    edit_a
-        .app
-        .store()
-        .append_body_updates(
-            &card_a.id,
-            &[
-                (typed.as_slice(), a.id.as_str()),
-                (heavy.as_slice(), a.id.as_str()),
-            ],
-            before.as_read(),
-            &[],
-            &[a.id.as_str()],
-            BodyBefore::Leave,
-        )
-        .await
-        .expect("logged");
+    logged(
+        &edit_a,
+        &[
+            (typed.as_slice(), a.id.as_str()),
+            (heavy.as_slice(), a.id.as_str()),
+        ],
+        &before,
+        &[a.id.as_str()],
+    )
+    .await;
     assert_eq!(
         collab.held_state_bytes(&edit_a.app, &card_a.id).await,
         None,
@@ -818,11 +772,7 @@ async fn close_finishes_a_forgotten_must_remake_log() {
     let made = stored(&edit_a).await;
     assert_eq!(made.epoch, before.epoch + 1, "remade during close");
     assert_eq!(made.updates.len(), 0, "log cleared by remake");
-    assert_eq!(
-        reading_steps(&made.state, u64::MAX).expect("a state"),
-        0,
-        "remade state takes 0 steps"
-    );
+    assert_eq!(steps_of(&made.state), 0, "remade state takes 0 steps");
     let b_told = told(&th, &th.client2).await;
     assert_eq!(kinds(&b_told), (vec!["mention"], 0), "{b_told:?}");
     assert_eq!(
@@ -855,22 +805,16 @@ async fn recovering_after_projection_and_before_remake_dedups_mentions() {
     let before = stored(&edit_b).await;
     let typed = typed_in_order(LIST);
     let heavy = walking_with_mention(LIST, &b.id);
-    let seqs = edit_b
-        .app
-        .store()
-        .append_body_updates(
-            &card_b.id,
-            &[
-                (typed.as_slice(), a.id.as_str()),
-                (heavy.as_slice(), a.id.as_str()),
-            ],
-            before.as_read(),
-            &[],
-            &[a.id.as_str()],
-            BodyBefore::Leave,
-        )
-        .await
-        .expect("logged");
+    let seqs = logged(
+        &edit_b,
+        &[
+            (typed.as_slice(), a.id.as_str()),
+            (heavy.as_slice(), a.id.as_str()),
+        ],
+        &before,
+        &[a.id.as_str()],
+    )
+    .await;
     let after_log = stored(&edit_b).await;
     let uncounted = UpdateLimits {
         update_bytes: 1024 * 1024,
@@ -920,11 +864,7 @@ async fn recovering_after_projection_and_before_remake_dedups_mentions() {
     let made = stored(&edit_b).await;
     assert_eq!(made.epoch, before.epoch + 1, "remade by recover");
     assert_eq!(made.updates.len(), 0, "unfolded log cleared by remake");
-    assert_eq!(
-        reading_steps(&made.state, u64::MAX).expect("a state"),
-        0,
-        "recovered document takes 0 steps"
-    );
+    assert_eq!(steps_of(&made.state), 0, "recovered document takes 0 steps");
     assert_eq!(
         paragraphs_of(body_of(&card(&th.client, &card_b.id).await).as_ref()),
         usize::try_from(LIST).expect("fits") + 2,

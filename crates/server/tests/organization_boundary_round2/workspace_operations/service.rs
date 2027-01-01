@@ -770,10 +770,10 @@ async fn edu_verification(case: &mut Case, server: &TestServer, smtp: &FakeSmtp)
 /// The token after the `#` of the link in `letter` that holds `marker`.
 #[track_caller]
 fn link_token<'a>(letter: &'a str, marker: &str) -> &'a str {
-    let link = letter
-        .lines()
-        .find(|line| line.starts_with("http") && line.contains(marker))
-        .unwrap_or_else(|| panic!("the mail has no link with {marker}"));
+    let with_marker = |line: &&str| line.starts_with("http") && line.contains(marker);
+    let Some(link) = letter.lines().find(with_marker) else {
+        panic!("the mail has no link with {marker}");
+    };
     link.split_once('#').expect("a fragment").1.trim()
 }
 

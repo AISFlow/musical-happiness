@@ -105,28 +105,37 @@ struct Named {
     library: library::LibraryFixtures,
 }
 
+/// The identifier of what `client` makes by a `POST` of `body` to `path`. A refusal is
+/// told with the path, the status and what was answered.
+async fn made(client: &Client, path: &str, body: &Value) -> String {
+    let answer = client.post(path, body).await;
+    assert!(
+        answer.status.is_success(),
+        "POST {path}: {} {}",
+        answer.status,
+        answer.text()
+    );
+    text(&answer.value(), "id")
+}
+
 /// The identifier of a comment that `founder` writes on `card` of `board`.
 async fn commented(founder: &Client, at: &str, board: &str, card: &Value) -> String {
-    let comment = founder
-        .post(
-            &format!("{at}/boards/{board}/cards/{}/comments", text(card, "id")),
-            &json!({"body": {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "card comment"}]}]}}),
-        )
-        .await
-        .value();
-    text(&comment, "id")
+    made(
+        founder,
+        &format!("{at}/boards/{board}/cards/{}/comments", text(card, "id")),
+        &json!({"body": {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "card comment"}]}]}}),
+    )
+    .await
 }
 
 /// The identifier of an attachment of `file` that `founder` puts on `card` of `board`.
 async fn attached(founder: &Client, at: &str, board: &str, card: &Value, file: &Value) -> String {
-    let attachment = founder
-        .post(
-            &format!("{at}/boards/{board}/cards/{}/attachments", text(card, "id")),
-            &json!({"fileId": text(file, "fileId")}),
-        )
-        .await
-        .value();
-    text(&attachment, "id")
+    made(
+        founder,
+        &format!("{at}/boards/{board}/cards/{}/attachments", text(card, "id")),
+        &json!({"fileId": text(file, "fileId")}),
+    )
+    .await
 }
 
 /// The operations the contract publishes: method, path and identifier, in its order.
@@ -420,26 +429,20 @@ async fn view_form_and_rule(
         )
         .await
         .value();
-    let form = founder
-        .post(
-            &format!("{at}/boards/{board}/forms"),
-            &json!({"title": format!("{name} form"), "enabled": false}),
-        )
-        .await
-        .value();
-    let rule = founder
-        .post(
-            &format!("{at}/boards/{board}/automations"),
-            &json!({"name": format!("{name} rule"), "trigger": {"type": "commentAdded"},
-                    "actions": [{"type": "addComment", "text": "Seen."}]}),
-        )
-        .await
-        .value();
-    (
-        text(&view["view"], "id"),
-        text(&form, "id"),
-        text(&rule, "id"),
+    let form = made(
+        founder,
+        &format!("{at}/boards/{board}/forms"),
+        &json!({"title": format!("{name} form"), "enabled": false}),
     )
+    .await;
+    let rule = made(
+        founder,
+        &format!("{at}/boards/{board}/automations"),
+        &json!({"name": format!("{name} rule"), "trigger": {"type": "commentAdded"},
+                "actions": [{"type": "addComment", "text": "Seen."}]}),
+    )
+    .await;
+    (text(&view["view"], "id"), form, rule)
 }
 
 /// Signs up `name` with an organization of that name, and makes, as its founder, what the sweep
@@ -543,14 +546,12 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
 
 /// The identifier of an open board that `founder` makes in the workspace at `at`.
 async fn open_board(founder: &Client, at: &str, name: &str) -> String {
-    let board = founder
-        .post(
-            &format!("{at}/boards"),
-            &json!({"title": format!("{name} board"), "visibility": "open"}),
-        )
-        .await
-        .value();
-    text(&board, "id")
+    made(
+        founder,
+        &format!("{at}/boards"),
+        &json!({"title": format!("{name} board"), "visibility": "open"}),
+    )
+    .await
 }
 
 /// A file `founder` puts on the board: the answer that names it.
@@ -597,14 +598,12 @@ async fn course_with_a_unit(
     at: &str,
     name: &str,
 ) -> (String, String, String, String, String) {
-    let course = founder
-        .post(
-            &format!("{at}/courses"),
-            &json!({"title": format!("{name} course"), "visibility": "open"}),
-        )
-        .await
-        .value();
-    let course = text(&course, "id");
+    let course = made(
+        founder,
+        &format!("{at}/courses"),
+        &json!({"title": format!("{name} course"), "visibility": "open"}),
+    )
+    .await;
     let unit = founder
         .post(
             &format!("{at}/courses/{course}/units"),
@@ -626,34 +625,25 @@ async fn course_with_a_unit(
         read_at = written.value()["updatedAt"].clone();
     }
     let unit = text(&unit, "id");
-    let comment = founder
-        .post(
-            &format!("{at}/courses/{course}/units/{unit}/comments"),
-            &json!({ "body": said }),
-        )
-        .await
-        .value();
-    let meeting = founder
-        .post(
-            &format!("{at}/courses/{course}/meetings"),
-            &json!({"title": format!("{name} meeting"), "startsAt": 1_800_000_000_000_i64}),
-        )
-        .await
-        .value();
-    let exam = founder
-        .post(
-            &format!("{at}/courses/{course}/exams"),
-            &json!({"title": format!("{name} exam"), "maxScore": 100.0}),
-        )
-        .await
-        .value();
-    (
-        course,
-        unit,
-        text(&comment, "id"),
-        text(&meeting, "id"),
-        text(&exam, "id"),
+    let comment = made(
+        founder,
+        &format!("{at}/courses/{course}/units/{unit}/comments"),
+        &json!({ "body": said }),
     )
+    .await;
+    let meeting = made(
+        founder,
+        &format!("{at}/courses/{course}/meetings"),
+        &json!({"title": format!("{name} meeting"), "startsAt": 1_800_000_000_000_i64}),
+    )
+    .await;
+    let exam = made(
+        founder,
+        &format!("{at}/courses/{course}/exams"),
+        &json!({"title": format!("{name} exam"), "maxScore": 100.0}),
+    )
+    .await;
+    (course, unit, comment, meeting, exam)
 }
 
 /// Trip fixture identifiers seeded for the member sweep.
@@ -668,14 +658,12 @@ struct TripFixtures {
 }
 
 async fn trip_with_items(founder: &Client, at: &str, name: &str) -> TripFixtures {
-    let trip = founder
-        .post(
-            &format!("{at}/trips"),
-            &json!({"title": format!("{name} trip"), "visibility": "open"}),
-        )
-        .await
-        .value();
-    let trip = text(&trip, "id");
+    let trip = made(
+        founder,
+        &format!("{at}/trips"),
+        &json!({"title": format!("{name} trip"), "visibility": "open"}),
+    )
+    .await;
     let base = format!("{at}/trips/{trip}");
     let post = async |suffix: &str, body: Value| -> Value {
         founder
@@ -733,36 +721,29 @@ async fn member_review_and_note(
     course: &str,
     unit: &str,
 ) -> (String, String, String) {
-    let review = member
-        .post(
-            &format!("{at}/courses/{course}/units/{unit}/reviews"),
-            &json!({"intervalDays": 3}),
-        )
-        .await
-        .value();
-    let note = member
-        .post(
-            &format!("{at}/courses/{course}/units/{unit}/notes"),
-            &json!({"kind": "question", "content": "personal note"}),
-        )
-        .await
-        .value();
-    let fsrs_card = member
-        .post(
-            &format!("{at}/learning/fsrs/cards"),
-            &json!({
-                "cardKind": "cloze",
-                "front": "Member {{c1::flashcard}}",
-                "source": { "kind": "unit", "containerId": course, "targetId": unit }
-            }),
-        )
-        .await
-        .value();
-    (
-        text(&review, "id"),
-        text(&note, "id"),
-        text(&fsrs_card, "id"),
+    let review = made(
+        member,
+        &format!("{at}/courses/{course}/units/{unit}/reviews"),
+        &json!({"intervalDays": 3}),
     )
+    .await;
+    let note = made(
+        member,
+        &format!("{at}/courses/{course}/units/{unit}/notes"),
+        &json!({"kind": "question", "content": "personal note"}),
+    )
+    .await;
+    let fsrs_card = made(
+        member,
+        &format!("{at}/learning/fsrs/cards"),
+        &json!({
+            "cardKind": "cloze",
+            "front": "Member {{c1::flashcard}}",
+            "source": { "kind": "unit", "containerId": course, "targetId": unit }
+        }),
+    )
+    .await;
+    (review, note, fsrs_card)
 }
 
 /// The founder names the member in a card of the board, which the member reads, and
@@ -839,11 +820,7 @@ async fn plain_member(server: &TestServer, member_id: &str, workspace: &str) {
 /// A team of the workspace at `at` with the member in it and a role on the board: the
 /// member asks its teams' routes too.
 async fn team_on_board(founder: &Client, at: &str, board: &str, member_id: &str) -> String {
-    let team = founder
-        .post(&format!("{at}/teams"), &json!({"name": "Design"}))
-        .await
-        .value();
-    let team = text(&team, "id");
+    let team = made(founder, &format!("{at}/teams"), &json!({"name": "Design"})).await;
     founder
         .put(
             &format!("{at}/teams/{team}/members/{member_id}"),
