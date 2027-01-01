@@ -16,8 +16,9 @@ use crate::collab::{editing, joined};
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::content_search::{new_card, search, unlimited};
 use crate::fake_smtp::FakeSmtp;
-use crate::metrics::{sample, scrape, scrape_until};
+use crate::metrics::{sample, scrape, scrape_until, server_with_metrics};
 use crate::notifications::{board_with_owner, card_with, comment_on, give, mentioning};
+use crate::rooms::paragraphs;
 use fvoci_store::testing::time_sql;
 
 const JOBS: [&str; 9] = [
@@ -46,6 +47,7 @@ const MAIL_KINDS: [&str; 8] = [
 const MAIL_OUTCOMES: [&str; 5] = ["sent", "refused", "suppressed", "given_up", "withdrawn"];
 
 /// The job ran once, and did all its work.
+#[track_caller]
 fn assert_one_done_run(body: &str, name_of_job: &str) {
     assert_eq!(
         job(body, "fvoci_job_runs_total", name_of_job),
@@ -70,16 +72,20 @@ fn assert_one_done_run(body: &str, name_of_job: &str) {
     );
 }
 
-fn paragraphs(texts: &[&str]) -> Value {
-    let content: Vec<Value> = texts
-        .iter()
-        .map(|text| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]}))
-        .collect();
-    json!({"type": "doc", "content": content})
-}
-
 fn job(body: &str, name: &str, job: &str) -> Option<f64> {
     sample(body, name, &[("job", job)])
+}
+
+/// How many collab workers started, or could not, by `outcome`.
+fn starts(body: &str, outcome: &str) -> Option<f64> {
+    let labels = [("outcome", outcome)];
+    sample(body, "fvoci_collab_worker_starts_total", &labels)
+}
+
+/// How many collab workers ended for `reason`.
+fn exits(body: &str, reason: &str) -> Option<f64> {
+    let labels = [("reason", reason)];
+    sample(body, "fvoci_collab_worker_exits_total", &labels)
 }
 
 /// Whether the text has the line that says the type of the metric `name`, and the one
@@ -123,7 +129,7 @@ fn assert_the_mail_at_zero(body: &str) {
 
 #[tokio::test]
 async fn every_metric_of_the_work_beside_the_requests_is_described_and_at_zero_from_the_start() {
-    let th = Setup::native().metrics_at("127.0.0.1:0").start().await;
+    let th = server_with_metrics().await;
     let body = scrape(&th).await;
     for (name, kind) in [
         ("fvoci_collab_worker_starts_total", "counter"),
@@ -142,52 +148,18 @@ async fn every_metric_of_the_work_beside_the_requests_is_described_and_at_zero_f
         assert!(is_described(&body, name, kind), "{name} {kind}: {body}");
     }
     for outcome in ["ok", "failed"] {
-        assert_eq!(
-            sample(
-                &body,
-                "fvoci_collab_worker_starts_total",
-                &[("outcome", outcome)]
-            ),
-            Some(0.0),
-            "{outcome}"
-        );
+        assert_eq!(starts(&body, outcome), Some(0.0), "{outcome}");
     }
     for reason in ["died", "timed_out", "stopped"] {
-        assert_eq!(
-            sample(
-                &body,
-                "fvoci_collab_worker_exits_total",
-                &[("reason", reason)]
-            ),
-            Some(0.0),
-            "{reason}"
-        );
+        assert_eq!(exits(&body, reason), Some(0.0), "{reason}");
     }
     assert_the_mail_at_zero(&body);
-    assert_eq!(
-        sample(&body, "fvoci_search_empty_results_total", &[]),
-        Some(0.0)
-    );
+    assert_eq!(empty(&body), Some(0.0));
     for outcome in ["answered", "unavailable"] {
-        assert_eq!(
-            sample(
-                &body,
-                "fvoci_search_request_duration_seconds_count",
-                &[("outcome", outcome)]
-            ),
-            Some(0.0),
-            "{outcome}"
-        );
+        assert_eq!(timed(&body, outcome), Some(0.0), "{outcome}");
     }
     // A search that was refused for the user's rate did no work to measure.
-    assert_eq!(
-        sample(
-            &body,
-            "fvoci_search_request_duration_seconds_count",
-            &[("outcome", "limited")]
-        ),
-        None
-    );
+    assert_eq!(timed(&body, "limited"), None);
     // One series of each metric of a job for each of the jobs, and no other.
     for name in [
         "fvoci_job_runs_total",
@@ -220,20 +192,6 @@ async fn the_starts_and_the_ends_of_collab_workers_are_counted_by_outcome_and_re
         .await
         .init_basic()
         .await;
-    let starts = |body: &str, outcome: &str| {
-        sample(
-            body,
-            "fvoci_collab_worker_starts_total",
-            &[("outcome", outcome)],
-        )
-    };
-    let exits = |body: &str, reason: &str| {
-        sample(
-            body,
-            "fvoci_collab_worker_exits_total",
-            &[("reason", reason)],
-        )
-    };
 
     let e = editing(&th, &paragraphs(&["first"])).await;
     let collab = e.app.collab();
@@ -305,27 +263,11 @@ async fn a_worker_that_cannot_be_started_is_a_failed_start_and_no_exit() {
         .await
         .expect_err("no worker can be started");
     let body = scrape(&th).await;
-    let failed = sample(
-        &body,
-        "fvoci_collab_worker_starts_total",
-        &[("outcome", "failed")],
-    );
-    assert!(failed >= Some(1.0), "{body}");
-    assert_eq!(
-        sample(
-            &body,
-            "fvoci_collab_worker_starts_total",
-            &[("outcome", "ok")]
-        ),
-        Some(0.0)
-    );
+    assert!(starts(&body, "failed") >= Some(1.0), "{body}");
+    assert_eq!(starts(&body, "ok"), Some(0.0));
     for reason in ["died", "timed_out", "stopped"] {
         assert_eq!(
-            sample(
-                &body,
-                "fvoci_collab_worker_exits_total",
-                &[("reason", reason)]
-            ),
+            exits(&body, reason),
             Some(0.0),
             "a worker that never ran did not end: {reason}"
         );
@@ -397,12 +339,7 @@ async fn mail_the_way_took_is_counted_and_the_outbox_is_measured() {
 #[tokio::test]
 async fn the_six_jobs_of_a_server_without_a_search_server_count_when_they_run_and_the_search_one_never_does()
  {
-    let th = Setup::native()
-        .metrics_at("127.0.0.1:0")
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = server_with_metrics().await.init_basic().await;
     // The sessions are cleaned up as the server starts; the trash after it.
     let body = scrape_until(&th, |body| {
         job(body, "fvoci_job_runs_total", "clean_up_sessions") == Some(1.0)
@@ -410,28 +347,7 @@ async fn the_six_jobs_of_a_server_without_a_search_server_count_when_they_run_an
     })
     .await;
     for name_of_job in ["clean_up_sessions", "purge_trash"] {
-        assert_eq!(
-            job(&body, "fvoci_job_runs_total", name_of_job),
-            Some(1.0),
-            "{name_of_job}: {body}"
-        );
-        assert_eq!(
-            job(&body, "fvoci_job_failures_total", name_of_job),
-            Some(0.0),
-            "{name_of_job}: {body}"
-        );
-        let last =
-            job(&body, "fvoci_job_last_run_timestamp_seconds", name_of_job).unwrap_or_default();
-        assert!(last > 1.7e9, "{name_of_job} ran just now: {body}");
-        assert_eq!(
-            job(
-                &body,
-                "fvoci_job_last_success_timestamp_seconds",
-                name_of_job
-            ),
-            Some(last),
-            "{name_of_job} did all its work: {body}"
-        );
+        assert_one_done_run(&body, name_of_job);
     }
     // None of these has run: the templates are looked at every minute, and the tests
     // work off whom to tell by hand, so the task of it is not started.
@@ -566,12 +482,7 @@ async fn a_search_the_database_does_not_finish_in_time_is_unavailable_and_measur
 
 #[tokio::test]
 async fn a_row_of_whom_to_tell_that_cannot_be_settled_makes_every_run_a_failed_one() {
-    let th = Setup::native()
-        .metrics_at("127.0.0.1:0")
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = server_with_metrics().await.init_basic().await;
     // A person who reads a card is mentioned in a comment on it: a row of the list that
     // is due, and is to be told.
     let b = th.client2.me().await;

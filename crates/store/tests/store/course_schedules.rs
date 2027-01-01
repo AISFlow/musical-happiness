@@ -3,18 +3,15 @@
 //! personal redistribution, workspace today/overdue aggregation, and tenant isolation.
 
 use fvoci_model::{
-    AmountUnit, Block, CompletionChange, Container, ContainerKind, ContainerMember, ContainerRole,
-    ContainerVisibility, CourseLimits, DiaryDate, LastPositionChange, NewUnit,
-    RedistributeScheduleRequest, STUDY_DAYS_ALL, StudyDays, UnitKind, UnitProgressChange,
-    ValidatedCourseSchedule, new_id,
+    AmountUnit, Block, CompletionChange, Container, ContainerKind, ContainerRole,
+    ContainerVisibility, CourseLimits, LastPositionChange, NewUnit, RedistributeScheduleRequest,
+    STUDY_DAYS_ALL, StudyDays, UnitKind, UnitProgressChange, ValidatedCourseSchedule, new_id,
 };
 use fvoci_store::Store;
 
 use crate::common;
-
-fn day(text: &str) -> DiaryDate {
-    text.parse().expect("valid date")
-}
+use crate::diaries::day;
+use crate::rows::{member, save_members};
 
 async fn create_course(
     store: &Store,
@@ -65,27 +62,6 @@ async fn create_unit(
         .await
         .expect("unit created")
         .first
-}
-
-async fn save_role(store: &Store, course_id: &str, user_id: &str, role: Option<ContainerRole>) {
-    match role {
-        Some(role) => {
-            let member = ContainerMember {
-                container_id: course_id.to_owned(),
-                user_id: user_id.to_owned(),
-                role,
-                synthetic: false,
-                inherited_role: None,
-            };
-            store.save_member(&member).await.expect("member saved");
-        }
-        None => {
-            store
-                .delete_member(course_id, user_id)
-                .await
-                .expect("member removed");
-        }
-    }
 }
 
 /// Schedule rows survive soft deletion to the trash, come back on restore, and are
@@ -298,7 +274,7 @@ async fn personal_redistribution_isolates_learners_and_drives_workspace_today() 
         "Rust",
     )
     .await;
-    save_role(&test, &course.id, &bob, Some(ContainerRole::Viewer)).await;
+    save_members(&test, &[member(&course.id, &bob, ContainerRole::Viewer)]).await;
     let (_, u1, u2, u3) = seed_chapter_with_three_units(&test, &course.id, &alice).await;
 
     test.upsert_unit_progress(

@@ -338,64 +338,27 @@ async fn batch_visibility_handles_reverse_uuids_duplicate_keys_guest_rejection_a
     upsert_simple_item(&test, &alice, &k1, "Batch Paper 1", Some(n1.id.clone())).await;
     upsert_simple_item(&test, &alice, &k2, "Batch Paper 2", Some(n2.id.clone())).await;
 
+    let set = async |keys: [&ZoteroItemKey; 2], kind| {
+        let keys = keys.map(|key| (ZoteroLibraryId::User(1), key.clone()));
+        let cap = 100 * 1024 * 1024;
+        test.batch_set_library_visibility(&alice, &test.workspace_id, &keys, kind, cap)
+            .await
+    };
+
     // 1. Reverse order batch [k2, k1] shares and unshares without LockRank panic.
-    let shared = test
-        .batch_set_library_visibility(
-            &alice,
-            &test.workspace_id,
-            &[
-                (ZoteroLibraryId::User(1), k2.clone()),
-                (ZoteroLibraryId::User(1), k1.clone()),
-            ],
-            PaperVisibilityKind::Workspace,
-            100 * 1024 * 1024,
-        )
-        .await
-        .expect("reverse batch share");
+    let shared = set([&k2, &k1], PaperVisibilityKind::Workspace).await;
+    let shared = shared.expect("reverse batch share");
     assert_eq!(shared.updated.len(), 2);
-    let unshared = test
-        .batch_set_library_visibility(
-            &alice,
-            &test.workspace_id,
-            &[
-                (ZoteroLibraryId::User(1), k2.clone()),
-                (ZoteroLibraryId::User(1), k1.clone()),
-            ],
-            PaperVisibilityKind::Owner,
-            100 * 1024 * 1024,
-        )
-        .await
-        .expect("reverse batch unshare");
+    let unshared = set([&k2, &k1], PaperVisibilityKind::Owner).await;
+    let unshared = unshared.expect("reverse batch unshare");
     assert_eq!(unshared.updated.len(), 2);
 
     // 2. Duplicate keys [k1, k1] deduplicate cleanly and NEVER unlink dav_node_id.
-    let dup_share = test
-        .batch_set_library_visibility(
-            &alice,
-            &test.workspace_id,
-            &[
-                (ZoteroLibraryId::User(1), k1.clone()),
-                (ZoteroLibraryId::User(1), k1.clone()),
-            ],
-            PaperVisibilityKind::Workspace,
-            100 * 1024 * 1024,
-        )
-        .await
-        .expect("dup share");
+    let dup_share = set([&k1, &k1], PaperVisibilityKind::Workspace).await;
+    let dup_share = dup_share.expect("dup share");
     assert_eq!(dup_share.updated.len(), 1);
-    let dup_unshare = test
-        .batch_set_library_visibility(
-            &alice,
-            &test.workspace_id,
-            &[
-                (ZoteroLibraryId::User(1), k1.clone()),
-                (ZoteroLibraryId::User(1), k1.clone()),
-            ],
-            PaperVisibilityKind::Owner,
-            100 * 1024 * 1024,
-        )
-        .await
-        .expect("dup unshare");
+    let dup_unshare = set([&k1, &k1], PaperVisibilityKind::Owner).await;
+    let dup_unshare = dup_unshare.expect("dup unshare");
     assert_eq!(dup_unshare.updated.len(), 1);
     assert_eq!(
         dup_unshare.updated[0].item.dav_node_id.as_deref(),
@@ -460,6 +423,7 @@ async fn assert_safe_workspace_cleanup_on_unshare(
     alice: &str,
     k1: &ZoteroItemKey,
 ) {
+    let set = async |key, kind| set_vis(test, alice, &test.workspace_id, key, kind).await;
     let ws_root = test
         .ensure_workspace_root(&test.workspace_id, alice)
         .await
@@ -481,14 +445,7 @@ async fn assert_safe_workspace_cleanup_on_unshare(
     })
     .await
     .expect("manual item");
-    set_vis(
-        test,
-        alice,
-        &test.workspace_id,
-        &k_manual,
-        PaperVisibilityKind::Owner,
-    )
-    .await;
+    set(&k_manual, PaperVisibilityKind::Owner).await;
     assert!(
         test.get_dav_node(&manual_pdf.id)
             .await
@@ -497,14 +454,7 @@ async fn assert_safe_workspace_cleanup_on_unshare(
         "manual workspace file outside Shared Library must survive unshare"
     );
 
-    let shared_one = set_vis(
-        test,
-        alice,
-        &test.workspace_id,
-        k1,
-        PaperVisibilityKind::Workspace,
-    )
-    .await;
+    let shared_one = set(k1, PaperVisibilityKind::Workspace).await;
     let shared_node_id = shared_one.updated[0]
         .item
         .dav_node_id
@@ -526,14 +476,7 @@ async fn assert_safe_workspace_cleanup_on_unshare(
     })
     .await
     .expect("ref item");
-    set_vis(
-        test,
-        alice,
-        &test.workspace_id,
-        k1,
-        PaperVisibilityKind::Owner,
-    )
-    .await;
+    set(k1, PaperVisibilityKind::Owner).await;
     assert!(
         test.get_dav_node(&shared_node_id)
             .await
@@ -546,6 +489,10 @@ async fn assert_safe_workspace_cleanup_on_unshare(
 #[tokio::test]
 async fn dav_move_into_pdf_copy_unextracted_and_expired_running_job_reaping() {
     let test = common::setup().await;
+    let status_of = async |id: &str| {
+        let info = test.get_library_ingest_info(id).await;
+        info.map(|info| info.status)
+    };
     let alice = common::user(&test, "alice_move_reap").await;
     let root = test.ensure_personal_root(&alice).await.expect("root");
 
@@ -559,13 +506,8 @@ async fn dav_move_into_pdf_copy_unextracted_and_expired_running_job_reaping() {
         71,
     )
     .await;
-    assert_eq!(
-        test.get_library_ingest_info(&tmp.id)
-            .await
-            .expect("tmp info")
-            .status,
-        IngestStatus::None
-    );
+    let status = status_of(&tmp.id).await.expect("tmp info");
+    assert_eq!(status, IngestStatus::None);
     let moved = test
         .move_dav_subtree(MoveDavParams {
             source_id: &tmp.id,
@@ -578,13 +520,8 @@ async fn dav_move_into_pdf_copy_unextracted_and_expired_running_job_reaping() {
         .await
         .expect("move tmp to pdf");
     assert!(matches!(moved, CopyMoveOutcome::Done { .. }));
-    assert_eq!(
-        test.get_library_ingest_info(&tmp.id)
-            .await
-            .expect("promoted info")
-            .status,
-        IngestStatus::Pending
-    );
+    let status = status_of(&tmp.id).await.expect("promoted info");
+    assert_eq!(status, IngestStatus::Pending);
 
     // 2. COPY unextracted PDF enqueues a pending ingest job on the destination copy.
     let unextracted = upload_dav_file(&test, &root.id, "unextracted.pdf", &alice, 72).await;
@@ -604,13 +541,8 @@ async fn dav_move_into_pdf_copy_unextracted_and_expired_running_job_reaping() {
     else {
         panic!("expected CopyMoveOutcome::Done");
     };
-    assert_eq!(
-        test.get_library_ingest_info(&copied.id)
-            .await
-            .expect("copied info")
-            .status,
-        IngestStatus::Pending
-    );
+    let status = status_of(&copied.id).await.expect("copied info");
+    assert_eq!(status, IngestStatus::Pending);
 
     // 3. Expired running job at attempts == max_attempts (5) is reaped to dead_letter.
     let now = test.now_millis();
@@ -631,13 +563,8 @@ async fn dav_move_into_pdf_copy_unextracted_and_expired_running_job_reaping() {
         .await
         .expect("reap claim");
     assert!(after.iter().all(|j| j.dav_node_id != tmp.id));
-    assert_eq!(
-        test.get_library_ingest_info(&tmp.id)
-            .await
-            .expect("reaped")
-            .status,
-        IngestStatus::DeadLetter
-    );
+    let status = status_of(&tmp.id).await.expect("reaped");
+    assert_eq!(status, IngestStatus::DeadLetter);
     test.teardown().await;
 }
 

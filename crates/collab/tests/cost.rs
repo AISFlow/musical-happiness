@@ -57,6 +57,14 @@ const LIMITS: UpdateLimits = UpdateLimits {
     reading_steps: Some(READING_STEPS),
 };
 
+/// As [`LIMITS`], for a stored state: what was taken is not counted again.
+const STORED: UpdateLimits = UpdateLimits {
+    placing_steps: None,
+    clients: None,
+    client_changes: None,
+    ..LIMITS
+};
+
 /// Runs `run` [`RUNS`] times, preparing fresh input with `setup` outside the timer, and
 /// returns the times with what the middle run returned.
 fn timed_with<S, T>(mut setup: impl FnMut() -> S, mut run: impl FnMut(S) -> T) -> (Runs, T) {
@@ -607,11 +615,8 @@ fn accumulated() {
         ..LIMITS
     };
     let stored = |limits: &UpdateLimits| UpdateLimits {
-        placing_steps: None,
-        clients: None,
-        client_changes: None,
         reading_steps: limits.reading_steps,
-        ..LIMITS
+        ..STORED
     };
     println!("| limits | update | bytes | take ms | outcome | steps to read | open ms |");
     println!("| --- | --- | --- | --- | --- | --- | --- |");
@@ -654,12 +659,6 @@ fn accumulated() {
 #[test]
 #[ignore = "a measurement, run by name in a release build"]
 fn at_its_steps() {
-    let stored = UpdateLimits {
-        placing_steps: None,
-        clients: None,
-        client_changes: None,
-        ..LIMITS
-    };
     let four = |clock: u64| {
         let each = (0..4).map(|_| named(None, Some((7, LIST - 1))));
         Update::of(ABOVE, clock, each.collect()).bytes()
@@ -676,7 +675,7 @@ fn at_its_steps() {
     loop {
         let state = state_of(&doc);
         let steps = fvoci_collab::reading_steps(&state, u64::MAX).expect("a state");
-        let (open, _) = timed(|| from_state(&state, &stored).expect("opened"));
+        let (open, _) = timed(|| from_state(&state, &STORED).expect("opened"));
         for (name, update) in [
             ("a paragraph typed", paragraph(&doc)),
             ("a paragraph typed, repaired", unknown(&doc)),
@@ -728,13 +727,7 @@ fn remake_past_steps() {
         deleted: Vec::new(),
     }
     .bytes();
-    let stored_limits = UpdateLimits {
-        placing_steps: None,
-        clients: None,
-        client_changes: None,
-        ..LIMITS
-    };
-    let doc = from_state(&state, &stored_limits).expect("opened").doc;
+    let doc = from_state(&state, &STORED).expect("opened").doc;
     let deletes = |from: u64, count: u64, runs: Vec<support::wire::Run>| {
         let deleted = (from..from + count)
             .map(|session| {

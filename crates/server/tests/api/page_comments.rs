@@ -6,14 +6,14 @@ use serde_json::{Value, json};
 
 use crate::board_broadcasts::WorkspaceSocket;
 use crate::common::{Client, ROOT_WS, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer, UNKNOWN_ID};
+use crate::personal_export_kinds::id_of as id;
+use crate::rooms::paragraphs;
 use crate::steps::Steps;
 use crate::wiki_isolation::{put_on, wiki_of};
 
 /// A text of a comment: one paragraph, as `{says …}` is in a step.
 fn text(said: &str) -> Value {
-    json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-        {"type": "text", "text": said}
-    ]}]})
+    paragraphs(&[said])
 }
 
 /// Where the comments of the page are.
@@ -41,10 +41,6 @@ async fn written(client: &Client, wiki: &str, page: &str, said: &str) -> Value {
     let made = client.post(&comments, &comment).await;
     made.check_created();
     made.value()
-}
-
-fn id(value: &Value) -> String {
-    value["id"].as_str().expect("an id").to_owned()
 }
 
 /// Names a comment in the steps, and as `{read}` when it was last written.

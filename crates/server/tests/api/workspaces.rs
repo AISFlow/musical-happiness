@@ -61,11 +61,8 @@ async fn join(theirs: &Store, workspace_id: &str, user_id: &str) {
 #[track_caller]
 fn not_there(response: &ApiResponse) -> Value {
     response.check_not_found();
-    let mut body = response.check_problem();
+    let (_, body) = response.problem();
     assert_eq!(body["type"], "/problems/not-found", "{body}");
-    let members = body.as_object_mut().expect("a problem");
-    members.remove("instance");
-    members.remove("requestId");
     body
 }
 
@@ -315,16 +312,6 @@ GET {theirs}/boards => 200"#;
     ts.teardown().await;
 }
 
-/// What an answer says, without what differs from one request to the next.
-fn said(response: &ApiResponse) -> (reqwest::StatusCode, Value) {
-    let mut body: Value = serde_json::from_str(&response.text()).unwrap_or(Value::Null);
-    if let Some(members) = body.as_object_mut() {
-        members.remove("instance");
-        members.remove("requestId");
-    }
-    (response.status, body)
-}
-
 /// The routes that name a workspace answer for a workspace the user is not in as for one that
 /// does not exist, each of them: by the status and by every word of the answer.
 #[tokio::test]
@@ -337,7 +324,7 @@ async fn a_workspace_the_user_is_not_in_answers_as_one_that_is_not_there() {
         let hidden = steps.ask(call).await;
         steps.name("id", UNKNOWN_ID);
         let absent = steps.ask(call).await;
-        assert_eq!(said(&hidden), said(&absent), "{call}");
+        assert_eq!(hidden.problem(), absent.problem(), "{call}");
         hidden.check_error(StatusCode::NOT_FOUND, "workspace not found");
     }
     let listed = workspaces_of(&ts.client).await;
@@ -390,7 +377,7 @@ POST {root}/containers/{template}/duplicate?toWorkspace={rootid} {}";
         let hidden_answer = steps.ask(hidden).await;
         let absent = hidden.replace("{board}", "{unknown}");
         let absent = steps.ask(&absent.replace("{template}", "{unknown}")).await;
-        assert_eq!(said(&hidden_answer), said(&absent), "{hidden}");
+        assert_eq!(hidden_answer.problem(), absent.problem(), "{hidden}");
         hidden_answer.check_not_found();
     }
     let asked = "
@@ -495,7 +482,7 @@ async fn a_board_takes_the_people_of_its_workspace() {
 
     let outside = steps.ask(add).await;
     let nobody = steps.ask(&add.replace("{stranger}", "{unknown}")).await;
-    assert_eq!(said(&outside), said(&nobody), "not in the workspace");
+    assert_eq!(outside.problem(), nobody.problem(), "not in the workspace");
     outside.check_error(StatusCode::BAD_REQUEST, "no such user");
     let_into(ts.app.store(), TEST_WORKSPACE_ID, &stranger, Guest).await;
     steps.run(&format!("{add} => 200")).await;

@@ -21,6 +21,8 @@ use crate::fake_anthropic::{
     ANSWERING_MODEL, DELTAS, FakeAnthropic, Mode, OPERATOR_KEY, UNKNOWN_MODEL,
 };
 use crate::oidc::{org_of, secret_key};
+use crate::personal_export_kinds::id_of;
+use crate::rooms::paragraphs;
 use crate::steps::Steps;
 
 /// The organization's own key.
@@ -49,22 +51,25 @@ pub(crate) async fn server_with(settings: AiSettings) -> (TestServer, String) {
     (ts, org_id)
 }
 
+/// The server of [`server_with`], its assistant turned on by the administrator.
+pub(crate) async fn turned_on(settings: AiSettings) -> (TestServer, String) {
+    let (ts, org_id) = server_with(settings).await;
+    set(&ts.client, &org_id, &json!({"enabled": true})).await;
+    (ts, org_id)
+}
+
+/// Stops the server, then the fake it asked.
+pub(crate) async fn stopped(ts: TestServer, fake: FakeAnthropic) {
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}
+
 /// A card or a page: the workspace's path, its container and the block.
 #[derive(Debug, Clone)]
 pub(crate) struct Place {
     pub(crate) ws: String,
     pub(crate) container: String,
     pub(crate) block: String,
-}
-
-fn body_of(text: &str) -> Value {
-    json!({"type": "doc", "content": [
-        {"type": "paragraph", "content": [{"type": "text", "text": text}]},
-    ]})
-}
-
-fn id_of(value: &Value) -> String {
-    value["id"].as_str().expect("an id").to_owned()
 }
 
 /// What `client` makes at `path` of `body`: its identifier.
@@ -109,7 +114,7 @@ pub(crate) async fn a_page(client: &Client, ws: &str) -> Place {
     let page = client.post(&pages, &json!({"title": "회의록"})).await;
     let page: Value = page.created_json();
     let block = id_of(&page);
-    let body = json!({"body": body_of(PAGE_TEXT), "readAt": page["updatedAt"]});
+    let body = json!({"body": paragraphs(&[PAGE_TEXT]), "readAt": page["updatedAt"]});
     let at = format!("{pages}/{block}");
     client.patch(&at, &body).await.check_ok();
     placed(ws, container, block)
@@ -126,7 +131,7 @@ async fn a_course_unit(client: &Client, ws: &str) -> (Place, Place) {
     let unit = json!({"kind": "unit", "parentId": chapter_id, "title": "소유권"});
     let unit: Value = client.post(&units, &unit).await.created_json();
     let unit_id = id_of(&unit);
-    let body = json!({"body": body_of(UNIT_TEXT), "readAt": unit["updatedAt"]});
+    let body = json!({"body": paragraphs(&[UNIT_TEXT]), "readAt": unit["updatedAt"]});
     let at = format!("{units}/{unit_id}");
     client.patch(&at, &body).await.check_ok();
     let unit = placed(ws, container.clone(), unit_id);
@@ -201,8 +206,7 @@ async fn a_card_and_a_page_are_answered_with_the_organizations_key_before_the_op
     let status: AiStatus = admin.get(&format!("{ROOT_WS}/ai")).await.ok_json();
     assert!(!status.available, "off until an administrator turns it on");
     let off = assist(admin, &card, "summarize").await;
-    off.check_status(StatusCode::FORBIDDEN);
-    assert_eq!(off.error_reason(), "ai_disabled");
+    off.check_reason(StatusCode::FORBIDDEN, "ai_disabled");
     assert_eq!(fake.count(), 0, "nothing is sent while it is off");
 
     let on = set(admin, &org_id, &json!({"enabled": true})).await;
@@ -266,16 +270,14 @@ async fn a_card_and_a_page_are_answered_with_the_organizations_key_before_the_op
     assist(admin, &card, "improve").await.check_ok();
     assert_eq!(fake.last().api_key.as_deref(), Some(OPERATOR_KEY));
     assert_eq!(fake.count(), 3);
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 #[tokio::test]
 async fn a_member_reads_with_the_assistant_and_an_administrator_alone_sets_it() {
     let fake = FakeAnthropic::start().await;
-    let (ts, org_id) = server_with(fake.settings()).await;
+    let (ts, org_id) = turned_on(fake.settings()).await;
     let (admin, member) = (&ts.client, &ts.client2);
-    set(admin, &org_id, &json!({"enabled": true})).await;
     let card = a_card(admin, ROOT_WS).await;
     // Not on the board: it is not there for the member, and nothing is sent.
     assist(member, &card, "summarize").await.check_not_found();
@@ -305,8 +307,7 @@ PUT /org/{org}/ai {"enabled": true, "apiKey": "has spaces"} => 400 | at /apiKey
     let both = admin.put(&format!("/org/{org_id}/ai"), &both).await;
     both.check_bad_request();
     assert!(!both.text().contains(ORG_KEY), "{}", both.text());
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 #[tokio::test]
@@ -317,9 +318,8 @@ async fn the_limits_hold_for_a_person_and_for_the_organization() {
         ai_requests_per_org_hour: 3,
         ..fake.settings()
     };
-    let (ts, org_id) = server_with(settings).await;
+    let (ts, _) = turned_on(settings).await;
     let (admin, member) = (&ts.client, &ts.client2);
-    set(admin, &org_id, &json!({"enabled": true})).await;
     let card = a_card(admin, ROOT_WS).await;
     let member_id = member.me().await.id;
     let_in(admin, &card, &member_id, "editor").await;
@@ -327,25 +327,21 @@ async fn the_limits_hold_for_a_person_and_for_the_organization() {
         assist(admin, &card, "summarize").await.check_ok();
     }
     let personal = assist(admin, &card, "summarize").await;
-    personal.check_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(personal.error_reason(), "ai_rate_limited");
+    personal.check_reason(StatusCode::TOO_MANY_REQUESTS, "ai_rate_limited");
     let wait: u64 = personal.header("retry-after").parse().expect("seconds");
     assert!((1..=3600).contains(&wait), "{wait}");
     assist(member, &card, "summarize").await.check_ok();
     let together = assist(member, &card, "summarize").await;
-    together.check_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(together.error_reason(), "ai_rate_limited");
+    together.check_reason(StatusCode::TOO_MANY_REQUESTS, "ai_rate_limited");
     assert_eq!(fake.count(), 3, "a refused request is not sent");
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 #[tokio::test]
 async fn the_answer_streams_as_events_and_a_stream_that_breaks_off_says_so() {
     let fake = FakeAnthropic::start().await;
-    let (ts, org_id) = server_with(fake.settings()).await;
+    let (ts, _) = turned_on(fake.settings()).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
     let card = a_card(admin, ROOT_WS).await;
     let streamed = assist_streamed(admin, &card, "improve").await;
     streamed.check_ok();
@@ -382,13 +378,11 @@ async fn the_answer_streams_as_events_and_a_stream_that_breaks_off_says_so() {
     let last = events.last().map(|(_, data)| data.clone());
     assert_eq!(last, Some(failed(503, "ai_unavailable")));
     let whole = assist(admin, &card, "improve").await;
-    whole.check_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(whole.error_reason(), "ai_unavailable");
+    whole.check_reason(StatusCode::SERVICE_UNAVAILABLE, "ai_unavailable");
 
     fake.set_mode(Mode::Refuse);
     let declined = assist(admin, &card, "improve").await;
-    declined.check_status(StatusCode::CONFLICT);
-    assert_eq!(declined.error_reason(), "ai_refused");
+    declined.check_reason(StatusCode::CONFLICT, "ai_refused");
     let events = events_of(&assist_streamed(admin, &card, "improve").await);
     let last = events.last().map(|(_, data)| data.clone());
     assert_eq!(last, Some(failed(409, "ai_refused")));
@@ -402,25 +396,22 @@ async fn the_answer_streams_as_events_and_a_stream_that_breaks_off_says_so() {
         assert_eq!(failed.error_reason(), "ai_unavailable", "{status}");
         assert!(!failed.text().contains("what the fake says"));
     }
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 #[tokio::test]
 async fn a_provider_that_falls_silent_is_not_waited_for() {
     let fake = FakeAnthropic::start().await;
-    let (ts, org_id) = server_with(AiSettings {
+    let (ts, _) = turned_on(AiSettings {
         timeout: Duration::from_millis(300),
         ..fake.settings()
     })
     .await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
     let card = a_card(admin, ROOT_WS).await;
     fake.set_mode(Mode::Stall);
     let whole = assist(admin, &card, "summarize").await;
-    whole.check_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(whole.error_reason(), "ai_unavailable");
+    whole.check_reason(StatusCode::SERVICE_UNAVAILABLE, "ai_unavailable");
     let streamed = assist_streamed(admin, &card, "summarize").await;
     streamed.check_ok();
     let events = events_of(&streamed);
@@ -435,8 +426,7 @@ async fn a_provider_that_falls_silent_is_not_waited_for() {
         after_the_delta.contains(": ping\n\n"),
         "a comment keeps the quiet stream alive: {after_the_delta}"
     );
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 /// A silence of the provider ends the answer at the end of the silence it may keep, not
@@ -446,14 +436,13 @@ async fn a_provider_that_falls_silent_is_not_waited_for() {
 #[tokio::test]
 async fn the_silence_ends_an_answer_before_its_whole_time() {
     let fake = FakeAnthropic::start().await;
-    let (ts, org_id) = server_with(AiSettings {
+    let (ts, _) = turned_on(AiSettings {
         timeout: Duration::from_secs(5),
         idle_timeout: Duration::from_millis(300),
         ..fake.settings()
     })
     .await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
     let card = a_card(admin, ROOT_WS).await;
     fake.set_mode(Mode::Stall);
     let asked = std::time::Instant::now();
@@ -476,17 +465,15 @@ async fn the_silence_ends_an_answer_before_its_whole_time() {
         quiet.contains(": ping\n\n"),
         "a comment between the delta and the error: {after_the_delta}"
     );
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 #[tokio::test]
 async fn a_reader_who_goes_away_closes_the_request_to_the_provider() {
     let fake = FakeAnthropic::start().await;
     // A silence of a minute is waited for: only the reader's going away ends this one.
-    let (ts, org_id) = server_with(fake.settings()).await;
+    let (ts, _) = turned_on(fake.settings()).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
     let card = a_card(admin, ROOT_WS).await;
     fake.set_mode(Mode::Stall);
     let request = admin.request(Method::POST, &format!("{}/ai/assist", card.ws));
@@ -515,8 +502,7 @@ async fn a_reader_who_goes_away_closes_the_request_to_the_provider() {
     })
     .await;
     assert!(ended.is_ok(), "the request to the provider was closed");
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 #[tokio::test]
@@ -565,8 +551,7 @@ async fn a_key_is_tried_before_it_is_stored_and_never_answered() {
     let card = a_card(admin, ROOT_WS).await;
     let sent_before = fake.count();
     let unconfigured = assist(admin, &card, "summarize").await;
-    unconfigured.check_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(unconfigured.error_reason(), "ai_not_configured");
+    unconfigured.check_reason(StatusCode::SERVICE_UNAVAILABLE, "ai_not_configured");
     let status: AiStatus = admin.get(&format!("{ROOT_WS}/ai")).await.ok_json();
     assert!(!status.available);
 
@@ -583,14 +568,12 @@ async fn a_key_is_tried_before_it_is_stored_and_never_answered() {
     let stored = ts.app.store().put_org_ai_settings(&change, &admin_id).await;
     stored.expect("stored");
     let unreadable = assist(admin, &card, "summarize").await;
-    unreadable.check_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(unreadable.error_reason(), "ai_key_unreadable");
+    unreadable.check_reason(StatusCode::SERVICE_UNAVAILABLE, "ai_key_unreadable");
     let read: OrgAiSettingsView = admin.get(&format!("/org/{org_id}/ai")).await.ok_json();
     assert!(read.has_org_api_key);
     let sent = fake.count();
     assert_eq!(sent, sent_before, "nothing is sent with no key to use");
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 #[tokio::test]
@@ -602,16 +585,14 @@ async fn without_the_servers_key_no_key_of_an_organization_is_stored() {
     let ai = format!("/org/{org_id}/ai");
     let keyed = json!({"enabled": true, "apiKey": ORG_KEY});
     let refused = ts.client.put(&ai, &keyed).await;
-    refused.check_status(StatusCode::CONFLICT);
-    assert_eq!(refused.error_reason(), "secret_key_required");
+    refused.check_reason(StatusCode::CONFLICT, "secret_key_required");
     assert!(!refused.text().contains(ORG_KEY));
     let read: OrgAiSettingsView = ts.client.get(&ai).await.ok_json();
     assert!(!read.enabled && !read.has_org_api_key, "nothing was stored");
     // The operator's key needs no sealing.
     let on = set(&ts.client, &org_id, &json!({"enabled": true})).await;
     assert_eq!(on.effective_source, AiKeySource::Operator);
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 /// Every way a request may name a diary or an entry of one, with every action, from
@@ -620,9 +601,8 @@ async fn without_the_servers_key_no_key_of_an_organization_is_stored() {
 #[tokio::test]
 async fn nothing_of_a_diary_is_ever_sent() {
     let fake = FakeAnthropic::start().await;
-    let (ts, org_id) = server_with(fake.settings()).await;
+    let (ts, _) = turned_on(fake.settings()).await;
     let client = &ts.client;
-    set(client, &org_id, &json!({"enabled": true})).await;
     let own = crate::own_space::own_workspace(client).await;
     let own_ws = format!("/w/{}", own.id);
     let diary = crate::diaries::a_diary(client, &own_ws).await;
@@ -673,8 +653,7 @@ async fn nothing_of_a_diary_is_ever_sent() {
     let own_status: AiStatus = client.get(&format!("{own_ws}/ai")).await.ok_json();
     assert!(!own_status.available);
     let in_own = assist(client, &own_card, "summarize").await;
-    in_own.check_status(StatusCode::FORBIDDEN);
-    assert_eq!(in_own.error_reason(), "ai_disabled");
+    in_own.check_reason(StatusCode::FORBIDDEN, "ai_disabled");
     let own_ai = format!("/org/{}/ai", own.org_id);
     let turned = client.put(&own_ai, &json!({"enabled": true})).await;
     turned.check_not_found();
@@ -682,8 +661,7 @@ async fn nothing_of_a_diary_is_ever_sent() {
     for sent in fake.requests() {
         assert!(!sent.body.to_string().contains("일기의 비밀"));
     }
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 #[tokio::test]
@@ -694,13 +672,12 @@ async fn an_improve_of_a_card_too_long_to_hold_is_refused_without_taking_a_turn(
         ai_requests_per_org_hour: 5,
         ..fake.settings()
     };
-    let (ts, org_id) = server_with(settings).await;
+    let (ts, _) = turned_on(settings).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
     let board = json!({"title": "긴 글", "visibility": "private"});
     let container = made(admin, &format!("{ROOT_WS}/boards"), &board).await;
     let long = "가".repeat(fvoci_model::AI_MAX_CONTEXT_CHARS + 100);
-    let card = json!({"title": "긴 카드", "body": body_of(&long)});
+    let card = json!({"title": "긴 카드", "body": paragraphs(&[&long])});
     let cards = format!("{ROOT_WS}/boards/{container}/cards");
     let block = made(admin, &cards, &card).await;
     let place = placed(ROOT_WS, container, block);
@@ -732,12 +709,10 @@ async fn an_improve_of_a_card_too_long_to_hold_is_refused_without_taking_a_turn(
 
     // Only the real per-user limit triggers 429.
     let limited = assist(admin, &place, "summarize").await;
-    limited.check_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(limited.error_reason(), "ai_rate_limited");
+    limited.check_reason(StatusCode::TOO_MANY_REQUESTS, "ai_rate_limited");
     assert_eq!(fake.count(), 2);
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 /// A course unit is answered symmetrically with cards and wiki pages (JSON and SSE),
@@ -746,9 +721,8 @@ async fn an_improve_of_a_card_too_long_to_hold_is_refused_without_taking_a_turn(
 #[tokio::test]
 async fn a_course_unit_is_answered_while_chapters_unauthorized_courses_and_diaries_are_blocked() {
     let fake = FakeAnthropic::start().await;
-    let (ts, org_id) = server_with(fake.settings()).await;
+    let (ts, _) = turned_on(fake.settings()).await;
     let (admin, member) = (&ts.client, &ts.client2);
-    set(admin, &org_id, &json!({"enabled": true})).await;
 
     let (unit, chapter) = a_course_unit(admin, ROOT_WS).await;
 
@@ -812,8 +786,7 @@ async fn a_course_unit_is_answered_while_chapters_unauthorized_courses_and_diari
 
     let (own_unit, _) = a_course_unit(admin, &own_ws).await;
     let own_unit_refused = assist(admin, &own_unit, "summarize").await;
-    own_unit_refused.check_status(StatusCode::FORBIDDEN);
-    assert_eq!(own_unit_refused.error_reason(), "ai_disabled");
+    own_unit_refused.check_reason(StatusCode::FORBIDDEN, "ai_disabled");
 
     for ws in [own_ws.as_str(), ROOT_WS] {
         for (container, block) in [
@@ -836,8 +809,7 @@ async fn a_course_unit_is_answered_while_chapters_unauthorized_courses_and_diari
         assert!(!req.body.to_string().contains("단원 테스트 일기 비밀"));
     }
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 /// Even when `OrgKind::Personal` has `enabled: true` seeded directly in the store
@@ -880,8 +852,7 @@ async fn a_personal_space_refuses_ai_even_when_enabled_in_the_store() {
             assist(client, place, "summarize").await,
             assist_streamed(client, place, "summarize").await,
         ] {
-            refused.check_status(StatusCode::FORBIDDEN);
-            assert_eq!(refused.error_reason(), "ai_disabled");
+            refused.check_reason(StatusCode::FORBIDDEN, "ai_disabled");
         }
     }
     assert_eq!(
@@ -890,6 +861,5 @@ async fn a_personal_space_refuses_ai_even_when_enabled_in_the_store() {
         "personal space must never reach the AI provider even when enabled in the store"
     );
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }

@@ -34,10 +34,12 @@ fn ids(boards: &[Container]) -> Vec<&str> {
     boards.iter().map(|board| board.id.as_str()).collect()
 }
 
-fn refusal(result: Result<impl std::fmt::Debug, StoreError>) -> ContainerError {
+/// Why the container was refused.
+#[track_caller]
+pub(crate) fn refusal(result: Result<impl std::fmt::Debug, StoreError>) -> ContainerError {
     match result {
         Err(StoreError::InvalidContainer(refused)) => refused,
-        other => panic!("the board is refused: {other:?}"),
+        other => panic!("the container is refused: {other:?}"),
     }
 }
 
@@ -233,26 +235,15 @@ async fn every_list_of_boards_is_of_the_kinds_it_is_asked_for() {
             .await
             .expect("the team is on the board");
     }
+    let all = [board.id.as_str(), wiki.id.as_str(), course.id.as_str()];
     let cases = [
         (ContainerKinds::BOARDS, vec![board.id.as_str()]),
         (ContainerKinds::WIKIS, vec![wiki.id.as_str()]),
         (ContainerKinds::COURSES, vec![course.id.as_str()]),
-        (
-            ContainerKinds::LINKED,
-            vec![board.id.as_str(), wiki.id.as_str(), course.id.as_str()],
-        ),
-        (
-            ContainerKinds::OPEN_TO_READ,
-            vec![board.id.as_str(), wiki.id.as_str(), course.id.as_str()],
-        ),
-        (
-            ContainerKinds::SHARED,
-            vec![board.id.as_str(), wiki.id.as_str(), course.id.as_str()],
-        ),
-        (
-            ContainerKinds::EVERY,
-            vec![board.id.as_str(), wiki.id.as_str(), course.id.as_str()],
-        ),
+        (ContainerKinds::LINKED, all.to_vec()),
+        (ContainerKinds::OPEN_TO_READ, all.to_vec()),
+        (ContainerKinds::SHARED, all.to_vec()),
+        (ContainerKinds::EVERY, all.to_vec()),
     ];
 
     for (kinds, expected) in &cases {
