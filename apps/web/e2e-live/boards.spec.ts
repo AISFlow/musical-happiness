@@ -78,16 +78,17 @@ async function views(
 }
 
 /**
- * The answers a board hidden from its menu is waited for by, listened for from now on so
- * that neither is missed. Two writes to one address file the board first and then hide it
+ * What a board hidden from its menu is waited for by, listened for from now on so that
+ * neither is missed. Two writes to one address file the board first and then hide it
  * (`write` is the second). The page reads its list again when the server tells it of its
  * own change, but a reading answered while it still writes is left, to be read once more
- * when the write has ended (`sidebar-writes.ts`): so `readAgain` is a reading answered
- * after that write was, which says the board is hidden.
+ * when the write has ended (`sidebar-writes.ts`): so `readAgain` is a reading that ended
+ * after that write did, which says the board is hidden. Both are known by the end of
+ * their requests, which the test hears of in the order the page does.
  */
 function hiding(page: Page, workspaceId: string, boardId: string) {
-  // Set as the test hears that the write ended, not a turn later: the reading that follows
-  // finds it set however close behind it is heard.
+  // Set as the test hears that the write ended, not a turn later: the reading that ends
+  // next finds it set however close behind it is heard.
   let written = false;
   const write = page
     .waitForEvent('requestfinished', (request) => {
@@ -97,14 +98,15 @@ function hiding(page: Page, workspaceId: string, boardId: string) {
     .then(async (request) => {
       expect((await request.response())?.ok()).toBe(true);
     });
-  const readAgain = page.waitForResponse(
-    async (answer) =>
-      written &&
-      answer.request().method() === 'GET' &&
-      new URL(answer.url()).pathname === `/api/v1/w/${workspaceId}/entry` &&
-      filed(filings(await answer.json()), boardId)?.hidden === true,
-    { timeout: 20_000 },
-  );
+  const readAgain = page.waitForEvent('requestfinished', {
+    predicate: async (request) => {
+      if (!written || request.method() !== 'GET') return false;
+      if (new URL(request.url()).pathname !== `/api/v1/w/${workspaceId}/entry`) return false;
+      const answer = await request.response();
+      return answer !== null && filed(filings(await answer.json()), boardId)?.hidden === true;
+    },
+    timeout: 20_000,
+  });
   return { write, readAgain };
 }
 
