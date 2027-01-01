@@ -228,7 +228,6 @@
   function onpointercancel(event: PointerEvent): void {
     elements.release();
     area.cancel(event);
-    arrow.cancel(event);
   }
 
   /** Opens the element `id` of `target`, or lets its words be written. */
