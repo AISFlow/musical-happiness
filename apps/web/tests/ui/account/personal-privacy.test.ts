@@ -105,6 +105,34 @@ const INVITED: CollectionNotice = {
   },
 };
 
+/** Two organizations that sign in through a provider. */
+const ACME = { orgId: 'org-acme', name: 'Acme' };
+const BETA = { orgId: 'org-beta', name: 'Beta' };
+
+/** What an organization answers of itself to `signInChoices`: whether it has a provider. */
+const organizationOf = (id: string, name: string, oidc = true) =>
+  Promise.resolve({ organization: { id, name, oidc }, registrationOpen: true });
+
+/**
+ * Renders the section for an account without a password whose sign-in is old: its archive is
+ * refused until it signs in again, and a sign-in begun there never ends.
+ */
+function renderOld(signInOrganizations: (signal?: AbortSignal) => Promise<SignInChoices>) {
+  const exportPersonalArchive = vi
+    .fn<(workspaceId?: string) => Promise<Blob>>()
+    .mockRejectedValue(new BackendError(403, { reason: 'sign_in_again' }));
+  const onSignInAgain = vi.fn<(orgId: string) => Promise<void>>(
+    () => new Promise<void>(() => undefined),
+  );
+  const { unmount } = renderSection({
+    me: { ...SAMPLE_ME, hasPassword: false },
+    exportPersonalArchive,
+    signInOrganizations,
+    onSignInAgain,
+  });
+  return { exportPersonalArchive, onSignInAgain, unmount };
+}
+
 describe('PersonalPrivacySection', () => {
   it('displays accepted versions and the processing suspension warning, and builds no JSON file of its own', () => {
     renderSection({
@@ -263,19 +291,9 @@ describe('PersonalPrivacySection', () => {
   });
 
   it('sends an account without a password whose sign-in is old to its provider again', async () => {
-    const exportPersonalArchive = vi
-      .fn<(workspaceId?: string) => Promise<Blob>>()
-      .mockRejectedValue(new BackendError(403, { reason: 'sign_in_again' }));
-    const onSignInAgain = vi.fn<(orgId: string) => Promise<void>>(
-      () => new Promise<void>(() => undefined),
+    const { exportPersonalArchive, onSignInAgain } = renderOld(() =>
+      Promise.resolve({ organizations: [ACME], unread: 0 }),
     );
-    renderSection({
-      me: { ...SAMPLE_ME, hasPassword: false },
-      exportPersonalArchive,
-      signInOrganizations: () =>
-        Promise.resolve({ organizations: [{ orgId: 'org-acme', name: 'Acme' }], unread: 0 }),
-      onSignInAgain,
-    });
 
     await fireEvent.click(screen.getByTestId('export-personal-archive'));
     expect(await screen.findByTestId('export-personal-data-problem')).toHaveTextContent(
@@ -294,25 +312,9 @@ describe('PersonalPrivacySection', () => {
   it('lets an account in two organizations with providers choose which to sign in again through', async () => {
     // Connected to the provider of the newer Beta alone, and in the older Acme by an
     // invitation: sending it to Acme's provider, the first of the two, fails each time.
-    const exportPersonalArchive = vi
-      .fn<(workspaceId?: string) => Promise<Blob>>()
-      .mockRejectedValue(new BackendError(403, { reason: 'sign_in_again' }));
-    const onSignInAgain = vi.fn<(orgId: string) => Promise<void>>(
-      () => new Promise<void>(() => undefined),
+    const { onSignInAgain } = renderOld(() =>
+      Promise.resolve({ organizations: [ACME, BETA], unread: 0 }),
     );
-    renderSection({
-      me: { ...SAMPLE_ME, hasPassword: false },
-      exportPersonalArchive,
-      signInOrganizations: () =>
-        Promise.resolve({
-          organizations: [
-            { orgId: 'org-acme', name: 'Acme' },
-            { orgId: 'org-beta', name: 'Beta' },
-          ],
-          unread: 0,
-        }),
-      onSignInAgain,
-    });
 
     await fireEvent.click(screen.getByTestId('export-personal-archive'));
     const choices = await screen.findAllByTestId('export-archive-sign-in-again');
@@ -329,28 +331,11 @@ describe('PersonalPrivacySection', () => {
 });
 
 describe('PersonalPrivacySection’s sign-in choices', () => {
-  /** Renders the section for an account without a password whose sign-in is old. */
-  function renderOld(
-    signInOrganizations: (signal?: AbortSignal) => Promise<SignInChoices>,
-    onSignInAgain: (orgId: string) => Promise<void> = () => new Promise<void>(() => undefined),
-  ) {
-    const exportPersonalArchive = vi
-      .fn<(workspaceId?: string) => Promise<Blob>>()
-      .mockRejectedValue(new BackendError(403, { reason: 'sign_in_again' }));
-    const rendered = renderSection({
-      me: { ...SAMPLE_ME, hasPassword: false },
-      exportPersonalArchive,
-      signInOrganizations,
-      onSignInAgain,
-    });
-    return { exportPersonalArchive, unmount: rendered.unmount };
-  }
-
   it('says the organizations could not be read, and reads them again without the archive', async () => {
     const read = vi
       .fn<() => Promise<SignInChoices>>()
       .mockResolvedValueOnce({ organizations: [], unread: 2 })
-      .mockResolvedValueOnce({ organizations: [{ orgId: 'org-acme', name: 'Acme' }], unread: 0 });
+      .mockResolvedValueOnce({ organizations: [ACME], unread: 0 });
     const { exportPersonalArchive } = renderOld(read);
 
     await fireEvent.click(screen.getByTestId('export-personal-archive'));
@@ -369,9 +354,7 @@ describe('PersonalPrivacySection’s sign-in choices', () => {
   });
 
   it('keeps the organizations that answered, named, and says some could not be read', async () => {
-    renderOld(() =>
-      Promise.resolve({ organizations: [{ orgId: 'org-acme', name: 'Acme' }], unread: 1 }),
-    );
+    renderOld(() => Promise.resolve({ organizations: [ACME], unread: 1 }));
 
     await fireEvent.click(screen.getByTestId('export-personal-archive'));
     expect(await screen.findByTestId('export-archive-sign-in-again')).toHaveTextContent(
@@ -397,7 +380,7 @@ describe('PersonalPrivacySection’s sign-in choices', () => {
     const read = vi
       .fn<() => Promise<SignInChoices>>()
       .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce({ organizations: [{ orgId: 'org-acme', name: 'Acme' }], unread: 0 });
+      .mockResolvedValueOnce({ organizations: [ACME], unread: 0 });
     renderOld(read);
 
     await fireEvent.click(screen.getByTestId('export-personal-archive'));
@@ -416,12 +399,7 @@ describe('PersonalPrivacySection’s sign-in choices', () => {
         signInChoices(
           workspaces,
           (orgId) => {
-            if (orgId === 'org-acme') {
-              return Promise.resolve({
-                organization: { id: 'org-acme', name: 'Acme', oidc: true },
-                registrationOpen: true,
-              });
-            }
+            if (orgId === 'org-acme') return organizationOf('org-acme', 'Acme');
             return new Promise(() => undefined);
           },
           { timeoutMs: 250, signal },
@@ -452,15 +430,12 @@ describe('PersonalPrivacySection’s sign-in choices', () => {
 
   it('keeps already-loaded provider buttons usable while a retry is in flight and aborts on sign-in or unmount', async () => {
     const signals: AbortSignal[] = [];
-    const onSignInAgain = vi.fn<(orgId: string) => Promise<void>>(
-      () => new Promise<void>(() => undefined),
-    );
     const read = vi
       .fn<(signal?: AbortSignal) => Promise<SignInChoices>>()
       .mockImplementationOnce((signal) => {
         if (signal) signals.push(signal);
         return Promise.resolve({
-          organizations: [{ orgId: 'org-acme', name: 'Acme' }],
+          organizations: [ACME],
           unread: 1,
         });
       })
@@ -468,7 +443,7 @@ describe('PersonalPrivacySection’s sign-in choices', () => {
         if (signal) signals.push(signal);
         return new Promise<SignInChoices>(() => undefined);
       });
-    const { unmount } = renderOld(read, onSignInAgain);
+    const { onSignInAgain, unmount } = renderOld(read);
 
     await fireEvent.click(screen.getByTestId('export-personal-archive'));
     const acme = await screen.findByTestId('export-archive-sign-in-again');
@@ -507,15 +482,15 @@ describe('PersonalPrivacySection’s sign-in choices', () => {
     const read = vi
       .fn<(signal?: AbortSignal) => Promise<SignInChoices>>()
       .mockResolvedValueOnce({
-        organizations: [{ orgId: 'org-acme', name: 'Acme' }],
+        organizations: [ACME],
         unread: 1,
       })
       .mockResolvedValueOnce({
-        organizations: [{ orgId: 'org-beta', name: 'Beta' }],
+        organizations: [BETA],
         unread: 1,
       })
       .mockResolvedValueOnce({
-        organizations: [{ orgId: 'org-beta', name: 'Beta' }],
+        organizations: [BETA],
         unread: 0,
       });
     renderOld(read);
@@ -559,27 +534,12 @@ describe('PersonalPrivacySection’s sign-in choices', () => {
         workspaces,
         (orgId) => {
           if (attempt === 1) {
-            if (orgId === 'org-acme') {
-              return Promise.resolve({
-                organization: { id: 'org-acme', name: 'Acme', oidc: true },
-                registrationOpen: true,
-              });
-            }
-            if (orgId === 'org-gamma') {
-              return Promise.resolve({
-                organization: { id: 'org-gamma', name: 'Gamma', oidc: true },
-                registrationOpen: true,
-              });
-            }
+            if (orgId === 'org-acme') return organizationOf('org-acme', 'Acme');
+            if (orgId === 'org-gamma') return organizationOf('org-gamma', 'Gamma');
             return Promise.reject(new Error('beta down'));
           }
           // Retry: Acme now has OIDC disabled, Gamma times out (still unread), Beta still fails.
-          if (orgId === 'org-acme') {
-            return Promise.resolve({
-              organization: { id: 'org-acme', name: 'Acme', oidc: false },
-              registrationOpen: true,
-            });
-          }
+          if (orgId === 'org-acme') return organizationOf('org-acme', 'Acme', false);
           return Promise.reject(new Error('still failing'));
         },
         { signal },
