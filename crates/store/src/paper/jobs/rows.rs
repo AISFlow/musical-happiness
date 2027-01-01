@@ -5,8 +5,7 @@ use fvoci_model::paper::passages::PieceKind;
 use fvoci_model::paper::{IngestStatus, SkipReason};
 
 use super::IngestJobKind;
-pub(crate) use crate::db::parse_text_column;
-use crate::db::{FromRow, Row};
+use crate::db::{FromRow, Row, parse_text_column};
 use crate::error::StoreError;
 
 /// One job row leased by [`crate::Store::claim_library_ingest_jobs`].

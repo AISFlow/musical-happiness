@@ -13,8 +13,8 @@ use crate::error::StoreError;
 
 mod rows;
 
+pub(crate) use rows::decode_piece_kind;
 pub use rows::{ClaimedIngestJob, NodeIngestInfo};
-pub(crate) use rows::{decode_piece_kind, parse_text_column};
 
 /// Default maximum attempts before dead-lettering a failing extraction job.
 pub const DEFAULT_INGEST_MAX_ATTEMPTS: i32 = 5;
