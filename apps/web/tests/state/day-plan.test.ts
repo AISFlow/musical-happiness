@@ -408,6 +408,17 @@ it('writes nothing for a reader who signed out before this page opened a plan', 
   expect([await late.changeInTurn(adding('email')), localStorage.length]).toEqual(['refused', 0]);
 });
 
+it('writes for a reader who signs in here after they have signed out in another tab', async () => {
+  vi.resetModules(); // the browser tells the page loaded last
+  const looks = await import('$lib/state/view-looks.ts');
+  const today = await import('$lib/features/today/day-plan.svelte.ts');
+  const [key, oldValue, storageArea] = [VIEW_READER, 'back', localStorage];
+  window.dispatchEvent(new StorageEvent('storage', { key, oldValue, newValue: null, storageArea }));
+  looks.signedInHere({ id: 'back' });
+  const plan = new today.DayPlan({ ...PLACE, userId: 'back' });
+  expect(await plan.changeInTurn(adding('email'))).toBe('kept');
+});
+
 describe('a thing planned for the next free time as another tab is at the plan', () => {
   const at = (hour: number, minute: number, second = 0, day = 27): number =>
     Date.UTC(2026, 11, day, hour, minute, second);

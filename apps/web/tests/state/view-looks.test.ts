@@ -62,9 +62,10 @@ describe('who this device is signed in as', () => {
     full.mockRestore();
     signedInHere({ id: 'here' });
     forgetUnscoped();
+    // Nor for one that left in another tab alone: they may sign in here next.
     hear('fvoci:view:reader', 'elsewhere');
-    const were = ['unnoted', 'here', 'elsewhere', 'nobody'].map(wasSignedInHere);
-    expect(were).toEqual([false, true, true, false]);
+    const were = ['unnoted', 'here', 'elsewhere'].map(wasSignedInHere);
+    expect(were).toEqual([false, true, false]);
   });
 
   it('removes a stored look when passed null, only while signed in as that reader', async () => {
