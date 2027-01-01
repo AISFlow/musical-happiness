@@ -1,6 +1,6 @@
 <!--
   The app: starts the backend, loads the reader's workspace, and puts the
-  screens together (`WorkspaceShellHost`, `SignInPage`, `InvitePage`, `OrgHost`),
+  screens together (`WorkspaceShellHost`, `SignInHost`, `InviteHost`, `OrgHost`),
   each loaded on demand so pre-authentication screens do not fetch the workspace shell.
 -->
 <script lang="ts" module>
@@ -8,65 +8,52 @@
 
   const orgHostChunk = new LazyChunk(() => import('./OrgHost.svelte'));
   const operatorAdminChunk = new LazyChunk(() => import('./OperatorAdminHost.svelte'));
-  const invitePageChunk = new LazyChunk(() => import('$lib/features/account/InvitePage.svelte'));
   const accountLeavingChunk = new LazyChunk(
     () => import('$lib/features/account/AccountLeaving.svelte'),
   );
-  const signInPageChunk = new LazyChunk(() => import('$lib/features/account/SignInPage.svelte'));
   const workspaceShellChunk = new LazyChunk(() => import('./WorkspaceShellHost.svelte'));
 </script>
 
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
 
-  import { setViewedFileSource, viewing } from '$lib/components/file-viewer/viewing.svelte.ts';
+  import { viewing } from '$lib/components/file-viewer/viewing.svelte.ts';
   import { forgetInviteToken } from '$lib/fragment-token.ts';
-  import { m } from '$lib/i18n/paraglide/messages.js';
-  import { userDisplayName } from '$lib/logic/users.ts';
-  import { fileSourceOf } from '$lib/state/file-source.ts';
   import {
     isBackendError,
     isSignedOut,
-    type AcceptedInvitation,
     type Account,
-    type JoinWaitlistRequest,
-    type NewAccount,
     type OperatorAdminApi,
-    type Registration,
   } from '$lib/state/backend.ts';
-  import { providePeople } from '$lib/state/people.ts';
   import { isOpen } from '$lib/state/workspace-entry.ts';
   import { hasNewerReader, signedInHere } from '$lib/state/view-looks.ts';
-  import { Workspace } from '$lib/state/workspace.svelte.ts';
+  import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import type { Organizations } from '$lib/state/organization.ts';
   import { safeOidcAuthorizationUrl } from '$lib/state/oidc.ts';
-  import { Button } from '$lib/ui/button/index.js';
   import * as Tooltip from '$lib/ui/tooltip/index.js';
 
-  import { acceptedRoute } from './accepted-route.ts';
   import { followAddress, restorableWorkspace } from './address.svelte.ts';
   import { Administered } from './administered.svelte.ts';
-  import { resendLink, startBackend } from './backend.ts';
+  import { startBackend } from './backend.ts';
   import { earlyChunksForRoute } from './early-chunks.ts';
   import {
     endFocus,
     forgetStudioDrafts,
     forgetTodayKept,
     forgetUnscoped,
-    lastWorkspace,
   } from './last-workspace.ts';
+  import InviteHost from './InviteHost.svelte';
   import LazyView from './LazyView.svelte';
   import { currentLocale, followAccountLanguage } from './locale.ts';
   import { boardPageChunk } from './page-chunks.ts';
   import Problems from './Problems.svelte';
   import { keepReturn, resume, returnToSite, takeReturn } from './return-to.ts';
-  import { shownContainerId, workspaceIdOf, type Router } from './router.svelte.ts';
-  import {
-    completePasskeySignIn,
-    completePasswordSignIn,
-    type SignInFlowContext,
-  } from './sign-in-flow.ts';
+  import { workspaceIdOf, type Router } from './router.svelte.ts';
+  import type { SignInFlowContext } from './sign-in-flow.ts';
   import { signInWays } from './sign-in-organizations.ts';
+  import SignInHost from './SignInHost.svelte';
+  import { startWorkspace } from './start-workspace.ts';
+  import StartScreen from './StartScreen.svelte';
 
   let { router }: { router: Router } = $props();
 
@@ -134,26 +121,8 @@
   onMount(() => {
     resume(router, cameBack);
     void startBackend().then(async (started) => {
-      const { backend } = started;
       ({ account, organizations, loadOperatorAdmin, onPoliciesUpdated } = started);
-      const goneUserName = (): string => m.people_deleted_user();
-      const made = new Workspace({ backend, locale: currentLocale, lastWorkspace, goneUserName });
-      if (started.people) {
-        providePeople(made, {
-          people: started.people,
-          inviteLink: (token: string) => new URL(router.inviteHref(token), location.origin).href,
-        });
-      }
-      // The bodies of cards and pages name their images and file blocks by file; only the
-      // container currently shown in the route provides them (W2.5: never stale off-board).
-      const files = fileSourceOf(
-        backend,
-        () => shownContainerId(router.route),
-        (error) => {
-          made.report('load', error);
-        },
-      );
-      setViewedFileSource(files, started.hangul);
+      const made = startWorkspace(started, router);
       workspace = made;
       const dev = (window as unknown as { fvociDev?: object }).fvociDev;
       if (dev) Object.assign(dev, { workspace: made });
@@ -323,14 +292,7 @@
 
 <Tooltip.Provider>
   {#if !workspace || workspace.status === 'idle' || workspace.status === 'loading'}
-    <main
-      class="grid min-h-[calc(100dvh-var(--safe-top))] place-items-center p-4 pb-[calc(1rem+var(--safe-bottom))]"
-    >
-      <div class="text-center">
-        <p class="text-2xl font-semibold tracking-tight" translate="no">{m.app_name()}</p>
-        <p class="mt-2 text-muted-foreground" role="status">{m.app_loading()}</p>
-      </div>
-    </main>
+    <StartScreen />
   {:else if workspace.status === 'leaving' && account}
     {@const waiting = account}
     <LazyView chunk={accountLeavingChunk} fullPage>
@@ -349,73 +311,28 @@
     </LazyView>
     <Problems {workspace} />
   {:else if invitation !== undefined && account}
-    {@const signedInAs = workspace.status === 'ready' ? workspace.me : undefined}
-    {@const accounts = account}
-    <LazyView chunk={invitePageChunk} fullPage>
-      {#snippet children(InvitePage)}
-        <InvitePage
-          token={invitation}
-          signedInAs={signedInAs && userDisplayName(signedInAs)}
-          preview={(token: string) => accounts.previewInvitation(token)}
-          accept={(token: string, made?: NewAccount) =>
-            accounts.acceptInvitation(token, made, currentLocale())}
-          onResend={resendLink}
-          onSignIn={async (login: string, password: string) => {
-            await accounts.signIn(login, password);
-            forgetUnscoped();
-            viewing.forget();
-          }}
-          onSso={(orgId: string) => toProvider(orgId)}
-          onJoined={(accepted: AcceptedInvitation) => {
-            viewing.forget();
-            router.restart(acceptedRoute(accepted), { replace: true });
-          }}
-          onSessionEnded={() => {
-            location.reload();
-          }}
-          homeHref={router.href({})}
-          legalOf={ways.legalOf}
-          optionsOf={ways.optionsOf}
-          forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
-        />
-      {/snippet}
-    </LazyView>
+    <InviteHost
+      {workspace}
+      {account}
+      {router}
+      token={invitation}
+      {ways}
+      onSso={(orgId: string) => toProvider(orgId)}
+    />
   {:else if workspace.status === 'signedOut' && account}
     {@const accounts = account}
-    <LazyView chunk={signInPageChunk} fullPage>
-      {#snippet children(SignInPage)}
-        <SignInPage
-          leavingDays={Number(cameBack.get('account_leaving')) || undefined}
-          onSignIn={(email: string, password: string) =>
-            completePasswordSignIn(signInFlow(accounts), email, password)}
-          onPasskeySignIn={() => completePasskeySignIn(signInFlow(accounts))}
-          onRegister={async (registration: Registration) => {
-            const made = await accounts.register(registration, currentLocale());
-            if (made === 'made') registered = { email: registration.email };
-            return made;
-          }}
-          onResend={resendLink}
-          onJoinWaitlist={accounts.joinWaitlist
-            ? (request: JoinWaitlistRequest) =>
-                accounts.joinWaitlist?.(request) ??
-                Promise.reject(new Error('Waitlist unavailable'))
-            : undefined}
-          forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
-          {...ways}
-        />
-      {/snippet}
-    </LazyView>
+    <SignInHost
+      {account}
+      {router}
+      {ways}
+      leavingDays={Number(cameBack.get('account_leaving')) || undefined}
+      flow={() => signInFlow(accounts)}
+      onRegistered={(email: string) => {
+        registered = { email };
+      }}
+    />
   {:else if workspace.status !== 'ready'}
-    <main
-      class="grid min-h-[calc(100dvh-var(--safe-top))] place-items-center p-4 pb-[calc(1rem+var(--safe-bottom))]"
-    >
-      <div class="text-center">
-        <p class="text-lg font-medium" role="alert">{m.app_load_failed()}</p>
-        <Button class="mt-4 roomy:min-h-touch" onclick={() => void retryLoad()}>
-          {m.app_retry()}
-        </Button>
-      </div>
-    </main>
+    <StartScreen onRetry={() => void retryLoad()} />
   {:else if router.route.kind === 'operatorAdmin' && workspace.me?.isAdmin === true && loadOperatorAdmin}
     {@const shownWorkspace = workspace}
     {@const loadApi = loadOperatorAdmin}
