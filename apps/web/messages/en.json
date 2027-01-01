@@ -7261,7 +7261,6 @@
   "today_plan_title": "Plan my day",
   "today_plan_totals": "{planned} planned, {left} left today",
   "today_plan_over": "{over} more is planned than is left of the day.",
-  "today_plan_not_kept": "This browser isn't storing your plan. It will be gone when you leave this page.",
   "today_plan_not_saved": "This browser couldn't save that change, so your plan is as it was before.",
   "today_plan_morning": "Morning",
   "today_plan_afternoon": "Afternoon",

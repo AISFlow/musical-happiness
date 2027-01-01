@@ -378,19 +378,40 @@ export function releaseOverlayEntries(): number {
 }
 
 /**
+ * `address` as a path of this site; undefined for one of another site, or one that runs a script,
+ * however it is written. What `loadAnew` and the router send the browser to goes through here: a
+ * part of it may have come out of the address bar, or of what the tab keeps.
+ */
+export function ownPath(address: string): string | undefined {
+  const { origin } = window.location;
+  try {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read once, never kept
+    const asked = new URL(address, origin);
+    // `/.//elsewhere` is of this site, and its path alone (`//elsewhere`) would be another's.
+    if (asked.origin !== origin || !/^\/(?!\/)/.test(asked.pathname)) return undefined;
+    return `${asked.pathname}${asked.search}${asked.hash}`;
+  } catch {
+    return undefined; // no address at all
+  }
+}
+
+/**
  * Asks the server for the page at `address`. What is open goes with the page:
  * the address takes the place of its entries, as a step in the page has it.
+ * Only a path of this site is gone to: any other leaves the page as it is.
  */
 export function loadAnew(address: string, replace = false): void {
+  const path = ownPath(address);
+  if (path === undefined) return;
   const released = releaseOverlayEntries();
   if (import.meta.env.STORYBOOK) return;
   if (released > 1) {
     stepBack(released - 1);
     afterOwnSteps(() => {
-      window.location.replace(address);
+      window.location.replace(path);
     });
     return;
   }
-  if (released > 0 || replace) window.location.replace(address);
-  else window.location.assign(address);
+  if (released > 0 || replace) window.location.replace(path);
+  else window.location.assign(path);
 }

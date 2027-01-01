@@ -7261,7 +7261,6 @@
   "today_plan_title": "하루 계획",
   "today_plan_totals": "계획 {planned}, 오늘 남은 시간 {left}",
   "today_plan_over": "오늘 남은 시간보다 {over} 더 계획했습니다.",
-  "today_plan_not_kept": "이 브라우저에 계획을 저장하지 못했습니다. 이 페이지를 떠나면 사라집니다.",
   "today_plan_not_saved": "이 브라우저에 저장하지 못해 계획을 바꾸지 않았습니다.",
   "today_plan_morning": "오전",
   "today_plan_afternoon": "오후",

@@ -21,17 +21,14 @@ export interface WorkActions {
   readonly dateOf: (day: CalendarDate) => string;
 }
 
-/** When a card was put in the plan of today, and whether the browser keeps that plan. */
-export interface PlannedCard {
-  readonly at: number;
-  readonly kept: boolean;
-}
+/** When a card planned for today starts, or why it is not: no free time, or a browser that refused. */
+export type PlannedCard = { readonly at: number } | 'no-room' | 'refused';
 
 /** What the page has of the reader's own day, which is another feature's (`MyWorkPage`). */
 export interface WorkDay {
   readonly isPlannedToday?: ((cardId: string) => boolean) | undefined;
-  /** Plans the card at the next free time; undefined where today has none left. */
-  readonly onPlanToday?: ((cardId: string) => PlannedCard | undefined) | undefined;
+  /** Plans the card at the next free time there is as its turn comes, among the reader's tabs. */
+  readonly onPlanToday?: ((cardId: string) => Promise<PlannedCard>) | undefined;
   /** Whether the timer was set going. */
   readonly onFocusCard?: ((item: WorkItem) => Promise<boolean>) | undefined;
 }

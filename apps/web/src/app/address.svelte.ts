@@ -77,7 +77,7 @@ function followNonSpaceRoutes(routerOf: () => Router, shown: () => Workspace | u
     // The one the address names closed as it was entered: in one that is open, where there is one.
     const isNamed = route.kind === 'todayHub' && route.workspaceId === workspace.asked;
     if (isNamed && (workspace.entered === 'sso' || workspace.entered === 'password')) {
-      const open = firstChoiceOf(workspace.workspaces.filter(isOpen), undefined);
+      const open = firstChoiceOf(workspace.workspaces.filter(isOpen), workspace.firstChoice());
       if (open) void workspace.enter(open);
       return;
     }
@@ -98,15 +98,13 @@ function followNonSpaceRoutes(routerOf: () => Router, shown: () => Workspace | u
     const infoId = workspace.info.id;
     const listed = workspace.workspaces.find((one) => one.id === infoId);
     if (!listed || !isOpen(listed)) return;
-    const target = restorableWorkspace(router, workspace);
     const isOwn =
       router.historyWorkspaceUserId !== undefined &&
       router.historyWorkspaceUserId === workspace.me?.id;
     const stamped = isOwn ? router.historyWorkspaceId : undefined;
-    // An entry whose address names a workspace may have come with the stamp of another.
-    if (!stamped || (target && target !== stamped)) {
-      router.rememberHistoryWorkspace(infoId, workspace.me?.id);
-    }
+    // Ready, it is the one the entry is shown in: one to restore is on its way by now (above), and
+    // the stamp of one that closed, or is another's than the address names, is no longer true.
+    if (stamped !== infoId) router.rememberHistoryWorkspace(infoId, workspace.me?.id);
   });
 }
 

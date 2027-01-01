@@ -10,14 +10,11 @@
 -->
 <script lang="ts">
   import { loadModule } from '$lib/chunk-reload.svelte.ts';
-  import type { PlannedCard } from '$lib/features/my-work/my-work-actions-of.ts';
   import { isStill, visitOf } from '$lib/features/my-work/my-work-visit.ts';
   import MyWorkScreen from '$lib/features/my-work/MyWorkScreen.svelte';
   import { DayPlan } from '$lib/features/today/day-plan.svelte.ts';
   import type { WorkItem } from '$lib/logic/my-work.ts';
-  import { wallClockTime } from '$lib/logic/time.ts';
-  import { minuteOfDay } from '$lib/logic/today-plan-items.ts';
-  import { blockKey, freeStart } from '$lib/logic/today-time-blocks.ts';
+  import { blockKey } from '$lib/logic/today-time-blocks.ts';
   import { DeviceToday } from '$lib/state/device-today.svelte.ts';
   import { isGuest } from '$lib/state/people.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -57,17 +54,6 @@
   const planned = $derived(new Set(plan?.blocks.map(blockKey)));
   const keyOf = (cardId: string): string => blockKey({ kind: 'card', refId: cardId });
 
-  function planCard(cardId: string): PlannedCard | undefined {
-    if (!plan) return undefined;
-    const { timeZone } = workspace.regional;
-    const from = minuteOfDay(Date.now(), timeZone);
-    const card = { kind: 'card', refId: cardId, durationMin: CARD_MIN } as const;
-    const startMin = plan.add(card, (blocks) => freeStart(blocks, CARD_MIN, from));
-    if (startMin === undefined) return undefined;
-    const [hour, minute] = [Math.floor(startMin / 60), startMin % 60];
-    return { at: wallClockTime(plan.place.date, hour, minute, timeZone), kept: plan.kept };
-  }
-
   async function focusCard({ card, on }: WorkItem): Promise<boolean> {
     const visit = visitOf(workspace);
     const module = await loadModule(
@@ -99,7 +85,12 @@
       goToPlace(router, placeOf(boardId, cardId));
     }}
     isPlannedToday={(cardId: string) => planned.has(keyOf(cardId))}
-    onPlanToday={plan && planCard}
+    onPlanToday={plan &&
+      ((cardId: string) =>
+        plan.planNext(
+          { kind: 'card', refId: cardId, durationMin: CARD_MIN },
+          workspace.regional.timeZone,
+        ))}
     onFocusCard={reader ? focusCard : undefined}
   />
 {/key}

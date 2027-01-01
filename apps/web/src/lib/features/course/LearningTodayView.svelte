@@ -197,6 +197,7 @@
       {#if kind === 'today' && planner?.date === store.today}
         <PlanLecturesButton
           lectures={items}
+          due={store.todayUnits}
           pace={{ speed: store.speed, bufferMin: 0 }}
           {planner}
           busy={items.some((item) => store.isChanging(item.unitId))}

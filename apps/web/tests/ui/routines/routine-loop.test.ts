@@ -11,7 +11,7 @@ import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import RoutinesPage from '../../../src/app/RoutinesPage.svelte';
 import { settle } from '../../state/support.ts';
-import { makeToday, stopClock } from '../today/support.ts';
+import { browserLocks, makeToday, stopClock } from '../today/support.ts';
 
 const TITLE = 'Stretch in private';
 
@@ -63,6 +63,11 @@ const cardOf = (title: string) => {
   return within(found);
 };
 const planOf = (title: string) => cardOf(title).getByTestId('routine-plan');
+/** Plans the routine, and waits for its turn at the plan to have come. */
+const plan = async (title: string): Promise<void> => {
+  await fireEvent.click(planOf(title));
+  await settle();
+};
 const said = () => screen.getByTestId('routine-said').textContent;
 const plans = () =>
   Array.from({ length: localStorage.length }, (_, at) => localStorage.key(at) ?? '')
@@ -72,19 +77,19 @@ const plans = () =>
 describe('planning a routine for today', () => {
   it('puts it at the next free time, once, by its identifier alone', async () => {
     const { routine, unmount, workspace, workspaceId } = await opened();
-    await fireEvent.click(planOf(TITLE));
+    await plan(TITLE);
     expect(planOf(TITLE)).toHaveTextContent(m.routine_planned_today());
     expect(planOf(TITLE)).toHaveAttribute('aria-disabled', 'true');
     expect(planOf('Read')).toHaveTextContent(m.routine_plan_today());
     expect(said()).toMatch(/Stretch in private.*12:00/);
 
-    await fireEvent.click(planOf(TITLE));
-    const [plan, ...others] = plans();
+    await plan(TITLE);
+    const [kept, ...others] = plans();
     expect(others).toEqual([]);
-    expect(plan?.[0]).toContain(`${workspace.me?.id}:${workspaceId}:2026-12-27`);
-    expect(plan?.[1].match(/"routine"/g)).toHaveLength(1);
-    expect(plan?.[1]).toContain(routine.id);
-    expect(plan?.[1]).not.toContain(TITLE);
+    expect(kept?.[0]).toContain(`${workspace.me?.id}:${workspaceId}:2026-12-27`);
+    expect(kept?.[1].match(/"routine"/g)).toHaveLength(1);
+    expect(kept?.[1]).toContain(routine.id);
+    expect(kept?.[1]).not.toContain(TITLE);
 
     unmount();
     render(RoutinesPage, { workspace, workspaceId });
@@ -95,23 +100,29 @@ describe('planning a routine for today', () => {
   it('says that the day has no room left', async () => {
     await opened();
     vi.setSystemTime(Date.UTC(2026, 11, 27, 14, 55));
-    await fireEvent.click(planOf(TITLE));
+    await plan(TITLE);
     expect(said()).toBe(m.today_plan_no_room({ title: TITLE }));
     expect(plans()).toEqual([]);
   });
 
-  it('says that the browser keeps no plan', async () => {
-    await opened();
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+  it('says that the browser keeps no plan, and shows the routine as it was', async () => {
+    const { workspace, workspaceId } = await opened();
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('full', 'QuotaExceededError');
     });
-    await fireEvent.click(planOf(TITLE));
-    expect(said()).toContain(m.today_plan_not_kept());
+    await plan(TITLE);
+    expect(said()).toBe(m.today_plan_not_saved());
+    expect(planOf(TITLE)).toHaveTextContent(m.routine_plan_today());
+    write.mockRestore();
+    // Another tab is at the plan. What was said is taken away: said again, it is heard again.
+    await browserLocks().hold(`fvoci:day-plan:${workspace.me?.id}:${workspaceId}:2026-12-27`);
+    await plan(TITLE);
+    expect([said(), plans()]).toEqual(['', []]);
   });
 
   it('is not offered for one that is done, unless it is planned already', async () => {
     const { api, routine, read, workspace, workspaceId, unmount } = await opened();
-    await fireEvent.click(planOf('Read'));
+    await plan('Read');
     for (const { id } of [routine, read]) {
       await api.putLog(workspaceId, id, '2026-12-27', { value: 1 });
     }
@@ -141,7 +152,7 @@ describe('what came of a press', () => {
     const { unmount } = await opened();
     expect(screen.getByTestId('routine-said').childElementCount).toBe(0);
     const wait = vi.spyOn(globalThis, 'setTimeout');
-    await fireEvent.click(planOf(TITLE));
+    await plan(TITLE);
     const said = () => wait.mock.calls.filter(([, ms]) => ms === 8000).length;
     expect(said()).toBe(1);
     await fireEvent.click(cardOf(TITLE).getByTestId('routine-focus'));
@@ -177,7 +188,7 @@ describe('a reader who may not have the space', () => {
 
   it('has a plan of their own when somebody else signs in', async () => {
     const { workspace } = await opened();
-    await fireEvent.click(planOf(TITLE));
+    await plan(TITLE);
     expect(said()).not.toBe('');
     if (workspace.me) workspace.me = { ...workspace.me, id: 'somebody-else' };
     await waitFor(() => {

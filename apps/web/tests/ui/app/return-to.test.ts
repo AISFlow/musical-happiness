@@ -3,16 +3,32 @@
  * away (`return-to.ts`), and which of their organizations the settings offer
  * to connect (`sign-in-organizations.ts`).
  */
+import { render } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { Account } from '$lib/state/backend.ts';
+
+import App from '../../../src/app/App.svelte';
+import * as backends from '../../../src/app/backend.ts';
 import {
   keepReturn,
   keepSiteReturn,
+  resume,
   returnToSite,
   takeReturn,
 } from '../../../src/app/return-to.ts';
 import { Router } from '../../../src/app/router.svelte.ts';
 import { signInChoices, signInOrganizations } from '../../../src/app/sign-in-organizations.ts';
+
+import { setup } from '../../state/support.ts';
+
+/** What the app gives its shell, which is not drawn here. */
+let shell: { onProvider: (orgId: string) => Promise<void> } | undefined;
+vi.mock('../../../src/app/WorkspaceShellHost.svelte', () => ({
+  default: (_anchor: unknown, props: NonNullable<typeof shell>) => {
+    shell = props;
+  },
+}));
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -45,6 +61,63 @@ describe('the address to come back to', () => {
       sessionStorage.setItem('fvoci:return-to', stored);
       expect(takeReturn(1_001)).toBeUndefined();
     }
+  });
+});
+
+describe('the way back from a provider', () => {
+  it('leads to the hub of today in the workspace its address named, and keeps no more of it', async () => {
+    history.replaceState(null, '', '/today?ws=w-2&token=secret#part');
+    const { backend } = setup();
+    const startOidc = vi.fn(() => Promise.resolve('https://idp.example/authorize'));
+    const started = { backend, account: { startOidc } as unknown as Account };
+    vi.spyOn(backends, 'startBackend').mockResolvedValue({
+      ...started,
+      hangul: () => Promise.resolve(true),
+    });
+    const { unmount } = render(App, { router: new Router('') });
+    await vi.waitFor(() => {
+      expect(shell).toBeDefined();
+    });
+    const assign = vi.fn();
+    vi.stubGlobal('location', { pathname: location.pathname, search: location.search, assign });
+    await shell?.onProvider('org');
+    vi.unstubAllGlobals();
+    expect(assign).toHaveBeenCalledExactlyOnceWith('https://idp.example/authorize');
+    expect(sessionStorage.getItem('fvoci:return-to')).toContain('"/today?ws=w-2"');
+    unmount();
+
+    history.replaceState(null, '', '/');
+    const router = new Router('');
+    resume(router, new URLSearchParams());
+    expect(router.route).toEqual({ kind: 'todayHub', workspaceId: 'w-2' });
+    expect(`${location.pathname}${location.search}`).toBe('/today?ws=w-2');
+  });
+
+  it.each([
+    ['/w/t/boards/b/v/c', '/w/t/boards/b/v/c'],
+    ['/w/t/reader?item=a%26b', '/w/t/reader?item=a%26b'],
+    ['/w/t/diaries/d/03-01?year=2024', '/w/t/diaries/d/03-01?year=2024'],
+    // Of a query, what the app reads, where it can be what it says.
+    ['/today?ws=//evil.example', '/today'],
+    ['/w/t?next=https://evil.example', '/w/t'],
+    ['//evil.example/today?ws=w-2', '/'],
+    ['/nowhere?ws=w-2', '/'],
+    ['/base/today?ws=w-2', '/base/today?ws=w-2', 'base'],
+    ['/today?ws=w-2', '/base', 'base'],
+  ])('leads from %s to %s', (path, there, base = '') => {
+    history.replaceState(null, '', `/${base}`);
+    sessionStorage.setItem('fvoci:return-to', JSON.stringify({ path, at: Date.now() }));
+    resume(new Router(base), new URLSearchParams());
+    expect(`${location.pathname}${location.search}`).toBe(there);
+  });
+
+  it('leads to no public link, which is no page of the app', () => {
+    history.replaceState(null, '', '/');
+    keepReturn('/shared/b/v?r=token');
+    const router = new Router('');
+    const go = vi.spyOn(router, 'go').mockReturnValue();
+    resume(router, new URLSearchParams());
+    expect(go).not.toHaveBeenCalled();
   });
 });
 

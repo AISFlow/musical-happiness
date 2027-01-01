@@ -123,7 +123,8 @@
     if (!account) return;
     // Started by this page's own request; the browser then goes to the provider.
     const address = safeOidcAuthorizationUrl(await account.startOidc(orgId, linkPassword));
-    keepReturn(location.pathname);
+    // Written from the route: of its query, what the app reads (`?ws=`), and nothing else.
+    keepReturn(router.href(router.route));
     location.assign(address);
   }
 
@@ -134,10 +135,7 @@
     resume(router, cameBack);
     void startBackend().then(async (started) => {
       const { backend } = started;
-      account = started.account;
-      organizations = started.organizations;
-      loadOperatorAdmin = started.loadOperatorAdmin;
-      onPoliciesUpdated = started.onPoliciesUpdated;
+      ({ account, organizations, loadOperatorAdmin, onPoliciesUpdated } = started);
       const goneUserName = (): string => m.people_deleted_user();
       const made = new Workspace({ backend, locale: currentLocale, lastWorkspace, goneUserName });
       if (started.people) {
