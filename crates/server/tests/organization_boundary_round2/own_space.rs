@@ -111,9 +111,7 @@ async fn store_as_admin(store: &Store, board: &mut Container, user_id: &str) {
 
 /// What a route makes of `body`.
 async fn made(client: &Client, path: &str, body: &Value) -> Value {
-    let made = client.post(path, body).await;
-    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text());
-    made.value()
+    client.post(path, body).await.created_json()
 }
 
 fn id_of(value: &Value) -> String {

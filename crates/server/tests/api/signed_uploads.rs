@@ -14,6 +14,7 @@ use fvoci_model::{
     BLOB_PART_BYTES, Container, ContainerMember, ContainerRole, ContainerVisibility, SignedUpload,
     Workspace, new_id,
 };
+use fvoci_server::app::CleanedUp;
 use fvoci_server::auth::now_millis;
 use fvoci_server::config::S3Config;
 use reqwest::{Method, StatusCode};
@@ -122,6 +123,18 @@ fn committing(client: &Client, upload_id: &str, etags: &[String]) -> JoinHandle<
     tokio::spawn(Client::send(request))
 }
 
+/// The answer to the commit of `upload_id` with `etags`.
+async fn committed(client: &Client, upload_id: &str, etags: &[String]) -> ApiResponse {
+    committing(client, upload_id, etags)
+        .await
+        .expect("answered")
+}
+
+/// What the housekeeping of uploads does at `now`.
+async fn sweep(ts: &TestServer, now: i64) -> CleanedUp {
+    ts.app.clean_up_uploads(now).await.expect("swept")
+}
+
 /// Waits until `met` answers true, asking every 50 ms for at most `seconds`.
 async fn until(seconds: u64, what: &str, mut met: impl AsyncFnMut() -> bool) {
     let waited = tokio::time::timeout(Duration::from_secs(seconds), async {
@@ -192,9 +205,7 @@ async fn signed_upload_commit_refuses_another_length_and_an_object_never_uploade
     commit(&ts.client, id)
         .await
         .check_status(StatusCode::CONFLICT);
-    commit(&ts.client, id)
-        .await
-        .check_status(StatusCode::NOT_FOUND);
+    commit(&ts.client, id).await.check_not_found();
 
     let never: Value = open(&ts.client, &board, "b.txt", 5).await.json();
     let id = never["id"].as_str().expect("an id");
@@ -318,16 +329,14 @@ async fn signed_upload_of_another_organization_is_not_found() {
         .open_signed_upload(&upload, 1 << 30, now + 7_200_000)
         .await
         .expect("an upload of the other organization");
-    commit(&ts.client, &upload.id)
-        .await
-        .check_status(StatusCode::NOT_FOUND);
+    commit(&ts.client, &upload.id).await.check_not_found();
     ts.client
         .post(
             &format!("{TEST_WS}/signed-uploads/{}/urls", upload.id),
             &json!({"parts": []}),
         )
         .await
-        .check_status(StatusCode::NOT_FOUND);
+        .check_not_found();
     ts.teardown().await;
 }
 
@@ -345,10 +354,7 @@ async fn signed_upload_sweep_removes_what_was_never_committed_and_keeps_what_was
     assert!(s3.has_object(&left_key), "sent, never committed");
 
     // Two hours on: past the upload's hour, its commit's window and the last URL.
-    ts.app
-        .clean_up_uploads(now_millis() + TWO_HOURS)
-        .await
-        .expect("swept");
+    sweep(&ts, now_millis() + TWO_HOURS).await;
     // A `PUT` that began while its URL was good may land after the sweep: the object
     // goes an hour on, with what landed late, not at once and then never.
     s3.put_object(&left_key, b"late".to_vec());
@@ -361,7 +367,7 @@ async fn signed_upload_sweep_removes_what_was_never_committed_and_keeps_what_was
     assert_eq!(file_bytes(&ts, &board, file_id).await, b"kept");
     commit(&ts.client, left["id"].as_str().expect("an id"))
         .await
-        .check_status(StatusCode::NOT_FOUND);
+        .check_not_found();
     ts.teardown().await;
 }
 
@@ -404,18 +410,14 @@ async fn signed_upload_in_parts_becomes_the_object_its_first_commit_named() {
     completed_and_let_go(&ts, &sent).await;
 
     let others: Vec<String> = sent.etags.iter().rev().cloned().collect();
-    let refused = committing(&ts.client, &sent.id, &others)
-        .await
-        .expect("answered");
+    let refused = committed(&ts.client, &sent.id, &others).await;
     refused.check_status(StatusCode::CONFLICT);
     assert!(
         row_of(&ts, &sent.id).await.closed_at.is_none(),
         "open still"
     );
 
-    let made = committing(&ts.client, &sent.id, &sent.etags)
-        .await
-        .expect("answered");
+    let made = committed(&ts.client, &sent.id, &sent.etags).await;
     made.check_ok();
     let made: Value = made.json();
     let file_id = made["fileId"].as_str().expect("a file");
@@ -430,15 +432,12 @@ async fn signed_upload_in_parts_takes_no_object_its_parts_did_not_make() {
     let (s3, ts, board) = signed_server(|_| {}).await;
     let sent = sent_in_parts(&ts.client, &board, "long.txt", b"tail").await;
     s3.put_object(&sent.key, vec![b'z'; sent.bytes.len()]);
-    let refused = committing(&ts.client, &sent.id, &sent.etags)
-        .await
-        .expect("answered");
+    let refused = committed(&ts.client, &sent.id, &sent.etags).await;
     refused.check_status(StatusCode::CONFLICT);
     let closed = row_of(&ts, &sent.id).await;
     assert!(closed.closed_at.is_some() && closed.completed_file_id.is_empty());
-    committing(&ts.client, &sent.id, &sent.etags)
+    committed(&ts.client, &sent.id, &sent.etags)
         .await
-        .expect("answered")
         .check_not_found();
     ts.teardown().await;
 }
@@ -459,9 +458,7 @@ async fn signed_upload_commit_holds_its_upload_while_the_store_keeps_it_waiting(
     .await;
     let began = row_of(&ts, &sent.id).await.committing_since;
 
-    let second = committing(&ts.client, &sent.id, &sent.etags)
-        .await
-        .expect("answered");
+    let second = committed(&ts.client, &sent.id, &sent.etags).await;
     second.check_status(StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(second.error_reason(), "uploads_busy");
     assert_ne!(second.header("retry-after"), "");
@@ -681,20 +678,16 @@ async fn signed_upload_sweep_knows_open_parts_by_their_key() {
     let sent = sent_in_parts(&ts.client, &board, "open.txt", b"tail").await;
     s3.plant_multipart(&format!("blobs/{}", new_id()), "of-no-row");
     s3.age_multiparts(48 * 3_600_000);
-    let cleaned = ts.app.clean_up_uploads(now_millis()).await.expect("swept");
+    let cleaned = sweep(&ts, now_millis()).await;
     assert_eq!(cleaned.orphan_multiparts_aborted, 1, "the one no row names");
     assert_eq!(s3.open_multipart_count(), 1, "the row's own is open still");
 
     let left = sent_in_parts(&ts.client, &board, "left.txt", b"left").await;
-    committing(&ts.client, &sent.id, &sent.etags)
+    committed(&ts.client, &sent.id, &sent.etags)
         .await
-        .expect("answered")
         .check_ok();
     let aborts = s3.counts().multipart_aborts;
-    ts.app
-        .clean_up_uploads(now_millis() + TWO_HOURS)
-        .await
-        .expect("swept");
+    sweep(&ts, now_millis() + TWO_HOURS).await;
     assert_eq!(s3.open_multipart_count(), 0, "nobody committed it");
     assert_eq!(s3.counts().multipart_aborts, aborts + 1);
     assert!(s3.has_object(&sent.key) && !s3.has_object(&left.key));
@@ -748,14 +741,14 @@ async fn signed_upload_sweep_takes_ten_batches_at_once_and_moves_on_what_fails()
     .await;
 
     // The longest waiting fails first and is moved on: ten batches read a thousand.
-    let first = ts.app.clean_up_uploads(now).await.expect("swept");
+    let first = sweep(&ts, now).await;
     assert_eq!((first.removed, first.left), (999, 1));
     assert_eq!(row_of(&ts, &stuck.id).await.sweep_after, now + 900_000);
-    let second = ts.app.clean_up_uploads(now).await.expect("swept");
+    let second = sweep(&ts, now).await;
     assert_eq!((second.removed, second.left), (2, 0));
     ts.execute_as_administrator("DROP TRIGGER stuck ON signed_uploads")
         .await;
-    let third = ts.app.clean_up_uploads(now + 900_000).await.expect("swept");
+    let third = sweep(&ts, now + 900_000).await;
     assert_eq!((third.removed, third.left), (1, 0));
     ts.teardown().await;
 }
