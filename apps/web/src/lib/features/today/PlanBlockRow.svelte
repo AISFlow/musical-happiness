@@ -43,7 +43,8 @@
     last: boolean;
     starts: readonly { readonly value: number; readonly label: string }[];
     timeText: (minutes: number) => string;
-    onChange: (control: PlanControl, change: Partial<TimeBlock>) => void;
+    /** Whether the plan has the change. */
+    onChange: (control: PlanControl, change: Partial<TimeBlock>) => Promise<boolean>;
     onSwap: (control: PlanControl, direction: -1 | 1) => void;
     onSettle: () => void;
     onRemove: () => void;
@@ -78,6 +79,16 @@
       (minutes) => minutes <= 120 || minutes % 30 === 0 || minutes === block.durationMin,
     ),
   );
+
+  /** Changes `what` to the choice made, which the field does not go on showing where it was not. */
+  async function choose(
+    field: HTMLSelectElement,
+    control: PlanControl,
+    what: 'startMin' | 'durationMin',
+  ): Promise<void> {
+    if (!(await onChange(control, { [what]: Number(field.value) })))
+      field.value = String(block[what]);
+  }
 </script>
 
 <li
@@ -114,9 +125,7 @@
       value={String(block.startMin)}
       data-control="start"
       data-testid="plan-start"
-      onchange={(event) => {
-        onChange('start', { startMin: Number(event.currentTarget.value) });
-      }}
+      onchange={(event) => void choose(event.currentTarget, 'start', 'startMin')}
     >
       {#each startsThatFit as { value, label } (value)}
         <option value={String(value)}>{label}</option>
@@ -128,9 +137,7 @@
       value={String(block.durationMin)}
       data-control="length"
       data-testid="plan-length"
-      onchange={(event) => {
-        onChange('length', { durationMin: Number(event.currentTarget.value) });
-      }}
+      onchange={(event) => void choose(event.currentTarget, 'length', 'durationMin')}
     >
       {#each lengths as minutes (minutes)}
         <option value={String(minutes)}>{minutesText(minutes)}</option>
