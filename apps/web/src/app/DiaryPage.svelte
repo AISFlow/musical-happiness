@@ -16,25 +16,13 @@
   pressing another opens it instead. Midnight changes what today is, never
   which day is open: what is being written stays on its day.
 -->
-<script lang="ts" module>
-  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
-
-  const dayOneImportChunk = new LazyChunk(
-    () => import('$lib/features/diary/ImportDayOneDialog.svelte'),
-  );
-</script>
-
 <script lang="ts">
   import { untrack } from 'svelte';
 
-  import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
-  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
-  import { bodyVersionsChunk } from '$lib/features/card/body-versions-chunk.ts';
   import { entryVersions, VersionsReading } from '$lib/features/card/body-versions.svelte.ts';
   import EntryBody from '$lib/features/card/EntryBody.svelte';
   import '$lib/features/diary/diary-wide.css';
   import DayHeader from '$lib/features/diary/DayHeader.svelte';
-  import DiaryNameDialog from '$lib/features/diary/DiaryNameDialog.svelte';
   import DiaryWideRail from '$lib/features/diary/DiaryWideRail.svelte';
   import { DeviceToday } from '$lib/features/diary/today.svelte.ts';
   import YearCell from '$lib/features/diary/YearCell.svelte';
@@ -61,16 +49,15 @@
     type MonthDay,
   } from '$lib/logic/diary-days.ts';
   import { displayDay, displayYear } from '$lib/logic/format.ts';
-  import { forTrashDays } from '$lib/logic/trash-days.ts';
   import { DiaryStore } from '$lib/state/diary.svelte.ts';
   import type { EntryStore } from '$lib/state/entry.svelte.ts';
-  import { whileHere } from '$lib/state/here.ts';
   import { entryTrash, type Trash } from '$lib/state/trash.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import DiaryDialogs from './DiaryDialogs.svelte';
+  import DiarySkeleton from './DiarySkeleton.svelte';
   import NotFound from './NotFound.svelte';
-  import DiaryTrash from './DiaryTrash.svelte';
   import type { Route, Router } from './router.svelte.ts';
   import { takeWriteToday } from './write-today.ts';
 
@@ -298,28 +285,6 @@
   const title = $derived(diary?.diary?.title || m.diary_untitled());
   nameWindow(() => [diary?.diary && title, monthDay && displayDay(inLeapYear(monthDay), locale)]);
 
-  async function rename(store: DiaryStore, name: string): Promise<void> {
-    try {
-      workspace.receiveContainer(
-        await workspace.backend.patchContainer(store.diaryId, { title: name }),
-      );
-    } catch (error) {
-      workspace.report('save', error);
-    }
-  }
-
-  /** Deletes the diary; the page goes on to the first board, wiki or diary of the sidebar. */
-  async function deleteDiary(store: DiaryStore): Promise<void> {
-    const done = await whileHere(workspace, async () => {
-      await workspace.deleteContainer(store.diaryId);
-      return true;
-    });
-    if (!done || workspace.containers.some((left) => left.id === store.diaryId)) return;
-    if (router.route.kind !== 'diary' || router.route.diaryId !== store.diaryId) return;
-    const next = workspace.sidebar.flatMap((entry) => entry.containers)[0];
-    if (next) router.openContainer(next);
-    else router.go({ workspaceId: workspace.info?.id }, { replace: true });
-  }
   const setVersionsOpen = (open: boolean): void => {
     versions = { ...versions, open };
   };
@@ -339,22 +304,10 @@
   <EntryBody {entry} {label} focus={pressed === entry.date} />
 {/snippet}
 
-{#snippet diarySkeleton()}
-  <div class="flex flex-col gap-3 py-4" role="status" data-testid="diary-skeleton">
-    <span class="sr-only">{m.app_loading()}</span>
-    {#each [0, 1, 2] as slot (slot)}
-      <div class="grid animate-pulse gap-2 border-t pt-4 first:border-t-0" aria-hidden="true">
-        <div class="h-5 w-24 rounded bg-muted"></div>
-        <div class="h-12 w-full rounded bg-muted/60"></div>
-      </div>
-    {/each}
-  </div>
-{/snippet}
-
 {#if (asked !== undefined && !monthDay) || diary?.missing}
   <NotFound {router} />
 {:else if !diary || !monthDay}
-  <div class="mx-auto w-full max-w-3xl px-4 py-6">{@render diarySkeleton()}</div>
+  <div class="mx-auto w-full max-w-3xl px-4 py-6"><DiarySkeleton /></div>
 {:else}
   {@const store = diary}
   {@const day = monthDay}
@@ -391,7 +344,7 @@
         {#if store.status === 'failed'}
           <p class="py-6 text-center text-muted-foreground" role="alert">{m.app_problem_load()}</p>
         {:else if store.status !== 'ready'}
-          {@render diarySkeleton()}
+          <DiarySkeleton />
         {:else}
           <div
             aria-label={m.diary_years({ day: displayDay(`2000-${day}` as CalendarDate, locale) })}
@@ -456,43 +409,17 @@
       data-print-hide
     ></div>
   </div>
-  <!-- Another day or entry shown, the dialog of the one before goes with it. -->
-  {#if versions.reading}
-    {@const reading = versions.reading}
-    <LazyDialog chunk={bodyVersionsChunk} bind:open={() => versions.open, setVersionsOpen}>
-      {#snippet children(BodyVersions)}
-        <BodyVersions
-          bind:open={() => versions.open, setVersionsOpen}
-          {reading}
-          container={{ workspace, canEdit: true }}
-          of="entry"
-        />
-      {/snippet}
-    </LazyDialog>
-  {/if}
-  <DiaryTrash bind:open={trashOpen} {trash} {workspace} />
-  <LazyDialog chunk={dayOneImportChunk} bind:open={importingDayOne}>
-    {#snippet children(ImportDayOneDialog)}
-      <ImportDayOneDialog bind:open={importingDayOne} diary={store} />
-    {/snippet}
-  </LazyDialog>
-  <DiaryNameDialog
-    bind:open={renaming}
-    initial={store.diary?.title ?? ''}
-    onSubmit={(name: string) => void rename(store, name)}
-  />
-  <ConfirmDialog
-    bind:open={deleting}
-    title={m.shell_delete_diary_title()}
-    description={forTrashDays(
-      workspace.trashRetentionDays,
-      m.shell_delete_diary_info_one,
-      m.shell_delete_diary_info,
-      { title },
-      m.shell_delete_diary_info_indefinite,
-    )}
-    confirmLabel={m['DeleteBoardDialog.confirm-delete']()}
-    destructive
-    onConfirm={() => void deleteDiary(store)}
+  <DiaryDialogs
+    {workspace}
+    {router}
+    diary={store}
+    {title}
+    versionsReading={versions.reading}
+    bind:versionsOpen={() => versions.open, setVersionsOpen}
+    {trash}
+    bind:trashOpen
+    bind:importingDayOne
+    bind:renaming
+    bind:deleting
   />
 {/if}
