@@ -10,9 +10,9 @@ use fvoci_model::{BlockType, ContainerKind, WorkspaceRole, new_id};
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::items::{parse_opt_authors, push_item_visible_sql};
-use super::jobs::{is_extractable_dav_resource, parse_text_column};
+use super::jobs::is_extractable_dav_resource;
 use crate::Store;
-use crate::db::{Id, OptId, Param, Row, Scope, Time};
+use crate::db::{Id, OptId, Param, Row, Scope, Time, parse_text_column};
 use crate::error::StoreError;
 
 mod backlinks;

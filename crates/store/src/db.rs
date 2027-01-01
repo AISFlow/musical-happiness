@@ -304,14 +304,20 @@ fn is_sql_ident(name: &str) -> bool {
 }
 
 /// What the text of `column` names. A text that names nothing is a corrupt row: its
-/// reason is the text, and why it names nothing in the words of the value's own error.
+/// reason is why it names nothing in the words of the value's own error, after the text
+/// where those words do not quote it themselves.
 pub(crate) fn parse_text_column<T>(text: &str, column: &'static str) -> Result<T, StoreError>
 where
     T: std::str::FromStr<Err: std::fmt::Display>,
 {
-    text.parse().map_err(|error: T::Err| StoreError::Corrupt {
-        column,
-        reason: format!("{text:?}: {error}"),
+    text.parse().map_err(|error: T::Err| {
+        let (quoted, why) = (format!("{text:?}"), error.to_string());
+        let reason = if why.contains(&quoted) {
+            why
+        } else {
+            format!("{quoted}: {why}")
+        };
+        StoreError::Corrupt { column, reason }
     })
 }
 

@@ -64,21 +64,21 @@ fn the_dates_of_a_task_are_a_day_an_instant_or_a_span_of_one_kind() {
     const NINE: &str = "2026-03-01T09:00:00Z";
     const HALF_TEN: &str = "2026-03-01T10:30:00Z";
     const NEXT_TEN: &str = "2026-03-02T10:00:00Z";
-    // The `from` and the `to` of the value read, an instant as its text in UTC, and
-    // nothing where there is none. A cell left empty is no date.
+    // The `from` and the `to` of the value read, an instant as its text in UTC and an
+    // empty text for the one it has not; nothing where no value was made.
     let read = |start, due, zone, whole_days| {
-        let value = build_task_date_value(Some(start), Some(due), zone, whole_days);
-        let text = |member| match value.as_ref()?.0.get(member)? {
+        let value = build_task_date_value(Some(start), Some(due), zone, whole_days)?;
+        let text = |member| match value.0.get(member)? {
             Value::Number(millis) => {
                 let instant = Timestamp::from_millisecond(millis.as_i64()?);
                 Some(instant.expect("an instant").to_string())
             }
             day => Some(day.as_str()?.to_owned()),
         };
-        (
+        Some((
             text("from").unwrap_or_default(),
             text("to").unwrap_or_default(),
-        )
+        ))
     };
     // start, due → from, to
     let rows = [
@@ -90,28 +90,23 @@ fn the_dates_of_a_task_are_a_day_an_instant_or_a_span_of_one_kind() {
         (NINE, HALF_TEN, NINE, HALF_TEN),
         (HALF_TEN, NINE, NINE, ""),
         ("2026-03-01", NEXT_TEN, "2026-03-01T00:00:00Z", NEXT_TEN),
-        ("", "13/01/2026", "", ""),
-        ("1/2/26", "", "", ""),
-        ("", "  ", "", ""),
     ];
     for (start, due, from, to) in rows {
-        let value = (from.to_owned(), to.to_owned());
-        assert_eq!(read(start, due, None, None), value, "{start:?} to {due:?}");
+        let dates = Some((from.to_owned(), to.to_owned()));
+        assert_eq!(read(start, due, None, None), dates, "{start:?} to {due:?}");
+    }
+    // Neither cell is a date: there is no value, which an empty one is not.
+    for (start, due) in [("", "13/01/2026"), ("1/2/26", ""), ("", "  ")] {
+        assert_eq!(read(start, due, None, None), None, "{start:?} to {due:?}");
     }
     // In the zone the row names: a day begins there, and whole days are days there.
     let seoul = Some("Asia/Seoul");
-    let begins = read("03/01/2026", "2026-03-02 10:00:00", seoul, None);
+    let begins = read("03/01/2026", "2026-03-02 10:00:00", seoul, None).expect("a span");
     assert_eq!(begins.0, "2026-02-28T15:00:00Z", "a day before an instant");
     assert_eq!(begins.1, "2026-03-02T01:00:00Z", "a time without a zone");
     let utc = "2026-03-01T15:00:00+0000";
-    assert_eq!(
-        read("", utc, seoul, Some(true)).0,
-        "2026-03-02",
-        "a day there"
-    );
-    assert_eq!(
-        read("", utc, None, Some(true)).0,
-        "2026-03-01",
-        "as written"
-    );
+    let there = read("", utc, seoul, Some(true)).expect("a day");
+    assert_eq!(there.0, "2026-03-02", "a day there");
+    let written = read("", utc, None, Some(true)).expect("a day");
+    assert_eq!(written.0, "2026-03-01", "as written");
 }

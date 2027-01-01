@@ -162,8 +162,9 @@ fn tags(list: &[u8]) -> impl Iterator<Item = ListedTag<'_>> {
 /// field is one list however many lines it is sent in (`|` parts them here), a `*` is all
 /// of it or nothing, a tag ends with its closing quote, and a weak one names nothing.
 #[cfg(test)]
-pub(super) const IF_MATCH_FIELDS: [(&str, bool); 33] = [
+pub(super) const IF_MATCH_FIELDS: [(&str, bool); 34] = [
     ("TAG", true),
+    ("\"stale\"", false),
     ("*", true),
     (" \t*\t ", true),
     ("\"stale\", TAG", true),
@@ -229,22 +230,6 @@ mod tests {
     }
 
     #[test]
-    fn if_none_match_is_compared_weakly_in_a_list_or_as_any() {
-        let tag = strong(&[b"x"]);
-        let asked = |value: &str| {
-            let mut headers = HeaderMap::new();
-            headers.insert(IF_NONE_MATCH, HeaderValue::from_str(value).unwrap());
-            if_none_match_matches(&headers, &tag)
-        };
-        assert!(asked(&tag));
-        assert!(asked(&format!("W/{tag}")));
-        assert!(asked(&format!("\"other\", {tag}")));
-        assert!(asked("*"));
-        assert!(!asked("\"other\""));
-        assert!(!if_none_match_matches(&HeaderMap::new(), &tag));
-    }
-
-    #[test]
     fn if_none_match_is_read_as_bytes_tag_by_tag() {
         let tag = strong(&[b"x"]);
         let asked = |value: &[u8]| {
@@ -288,12 +273,18 @@ mod tests {
         assert!(if_match_allows(&none, &tag), "no field lets through");
     }
 
-    /// `If-None-Match` refuses a write by what it names, so a tag, or a `*` on a line of its
-    /// own, is seen in a field that is no list as well.
+    /// `If-None-Match` is compared weakly, in a list or as `*`. It refuses a write by what it
+    /// names, so a tag, or a `*` on a line of its own, is seen in a field that is no list as
+    /// well.
     #[test]
-    fn if_none_match_sees_the_tag_in_a_list_that_is_not_well_made() {
+    fn if_none_match_sees_the_tag_weakly_in_a_list_well_made_or_not() {
         let tag = strong(&[b"x"]);
         for (value, matches) in [
+            ("TAG", true),
+            ("W/TAG", true),
+            ("\"other\", TAG", true),
+            ("*", true),
+            ("\"other\"", false),
             ("TAGjunk", true),
             ("\"stale\"junk, TAG", true),
             ("W/TAG junk", true),

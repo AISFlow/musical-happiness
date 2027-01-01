@@ -18,6 +18,7 @@ mod board_form;
 mod board_ops;
 mod board_snapshot;
 pub mod board_template;
+mod boards;
 mod body;
 mod body_markdown;
 mod body_version;
@@ -43,6 +44,7 @@ mod containers_and_blocks;
 mod course_exam;
 mod course_meeting;
 mod course_schedule;
+mod courses;
 mod csv_cell;
 mod date_value;
 pub mod dav;
@@ -117,6 +119,7 @@ mod trip;
 mod trip_geo;
 mod trip_places;
 mod trip_settlement;
+mod trips;
 mod unit;
 mod unit_progress;
 mod unit_review;
@@ -156,16 +159,6 @@ pub use auth::{
     USERNAME_MAX_LENGTH, check_new_password, check_new_password_for, display_name, is_email_valid,
     organization_name,
 };
-pub use automation::{
-    AUTOMATION_ACTIONS_MAX, AUTOMATION_ACTIONS_PER_CARD, AUTOMATION_CONDITIONS_MAX,
-    AUTOMATION_DAYS_MAX, AUTOMATION_NAME_MAX_CHARS, AUTOMATION_NOTIFY_MAX, AUTOMATION_RUNS_KEPT,
-    AUTOMATION_TEXT_MAX_CHARS, AUTOMATIONS_PER_BOARD, Automation, AutomationAction,
-    AutomationCondition, AutomationDryRun, AutomationDryRunRequest, AutomationEffect,
-    AutomationEvent, AutomationPatch, AutomationPause, AutomationPlan, AutomationRun,
-    AutomationRunOutcome, AutomationRunReason, AutomationSettings, AutomationTrigger,
-    AutomationValue, CreatedFrom, DryRunRule, DryRunVerdict, ParseAutomationWordError, PlanRefusal,
-    plan as plan_automation,
-};
 pub use block::{
     ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BLOCK_FIELDS_MAX_CHARS, BLOCK_TITLE_MAX_CHARS,
     Block, BlockError, BlockFields, BlockPatch, BlockPatchBatch, BlockType, CARD_FIELDS_MAX_CHARS,
@@ -175,21 +168,6 @@ pub use block::{
     stamp_modification_metadata,
 };
 pub use block_ids::{UnmatchedRelation, collect_block_references, generate_block_ids};
-pub use board_form::{
-    ASKED_TYPES, ASSIGNMENT_OPTIONS_MAX, AssignmentStrategy, BoardForm, BoardFormPatch,
-    BoardFormSettings, CONSENT_DIGEST_CHARS, ConditionMode, ConditionOperator, ConsentChanged,
-    ConsentGiven, FIELD_CONDITIONS_MAX, FORM_ANSWER_MAX_CHARS, FORM_FIELDS_MAX,
-    FORM_HELP_MAX_CHARS, FORM_LABEL_MAX_CHARS, FORM_NOTE_MAX_CHARS, FORM_TEXT_MAX_CHARS,
-    FORMS_PER_BOARD, FieldCondition, FormConsentRecord, FormField, FormSubmission, FormSubmitted,
-    PublicBoardForm, PublicFormField, RandomAssignment, consent_digest, submitted_values,
-};
-pub use board_ops::{
-    BlankBoardScaffolding, BoardLocale, BoardViewPatch, CardBatchIds, CardBatchPatch, CardDuePoint,
-    CardMovesRequest, CardMovesResult, CategoryContainerUpdate, CategoryPatch,
-    ContainerPermissions, CopiedContainerResult, CopyContainerToWorkspaceRequest, DoneWhen,
-    DuplicateAs, MAX_CARD_BATCH, NewCardAttachment, RestoredCards, default_blank_board_scaffolding,
-    extract_card_due_first_date, extract_card_due_point, is_card_done,
-};
 pub use body::{
     BODY_MAX_ACTION_BUTTONS, BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES,
     BODY_MAX_SYNCED_BLOCKS, BODY_MAX_TRANSCLUSIONS, BODY_VERSION, Body, BodyChange, BodyError,
@@ -199,25 +177,6 @@ pub use body_version::{
     ParseBodyVersionCauseError,
 };
 pub use calendar_feed::{CALENDAR_FEED_MAX_ITEMS, CalendarFeedStatus, IssuedCalendarFeed};
-pub use card::{
-    CARD_ICON_FIELD, CARD_PREVIEW_TEXT_LENGTH, CARDS_PER_BOARD, Card, CardError, CardPatch,
-    CardPreview, CardPreviewEntry, CompactCard, MAX_CARD_DEPTH,
-};
-pub use card_event::{
-    CardChange, CardEvent, CardEventAutomation, CardEventKind, ParseCardEventKindError,
-};
-pub use card_order::{
-    CARD_ORDER_MAX_CHARS, CARD_ORDER_STORED_MAX_CHARS, CardPlacing, PlacedCard, card_order_of,
-    is_card_order, place_cards_at, sort_placed,
-};
-pub use card_property::{
-    CardPropertyDefinition, CardPropertyError, DATE_PROPERTY_TYPE, PROPERTY_NAME_MAX_CHARS,
-    ParsePropertyColorError, ParsePropertyTypeError, PersonProperties, PropertyColor,
-    PropertyOption, PropertyType, assigned_users, clear_values_of_another_kind,
-    validate_block_properties, validate_card_property_definitions, validate_card_property_kinds,
-    validate_card_property_shapes, validate_card_property_values,
-};
-pub use card_revert::{CardRevertBatch, CardRevertItem, RevertedCards, TakeBackNext};
 pub use category::{
     CATEGORY_CONTAINERS_SORT_ORDER_GAP, Category, CategoryContainerMetadata, CategoryContainers,
     CategoryError, CategoryType, ContainerCategoryWebsocketData, DEFAULT_CATEGORY_NAME,
@@ -253,29 +212,6 @@ pub use containers_and_blocks::{
     ContainersAndBlocks, ContainersAndBlocksError, DeleteContainersAndBlocks, Renewed,
     generate_containers_and_blocks_ids, renew_containers_and_blocks_ids,
     renew_containers_and_blocks_ids_told,
-};
-pub use course_exam::{
-    COURSE_EXAM_DESCRIPTION_MAX_CHARS, COURSE_EXAM_MAX_SCORE_LIMIT, COURSE_EXAM_TITLE_MAX_CHARS,
-    CourseExam, CourseExamChange, CourseExamPatch, EXAM_SCORE_NOTE_MAX_CHARS, ExamDateChange,
-    MyExamScore, MyExamScoreUpdate, NewCourseExam, ValidatedMyExamScore, ValidatedNewExam,
-};
-pub use course_meeting::{
-    AttendanceStatus, COURSE_MEETING_LOCATION_MAX_CHARS, COURSE_MEETING_MAX_UNITS,
-    COURSE_MEETING_NOTES_MAX_CHARS, COURSE_MEETING_TITLE_MAX_CHARS, CourseMeeting,
-    CourseMeetingChange, CourseMeetingPatch, MeetingAttendance, MeetingAttendanceUpdate,
-    NewCourseMeeting, OptionalIdChange, UnknownAttendanceStatus, ValidatedNewMeeting,
-};
-pub use course_schedule::{
-    AmountUnit, CourseOutlineNodes, CourseSchedule, CourseScheduleUpdate, CourseScheduleView,
-    FieldChange, LearningTodayItem, MAX_SCHEDULE_SPAN_DAYS, ParseAmountUnitError, RedistributePlan,
-    RedistributeScheduleRequest, STUDY_DAYS_ALL, STUDY_DAYS_FRIDAY, STUDY_DAYS_MONDAY,
-    STUDY_DAYS_SATURDAY, STUDY_DAYS_SUNDAY, STUDY_DAYS_THURSDAY, STUDY_DAYS_TUESDAY,
-    STUDY_DAYS_WEDNESDAY, STUDY_DAYS_WEEKDAYS, ScheduledUnit, StudyDays,
-    TEMPLATE_SCHEDULE_PROPERTY, UNIT_AMOUNT_FIELD, UNIT_AMOUNT_MAX, UNIT_AMOUNT_MIN,
-    UNIT_AMOUNT_UNIT_FIELD, UNIT_SCHEDULED_DATE_FIELD, UnitScheduleUpdate, UnitWeight,
-    ValidatedCourseSchedule, WorkspaceLearningToday, build_course_schedule_view,
-    build_workspace_learning_today, distribute_units, outline_units, shift_unit_scheduled_date,
-    study_dates_in_range, today_in_time_zone,
 };
 pub use csv_cell::{CSV_UTF8_BOM, guarded_csv_text, runs_as_formula};
 pub use date_value::{
@@ -421,56 +357,10 @@ pub use today::{
     AccountToday, TODAY_SECTION_LIMIT, TodayCardItem, TodayMeetingItem, TodayReviewEntry,
     TodayTripItem, TodayTripNote, TodayUnitEntry, TodayWorkspaceMeta, WorkspaceToday,
 };
-pub use trip::{
-    NewTripExpense, NewTripNote, NewTripTraveler, ParseTripEnumError, SharedTripSnapshot,
-    TRIP_DAY_DATE_FIELD, TRIP_MAX_AMOUNT_MINOR, TRIP_MAX_CURRENCY_CHARS, TRIP_MAX_FILE_IDS,
-    TRIP_MAX_NOTE_CHARS, TRIP_MAX_SEEDED_DAYS, TRIP_MAX_SHORT_CHARS, TRIP_MAX_SORT_ORDER,
-    TRIP_MAX_SPLITS_PER_EXPENSE, TRIP_MAX_TITLE_CHARS, TRIP_SECTION_FIELD, TripExpense,
-    TripExpenseCategory, TripExpensePatch, TripExpenseSplit, TripExpenseSplitInput,
-    TripExpenseSplitMode, TripImportCounts, TripImportResult, TripList, TripNote, TripNotePatch,
-    TripNoteSeed, TripSectionKind, TripSeedLanguage, TripSettings, TripSettingsUpdate,
-    TripSnapshot, TripTransitMode, TripTraveler, TripTravelerPatch, check_note_fields, is_web_url,
-    note_field_map, note_fields, seed_trip_notes, validate_expense_splits,
-};
-pub use trip_geo::{decode_polyline, estimate_route_haversine, format_hhmm, parse_hhmm};
-pub use trip_places::{
-    NotePlace, TRIP_MAX_PLACES_PER_NOTE, TRIP_NOTE_LINE_TYPES, TRIP_PLACE_LABEL_MAX_CHARS,
-    TripDaySummary, TripLeg, TripNotePlace, TripPlan, extract_note_places,
-    extract_trip_note_places,
-};
-pub use trip_settlement::{
-    TripCategoryTotal, TripCurrencyTotal, TripDayExpenseTotal, TripSettlementSummary,
-    TripSettlementTransfer, TripTravelerBalance, compute_trip_settlement, convert_to_home_minor,
-    currency_minor_exponent, is_traveler_active_on, split_equal_minor,
-};
-pub use unit::{
-    CHAPTERS_PER_COURSE, COURSE_DEPTH, CourseLimits, DeletedUnit, NewUnit, NotUnitBlockError,
-    UNITS_PER_COURSE, Unit, UnitKind, UnitMove, UnitNode, UnitPatch, sort_units,
-};
-pub use unit_progress::{
-    CompletionChange, CourseProgressSummary, LastPositionChange, MemberCourseProgress,
-    UNIT_PROGRESS_POSITION_MAX_CHARS, UnitProgress, UnitProgressChange, UnitProgressUpdate,
-};
-pub use unit_review::{
-    COURSE_REVIEW_INTERVALS_PROPERTY, CompleteUnitReview, CompletedUnitReview, CreateUnitNote,
-    DEFAULT_REVIEW_INTERVALS, MAX_REVIEW_INTERVAL_DAYS, MIN_REVIEW_INTERVAL_DAYS, NewUnitNote,
-    NewUnitReview, ParseReviewStatusError, ParseUnitNoteKindError, PatchUnitNote,
-    ReviewStatusFilter, ScheduleUnitReview, TodayReviewItem, UNIT_NOTE_CONTENT_MAX_CHARS, UnitNote,
-    UnitNoteChange, UnitNoteKind, UnitReview, course_review_intervals,
-    suggested_next_interval_days,
-};
 pub use upload::{MAX_UPLOAD_PARTS, SignedUpload, Upload, UploadPartEtag, UploadPurpose};
 pub use user::{
     ClientStatePatch, EndedSessionScope, InstanceRole, LoginOrigin, Me, Session, User,
     UserBootstrap,
-};
-pub use view_canvas::{CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX};
-pub use view_fields::{
-    BoardViewDuplicate, BoardViewMove, BoardViewWrite, FILTER_DATE_TODAY, FILTER_PERSON_ME,
-    GanttZoom, NewBoardView, ParseViewTypeError, SHARED_VIEW_MEMBERS, VIEW_ORDER_MAX_CHARS,
-    ViewFieldsError, ViewType, drop_malformed_view_fields, gantt_dependency_property_ids,
-    place_view_at, sort_board_views, spread_view_orders, validate_view_fields,
-    validate_view_filter_values, view_order_of,
 };
 pub use webhook::{
     IssuedWebhookEndpoint, NewWebhookEndpoint, ParseWebhookEventTypeError,
@@ -488,6 +378,7 @@ pub use {block_ids::renew_block_ids, compliance::DestroyedItems, subscription::S
 pub use {block_ids::rewrite_block_ids, client_config::ClientLimits, edu::RequestEduVerification};
 pub use {board_snapshot::BoardSnapshot, table_grid::TableTooLarge, trip_geo::parse_location_text};
 pub use {board_snapshot::SNAPSHOT_USERS_MAX, body::TaskCount, container_teams::ContainerTeamRole};
+pub use {boards::*, courses::*, trips::*};
 pub use {body::BodySummary, digest::lower_hex, digest::sha256_hex, id::new_id, org_kind::OrgKind};
 pub use {body_markdown::ComplexBlock, client_config::ClientConfig, time_entry::TimeTargetKind};
 pub use {body_markdown::ComplexBlockReason, organization::WorkspaceRoleChange, refusal::Refusals};
