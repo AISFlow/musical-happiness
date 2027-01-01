@@ -424,10 +424,13 @@ describe('the lectures of today in the plan of the day', () => {
     expect(screen.queryByTestId('plan-today-lectures')).toBeNull();
   });
 
-  // The last one: the page remembers that its reader has left.
   it('stay out once the reader has signed out in another tab', async () => {
     const made = await openCourse();
-    localStorage.setItem(VIEW_READER, made.workspace.me?.id ?? '');
+    // A reader of their own: the page remembers who has left.
+    const userId = 'signed-out-reader';
+    made.store.members = made.store.members.map((member) => ({ ...member, userId }));
+    if (made.workspace.me) made.workspace.me = { ...made.workspace.me, id: userId };
+    localStorage.setItem(VIEW_READER, userId);
     await openTab(made);
     localStorage.clear();
     await add();

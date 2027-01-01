@@ -57,6 +57,7 @@ import {
 } from './board-parts.ts';
 import { BoardRuntime, effectiveBoardPermissions, isBoardJoinable } from './board-runtime.ts';
 import { deleteBoardCards } from './board-sync.ts';
+import { showsDrop } from './card-drop-shown.ts';
 import { dropCardsOn } from './card-drop.ts';
 import type { CardPreviews } from './card-previews.svelte.ts';
 import type { CardStore } from './card.svelte.ts';
@@ -321,8 +322,13 @@ export class BoardStore {
   deleteCards(cardIds: readonly string[]): Promise<void> {
     return deleteBoardCards(this, cardIds);
   }
-  async dropCards(drop: CardDrop): Promise<void> {
-    await dropCardsOn(this, drop);
+  /** Drops cards; whether the server did it (`dropCardsOn`). */
+  dropCards(drop: CardDrop): Promise<boolean> {
+    return dropCardsOn(this, drop);
+  }
+  /** Whether the cards are shown where `drop`, not answered yet, puts them (`showsDrop`). */
+  showsDrop(drop: CardDrop): boolean {
+    return showsDrop(this, drop);
   }
 
   changeView(

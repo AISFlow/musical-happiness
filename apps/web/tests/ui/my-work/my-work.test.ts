@@ -2,9 +2,10 @@
  * The page of the reader's work: its lenses, and the quick actions with what they do when they
  * fail, where they leave the focus, and what a reader who may not edit sees.
  */
-import { fireEvent, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import MyWorkScreen from '$lib/features/my-work/MyWorkScreen.svelte';
 import { cardProperty, type Card } from '$lib/logic/wire.ts';
 import { READ_ONLY_PERMISSIONS, type Backend } from '$lib/state/backend.ts';
 
@@ -227,6 +228,34 @@ describe('the quick actions', () => {
     await settle();
     expect(titles()).toEqual(['Finished', 'Nobody', 'Late']);
     expect(screen.getByRole('link', { name: 'Late' })).toHaveFocus();
+  });
+
+  it('plans a card once while its turn at the plan is waited for, which that one alone shows', async () => {
+    const made = await world();
+    await made.addCard('Soon', '2026-12-27');
+    const { answer, asked } = held();
+    const onPlanToday = vi.fn(() => asked.then(() => 'refused' as const));
+    const { workspace, workspaceId } = made;
+    const props = { workspace, workspaceId, hrefOf: () => '#', onOpenCard, onPlanToday };
+    render(MyWorkScreen, { props });
+    await list();
+    const plans = screen.getAllByTestId('my-work-plan');
+    const shown = () =>
+      plans.map((one) => ['aria-busy', 'aria-disabled'].map((name) => one.getAttribute(name)));
+    const pressed = firstOf(plans);
+    pressed.focus();
+    for (let presses = 0; presses < 2; presses += 1) await fireEvent.click(pressed);
+    expect(onPlanToday).toHaveBeenCalledOnce();
+    expect(shown()).toEqual([
+      ['true', 'true'],
+      ['false', null],
+    ]);
+    expect(pressed).toHaveFocus();
+    answer();
+    await settle();
+    expect(shown()).toEqual(Array(2).fill(['false', null]));
+    await fireEvent.click(pressed);
+    expect(onPlanToday).toHaveBeenCalledTimes(2);
   });
 
   it('reads the board again when the card was changed by somebody else', async () => {

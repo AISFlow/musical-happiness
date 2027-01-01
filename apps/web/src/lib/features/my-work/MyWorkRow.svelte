@@ -43,10 +43,12 @@
     busy: boolean;
     /** In the reader's plan of today. */
     planned: boolean;
+    /** Waiting for its turn at that plan. */
+    planning: boolean;
     actions: WorkActions;
   }
 
-  let { item, reader, context, saving, chosen, busy, planned, actions }: Props = $props();
+  let { item, reader, context, saving, chosen, busy, planned, planning, actions }: Props = $props();
 
   const CLAIM_ICONS: Record<WorkClaim, typeof UserPlusIcon> = {
     claim: UserPlusIcon,
@@ -216,8 +218,9 @@
         <IconButton
           variant="quiet"
           label={planned ? m.my_work_planned({ title }) : m.my_work_plan({ title })}
-          aria-disabled={planned ? 'true' : undefined}
-          class={planned ? 'text-primary' : undefined}
+          aria-busy={planning}
+          aria-disabled={planned || planning ? 'true' : undefined}
+          class={planned ? 'text-primary' : 'aria-disabled:opacity-50'}
           data-testid="my-work-plan"
           data-planned={planned}
           onclick={() => {

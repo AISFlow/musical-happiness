@@ -192,9 +192,7 @@ async fn signed_upload_commit_refuses_another_length_and_an_object_never_uploade
     commit(&ts.client, id)
         .await
         .check_status(StatusCode::CONFLICT);
-    commit(&ts.client, id)
-        .await
-        .check_status(StatusCode::NOT_FOUND);
+    commit(&ts.client, id).await.check_not_found();
 
     let never: Value = open(&ts.client, &board, "b.txt", 5).await.json();
     let id = never["id"].as_str().expect("an id");
@@ -318,16 +316,14 @@ async fn signed_upload_of_another_organization_is_not_found() {
         .open_signed_upload(&upload, 1 << 30, now + 7_200_000)
         .await
         .expect("an upload of the other organization");
-    commit(&ts.client, &upload.id)
-        .await
-        .check_status(StatusCode::NOT_FOUND);
+    commit(&ts.client, &upload.id).await.check_not_found();
     ts.client
         .post(
             &format!("{TEST_WS}/signed-uploads/{}/urls", upload.id),
             &json!({"parts": []}),
         )
         .await
-        .check_status(StatusCode::NOT_FOUND);
+        .check_not_found();
     ts.teardown().await;
 }
 
@@ -361,7 +357,7 @@ async fn signed_upload_sweep_removes_what_was_never_committed_and_keeps_what_was
     assert_eq!(file_bytes(&ts, &board, file_id).await, b"kept");
     commit(&ts.client, left["id"].as_str().expect("an id"))
         .await
-        .check_status(StatusCode::NOT_FOUND);
+        .check_not_found();
     ts.teardown().await;
 }
 

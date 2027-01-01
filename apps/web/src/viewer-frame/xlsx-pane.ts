@@ -19,63 +19,35 @@ import type { Axis } from './xlsx-axis.ts';
 import type { BlankStyles } from './xlsx-blank.ts';
 import type { Looks } from './xlsx-look.ts';
 import { BLANK, STRING, type Sheet } from './xlsx-protocol.ts';
+import {
+  CELL_BUDGET,
+  columnsInView,
+  covers,
+  LINE_BUDGET,
+  lowerBound,
+  mergesInView,
+  rowsInView,
+  type Budget,
+  type Range,
+  type Window,
+} from './xlsx-window.ts';
 
-export const ROW_WALK = 2_000;
-export const CELL_BUDGET = 8_000;
-export const LINE_BUDGET = 1_000;
-export const MERGE_BUDGET = 500;
+export {
+  CELL_BUDGET,
+  LINE_BUDGET,
+  lowerBound,
+  MERGE_BUDGET,
+  ROW_WALK,
+  type Budget,
+  type Window,
+} from './xlsx-window.ts';
+
 /** How many cells a text's run to the left or right is looked for across. */
 const SPILL_WALK = 256;
 /** Grid lines nearer each other than this, in pixels, are drawn as one. */
 const LINE_GAP = 2;
 /** Room at each side of a cell's text, in pixels at 100%. */
 export const PADDING = 2;
-
-/** The window a pane shows: its box in the view, the indices it may show, and where along the sheet it starts. */
-export interface Window {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-  /** The rows and columns it may show: from the first to before the second. */
-  rows: [number, number];
-  columns: [number, number];
-  /** Where the pane's top and left edges lie along the sheet, in pixels at the zoom. */
-  y: number;
-  x: number;
-}
-
-/** What one drawing of every pane may still make. */
-export interface Budget {
-  cells: number;
-}
-
-/** A merged range: first row, first column, last row, last column. */
-type Range = [number, number, number, number];
-
-/** The first index of a sorted array at which the value is at least `value`, within `[low, high)`. */
-export function lowerBound(
-  array: ArrayLike<number>,
-  value: number,
-  low = 0,
-  high = array.length,
-): number {
-  let from = low;
-  let to = high;
-  while (from < to) {
-    const middle = (from + to) >> 1;
-    if ((array[middle] ?? 0) < value) from = middle + 1;
-    else to = middle;
-  }
-  return from;
-}
-
-/** Whether a merged range of `merges` covers the cell. */
-const covers = (merges: readonly Range[], row: number, column: number): boolean =>
-  merges.some(
-    ([top, left, bottom, right]) =>
-      row >= top && row <= bottom && column >= left && column <= right,
-  );
 
 /** Puts `elements` in `parent` in this order, before whatever else it holds. */
 function order(parent: HTMLElement, elements: readonly HTMLElement[]): void {
@@ -142,8 +114,8 @@ export class Pane {
     this.#painting = undefined;
     const empty = window.rows[0] >= window.rows[1] || window.columns[0] >= window.columns[1];
     if (!empty && window.width > 0 && window.height > 0) {
-      const rows = this.#visibleRows(window);
-      const columns = this.#visibleColumns(window);
+      const rows = rowsInView(this.#rows, window, zoom);
+      const columns = columnsInView(this.#columns, window, zoom);
       if (this.#sheet.gridLines) this.#drawLines(rows, columns);
       this.#drawRows(rows, columns, budget);
     }
@@ -153,28 +125,6 @@ export class Pane {
         this.#drawn.delete(key);
       }
     }
-  }
-
-  /** The rows of some size in the window, in order, at most `ROW_WALK` of them. */
-  #visibleRows(window: Window): number[] {
-    const zoom = this.#zoom;
-    const first = Math.max(window.rows[0], this.#rows.indexAt(window.y / zoom));
-    const last = Math.min(
-      window.rows[1] - 1,
-      this.#rows.indexAt((window.y + window.height) / zoom),
-    );
-    const rows: number[] = [];
-    for (let row = first; row <= last && rows.length < ROW_WALK; row = this.#rows.next(row)) {
-      if (this.#rows.size(row) > 0) rows.push(row);
-    }
-    return rows;
-  }
-
-  #visibleColumns(window: Window): [number, number] {
-    const zoom = this.#zoom;
-    const first = this.#columns.indexAt(window.x / zoom);
-    const last = this.#columns.indexAt((window.x + window.width) / zoom);
-    return [Math.max(first, window.columns[0]), Math.min(last, window.columns[1] - 1)];
   }
 
   /** The element under `key`, made by `make` when it is not in the page; marked as drawn. */
@@ -217,29 +167,8 @@ export class Pane {
     order(this.#lines, lines);
   }
 
-  /** The merged ranges that reach into the rows and columns in view, at most `MERGE_BUDGET`. */
-  #visibleMerges(rows: readonly number[], [first, last]: [number, number]): Range[] {
-    const found: Range[] = [];
-    const top = rows[0];
-    const bottom = rows.at(-1);
-    if (top === undefined || bottom === undefined) return found;
-    const merges = this.#sheet.merges;
-    for (let at = 0; at + 3 < merges.length && found.length < MERGE_BUDGET; at += 4) {
-      const range: Range = [
-        merges[at] ?? 0,
-        merges[at + 1] ?? 0,
-        merges[at + 2] ?? 0,
-        merges[at + 3] ?? 0,
-      ];
-      if (range[0] <= bottom && range[2] >= top && range[1] <= last && range[3] >= first) {
-        found.push(range);
-      }
-    }
-    return found;
-  }
-
   #drawRows(rows: readonly number[], columns: [number, number], budget: Budget): void {
-    const merges = this.#visibleMerges(rows, columns);
+    const merges = mergesInView(this.#sheet.merges, rows, columns);
     // Each merge hangs from the first of its rows in view.
     const hosted = new Map<number, Range[]>();
     for (const range of merges) {

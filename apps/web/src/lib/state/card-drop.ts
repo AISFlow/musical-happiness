@@ -11,16 +11,25 @@
  * cards, which go while the cards repeat again, the due dates and bodies of
  * those advanced in place, and the rules of those whose last occurrence ended
  * their series (`card-advances.ts`).
+ *
+ * Drops go side by side, each a request of its own. A refused one is taken off the
+ * board alone (`card-drop-shown.ts`).
  */
-import { placeCardsAt } from '../logic/card-places.ts';
 import type { Recurrence } from '../logic/recurrence.ts';
 import { manualComparator } from '../logic/sort.ts';
-import { cardPlace, withCardPlace, type BoardView, type Card } from '../logic/wire.ts';
+import { cardPlace, type BoardView, type Card } from '../logic/wire.ts';
 
 import type { CardMovesInput, CardRevertInput } from './backend.ts';
 import { withCardProperty, type CardDrop } from './board-parts.ts';
 import { performBoardAction } from './board-sync.ts';
 import type { BoardStore } from './board.svelte.ts';
+import {
+  answerDrop,
+  forgetAnswered,
+  showDrop,
+  takeBackDrop,
+  type PlannedCardDrop,
+} from './card-drop-shown.ts';
 import { droppedCardOrder, placeAmongAll } from './card-order.ts';
 import {
   completesAdvancing,
@@ -31,21 +40,6 @@ import {
 } from './card-advances.ts';
 import { revertCardsForUndo, takingBack } from './card-reverts.ts';
 import { nextCardNotices, nextMadeBy, type MadeNext } from './next-cards.svelte.ts';
-
-interface PlannedCardDrop {
-  viewId: string;
-  targetIds: string[];
-  groupBy: string | undefined;
-  optionId: string | undefined;
-  /** Where the moved cards go among the board's other cards; none where the order stays. */
-  at: number | undefined;
-  /** The places of the moved cards before the drop (`''` for none). */
-  prevPlaces: Map<string, string>;
-  prevValues: Map<string, string>;
-  needsOrderChange: boolean;
-  needsGroupChange: boolean;
-  forwardMove: CardMovesInput;
-}
 
 function planCardDrop(board: BoardStore, view: BoardView, drop: CardDrop): PlannedCardDrop | null {
   const groupBy = board.groupingOf(view)?.id;
@@ -79,19 +73,17 @@ function planCardDrop(board: BoardStore, view: BoardView, drop: CardDrop): Plann
     afterCardId = firstMovedAt <= 0 ? '' : (nextCardOrder[firstMovedAt - 1] ?? '');
   }
 
-  const others = shownIds.filter((id) => !targetIds.includes(id));
-  const at =
-    afterCardId === undefined
-      ? undefined
-      : afterCardId === ''
-        ? 0
-        : others.indexOf(afterCardId) + 1;
   const prevPlaces = new Map(
     targetIds.map((id) => {
       const card = board.card(id);
       return [id, (card && cardPlace(card)) ?? ''] as const;
     }),
   );
+  const prevUpdatedAt = new Map<string, number>();
+  for (const id of targetIds) {
+    const card = board.card(id);
+    if (card) prevUpdatedAt.set(id, card.updatedAt);
+  }
   const prevValues = new Map<string, string>();
   if (groupBy && optionId !== undefined) {
     for (const id of targetIds) {
@@ -123,43 +115,13 @@ function planCardDrop(board: BoardStore, view: BoardView, drop: CardDrop): Plann
     targetIds,
     groupBy,
     optionId,
-    at,
     prevPlaces,
     prevValues,
+    prevUpdatedAt,
     needsOrderChange,
     needsGroupChange,
     forwardMove,
   };
-}
-
-/**
- * Shows the drop before the server answers: the moved cards' places, those of
- * the cards numbered anew for them, and the moved cards' group, the board's
- * cards changed once for all of them.
- */
-function applyOptimisticCardDrop(board: BoardStore, plan: PlannedCardDrop): void {
-  const places = new Map<string, string>();
-  if (plan.needsOrderChange && plan.at !== undefined) {
-    const moved = new Set(plan.targetIds);
-    const others = [...board.realCards]
-      .sort(manualComparator)
-      .filter((card) => !moved.has(card.id))
-      .map((card) => ({ id: card.id, order: cardPlace(card), createdAt: card.createdAt }));
-    const placing = placeCardsAt(others, plan.at, plan.targetIds.length);
-    for (const [index, id] of plan.targetIds.entries()) places.set(id, placing.orders[index] ?? '');
-    for (const [id, order] of placing.renumbered) places.set(id, order);
-  }
-  const groupBy = plan.needsGroupChange ? plan.groupBy : undefined;
-  if (places.size === 0 && groupBy === undefined) return;
-  const grouped = new Set(groupBy === undefined ? [] : plan.targetIds);
-  const value = plan.optionId === '' ? undefined : plan.optionId;
-  board.cards = board.cards.map((card) => {
-    const order = places.get(card.id);
-    const placed = order === undefined ? card : withCardPlace(card, order);
-    return groupBy !== undefined && grouped.has(card.id)
-      ? { ...placed, ...withCardProperty(placed, groupBy, value) }
-      : placed;
-  });
 }
 
 /** The moved cards of `plan` it completes, as the board shows them now, that advance their own due date. */
@@ -213,11 +175,12 @@ async function undoCardDrop(board: BoardStore, plan: PlannedCardDrop, did: DropD
   await revertCardsForUndo(board, items);
 }
 
-export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<void> {
+/** Drops cards; whether the server did it. Not where nothing moves, nor where it refused, which is told. */
+export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<boolean> {
   const view = board.view(drop.viewId);
-  if (!view || drop.cardIds.length === 0) return;
+  if (!view || drop.cardIds.length === 0) return false;
   const plan = planCardDrop(board, view, drop);
-  if (!plan) return;
+  if (!plan) return false;
 
   let said = false;
   const did: DropDid = {
@@ -239,7 +202,7 @@ export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<vo
           ? plan.forwardMove
           : { ...plan.forwardMove, readAt: await readNow(board, completing) };
       const prevCards = board.cards;
-      applyOptimisticCardDrop(board, plan);
+      showDrop(board, drop, plan);
       try {
         const res = await board.workspace.backend.moveViewCards(
           board.boardId,
@@ -269,16 +232,22 @@ export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<vo
           const was = byId.get(renumbered.id);
           companions.set(renumbered.id, (was && cardPlace(was)) ?? '');
         }
-        board.receiveCards([...res.cards, ...res.companionCards]);
+        const all = [...res.cards, ...res.companionCards];
+        answerDrop(board, drop, all);
+        board.receiveCards(all);
+        return true;
       } catch (error) {
-        board.cards = prevCards;
+        takeBackDrop(board, drop);
         throw error;
+      } finally {
+        forgetAnswered(board);
       }
     },
     () => undoCardDrop(board, plan, did),
     'moveCard',
   );
   const step = board.workspace.undo.currentStep;
-  await performing;
+  const accepted = await performing;
   if (made.size > 0) nextCardNotices(board.workspace).say([...made.values()], step);
+  return accepted === true;
 }

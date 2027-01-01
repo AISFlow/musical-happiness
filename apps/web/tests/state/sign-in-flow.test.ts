@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Account } from '$lib/state/backend.ts';
+import { signedInHere, VIEW_READER } from '$lib/state/view-looks.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import type { Router } from '../../src/app/router.svelte.ts';
@@ -46,4 +47,21 @@ describe('signing in again after a session ended', () => {
     expect(leaveAccount).toHaveBeenCalledOnce();
     expect(restart).toHaveBeenCalledWith({});
   });
+});
+
+it('notes the reader who signs in where another tab has signed them out, once the server has let them in', async () => {
+  const { ctx } = signedOut(() => Promise.reject(new Error('not asked for')));
+  const load = vi.fn(async () => {
+    signedInHere({ id: 'back' });
+  });
+  ctx.workspace = { me: undefined, load } as unknown as Workspace;
+  const told = { key: VIEW_READER, oldValue: 'back', newValue: null, storageArea: localStorage };
+  window.dispatchEvent(new StorageEvent('storage', told));
+  const signIn = vi.fn(async () => undefined).mockRejectedValueOnce(new Error('no'));
+  ctx.account = { signIn } as unknown as Account;
+  await expect(completePasswordSignIn(ctx, 'a@example.com', 'pw')).rejects.toThrow('no');
+  await load(); // an account read before, as by a page that loads slowly
+  expect(localStorage.getItem(VIEW_READER)).toBeNull();
+  await completePasswordSignIn(ctx, 'a@example.com', 'pw');
+  expect(localStorage.getItem(VIEW_READER)).toBe('back');
 });

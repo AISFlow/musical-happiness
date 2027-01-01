@@ -12,7 +12,9 @@ pub use crate::trip::{
     TripSnapshot, TripTransitMode, TripTraveler, TripTravelerPatch, check_note_fields, is_web_url,
     note_field_map, note_fields, seed_trip_notes, validate_expense_splits,
 };
-pub use crate::trip_geo::{decode_polyline, estimate_route_haversine, format_hhmm, parse_hhmm};
+pub use crate::trip_geo::{
+    decode_polyline, estimate_route_haversine, format_hhmm, parse_hhmm, parse_location_text,
+};
 pub use crate::trip_places::{
     NotePlace, TRIP_MAX_PLACES_PER_NOTE, TRIP_NOTE_LINE_TYPES, TRIP_PLACE_LABEL_MAX_CHARS,
     TripDaySummary, TripLeg, TripNotePlace, TripPlan, extract_note_places,

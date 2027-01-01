@@ -10,7 +10,6 @@
  */
 import { SvelteMap } from 'svelte/reactivity';
 
-import { VIEW_LIMIT_BYTES } from '$lib/file-viewer/extensions.ts';
 import { hangulAllowed, isHangulName } from '$lib/file-viewer/hangul.ts';
 import { studioKindOf, type StudioKind } from '$lib/file-viewer/studio.ts';
 import {
@@ -33,18 +32,12 @@ import {
   type StudioDraft,
 } from './studio-drafts.ts';
 import { StudioGoal } from './studio-goal.svelte.ts';
-import { openPackage, savePackage, type StudioPackage } from './studio-package.ts';
+import { openPackage, type StudioPackage } from './studio-package.ts';
 import { studioVersions, writesOnJoin, type StudioFile } from './studio-source.ts';
 import type { OpenFailure, OpenStatus, ReadVersion, SaveStatus } from './studio-status.ts';
+import { bytesToSave, fileToSave, hangulPlanOf, readVersion } from './studio-versions.ts';
 
-/** The largest text file edited here, in bytes. */
-export const TEXT_LIMIT_BYTES = 5 * 1024 * 1024;
-
-const encoder = new TextEncoder();
-const MIME: Record<string, string> = {
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  hwpx: 'application/hwp+zip',
-};
+export { TEXT_LIMIT_BYTES } from './studio-versions.ts';
 
 export class StudioDocument {
   status = $state.raw<OpenStatus>({ name: 'loading' });
@@ -214,15 +207,17 @@ export class StudioDocument {
     if (isHangulName(this.name) && !(await hangulAllowed()))
       return this.#staleOpen(turn) ? undefined : 'hangul-off';
     if (this.#staleOpen(turn)) return undefined;
-    const read = await this.#read(current);
+    const read = await readVersion(this.source, this.kind, current);
     if (this.#staleOpen(turn)) return undefined;
     if (typeof read === 'string') return read;
-    if (
-      (isHangulName(this.name) || read.document?.format === 'hwpx') &&
-      this.source &&
-      !(await this.#checkHangulPlan(this.source, turn))
-    )
-      return undefined;
+    // Asked before Hangul editing unlocks, by name or sniffed bytes: read-only where it cannot be asked.
+    if (this.source && (isHangulName(this.name) || read.document?.format === 'hwpx')) {
+      const plan = await hangulPlanOf(this.source);
+      if (this.#staleOpen(turn)) return undefined;
+      if (plan !== 'edits') this.canWrite = false;
+      if (plan === 'limited') this.hwpPlanLimited = true;
+      else if (plan === 'unchecked') this.hwpPlanCheckFailed = true;
+    }
     this.#take(read);
     this.status = { name: 'ready' };
     this.#lookForDrafts();
@@ -239,52 +234,6 @@ export class StudioDocument {
     for (const [index, value] of typed.edits) this.edits.set(index, value);
     this.offer = undefined;
     this.#keeper.schedule();
-  }
-
-  /**
-   * Checks `can_edit_hwp_studio` before unlocking Hangul editing (by name or sniffed bytes),
-   * failing closed to read-only if the plan check fails. Returns `false` if stale or closed.
-   */
-  async #checkHangulPlan(source: VersionsSource, turn: number): Promise<boolean> {
-    try {
-      const lease = await source.lease();
-      if (this.#staleOpen(turn)) return false;
-      if (lease.canEditHwpStudio === false) [this.hwpPlanLimited, this.canWrite] = [true, false];
-      return true;
-    } catch (error) {
-      if (this.#staleOpen(turn)) return false;
-      this.canWrite = false;
-      if (source.refusalOf(error) === 'plan') this.hwpPlanLimited = true;
-      else this.hwpPlanCheckFailed = true;
-      return true;
-    }
-  }
-
-  /** What a version holds; why it cannot be edited here, where it cannot. */
-  async #read(version: FileVersion): Promise<ReadVersion | OpenFailure> {
-    try {
-      const limit = this.kind === 'text' ? TEXT_LIMIT_BYTES : VIEW_LIMIT_BYTES;
-      if (version.size > limit) return 'too-large';
-      // dropped: bytes unread are 'unreadable', on the next line
-      const blob = await this.source?.bytes(version.version).catch(() => undefined);
-      if (!blob) return 'unreadable';
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      if (this.kind === 'text') {
-        try {
-          const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-          return { version: version.version, text, document: undefined };
-        } catch {
-          return 'encoding';
-        }
-      }
-      const document = await openPackage(bytes);
-      if (!document) return 'unsupported';
-      // Asked by what the bytes are, not by the name, as the viewer asks.
-      if (document.format === 'hwpx' && !(await hangulAllowed())) return 'hangul-off';
-      return { version: version.version, text: '', document };
-    } catch {
-      return 'unreadable';
-    }
   }
 
   #take(read: ReadVersion): void {
@@ -338,19 +287,6 @@ export class StudioDocument {
       : (this.document?.blocks ?? []).map((_, index) => this.blockText(index)).join('\n');
   }
 
-  async #bytes(): Promise<Uint8Array<ArrayBuffer> | 'export' | 'too-large'> {
-    const document = this.document;
-    const bytes =
-      this.kind === 'text'
-        ? encoder.encode(this.text)
-        : // eslint-disable-next-line svelte/prefer-svelte-reactivity -- the edits as they are at the save, read once
-          document && (await savePackage(document, new Map(this.edits)).catch(() => undefined)); // dropped: a package that cannot be written is the 'export' failure on the next line
-    if (!bytes) return 'export';
-    return bytes.byteLength > (this.kind === 'text' ? TEXT_LIMIT_BYTES : VIEW_LIMIT_BYTES)
-      ? 'too-large'
-      : bytes;
-  }
-
   /** Saves what is edited as the file's new version. */
   async save(): Promise<void> {
     const source = this.source;
@@ -376,15 +312,13 @@ export class StudioDocument {
     const text = this.text;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- the edits saved, to tell those typed since
     const edits = new Map(this.edits);
-    const bytes = await this.#bytes();
+    const bytes = await bytesToSave(this.kind, text, this.document, edits);
     if (typeof bytes === 'string') {
       this.saving = { name: 'failed', reason: bytes };
       return;
     }
-    const extension = /\.([^.]+)$/.exec(this.name)?.[1]?.toLowerCase() ?? '';
-    const file = new File([bytes], this.name, { type: MIME[extension] ?? 'text/plain' });
     // dropped: an upload that fails is the 'upload' failure on the next lines
-    const upload = await source.upload(file).catch(() => undefined);
+    const upload = await source.upload(fileToSave(bytes, this.name)).catch(() => undefined);
     if (!upload || upload === 'stopped') {
       this.saving = { name: 'failed', reason: 'upload' };
       return;
@@ -471,7 +405,7 @@ export class StudioDocument {
       this.older = undefined;
       return true;
     }
-    const read = await this.#read(version);
+    const read = await readVersion(this.source, this.kind, version);
     if (typeof read === 'string' || this.#closed || turn !== this.#showing) return false;
     this.older = read;
     return true;

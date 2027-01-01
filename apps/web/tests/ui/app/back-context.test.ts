@@ -64,9 +64,34 @@ async function twoSpaces() {
   return { made, wsA, wsB };
 }
 
+/** Workspace B is entered; a step back then shows `path`, in workspace A again. */
+async function backFromB(
+  { made, wsA, wsB }: Awaited<ReturnType<typeof twoSpaces>>,
+  path: string,
+): Promise<void> {
+  flushSync();
+  await waitFor(() => {
+    expect(made.workspace.info?.id).toBe(wsB.id);
+  });
+  await stepHistory('back');
+  flushSync();
+  await waitFor(() => {
+    expect(location.pathname).toBe(path);
+    expect(made.workspace.info?.id).toBe(wsA.id);
+  });
+}
+
 /** The cell of a day of the diary, of the year `date` is in. */
 const yearCell = (date: string): HTMLElement | null =>
   document.querySelector<HTMLElement>(`[data-testid="diary-year"][data-date="${date}"]`);
+
+/** Waits for the cell of `date` to be there, and open. */
+const yearOpen = (date: string): Promise<void> =>
+  waitFor(() => {
+    const cell = yearCell(date);
+    expect(cell).not.toBeNull();
+    expect(cell).toHaveAttribute('data-open', '');
+  });
 
 afterEach(() => {
   while (undo.length > 0) undo.pop()?.();
@@ -94,37 +119,16 @@ describe('non-workspace routes (/today, /me/time) workspace context restoration'
     expect(location.pathname).toBe('/today');
     expect(stamped()?.fvociWorkspaceId).toBe(wsA.id);
 
-    // Cross-workspace jump into wsB.
+    // Cross-workspace jump into wsB; Back to /today restores wsA.
     router.go({ workspaceId: wsB.id });
-    flushSync();
-    await waitFor(() => {
-      expect(made.workspace.info?.id).toBe(wsB.id);
-    });
-
-    // Back to /today restores wsA.
-    await stepHistory('back');
-    flushSync();
-    await waitFor(() => {
-      expect(location.pathname).toBe('/today');
-      expect(made.workspace.info?.id).toBe(wsA.id);
-    });
+    await backFromB({ made, wsA, wsB }, '/today');
 
     // Same contract for /me/time.
     router.go({ meTime: true });
     flushSync();
     expect(stamped()?.fvociWorkspaceId).toBe(wsA.id);
     router.go({ workspaceId: wsB.id });
-    flushSync();
-    await waitFor(() => {
-      expect(made.workspace.info?.id).toBe(wsB.id);
-    });
-
-    await stepHistory('back');
-    flushSync();
-    await waitFor(() => {
-      expect(location.pathname).toBe('/me/time');
-      expect(made.workspace.info?.id).toBe(wsA.id);
-    });
+    await backFromB({ made, wsA, wsB }, '/me/time');
   });
 
   it('stamps an open workspace via replaceState on direct /today visit without growing history', async () => {
@@ -262,17 +266,7 @@ describe('non-workspace routes (/today, /me/time) workspace context restoration'
     history.pushState(stampOf(wsB.id, made.workspace.me?.id), '', '/today');
     const router = listening();
     undo.push(mountFollowAddress(router, made.workspace));
-    flushSync();
-    await waitFor(() => {
-      expect(made.workspace.info?.id).toBe(wsB.id);
-    });
-
-    await stepHistory('back');
-    flushSync();
-    await waitFor(() => {
-      expect(location.pathname).toBe('/today');
-      expect(made.workspace.info?.id).toBe(wsA.id);
-    });
+    await backFromB({ made, wsA, wsB }, '/today');
   });
 });
 
@@ -427,11 +421,7 @@ describe('DiaryPage past-year expansion preservation across Back', () => {
 
     // Going Back to 06-15 restores 2025-06-15 open from history.state.
     await stepHistory('back');
-    await waitFor(() => {
-      const backPast = yearCell('2025-06-15');
-      expect(backPast).not.toBeNull();
-      expect(backPast).toHaveAttribute('data-open', '');
-    });
+    await yearOpen('2025-06-15');
 
     // Leave the diary completely (unmounting DiaryPage) and return via Back.
     router.go({ todayHub: true });
@@ -446,22 +436,14 @@ describe('DiaryPage past-year expansion preservation across Back', () => {
 
     const remounted = render(DiaryPage, { workspace: made.workspace, router });
     await screen.findByTestId('diary-page');
-    await waitFor(() => {
-      const restoredPast = yearCell('2025-06-15');
-      expect(restoredPast).not.toBeNull();
-      expect(restoredPast).toHaveAttribute('data-open', '');
-    });
+    await yearOpen('2025-06-15');
     remounted.unmount();
 
     // Simulating a browser reload (new Router over the same stamped history.state) opens today on top.
     const reloadedRouter = new Router('');
     const reloadedView = render(DiaryPage, { workspace: made.workspace, router: reloadedRouter });
     await screen.findByTestId('diary-page');
-    await waitFor(() => {
-      const todayCell = yearCell('2026-06-15');
-      expect(todayCell).not.toBeNull();
-      expect(todayCell).toHaveAttribute('data-open', '');
-    });
+    await yearOpen('2026-06-15');
     const pastAfterReload = yearCell('2025-06-15');
     expect(pastAfterReload).not.toHaveAttribute('data-open');
     reloadedView.unmount();

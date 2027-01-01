@@ -38,6 +38,37 @@ afterEach(() => {
   cleanup();
 });
 
+/** Focuses the control that opens an overlay and presses it, as a keyboard does. */
+async function pressed(testId: string): Promise<HTMLElement> {
+  const opener = screen.getByTestId(testId);
+  opener.focus();
+  await fireEvent.click(opener);
+  return opener;
+}
+
+/** Waits until an overlay is gone and the focus is back on what opened it. */
+const closedBackTo = (overlay: string, opener: HTMLElement): Promise<void> =>
+  waitFor(() => {
+    expect(screen.queryByTestId(overlay)).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+/** Waits until nothing with `testId` is on the page. */
+const gone = (testId: string): Promise<void> =>
+  waitFor(() => {
+    expect(screen.queryByTestId(testId)).toBeNull();
+  });
+
+/** The overlay holds the focus; its button `name` closes it, with the focus back on `opener`. */
+async function closedBy(testId: string, name: string, opener: HTMLElement): Promise<void> {
+  const overlay = await screen.findByTestId(testId);
+  await waitFor(() => {
+    expect(overlay.contains(document.activeElement)).toBe(true);
+  });
+  await fireEvent.click(within(overlay).getByRole('button', { name }));
+  await closedBackTo(testId, opener);
+}
+
 function createBannerHost(overrides: Partial<PageBannerHost> = {}): PageBannerHost {
   let current: PageAppearance = {
     ...defaultAppearance(
@@ -77,15 +108,7 @@ describe('overlay focus restoration and clearance across Dialog, AlertDialog, Sh
     expect(document.activeElement).toBe(document.body);
     await fireEvent.pointerDown(alertBtn);
     await fireEvent.click(alertBtn);
-    const alertDialog = await screen.findByTestId('direct-alert-content');
-    await waitFor(() => {
-      expect(alertDialog.contains(document.activeElement)).toBe(true);
-    });
-    await fireEvent.click(within(alertDialog).getByRole('button', { name: 'Dismiss' }));
-    await waitFor(() => {
-      expect(screen.queryByTestId('direct-alert-content')).toBeNull();
-      expect(document.activeElement).toBe(alertBtn);
-    });
+    await closedBy('direct-alert-content', 'Dismiss', alertBtn);
 
     // Opener blurred before sheet opens via pointerdown.
     const sheetBtn = screen.getByTestId('open-direct-sheet');
@@ -99,44 +122,21 @@ describe('overlay focus restoration and clearance across Dialog, AlertDialog, Sh
     });
     expect(screen.getByTestId('direct-sheet-title')).toHaveClass('pr-10');
     await fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
-    await waitFor(() => {
-      expect(screen.queryByTestId('direct-sheet-content')).toBeNull();
-      expect(document.activeElement).toBe(sheetBtn);
-    });
+    await closedBackTo('direct-sheet-content', sheetBtn);
 
     // AlertDialog and Sheet opened from an ActionMenu line (`withDialogOpener`).
-    const menuTrigger = screen.getByTestId('open-overlay-menu');
-    menuTrigger.focus();
-    await fireEvent.click(menuTrigger);
+    const menuTrigger = await pressed('open-overlay-menu');
     await fireEvent.click(await screen.findByRole('menuitem', { name: 'Open alert from menu' }));
-    const menuAlert = await screen.findByTestId('direct-alert-content');
-    await waitFor(() => {
-      expect(menuAlert.contains(document.activeElement)).toBe(true);
-    });
-    await fireEvent.click(within(menuAlert).getByRole('button', { name: 'Dismiss' }));
-    await waitFor(() => {
-      expect(screen.queryByTestId('direct-alert-content')).toBeNull();
-      expect(document.activeElement).toBe(menuTrigger);
-    });
+    await closedBy('direct-alert-content', 'Dismiss', menuTrigger);
 
     await fireEvent.click(menuTrigger);
     await fireEvent.click(await screen.findByRole('menuitem', { name: 'Open sheet from menu' }));
-    const menuSheet = await screen.findByTestId('direct-sheet-content');
-    await waitFor(() => {
-      expect(menuSheet.contains(document.activeElement)).toBe(true);
-    });
-    await fireEvent.click(within(menuSheet).getByRole('button', { name: 'Close' }));
-    await waitFor(() => {
-      expect(screen.queryByTestId('direct-sheet-content')).toBeNull();
-      expect(document.activeElement).toBe(menuTrigger);
-    });
+    await closedBy('direct-sheet-content', 'Close', menuTrigger);
   });
 
   it('applies pr-10 close-button clearance on Dialog.Title and returns focus on close', async () => {
     render(W31bPrimitivesHarness);
-    const trigger = screen.getByTestId('open-standard-dialog');
-    trigger.focus();
-    await fireEvent.click(trigger);
+    const trigger = await pressed('open-standard-dialog');
 
     const dialog = await screen.findByTestId('standard-dialog-content');
     expect(screen.getByTestId('standard-dialog-title')).toHaveClass('pr-10');
@@ -146,10 +146,7 @@ describe('overlay focus restoration and clearance across Dialog, AlertDialog, Sh
     if (!firstClose) throw new Error('missing close button');
     await fireEvent.click(firstClose);
 
-    await waitFor(() => {
-      expect(screen.queryByTestId('standard-dialog-content')).toBeNull();
-      expect(document.activeElement).toBe(trigger);
-    });
+    await closedBackTo('standard-dialog-content', trigger);
   });
 
   it('focuses the alertdialog container on open, blocks Escape/dismiss while working, and awaits async onConfirm', async () => {
@@ -163,9 +160,7 @@ describe('overlay focus restoration and clearance across Dialog, AlertDialog, Sh
     const view = render(W31bPrimitivesHarness, { props: { onConfirm, confirmWorking: true } });
 
     // Opening while working=true still places focus on the alertdialog container itself and ignores Escape.
-    const trigger = screen.getByTestId('open-confirm');
-    trigger.focus();
-    await fireEvent.click(trigger);
+    const trigger = await pressed('open-confirm');
 
     const dialog = await screen.findByTestId('confirm-dialog');
     await waitFor(() => {
@@ -195,10 +190,7 @@ describe('overlay focus restoration and clearance across Dialog, AlertDialog, Sh
     expect(screen.getByTestId('confirm-dialog')).toBeVisible();
 
     finishAsync?.();
-    await waitFor(() => {
-      expect(screen.queryByTestId('confirm-dialog')).toBeNull();
-      expect(document.activeElement).toBe(trigger);
-    });
+    await closedBackTo('confirm-dialog', trigger);
   });
 
   it('keeps ConfirmDialog open, clears busy, and emits zero unhandled rejection when async onConfirm rejects', async () => {
@@ -217,9 +209,7 @@ describe('overlay focus restoration and clearance across Dialog, AlertDialog, Sh
       );
       render(W31bPrimitivesHarness, { props: { onConfirm } });
 
-      const trigger = screen.getByTestId('open-confirm');
-      trigger.focus();
-      await fireEvent.click(trigger);
+      const trigger = await pressed('open-confirm');
 
       const dialog = await screen.findByTestId('confirm-dialog');
       const confirmBtn = within(dialog).getByRole('button', { name: 'Delete board' });
@@ -241,10 +231,7 @@ describe('overlay focus restoration and clearance across Dialog, AlertDialog, Sh
 
       // After rejection clears busy, Escape closes normally and returns focus to trigger.
       await fireEvent.keyDown(dialog, { key: 'Escape' });
-      await waitFor(() => {
-        expect(screen.queryByTestId('confirm-dialog')).toBeNull();
-        expect(document.activeElement).toBe(trigger);
-      });
+      await closedBackTo('confirm-dialog', trigger);
       expect(unhandled).toEqual([]);
     } finally {
       process.off('unhandledRejection', onUnhandled);
@@ -263,9 +250,7 @@ describe('PageBannerHeader Escape isolation inside an enclosing Dialog', () => {
     });
     render(W31bPrimitivesHarness, { props: { bannerHost } });
 
-    const openDialog = screen.getByTestId('open-banner-dialog');
-    openDialog.focus();
-    await fireEvent.click(openDialog);
+    await pressed('open-banner-dialog');
     const dialog = await screen.findByTestId('banner-enclosing-dialog');
     const changeCover = await within(dialog).findByTestId('banner-change-cover');
 
@@ -291,9 +276,7 @@ describe('PageBannerHeader Escape isolation inside an enclosing Dialog', () => {
         '01930000-0000-7000-8000-00000000a002',
       ),
     );
-    await waitFor(() => {
-      expect(screen.queryByTestId('banner-cover-picker')).toBeNull();
-    });
+    await gone('banner-cover-picker');
 
     // Re-add cover to reopen cover picker and verify Escape with isComposing is ignored.
     await fireEvent.click(await within(dialog).findByTestId('banner-add-cover'));
@@ -306,9 +289,7 @@ describe('PageBannerHeader Escape isolation inside an enclosing Dialog', () => {
 
     // Real Escape closes ONLY the cover picker, keeps the dialog open, and returns focus to banner-change-cover.
     await fireEvent.keyDown(oceanSwatch, { key: 'Escape' });
-    await waitFor(() => {
-      expect(screen.queryByTestId('banner-cover-picker')).toBeNull();
-    });
+    await gone('banner-cover-picker');
     expect(screen.getByTestId('banner-enclosing-dialog')).toBeVisible();
     expect(document.activeElement).toBe(within(dialog).getByTestId('banner-change-cover'));
 
@@ -318,17 +299,13 @@ describe('PageBannerHeader Escape isolation inside an enclosing Dialog', () => {
     await within(dialog).findByTestId('banner-random-icon');
     dialog.focus();
     await fireEvent.keyDown(dialog, { key: 'Escape' });
-    await waitFor(() => {
-      expect(screen.queryByTestId('banner-random-icon')).toBeNull();
-    });
+    await gone('banner-random-icon');
     expect(screen.getByTestId('banner-enclosing-dialog')).toBeVisible();
     expect(document.activeElement).toBe(iconChip);
 
     // Next Escape with both menus closed dismisses the enclosing dialog normally.
     await fireEvent.keyDown(iconChip, { key: 'Escape' });
-    await waitFor(() => {
-      expect(screen.queryByTestId('banner-enclosing-dialog')).toBeNull();
-    });
+    await gone('banner-enclosing-dialog');
   });
 
   it('does not hijack Escape from a sibling portaled overlay while the cover picker is open', async () => {
@@ -340,9 +317,7 @@ describe('PageBannerHeader Escape isolation inside an enclosing Dialog', () => {
     expect(await screen.findByTestId('banner-cover-picker')).toBeVisible();
 
     // Open a sibling portaled ActionMenu dropdown (non-modal, outside banner root).
-    const menuTrigger = screen.getByTestId('open-overlay-menu');
-    menuTrigger.focus();
-    await fireEvent.click(menuTrigger);
+    await pressed('open-overlay-menu');
     const menuItem = await screen.findByRole('menuitem', { name: 'Open alert from menu' });
     menuItem.focus();
 
@@ -359,9 +334,7 @@ describe('PageBannerHeader Escape isolation inside an enclosing Dialog', () => {
 describe('ActionMenu sheet keyboard navigation and Tabs single-line discipline', () => {
   it('focuses first enabled sheet item on open, maintains roving tabindex, steps from line tools, and avoids destructive class clash', async () => {
     render(W31bPrimitivesHarness);
-    const trigger = screen.getByTestId('open-sheet-menu');
-    trigger.focus();
-    await fireEvent.click(trigger);
+    const trigger = await pressed('open-sheet-menu');
 
     const sheet = await screen.findByTestId('bottom-sheet');
     // No decorative drag-handle pill in BottomSheet.
@@ -410,10 +383,7 @@ describe('ActionMenu sheet keyboard navigation and Tabs single-line discipline',
     expect(document.activeElement).toBe(deleteItem);
 
     await fireEvent.click(within(sheet).getByRole('button', { name: 'Done' }));
-    await waitFor(() => {
-      expect(screen.queryByTestId('bottom-sheet')).toBeNull();
-      expect(document.activeElement).toBe(trigger);
-    });
+    await closedBackTo('bottom-sheet', trigger);
   });
 
   it('keeps Tabs.List horizontally scrollable with justify-start and inset focus rings on triggers', () => {
@@ -498,9 +468,7 @@ describe('controls, page-chrome primitives, StepUpDialog, and Problems snackbar'
 
       finishPassword?.();
       expect(await asking).toBe(true);
-      await waitFor(() => {
-        expect(screen.queryByTestId('step-up-dialog')).toBeNull();
-      });
+      await gone('step-up-dialog');
     } finally {
       if (prevCredentials) Object.defineProperty(navigator, 'credentials', prevCredentials);
       else Reflect.deleteProperty(navigator, 'credentials');

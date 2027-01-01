@@ -7,44 +7,13 @@ mod support;
 
 use fvoci_collab::testing::to_body;
 use fvoci_collab::{
-    BodyDoc, BodyTakeError, FIELD, TakeError, from_body, from_state, state_counts, state_of,
-    take_update,
+    BodyDoc, BodyTakeError, TakeError, from_body, from_state, state_counts, state_of, take_update,
 };
 use fvoci_model::{BODY_MAX_DEPTH, BODY_MAX_NODES, BodyError, TABLE_MAX_COLUMNS};
 use serde_json::{Value, json};
 use support::wire::{Change, Content, Parent, Update};
-use support::{ROOMY, body_of};
-use yrs::updates::decoder::Decode as _;
-use yrs::{
-    ClientID, Doc, OffsetKind, Options, ReadTxn as _, Transact as _, TransactionMut,
-    Update as YrsUpdate, Xml as _, XmlElementPrelim, XmlFragment as _, XmlFragmentRef, XmlOut,
-    XmlTextPrelim,
-};
-
-fn peer_edit(
-    state: &[u8],
-    client: u64,
-    edit: impl FnOnce(&mut TransactionMut<'_>, &XmlFragmentRef),
-) -> Vec<u8> {
-    let options = Options {
-        offset_kind: OffsetKind::Utf16,
-        skip_gc: true,
-        ..Options::with_client_id(ClientID::new(client))
-    };
-    let peer = Doc::with_options(options);
-    peer.get_or_insert_xml_fragment(FIELD);
-    let initial = YrsUpdate::decode_v1(state).expect("state decodes");
-    peer.transact_mut()
-        .apply_update(initial)
-        .expect("state applies");
-    let before = peer.transact().state_vector();
-    {
-        let root = peer.get_or_insert_xml_fragment(FIELD);
-        let mut txn = peer.transact_mut();
-        edit(&mut txn, &root);
-    }
-    peer.transact().encode_diff_v1(&before)
-}
+use support::{ROOMY, body_of, peer_edit};
+use yrs::{Xml as _, XmlElementPrelim, XmlFragment as _, XmlOut, XmlTextPrelim};
 
 fn assert_repair_parity(state: &[u8], update: &[u8], label: &str) {
     let changes = state_counts(state).expect("counts").changes;

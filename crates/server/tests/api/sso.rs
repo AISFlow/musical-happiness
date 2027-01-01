@@ -21,6 +21,7 @@ use crate::common::{
 use crate::fake_oidc::{CLIENT_ID, CLIENT_SECRET, FakeProvider, Person};
 use crate::oidc::{Browser, org_of, server_for, set_provider, with_key_and_private_addresses};
 use crate::own_space::workspaces_and_own;
+use crate::personal_export_kinds::{id_of, made};
 
 use self::open_to_any_session::OPEN_TO_ANY_SESSION;
 pub(crate) use beside_another::{Two, two_organizations};
@@ -553,22 +554,12 @@ impl Named {
     }
 }
 
-/// Makes something with a POST, and answers with it.
-async fn made(client: &Client, path: &str, body: Value) -> Value {
-    client.post(path, &body).await.created_json()
-}
-
-/// The identifier of something that was made.
-fn id_of(made: &Value) -> String {
-    made["id"].as_str().expect("an identifier").to_owned()
-}
-
 /// Makes what the sweep names, as `user1` before the organization takes no password: a
 /// board with a card, a file and an open upload, and an open course with a unit (holding
 /// one body version), a comment, a study meeting, an exam, a review, and a note.
 async fn named(ts: &TestServer, org_id: &str) -> Named {
     let client = &ts.client;
-    let make = async |path: String, body: Value| id_of(&made(client, &path, body).await);
+    let make = async |path: String, body: Value| id_of(&made(client, &path, &body).await);
     let board = ts
         .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
@@ -579,7 +570,7 @@ async fn named(ts: &TestServer, org_id: &str) -> Named {
     let course_id = make(format!("{ROOT_WS}/courses"), course).await;
     let course = format!("{ROOT_WS}/courses/{course_id}");
     let unit = json!({ "title": "A unit of the organization" });
-    let unit = made(client, &format!("{course}/units"), unit).await;
+    let unit = made(client, &format!("{course}/units"), &unit).await;
     let unit_id = id_of(&unit);
     let at_unit = format!("{course}/units/{unit_id}");
     let body = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
@@ -757,15 +748,15 @@ async fn assert_calendar_feed_excludes_walled_org(ts: &TestServer, admin: &Clien
             {"id": "due", "name": "Due", "type": "date", "options": []}
         ]
     });
-    let board = id_of(&made(admin, &boards(), board).await);
+    let board = id_of(&made(admin, &boards(), &board).await);
     let card = json!({
         "title": "Walled Secret Due Card",
         "properties": {"assignee": me.id, "due": {"from": due_day}}
     });
-    made(admin, &format!("{ROOT_WS}/boards/{board}/cards"), card).await;
+    made(admin, &format!("{ROOT_WS}/boards/{board}/cards"), &card).await;
     let exam = json!({"title": "Walled Secret Exam", "examDate": due_day, "maxScore": 100.0});
     let exams = format!("{ROOT_WS}/courses/{}/exams", named.course_id);
-    made(admin, &exams, exam).await;
+    made(admin, &exams, &exam).await;
 
     let feed = "/users/me/calendar-feed";
     let issued = ts.client.post(feed, &json!({})).await;

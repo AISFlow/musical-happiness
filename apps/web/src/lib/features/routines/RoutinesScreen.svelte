@@ -15,6 +15,7 @@
   import './routine-hues.css';
 
   import { onDestroy, untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
 
   import FileDownIcon from '@lucide/svelte/icons/file-down';
   import PlusIcon from '@lucide/svelte/icons/plus';
@@ -113,19 +114,28 @@
     }, SAID_MS);
   }
 
+  /** The routines that wait for their turn at the plan: another tab may be at it, for seconds even. */
+  const planningIds = new SvelteSet<string>();
+
   async function planToday(
     { id, title }: RoutineView,
     { onPlanToday }: RoutineLoop,
   ): Promise<void> {
+    if (planningIds.has(id)) return;
+    planningIds.add(id);
     // Taken away first: the same words said again are heard again.
     said = '';
-    const planned = await onPlanToday(id);
-    if (planned === 'no-room') say(m.today_plan_no_room({ title }));
-    else if (planned === 'refused') say(m.today_plan_not_saved());
-    else {
-      const { timeZone, hourCycle } = workspace.regional;
-      const time = displayTime(planned.at, { locale, timeZone, hourCycle });
-      say(m.my_work_plan_added({ title, time }));
+    try {
+      const planned = await onPlanToday(id);
+      if (planned === 'no-room') say(m.today_plan_no_room({ title }));
+      else if (planned === 'refused') say(m.today_plan_not_saved());
+      else {
+        const { timeZone, hourCycle } = workspace.regional;
+        const time = displayTime(planned.at, { locale, timeZone, hourCycle });
+        say(m.my_work_plan_added({ title, time }));
+      }
+    } finally {
+      planningIds.delete(id);
     }
   }
 
@@ -225,6 +235,7 @@
                   timeZone={workspace.regional.timeZone}
                   loop={loop && {
                     planned: loop.isPlannedToday(routine.id),
+                    planning: planningIds.has(routine.id),
                     onPlan: () => void planToday(routine, loop),
                     onFocus: () => void focusOn(routine, loop),
                   }}

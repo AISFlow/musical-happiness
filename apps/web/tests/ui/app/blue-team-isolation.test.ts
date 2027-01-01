@@ -26,9 +26,10 @@ import { noteMembership, readerOf } from '$lib/state/memberships.svelte.ts';
 import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
 import { chooseTimeZone, followsDeviceTimeZone } from '$lib/state/time-zone-sync.svelte.ts';
 import { safeOidcAuthorizationUrl } from '$lib/state/oidc.ts';
+import { VIEW_READER } from '$lib/state/view-looks.ts';
 
 import { openFirstBoard, settle, setup } from '../../state/support.ts';
-import { holdNext } from '../../support/held.ts';
+import { held, holdNext } from '../../support/held.ts';
 import {
   seeded,
   startUpload,
@@ -396,11 +397,10 @@ describe('workspace session access-loss wiring, reference-title epochs, and Toda
     hub.close();
   });
 
-  it('runs forgetUnscoped() and viewing.forget() when App transitions to signedOut on 401 (S4)', async () => {
+  /** The app with no session, or with one that is over: `read` says so once `answer` comes. */
+  const openSignedOut = (answer: Promise<never>, read: 'me' | 'users' = 'me') => {
     const made = setup();
-    vi.spyOn(made.backend, 'me').mockRejectedValue(
-      new BackendError(401, { reason: 'unauthenticated' }),
-    );
+    const reads = vi.spyOn(made.backend, read).mockReturnValue(answer);
     vi.spyOn(backendModule, 'startBackend').mockResolvedValue({
       backend: made.backend,
       account: {
@@ -416,18 +416,56 @@ describe('workspace session access-loss wiring, reference-title epochs, and Toda
       } as unknown as Account,
       hangul: () => Promise.resolve(true),
     });
+    render(App, { router: new Router('') });
+    return reads;
+  };
+  const noSession = () => new BackendError(401, { reason: 'unauthenticated' });
+
+  it('runs forgetUnscoped() and viewing.forget() when App transitions to signedOut on 401 (S4)', async () => {
     vi.spyOn(viewerChunk, 'load').mockResolvedValue(true);
     await openFile('session-file.pdf');
     keepDraft('user-1:card-9', 'Confidential draft');
     noteCopyOut('org-9', false, 'refused');
     askToWriteToday('diary-9', Date.now());
+    localStorage.setItem(VIEW_READER, 'of-the-session-before');
 
-    render(App, { router: new Router('') });
+    openSignedOut(Promise.reject(noSession()));
     await waitFor(() => {
       expect(draftOf('user-1:card-9')).toBe('');
       expect(viewing.file).toBeUndefined();
     });
     expect(keepsCopiesIn('org-9')).toBe(false);
     expect(takeWriteToday('diary-9', Date.now())).toBe(false);
+    expect(localStorage.getItem(VIEW_READER)).toBeNull();
   });
+
+  it.each([
+    ['no account', 'me'],
+    ['the account of a session that is over', 'users'],
+  ] as const)(
+    'leaves who has signed in in another tab since, on a late 401 (%s)',
+    async (_, read) => {
+      const look = 'fvoci:view:newer:sidebar-folds:w';
+      const late = held<never>();
+      const reads = openSignedOut(late.promise, read);
+      await waitFor(() => {
+        expect(reads).toHaveBeenCalled();
+      });
+      keepDraft('user-1:card-9', 'Confidential draft');
+      const tell = (newValue: string | null): void => {
+        const told = { key: VIEW_READER, newValue, storageArea: localStorage };
+        window.dispatchEvent(new StorageEvent('storage', told));
+      };
+      localStorage.setItem(VIEW_READER, 'newer');
+      localStorage.setItem(look, '1');
+      tell('newer');
+      late.refuse(noSession());
+      await waitFor(() => {
+        expect(draftOf('user-1:card-9')).toBe('');
+      });
+      expect([VIEW_READER, look].map((key) => localStorage.getItem(key))).toEqual(['newer', '1']);
+      localStorage.clear();
+      tell(null);
+    },
+  );
 });

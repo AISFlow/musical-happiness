@@ -4,7 +4,7 @@
  * `lib/logic/wire.ts`), one into the other.
  *
  * Where the two differ the screens' shape stays and the difference is
- * settled here.
+ * settled here; for containers and who is in them, in `convert-containers.ts`.
  */
 import type { CardPreview } from '../editor/card-preview.ts';
 import type { DocNode } from '../editor/schema.ts';
@@ -14,43 +14,38 @@ import { readNotifySettings } from '../logic/notify-settings.ts';
 import type { PersonName } from '../logic/person-names.ts';
 import { readRecurrence } from '../logic/recurrence.ts';
 import { readRegionalSettings } from '../logic/regional.ts';
-import {
-  createBoardView,
-  createCard,
-  type Block,
-  type Container,
-  type ContainerMember,
-  type ContainerPatch,
-  type BoardView,
-} from '../logic/wire.ts';
-import {
-  BackendError,
-  refusedMember,
-  type AccountSettings,
-  type BoardDraft,
-  type AccountSettingsPatch,
-  type Attachment,
-  type CardDetail,
-  type CardDraft,
-  type CardPatch,
-  type CardSummary,
-  type CardTelling,
-  type Comment,
-  type CommentVersion,
-  type Category,
-  type ContainerRead,
-  type DeletedItem,
-  type InitialContainerMembers,
-  type PublicLink,
-  type TodayCardItem,
-  type WorkspaceInfo,
-  type User,
-  type ViewDraft,
+import { createBoardView, createCard, type Block, type BoardView } from '../logic/wire.ts';
+import type {
+  AccountSettings,
+  AccountSettingsPatch,
+  Attachment,
+  CardDetail,
+  CardDraft,
+  CardPatch,
+  CardSummary,
+  CardTelling,
+  Comment,
+  CommentVersion,
+  Category,
+  DeletedItem,
+  PublicLink,
+  TodayCardItem,
+  WorkspaceInfo,
+  User,
 } from '../state/backend.ts';
 import type { BoardForm } from '../state/board-form-types.ts';
 import type { BodySummary } from '../state/body-summary.ts';
 
 import type { components } from './contract.ts';
+
+export {
+  containerOf,
+  containerPatchOf,
+  containerReadOf,
+  memberOf,
+  newBoardOf,
+  wireInitialMembers,
+} from './convert-containers.ts';
 
 export type Schemas = components['schemas'];
 
@@ -106,24 +101,6 @@ export function workspacesOf(workspaces: Schemas['UserWorkspace'][]): WorkspaceI
   return workspaces.map(workspaceOf);
 }
 
-function doneWhenOf(raw: Schemas['Container']['doneWhen']): Container['doneWhen'] {
-  if (raw === undefined) return undefined;
-  if (raw === null) return null;
-  if (raw.optionIds && raw.optionIds.length > 0) {
-    return { kind: 'option', propertyId: raw.propertyId, optionIds: raw.optionIds };
-  }
-  return { kind: 'checkbox', propertyId: raw.propertyId };
-}
-
-function wireDoneWhen(rule: ContainerPatch['doneWhen']): Schemas['ContainerPatch']['doneWhen'] {
-  if (rule === undefined) return undefined;
-  if (rule === null) return null;
-  if (rule.kind === 'option') {
-    return { propertyId: rule.propertyId, optionIds: rule.optionIds };
-  }
-  return { propertyId: rule.propertyId, optionIds: [] };
-}
-
 /** A card of Today, its recurrence read from the wire. */
 export function todayCardOf(card: Schemas['TodayCardItem']): TodayCardItem {
   const { recurrence: raw, ...rest } = card;
@@ -134,57 +111,6 @@ export function todayCardOf(card: Schemas['TodayCardItem']): TodayCardItem {
 /** The trash as the contract lists it: a board's `kind` where it says one. */
 export function deletedItemsOf(items: readonly Schemas['DeletedItem'][]): DeletedItem[] {
   return items.map(({ kind, ...item }) => (kind ? { ...item, kind } : item));
-}
-
-export function containerOf(board: Schemas['Container']): Container {
-  const doneWhen = doneWhenOf(board.doneWhen);
-  return {
-    id: board.id,
-    workspaceId: board.workspaceId,
-    createdBy: board.createdBy,
-    modifiedBy: board.modifiedBy,
-    visibility: board.visibility,
-    kind: board.kind,
-    minimumRole: board.minimumRole,
-    title: board.title,
-    description: board.description,
-    icon: board.icon,
-    showDescription: board.showDescription,
-    isTemplate: board.isTemplate,
-    isBuiltin: board.isBuiltin,
-    templateVersion: board.templateVersion,
-    properties: board.properties as Container['properties'],
-    cardProperties: board.cardProperties,
-    ...(board.dueDatePropertyId === undefined
-      ? {}
-      : { dueDatePropertyId: board.dueDatePropertyId }),
-    ...(doneWhen === undefined ? {} : { doneWhen }),
-    ...(board.cardIdPrefix === undefined ? {} : { cardIdPrefix: board.cardIdPrefix }),
-    createdAt: board.createdAt,
-    updatedAt: board.updatedAt,
-    ...(board.deletedAt === undefined ? {} : { deletedAt: board.deletedAt }),
-  };
-}
-
-export function containerReadOf(raw: Schemas['ContainerRead']): ContainerRead {
-  return {
-    ...containerOf(raw),
-    permissions: raw.permissions,
-    ...(raw.joinPermissions ? { joinPermissions: raw.joinPermissions } : {}),
-    ...(raw.joinRole ? { joinRole: raw.joinRole } : {}),
-  };
-}
-
-/** A membership. An inherited role stays separate from the direct `role`. */
-export function memberOf(member: Schemas['ContainerMember']): ContainerMember {
-  return {
-    containerId: member.containerId,
-    userId: member.userId,
-    role: member.role,
-    effectiveRole: member.effectiveRole,
-    synthetic: member.synthetic ?? false,
-    inheritedRole: member.inheritedRole ?? undefined,
-  };
 }
 
 /** A block of the API as the screens' block. Its body, if any, is the card's or comment's to carry. */
@@ -411,63 +337,6 @@ export function settingsChangeOf(patch: AccountSettingsPatch): Schemas['Settings
 /** A public link; one that was never on has no token. */
 export function publicLinkOf(link: Schemas['PublicLink']): PublicLink {
   return { enabled: link.enabled, token: link.token ?? '' };
-}
-
-/** Serializes optional initial users/teams, omitting empty lists. */
-export function wireInitialMembers(
-  members?: InitialContainerMembers,
-): Schemas['InitialContainerMembers'] | undefined {
-  const users = members?.users?.length ? members.users : undefined;
-  const teams = members?.teams?.length ? members.teams : undefined;
-  return users || teams ? { ...(users ? { users } : {}), ...(teams ? { teams } : {}) } : undefined;
-}
-
-/**
- * A new board as `createBoard` takes it: with the default properties and
- * view of a scaffold, or with its properties and its first view, made with
- * it at once.
- */
-export function newBoardOf(draft: BoardDraft, firstView: ViewDraft): Schemas['NewBoard'] {
-  const members = wireInitialMembers(draft.members);
-  const board = {
-    visibility: draft.visibility ?? 'private',
-    title: draft.title,
-    description: draft.description ?? '',
-    icon: draft.icon ?? '',
-    ...(members ? { members } : {}),
-  } as const;
-  if (draft.scaffold) return { ...board, scaffold: true };
-  return {
-    ...board,
-    cardProperties: draft.cardProperties ?? [],
-    firstView: {
-      title: firstView.title,
-      viewType: firstView.fields.viewType,
-      fields: firstView.fields,
-    },
-  };
-}
-
-/**
- * A change of a board, as `patchContainer` takes it. A minimum role the
- * contract does not have (none, or admin) is refused here as the server
- * would refuse it.
- */
-export function containerPatchOf(patch: ContainerPatch): Schemas['ContainerPatch'] {
-  const { minimumRole, updatedCardProperties, doneWhen, ...rest } = patch;
-  if (minimumRole === '' || minimumRole === 'admin') {
-    throw new BackendError(400, {
-      detail: 'no such minimum role',
-      errors: [refusedMember('minimumRole')],
-    });
-  }
-  const wiredDoneWhen = wireDoneWhen(doneWhen);
-  return {
-    ...rest,
-    ...(minimumRole === undefined ? {} : { minimumRole }),
-    ...(updatedCardProperties === undefined ? {} : { updatedCardProperties }),
-    ...(wiredDoneWhen === undefined ? {} : { doneWhen: wiredDoneWhen }),
-  };
 }
 
 /**

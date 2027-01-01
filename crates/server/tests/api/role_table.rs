@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 use crate::common::{
     ApiResponse, Client, ROOT_WS, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer, UNKNOWN_ID,
 };
+use crate::diaries::text_of as text;
+use crate::rooms::paragraphs;
 
 /// A container kind exercised by the role tables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,13 +200,6 @@ fn filled(text: &str, names: &[&Names]) -> String {
     })
 }
 
-/// A body of one paragraph that says `text`.
-fn said(text: &str) -> Value {
-    json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-        {"type": "text", "text": text}
-    ]}]})
-}
-
 /// Asks `call` (method, path, body) as `client` in the workspace at `at`.
 async fn ask(client: &Client, at: &str, call: &str, names: &[&Names]) -> ApiResponse {
     let mut words = call.splitn(3, ' ');
@@ -244,12 +239,6 @@ async fn done(client: &Client, call: &str, names: &[&Names]) -> Value {
     serde_json::from_str(&text).unwrap_or_default()
 }
 
-fn text(value: &Value, member: &str) -> String {
-    let text = value[member].as_str();
-    text.unwrap_or_else(|| panic!("{member} in {value}"))
-        .to_owned()
-}
-
 /// The people, signed in, and whom the operations name.
 struct People {
     clients: BTreeMap<&'static str, Client>,
@@ -260,7 +249,7 @@ impl People {
     /// `extra` is a member of the workspace who asks nothing: whom `members: add` adds.
     async fn of(ts: &TestServer) -> Self {
         let mut clients = BTreeMap::from([("admin", ts.client.clone())]);
-        let mut names = Names::from([("said", said("said").to_string())]);
+        let mut names = Names::from([("said", paragraphs(&["said"]).to_string())]);
         let set = async |statement: String| {
             let done = ts.app.store().execute_unchecked(&statement).await;
             done.expect("what the account is");
@@ -393,12 +382,12 @@ async fn make(people: &People, kind: Kind, scope: &'static str) -> Names {
             }
             for body in ["first", "second"] {
                 let read = done(owner, &format!("GET {all}/{{p}}"), &[&things]).await;
-                let change = json!({"readAt": read["updatedAt"], "body": said(body)});
+                let change = json!({"readAt": read["updatedAt"], "body": paragraphs(&[body])});
                 done(owner, &format!("PATCH {all}/{{p}} {change}"), &[&things]).await;
             }
             let comment = format!(
                 "POST {all}/{{p}}/comments {}",
-                json!({"body": said("theirs")})
+                json!({"body": paragraphs(&["theirs"])})
             );
             let comment = done(owner, &comment, &[&things]).await;
             things.insert("comment", text(&comment, "id"));

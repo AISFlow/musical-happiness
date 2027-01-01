@@ -24,6 +24,8 @@ use serde_json::{Value, json};
 use crate::common::{
     ApiResponse, Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer, UNKNOWN_ID,
 };
+use crate::diaries::text_of as text;
+use crate::rooms::paragraphs;
 
 use reached::{REACHED, Reaches, names_a_container};
 use trips::TripIds;
@@ -537,16 +539,7 @@ fn private() -> Value {
 
 /// A text, as a body or a comment says it.
 fn said() -> Value {
-    json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-        {"type": "text", "text": "said"}
-    ]}]})
-}
-
-fn text(value: &Value, member: &str) -> String {
-    value[member]
-        .as_str()
-        .unwrap_or_else(|| panic!("{member} in {value}"))
-        .to_owned()
+    paragraphs(&["said"])
 }
 
 /// The operations of the contract whose path names a board, a wiki or something of

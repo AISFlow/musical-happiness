@@ -9,6 +9,7 @@
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
   import { onDestroy, tick, untrack } from 'svelte';
   import { on } from 'svelte/events';
+  import { SvelteSet } from 'svelte/reactivity';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import {
@@ -169,18 +170,27 @@
     await keepFocus(0);
   }
 
+  /** The cards that wait for their turn at the plan: another tab may be at it, for seconds even. */
+  const planningIds = new SvelteSet<string>();
+
   async function planToday({ card }: WorkItem): Promise<void> {
+    if (planningIds.has(card.id)) return;
+    planningIds.add(card.id);
     // Taken away first: the same words said again are heard again.
     said = '';
-    const planned = await onPlanToday?.(card.id);
-    const title = cardTitle(card.title);
-    if (!planned) return;
-    if (planned === 'no-room') say(m.today_plan_no_room({ title }));
-    else if (planned === 'refused') say(m.today_plan_not_saved());
-    else {
-      const { hourCycle } = workspace.regional;
-      const time = displayTime(planned.at, { ...context, hourCycle });
-      say(m.my_work_plan_added({ title, time }));
+    try {
+      const planned = await onPlanToday?.(card.id);
+      const title = cardTitle(card.title);
+      if (!planned) return;
+      if (planned === 'no-room') say(m.today_plan_no_room({ title }));
+      else if (planned === 'refused') say(m.today_plan_not_saved());
+      else {
+        const { hourCycle } = workspace.regional;
+        const time = displayTime(planned.at, { ...context, hourCycle });
+        say(m.my_work_plan_added({ title, time }));
+      }
+    } finally {
+      planningIds.delete(card.id);
     }
   }
 
@@ -306,6 +316,7 @@
           reader={view.reader}
           {context}
           saving={store.saving}
+          {planningIds}
           busy={triage.run !== undefined}
           isChosen={(cardId: string) => triage.has(cardId)}
           isPlanned={(cardId: string) => isPlannedToday?.(cardId) ?? false}

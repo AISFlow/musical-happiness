@@ -25,6 +25,8 @@
     reader: WorkReader;
     context: DisplayContext;
     saving: ReadonlySet<string>;
+    /** Cards that wait for their turn at the reader's plan of today. */
+    planningIds: ReadonlySet<string>;
     /** Cards are being changed together. */
     busy: boolean;
     isChosen: (cardId: string) => boolean;
@@ -40,6 +42,7 @@
     reader,
     context,
     saving,
+    planningIds,
     busy,
     isChosen,
     isPlanned,
@@ -110,6 +113,7 @@
             chosen={isChosen(entry.item.card.id)}
             {busy}
             planned={isPlanned(entry.item.card.id)}
+            planning={planningIds.has(entry.item.card.id)}
             {actions}
           />
         {/if}

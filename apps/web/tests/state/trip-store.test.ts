@@ -52,6 +52,13 @@ function makeEnv() {
   };
 }
 
+/** A world with an open trip made in its shared workspace, and the trips of its backend. */
+async function tripIn(title: string, dates: { startDate?: string; endDate?: string } = {}) {
+  const env = makeEnv();
+  const trip = await createTrip(env.backend, env.shared, { title, visibility: 'open', ...dates });
+  return { ...env, trips: await env.backend.trips(), trip };
+}
+
 const stores: TripStore[] = [];
 afterEach(() => {
   for (const store of stores.splice(0)) store.close();
@@ -100,9 +107,7 @@ describe('a trip in memory', () => {
   });
 
   it('refuses a new home currency of a trip with a budget that leaves the budget out, as the server does', async () => {
-    const { backend, shared } = makeEnv();
-    const trips = await backend.trips();
-    const trip = await createTrip(backend, shared, { title: 'Budgeted', visibility: 'open' });
+    const { shared, trips, trip } = await tripIn('Budgeted');
     await trips.putSettings(shared, trip.id, { budgetHomeMinor: 100 });
     const refusal = await trips
       .putSettings(shared, trip.id, { homeCurrency: 'JPY' })
@@ -125,10 +130,7 @@ describe('a trip in memory', () => {
   });
 
   it('makes a trip with a note a day of its dates, between its overview and its Plan B', async () => {
-    const { backend, shared } = makeEnv();
-    const trip = await createTrip(backend, shared, {
-      title: 'Coast',
-      visibility: 'open',
+    const { backend, shared, trip } = await tripIn('Coast', {
       startDate: '2031-05-01',
       endDate: '2031-05-03',
     });
@@ -146,8 +148,7 @@ describe('a trip in memory', () => {
   });
 
   it('shows a change at once, reads it back, and puts the places of a note on the trip', async () => {
-    const { backend, shared } = makeEnv();
-    const trip = await createTrip(backend, shared, { title: 'Coast', visibility: 'open' });
+    const { backend, shared, trip } = await tripIn('Coast');
     const store = await openStore(backend, shared, trip.id);
     const day = store.snapshot?.notes.find((note) => note.sectionKind === 'day');
     if (!day) throw new Error('no day note');
@@ -192,8 +193,7 @@ describe('a trip in memory', () => {
   });
 
   it('tells a refused change and shows what is saved again', async () => {
-    const { backend, shared } = makeEnv();
-    const trip = await createTrip(backend, shared, { title: 'Hills', visibility: 'open' });
+    const { backend, shared, trip } = await tripIn('Hills');
     const store = await openStore(backend, shared, trip.id);
     const day = store.snapshot?.notes.find((note) => note.sectionKind === 'day');
     if (!day) throw new Error('no day note');
@@ -209,8 +209,7 @@ describe('a trip in memory', () => {
   });
 
   it('reads again when the trip changes elsewhere', async () => {
-    const { world, readerId, backend, shared } = makeEnv();
-    const trip = await createTrip(backend, shared, { title: 'Islands', visibility: 'open' });
+    const { world, readerId, backend, shared, trip } = await tripIn('Islands');
     const store = await openStore(backend, shared, trip.id);
     const elsewhere = await new MemoryBackend(world, readerId).trips();
     await elsewhere.add(shared, trip.id, 'travelers', { name: 'Robin' });
@@ -224,8 +223,7 @@ describe('a trip in memory', () => {
   });
 
   it('reads again when a note is written in its room, and leaves the room as it is', async () => {
-    const { world, readerId, backend, shared } = makeEnv();
-    const trip = await createTrip(backend, shared, { title: 'Ridge', visibility: 'open' });
+    const { world, readerId, backend, shared, trip } = await tripIn('Ridge');
     const store = await openStore(backend, shared, trip.id);
     const day = store.snapshot?.notes.find((note) => note.sectionKind === 'day');
     if (!day) throw new Error('no day note');
@@ -262,24 +260,14 @@ describe('a trip in memory', () => {
   it('keeps a deleted trip gone when a read from before it arrives', async () => {
     let answer: ((snapshot: TripSnapshot) => void) | undefined;
     let tell: ((change: { kind: string; containerId?: string }) => void) | undefined;
-    const { backend, shared } = makeEnv();
-    const real = await backend.trips();
-    const trip = await createTrip(backend, shared, { title: 'Delta', visibility: 'open' });
+    const { shared, trips: real, trip } = await tripIn('Delta');
     const before = await real.snapshot(shared, trip.id);
     // The first read waits to be answered by hand, after the deletion is heard.
     const slow = {
       snapshot: () => new Promise<TripSnapshot>((resolve) => (answer = resolve)),
     } as unknown as Trips;
     const store = new TripStore(
-      {
-        trips: () => Promise.resolve(slow),
-        watchContainer: (_id: string, listen: NonNullable<typeof tell>) => {
-          tell = listen;
-          return () => undefined;
-        },
-        members: () => Promise.resolve([]),
-        myPermissions: () => new Promise(() => undefined),
-      } as unknown as Backend,
+      stubBackend(slow, undefined, (listen) => (tell = listen)),
       shared,
       trip.id,
     );
@@ -297,9 +285,7 @@ describe('a trip in memory', () => {
 
   it('drops a read that a change overtook', async () => {
     let answer: ((snapshot: TripSnapshot) => void) | undefined;
-    const { backend, shared } = makeEnv();
-    const real = await backend.trips();
-    const trip = await createTrip(backend, shared, { title: 'Valley', visibility: 'open' });
+    const { backend, shared, trips: real, trip } = await tripIn('Valley');
     const before = await real.snapshot(shared, trip.id);
     // Only what the store calls: the first read waits until it is answered by hand.
     const slow = {
@@ -310,12 +296,7 @@ describe('a trip in memory', () => {
       putSettings: (...args: Parameters<Trips['putSettings']>) => real.putSettings(...args),
     } as unknown as Trips;
     const store = new TripStore(
-      {
-        trips: () => Promise.resolve(slow),
-        watchContainer: () => () => undefined,
-        members: () => Promise.resolve([]),
-        myPermissions: (id: string) => backend.myPermissions(id),
-      } as unknown as Backend,
+      stubBackend(slow, (id) => backend.myPermissions(id)),
       shared,
       trip.id,
     );
@@ -337,9 +318,7 @@ describe('a trip in memory', () => {
   });
 
   it('takes a refused change off the trip at once, even when the read after it fails', async () => {
-    const { backend, shared } = makeEnv();
-    const real = await backend.trips();
-    const trip = await createTrip(backend, shared, { title: 'Ridge', visibility: 'open' });
+    const { shared, trips: real, trip } = await tripIn('Ridge');
     const made = await real.add(shared, trip.id, 'travelers', { name: 'Robin' });
     let reads = 0;
     let finish: (() => void) | undefined;
@@ -376,9 +355,7 @@ describe('a trip in memory', () => {
   });
 
   it('has the settlement behind a change of the money until the trip is read again', async () => {
-    const { backend, shared } = makeEnv();
-    const real = await backend.trips();
-    const trip = await createTrip(backend, shared, { title: 'Dunes', visibility: 'open' });
+    const { shared, trips: real, trip } = await tripIn('Dunes');
     const robin = await real.add(shared, trip.id, 'travelers', { name: 'Robin' });
     const taxi = await real.add(shared, trip.id, 'expenses', {
       title: 'Taxi',
@@ -468,9 +445,7 @@ describe('a trip in memory', () => {
   });
 
   it('saves rates one after another, each over the rates saved before it', async () => {
-    const { backend, shared } = makeEnv();
-    const real = await backend.trips();
-    const trip = await createTrip(backend, shared, { title: 'Bay', visibility: 'open' });
+    const { shared, trips: real, trip } = await tripIn('Bay');
     const sent: Record<string, number>[] = [];
     let release: (() => void) | undefined;
     const slow = {
@@ -503,9 +478,7 @@ describe('a trip in memory', () => {
   });
 
   it('asks again who may edit when the sharing of the trip changes', async () => {
-    const { backend, shared } = makeEnv();
-    const real = await backend.trips();
-    const trip = await createTrip(backend, shared, { title: 'Pier', visibility: 'open' });
+    const { shared, trips: real, trip } = await tripIn('Pier');
     let tell: ((change: { kind: string }) => void) | undefined;
     let currentCanEdit = true;
     let asked = 0;
@@ -553,9 +526,7 @@ describe('a trip in memory', () => {
   });
 
   it('asks for the trip chunk again after it failed to load', async () => {
-    const { backend, shared } = makeEnv();
-    const real = await backend.trips();
-    const trip = await createTrip(backend, shared, { title: 'Cove', visibility: 'open' });
+    const { shared, trips: real, trip } = await tripIn('Cove');
     let tries = 0;
     const flaky = {
       ...stubBackend(real),
@@ -576,11 +547,11 @@ describe('a trip in memory', () => {
   });
 
   it('optimistically clears startDate, endDate, and budgetHomeMinor and inserts added notes before reload', async () => {
-    const { backend, shared } = makeEnv();
-    const real = await backend.trips();
-    const trip = await createTrip(backend, shared, {
-      title: 'Clearing & Add',
-      visibility: 'open',
+    const {
+      shared,
+      trips: real,
+      trip,
+    } = await tripIn('Clearing & Add', {
       startDate: '2031-06-01',
       endDate: '2031-06-03',
     });
@@ -630,9 +601,7 @@ describe('a trip in memory', () => {
 
 describe('a trip copied and exported in memory', () => {
   it('copies a trip with its notes, so that the copy opens', async () => {
-    const { backend, shared } = makeEnv();
-    const trips = await backend.trips();
-    const trip = await createTrip(backend, shared, { title: 'Delta', visibility: 'open' });
+    const { backend, shared, trips, trip } = await tripIn('Delta');
     await trips.addNote(shared, trip.id, { title: 'Lookout day', sectionKind: 'day' });
     const copy = await backend.duplicateContainer(trip.id, false, shared);
     const read = await trips.snapshot(shared, copy.id);
@@ -643,13 +612,7 @@ describe('a trip copied and exported in memory', () => {
   });
 
   it('writes GPX in its namespace and events with a stamp and an end only after the start', async () => {
-    const { backend, shared } = makeEnv();
-    const trips = await backend.trips();
-    const trip = await createTrip(backend, shared, {
-      title: 'Hills',
-      visibility: 'open',
-      startDate: '2031-05-01',
-    });
+    const { shared, trips, trip } = await tripIn('Hills', { startDate: '2031-05-01' });
     const day = (await trips.snapshot(shared, trip.id)).notes.find((n) => n.sectionKind === 'day');
     if (!day) throw new Error('no day note');
     await trips.patchNote(shared, trip.id, day.id, {

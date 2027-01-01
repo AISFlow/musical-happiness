@@ -13,13 +13,13 @@ import { marked, type Token, type Tokens } from 'marked';
 
 import { withReferencesRead } from '../logic/markdown-html.ts';
 import { parseMathTokens } from '../logic/math-tokens.ts';
-import { asInline, paragraphAttachments, type AttachmentResolver } from './markdown-attachments.ts';
+import { paragraphAttachments, type AttachmentResolver } from './markdown-attachments.ts';
 import { blocksOfRow, columnClosers, columnSlices } from './markdown-columns.ts';
 import { alertOf, detailsParts, detailsRun, opensDetails } from './markdown-details.ts';
-import { marksByTags, withMark } from './markdown-html-marks.ts';
+import { lineNodes, mergeText, textNodes } from './markdown-line.ts';
 import type { Conversion, ConversionNotes, NoteKind } from './markdown-notes.ts';
-import { FORMULA, joinsFormula, READING } from './markdown-reading.ts';
-import { isAllowedHref, MAX_LATEX, type DocMark, type DocNode } from './schema.ts';
+import { READING } from './markdown-reading.ts';
+import { MAX_LATEX, type DocMark, type DocNode } from './schema.ts';
 import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from './table-grid.ts';
 
 export { withReferencesRead } from '../logic/markdown-html.ts';
@@ -53,7 +53,7 @@ const EMPTY_ENTRY = '\u00a0';
 class Converter {
   readonly notes: ConversionNotes = {};
   readonly #resolveAttachment: AttachmentResolver | undefined;
-  readonly #keepImage: MarkdownOptions['keepImage'];
+  readonly keepImage: MarkdownOptions['keepImage'];
   /** How many quotes, list entries and callouts the blocks read now are in. */
   #inside = 0;
   /** How many toggles the blocks read now are in. */
@@ -63,7 +63,7 @@ class Converter {
 
   constructor(options: MarkdownOptions = {}) {
     this.#resolveAttachment = options.resolveAttachment;
-    this.#keepImage = options.keepImage;
+    this.keepImage = options.keepImage;
   }
 
   /** What `read` gives, read as inside one more quote or list entry. */
@@ -80,100 +80,8 @@ class Converter {
     this.notes[kind] = (this.notes[kind] ?? 0) + 1;
   }
 
-  text(text: string, marks: readonly DocMark[]): DocNode[] {
-    if (text === '') return [];
-    return [marks.length > 0 ? { type: 'text', text, marks: [...marks] } : { type: 'text', text }];
-  }
-
-  inline(tokens: readonly Token[] = [], outside: readonly DocMark[]): DocNode[] {
-    const nodes: DocNode[] = [];
-    for (const [index, marks] of marksByTags(tokens, outside).entries()) {
-      const token = tokens[index];
-      if (!token || !marks) continue;
-      switch (token.type) {
-        case 'text': {
-          const textToken = token as Tokens.Text;
-          const inner = textToken.tokens;
-          const text = withReferencesRead(textToken.text);
-          nodes.push(...(inner ? this.inline(inner, marks) : this.text(text, marks)));
-          break;
-        }
-        case 'escape':
-          nodes.push(...this.text(token.text as string, marks));
-          break;
-        case 'strong':
-          nodes.push(
-            ...this.inline((token as Tokens.Strong).tokens, withMark(marks, { type: 'bold' })),
-          );
-          break;
-        case 'em':
-          nodes.push(
-            ...this.inline((token as Tokens.Em).tokens, withMark(marks, { type: 'italic' })),
-          );
-          break;
-        case 'del':
-          nodes.push(
-            ...this.inline((token as Tokens.Del).tokens, withMark(marks, { type: 'strike' })),
-          );
-          break;
-        case 'codespan':
-          // The code mark stands alone: the editor does not combine it with others.
-          if (marks.length > 0) this.note('marks-dropped-in-code');
-          nodes.push(...this.text((token as Tokens.Codespan).text, [{ type: 'code' }]));
-          break;
-        case 'br':
-          nodes.push({ type: 'hardBreak' });
-          break;
-        case FORMULA: {
-          const latex = withReferencesRead(token.latex as string);
-          if (joinsFormula(tokens[index - 1], token.raw)) {
-            const rest = marked.Lexer.lexInline(token.raw.slice(1), READING);
-            nodes.push(...this.text('$', marks), ...this.inline(rest, marks));
-          } else if (latex.length <= MAX_LATEX)
-            nodes.push({ type: 'inlineMath', attrs: { latex } });
-          else nodes.push(...this.text(token.raw, marks));
-          break;
-        }
-        case 'checkbox': // Of a task whose list has blank lines; the task says it (`list`).
-          break;
-        case 'link': {
-          const link = token as Tokens.Link;
-          if (link.title) this.note('link-title-dropped');
-          const href = withReferencesRead(link.href);
-          if (isAllowedHref(href)) {
-            nodes.push(
-              ...this.inline(link.tokens, withMark(marks, { type: 'link', attrs: { href } })),
-            );
-          } else {
-            this.note('link-dropped');
-            nodes.push(...this.inline(link.tokens, marks));
-          }
-          break;
-        }
-        case 'image': {
-          const image = token as Tokens.Image;
-          const alone = !marks.some((mark) => mark.type === 'link');
-          if (alone && this.#keepImage?.(withReferencesRead(image.href))) {
-            nodes.push(...this.text(asInline(image), []));
-            break;
-          }
-          this.note('image-by-address');
-          const label = image.text || image.href;
-          const linked = isAllowedHref(image.href)
-            ? withMark(marks, { type: 'link', attrs: { href: image.href } })
-            : marks;
-          nodes.push(...this.text(label, linked));
-          break;
-        }
-        case 'html':
-          this.note('html-as-text');
-          nodes.push(...this.text((token as Tokens.HTML).text, marks));
-          break;
-        default:
-          nodes.push(...this.text(token.raw, marks));
-      }
-    }
-    return mergeText(nodes);
+  inline(tokens: readonly Token[] | undefined, outside: readonly DocMark[]): DocNode[] {
+    return lineNodes(tokens, outside, this);
   }
 
   paragraph(tokens: readonly Token[] | undefined, rawText?: string): DocNode[] {
@@ -315,7 +223,7 @@ class Converter {
       this.note('toggle');
       for (const line of run.raw.split(/\r\n?|\n/)) {
         if (line.trim() !== '')
-          nodes.push({ type: 'paragraph', content: this.text(line.trim(), []) });
+          nodes.push({ type: 'paragraph', content: textNodes(line.trim(), []) });
       }
       return start + run.length - 1;
     }
@@ -454,7 +362,7 @@ class Converter {
           this.note('html-as-text');
           nodes.push({
             type: 'paragraph',
-            content: this.text((token as Tokens.HTML).text.trim(), []),
+            content: textNodes((token as Tokens.HTML).text.trim(), []),
           });
           break;
         case 'table':
@@ -468,23 +376,6 @@ class Converter {
       (node) => node.type !== 'paragraph' || node.content === undefined || node.content.length > 0,
     );
   }
-}
-
-const sameMarks = (first: DocNode, second: DocNode): boolean =>
-  JSON.stringify(first.marks ?? []) === JSON.stringify(second.marks ?? []);
-
-/** Joins neighbouring text nodes that carry the same marks. */
-function mergeText(nodes: DocNode[]): DocNode[] {
-  const merged: DocNode[] = [];
-  for (const node of nodes) {
-    const last = merged.at(-1);
-    if (last?.type === 'text' && node.type === 'text' && sameMarks(last, node)) {
-      last.text = (last.text ?? '') + (node.text ?? '');
-    } else {
-      merged.push(node);
-    }
-  }
-  return merged;
 }
 
 /** The block nodes a Markdown text stands for, and what could not be kept. */

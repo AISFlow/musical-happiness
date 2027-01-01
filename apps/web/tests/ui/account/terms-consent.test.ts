@@ -9,7 +9,7 @@
  * forms are as they were.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import InvitePage from '$lib/features/account/InvitePage.svelte';
@@ -27,17 +27,37 @@ afterEach(() => {
   void setLocale('en', { reload: false });
 });
 
+/** The account the forms are filled in with (`registering`), as they send it. */
+const ACCOUNT = { displayName: '', email: 'grace@example.test', password: 'a long password' };
+
+/** The box of a server that names the page of its terms alone. */
+const AGREE_TERMS = 'I am 14 or older, and I agree to the Terms of Service.';
+
 /** What the form sends for one who agreed to both pages, of this version where they have one. */
 const agreed = (version = ''): object => ({
-  displayName: '',
-  email: 'grace@example.test',
-  password: 'a long password',
+  ...ACCOUNT,
   acceptedTerms: true,
   acceptedPrivacy: true,
   confirmedAge: true,
   acceptedTermsVersion: version,
   acceptedPrivacyVersion: version,
 });
+
+/** The server's refusal of an account made without consent, at `pointer` of what was sent. */
+const unconsented = (pointer: string): BackendError =>
+  new BackendError(400, { detail: 'consent required', errors: [{ pointer, reason: 'required' }] });
+
+/** Waits for the focus on `box`: the form moves it there last. */
+const focused = (box: HTMLElement): Promise<void> =>
+  waitFor(() => {
+    expect(box).toHaveFocus();
+  });
+
+/** Waits until `spy` was called, once. */
+const calledOnce = (spy: MockInstance): Promise<void> =>
+  waitFor(() => {
+    expect(spy).toHaveBeenCalledOnce();
+  });
 
 /** What an operator changes while the form is open: each asks for the box to be checked anew. */
 const CHANGES: [string, ConsentPolicy, ConsentPolicy][] = [
@@ -71,11 +91,7 @@ describe('the pages of the terms on the sign-in page', () => {
       expect(screen.queryByTestId('legal-links')).toBeNull();
       await fireEvent.submit(screen.getByTestId('register-form'));
       await waitFor(() => {
-        expect(onRegister).toHaveBeenCalledExactlyOnceWith({
-          displayName: '',
-          email: 'grace@example.test',
-          password: 'a long password',
-        });
+        expect(onRegister).toHaveBeenCalledExactlyOnceWith(ACCOUNT);
       });
       cleanup();
     }
@@ -119,9 +135,7 @@ describe('the pages of the terms on the sign-in page', () => {
     const said = await screen.findByTestId('problem-consent');
     expect(said).toHaveTextContent(REQUIRED);
     expect(said).toHaveAttribute('role', 'alert');
-    await waitFor(() => {
-      expect(box).toHaveFocus();
-    });
+    await focused(box);
     expect(box).toHaveAttribute('aria-invalid', 'true');
     expect(box).toHaveAttribute('aria-describedby', said.id);
     expect(onRegister).not.toHaveBeenCalled();
@@ -130,25 +144,17 @@ describe('the pages of the terms on the sign-in page', () => {
     expect(screen.queryByTestId('problem-consent')).toBeNull();
     expect(box).not.toHaveAttribute('aria-invalid');
     await fireEvent.submit(screen.getByTestId('register-form'));
-    await waitFor(() => {
-      expect(onSignIn).toHaveBeenCalledOnce();
-    });
+    await calledOnce(onSignIn);
     expect(onRegister).toHaveBeenCalledExactlyOnceWith(agreed());
   });
 
   it('sends only the configured policy flags alongside confirmedAge on partial or versioned policies', async () => {
     const termsOnly = await registering(() => Promise.resolve({ terms: '/terms' }));
-    await fireEvent.click(
-      await screen.findByRole('checkbox', {
-        name: 'I am 14 or older, and I agree to the Terms of Service.',
-      }),
-    );
+    await fireEvent.click(await screen.findByRole('checkbox', { name: AGREE_TERMS }));
     await fireEvent.submit(screen.getByTestId('register-form'));
     await waitFor(() => {
       expect(termsOnly.onRegister).toHaveBeenCalledExactlyOnceWith({
-        displayName: '',
-        email: 'grace@example.test',
-        password: 'a long password',
+        ...ACCOUNT,
         acceptedTerms: true,
         acceptedPrivacy: false,
         confirmedAge: true,
@@ -166,9 +172,7 @@ describe('the pages of the terms on the sign-in page', () => {
     await fireEvent.submit(screen.getByTestId('register-form'));
     await waitFor(() => {
       expect(privacyOnly.onRegister).toHaveBeenCalledExactlyOnceWith({
-        displayName: '',
-        email: 'grace@example.test',
-        password: 'a long password',
+        ...ACCOUNT,
         acceptedTerms: false,
         acceptedPrivacy: true,
         confirmedAge: true,
@@ -194,18 +198,12 @@ describe('the pages of the terms on the sign-in page', () => {
       .mockResolvedValueOnce({ terms: '/terms' })
       .mockResolvedValue(BOTH);
     const { onRegister } = await registering(legalOf);
-    await fireEvent.click(
-      await screen.findByRole('checkbox', {
-        name: 'I am 14 or older, and I agree to the Terms of Service.',
-      }),
-    );
+    await fireEvent.click(await screen.findByRole('checkbox', { name: AGREE_TERMS }));
     await fireEvent.submit(screen.getByTestId('register-form'));
     const expandedBox = await screen.findByRole('checkbox', { name: AGREE });
     expect(expandedBox).not.toBeChecked();
     expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
-    await waitFor(() => {
-      expect(expandedBox).toHaveFocus();
-    });
+    await focused(expandedBox);
     expect(onRegister).not.toHaveBeenCalled();
 
     await fireEvent.click(expandedBox);
@@ -216,55 +214,24 @@ describe('the pages of the terms on the sign-in page', () => {
   });
 
   it('says a refusal for want of consent beside the box, or in the form alert where the server has no policy', async () => {
-    const refused = new BackendError(400, {
-      detail: 'consent required',
-      errors: [{ pointer: '/acceptedTerms', reason: 'required' }],
-    });
-    render(SignInPage, {
-      props: {
-        onSignIn: vi.fn(() => Promise.resolve()),
-        onRegister: vi.fn(() => Promise.reject(refused)),
-        optionsOf: () => Promise.resolve({ registrationOpen: true }),
-        legalOf: () => Promise.resolve(BOTH),
-      },
-    });
-    await fireEvent.click(
-      await screen.findByRole('button', { name: 'New here? Create an account' }),
-    );
-    await fill(/email/i, 'grace@example.test');
-    await fill(/^password$/i, 'a long password');
-    await fill(/^confirm password$/i, 'a long password');
+    const refused = unconsented('/acceptedTerms');
+    (await registering(() => Promise.resolve(BOTH))).onRegister.mockRejectedValue(refused);
     const box = await screen.findByRole('checkbox', { name: AGREE });
     await fireEvent.click(box);
     await fireEvent.submit(screen.getByTestId('register-form'));
     expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
     // Asked to agree, the reader has something to check.
     expect(box).not.toBeChecked();
-    await waitFor(() => {
-      expect(box).toHaveFocus();
-    });
+    await focused(box);
     cleanup();
 
-    render(SignInPage, {
-      props: {
-        onSignIn: vi.fn(() => Promise.resolve()),
-        onRegister: vi.fn(() => Promise.reject(refused)),
-        optionsOf: () => Promise.resolve({ registrationOpen: true }),
-        legalOf: () => Promise.resolve({}),
-      },
-    });
-    await fireEvent.click(
-      await screen.findByRole('button', { name: 'New here? Create an account' }),
-    );
-    await fill(/email/i, 'grace@example.test');
-    await fill(/^password$/i, 'a long password');
-    await fill(/^confirm password$/i, 'a long password');
+    (await registering(() => Promise.resolve({}))).onRegister.mockRejectedValue(refused);
     await fireEvent.submit(screen.getByTestId('register-form'));
     expect(await screen.findByRole('alert')).toHaveTextContent(REQUIRED);
   });
 
   it.each<[string, ConsentPolicy, string | undefined]>([
-    ['only terms', { terms: '/terms' }, 'I am 14 or older, and I agree to the Terms of Service.'],
+    ['only terms', { terms: '/terms' }, AGREE_TERMS],
     ['no policy', {}, undefined],
   ])(
     'recovers from a policy published after the check, where the form knew of %s',
@@ -277,20 +244,13 @@ describe('the pages of the terms on the sign-in page', () => {
       }
       onRegister.mockImplementationOnce(() => {
         policy = BOTH; // Published between the check and the server's own look at it.
-        return Promise.reject(
-          new BackendError(400, {
-            detail: 'consent required',
-            errors: [{ pointer: '/acceptedPrivacy', reason: 'required' }],
-          }),
-        );
+        return Promise.reject(unconsented('/acceptedPrivacy'));
       });
       await fireEvent.submit(screen.getByTestId('register-form'));
       const box = await screen.findByRole('checkbox', { name: AGREE });
       expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
       expect(box).not.toBeChecked();
-      await waitFor(() => {
-        expect(box).toHaveFocus();
-      });
+      await focused(box);
       // The form opens with what the app has read; the two readings after it ask the server.
       expect(legalOf.mock.calls).toEqual([[undefined], [{ fresh: true }], [{ fresh: true }]]);
 
@@ -311,9 +271,7 @@ describe('the pages of the terms on the sign-in page', () => {
     await fireEvent.submit(screen.getByTestId('register-form'));
     expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
     expect(box).not.toBeChecked();
-    await waitFor(() => {
-      expect(box).toHaveFocus();
-    });
+    await focused(box);
     expect(onRegister).not.toHaveBeenCalled();
     // What is agreed to now is what the page links to.
     if (v2.terms) {
@@ -324,9 +282,7 @@ describe('the pages of the terms on the sign-in page', () => {
     }
     await fireEvent.click(box);
     await fireEvent.submit(screen.getByTestId('register-form'));
-    await waitFor(() => {
-      expect(onRegister).toHaveBeenCalledOnce();
-    });
+    await calledOnce(onRegister);
   });
 
   it('asks again for a policy that was replaced as the registration was on its way', async () => {
@@ -372,21 +328,14 @@ describe('the pages of the terms on the sign-in page', () => {
       .mockReturnValueOnce(new Promise(() => undefined))
       .mockResolvedValue(BOTH);
     const { onRegister } = await registering(legalOf);
-    onRegister.mockRejectedValueOnce(
-      new BackendError(400, {
-        detail: 'consent required',
-        errors: [{ pointer: '/acceptedPrivacy', reason: 'required' }],
-      }),
-    );
+    onRegister.mockRejectedValueOnce(unconsented('/acceptedPrivacy'));
     const box = await screen.findByRole('checkbox', { name: AGREE });
     await fireEvent.click(box);
     await fireEvent.submit(screen.getByTestId('register-form'));
     expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
     expect(legalOf).toHaveBeenCalledTimes(3);
     expect(box).not.toBeChecked();
-    await waitFor(() => {
-      expect(box).toHaveFocus();
-    });
+    await focused(box);
     // The form is not held by the reading that never ends: it is sent again.
     await fireEvent.click(box);
     await fireEvent.submit(screen.getByTestId('register-form'));
@@ -414,24 +363,18 @@ describe('the pages of the terms on the sign-in page', () => {
       // As the app hands the backend's account to the page (`App.svelte`).
       const { legalOf } = signInWays(serverBackend(''), () => Promise.resolve(), '/');
       const { onRegister } = await registering(legalOf);
-      const terms = 'I am 14 or older, and I agree to the Terms of Service.';
-      await fireEvent.click(await screen.findByRole('checkbox', { name: terms }));
+      await fireEvent.click(await screen.findByRole('checkbox', { name: AGREE_TERMS }));
       await fireEvent.submit(screen.getByTestId('register-form'));
       await screen.findByTestId('problem-consent');
       // The focus moves there last: the form takes another go from then on.
       await waitFor(() => {
-        expect(screen.getByRole('checkbox', { name: terms })).toHaveFocus();
+        expect(screen.getByRole('checkbox', { name: AGREE_TERMS })).toHaveFocus();
       });
       expect(asked).toHaveLength(2);
       expect(onRegister).not.toHaveBeenCalled();
 
-      onRegister.mockRejectedValueOnce(
-        new BackendError(400, {
-          detail: 'consent required',
-          errors: [{ pointer: '/acceptedPrivacy', reason: 'required' }],
-        }),
-      );
-      await fireEvent.click(screen.getByRole('checkbox', { name: terms }));
+      onRegister.mockRejectedValueOnce(unconsented('/acceptedPrivacy'));
+      await fireEvent.click(screen.getByRole('checkbox', { name: AGREE_TERMS }));
       await fireEvent.submit(screen.getByTestId('register-form'));
       expect(await screen.findByRole('checkbox', { name: AGREE })).not.toBeChecked();
       expect(asked).toEqual(Array(4).fill('/api/v1/client-config'));
@@ -442,11 +385,7 @@ describe('the pages of the terms on the sign-in page', () => {
 
   it('names only the page the server names, in either language', async () => {
     await registering(() => Promise.resolve({ terms: '/terms' }));
-    expect(
-      await screen.findByRole('checkbox', {
-        name: 'I am 14 or older, and I agree to the Terms of Service.',
-      }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('checkbox', { name: AGREE_TERMS })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Privacy Policy/ })).toBeNull();
     cleanup();
 
@@ -486,9 +425,7 @@ describe('the pages of the terms on the sign-in page', () => {
     // Read now: the box, which the registration waits for.
     await fireEvent.submit(screen.getByTestId('register-form'));
     const box = await screen.findByRole('checkbox', { name: AGREE });
-    await waitFor(() => {
-      expect(box).toHaveFocus();
-    });
+    await focused(box);
     expect(onRegister).not.toHaveBeenCalled();
     expect(legalOf).toHaveBeenCalledTimes(3);
   });
@@ -545,24 +482,17 @@ describe('the pages of the terms on the page of an invitation', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
     expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
     const box = screen.getByRole('checkbox', { name: AGREE });
-    await waitFor(() => {
-      expect(box).toHaveFocus();
-    });
+    await focused(box);
     expect(accept).not.toHaveBeenCalled();
 
     await fireEvent.click(box);
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
-    await waitFor(() => {
-      expect(onJoined).toHaveBeenCalledOnce();
-    });
+    await calledOnce(onJoined);
     expect(accept).toHaveBeenCalledExactlyOnceWith('the-token', agreed());
   });
 
   it('sends partial consent flags and maps /account consent refusals on the invitation page', async () => {
-    const refused = new BackendError(400, {
-      detail: 'consent required',
-      errors: [{ pointer: '/account/acceptedPrivacy', reason: 'required' }],
-    });
+    const refused = unconsented('/account/acceptedPrivacy');
     const { accept, onJoined } = invited(
       () => Promise.resolve({ privacy: '/privacy' }),
       vi
@@ -580,13 +510,9 @@ describe('the pages of the terms on the page of an invitation', () => {
     await fireEvent.click(box);
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
     expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
-    await waitFor(() => {
-      expect(box).toHaveFocus();
-    });
+    await focused(box);
     const sent = {
-      displayName: '',
-      email: 'grace@example.test',
-      password: 'a long password',
+      ...ACCOUNT,
       acceptedTerms: false,
       acceptedPrivacy: true,
       confirmedAge: true,
@@ -597,9 +523,7 @@ describe('the pages of the terms on the page of an invitation', () => {
     // Agreed again, the same form goes through.
     await fireEvent.click(box);
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
-    await waitFor(() => {
-      expect(onJoined).toHaveBeenCalledOnce();
-    });
+    await calledOnce(onJoined);
     expect(accept).toHaveBeenLastCalledWith('the-token', sent);
   });
 
@@ -621,9 +545,7 @@ describe('the pages of the terms on the page of an invitation', () => {
     expect(legalOf.mock.calls).toEqual([[undefined], [{ fresh: true }]]);
     await fireEvent.click(box);
     await fireEvent.click(await screen.findByRole('button', { name: 'Create account and join' }));
-    await waitFor(() => {
-      expect(onJoined).toHaveBeenCalledOnce();
-    });
+    await calledOnce(onJoined);
   });
 
   it('reserves iOS top and bottom safe-area clearance on the sign-in and invitation pages', async () => {

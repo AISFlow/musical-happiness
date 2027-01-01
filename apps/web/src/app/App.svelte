@@ -36,7 +36,7 @@
   } from '$lib/state/backend.ts';
   import { providePeople } from '$lib/state/people.ts';
   import { isOpen } from '$lib/state/workspace-entry.ts';
-  import { signedInHere } from '$lib/state/view-looks.ts';
+  import { hasNewerReader, signedInHere } from '$lib/state/view-looks.ts';
   import { Workspace } from '$lib/state/workspace.svelte.ts';
   import type { Organizations } from '$lib/state/organization.ts';
   import { safeOidcAuthorizationUrl } from '$lib/state/oidc.ts';
@@ -166,12 +166,12 @@
     };
   });
 
-  // A session that is over (401) forgets unscoped state and open files, as signing out does.
-  // The studio's drafts, the plans of the day and the focus timer stay: they name their reader,
-  // and are there again once they sign in.
+  // A session that is over (401) forgets unscoped state and open files, as signing out does, but
+  // not who has signed in in another tab since. The studio's drafts, the plans of the day and the
+  // focus timer stay: they name their reader, and are there again once they sign in.
   $effect(() => {
     if (workspace?.status === 'signedOut') {
-      forgetUnscoped();
+      forgetUnscoped({ keepViewReader: hasNewerReader() });
       viewing.forget();
     }
   });

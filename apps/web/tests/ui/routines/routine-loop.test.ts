@@ -5,6 +5,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { DayPlan } from '$lib/features/today/day-plan.svelte.ts';
 import { focusSession } from '$lib/features/today/focus-session.svelte.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -63,6 +64,9 @@ const cardOf = (title: string) => {
   return within(found);
 };
 const planOf = (title: string) => cardOf(title).getByTestId('routine-plan');
+/** Another tab at the plan of today; gives what lets go of it. */
+const planHeld = ({ workspace, workspaceId }: Awaited<ReturnType<typeof opened>>) =>
+  browserLocks().hold(`fvoci:day-plan:${workspace.me?.id}:${workspaceId}:2026-12-27`);
 /** Plans the routine, and waits for its turn at the plan to have come. */
 const plan = async (title: string): Promise<void> => {
   await fireEvent.click(planOf(title));
@@ -106,7 +110,7 @@ describe('planning a routine for today', () => {
   });
 
   it('says that the browser keeps no plan, and shows the routine as it was', async () => {
-    const { workspace, workspaceId } = await opened();
+    const made = await opened();
     const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('full', 'QuotaExceededError');
     });
@@ -115,9 +119,24 @@ describe('planning a routine for today', () => {
     expect(planOf(TITLE)).toHaveTextContent(m.routine_plan_today());
     write.mockRestore();
     // Another tab is at the plan. What was said is taken away: said again, it is heard again.
-    await browserLocks().hold(`fvoci:day-plan:${workspace.me?.id}:${workspaceId}:2026-12-27`);
+    await planHeld(made);
     await plan(TITLE);
     expect([said(), plans()]).toEqual(['', []]);
+  });
+
+  it('is asked for once while another tab is at the plan, and shows that it waits', async () => {
+    const letGo = await planHeld(await opened());
+    const asked = vi.spyOn(DayPlan.prototype, 'planNext');
+    for (let presses = 0; presses < 2; presses += 1) await plan(TITLE);
+    expect(asked).toHaveBeenCalledOnce();
+    expect(planOf(TITLE)).toHaveAttribute('aria-busy', 'true');
+    expect(planOf(TITLE)).toHaveAttribute('aria-disabled', 'true');
+    expect(planOf('Read')).toHaveAttribute('aria-busy', 'false');
+    expect(planOf('Read')).not.toHaveAttribute('aria-disabled');
+    await letGo();
+    await settle();
+    expect(planOf(TITLE)).toHaveAttribute('aria-busy', 'false');
+    expect(planOf(TITLE)).toHaveTextContent(m.routine_planned_today());
   });
 
   it('is not offered for one that is done, unless it is planned already', async () => {
