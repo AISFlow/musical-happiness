@@ -6,22 +6,20 @@ import {
   isAdminRequired,
   isPasswordConfirmationRequired,
   isSignedOut,
-  type AdminPrivilegeEntry,
   type OperatorAdminApi,
-  type OperatorAuditEntry,
   type OperatorAuditInspectResult,
   type OperatorOverview,
   type OperatorPolicies,
   type OperatorSuspensionResult,
   type OperatorUserSummary,
   type PersonalDataPackage,
-  type PrivacyDestructionEntry,
   type User,
 } from './backend.ts';
 import { OperatorPendingDeletionsStore } from './operator-deletions.svelte.ts';
 import { OperatorGrowthStore } from './operator-growth.svelte.ts';
 import { OperatorMailStore } from './operator-mail.svelte.ts';
 import { OperatorPlansStore } from './operator-plans.svelte.ts';
+import { OperatorRegisters } from './operator-registers.svelte.ts';
 import { SubjectChanges } from './operator-subject-changes.ts';
 
 export type OperatorAdminStatus = 'loading' | 'stepUp' | 'ready' | 'forbidden' | 'failed';
@@ -33,9 +31,7 @@ export interface OperatorAdminShell {
   onSecretModulesSwitched?(): void;
 }
 
-const REGISTER_PAGE_SIZE = 50;
-
-export class OperatorAdminStore {
+export class OperatorAdminStore extends OperatorRegisters {
   readonly #api: OperatorAdminApi;
   readonly #shell: OperatorAdminShell | undefined;
 
@@ -48,25 +44,6 @@ export class OperatorAdminStore {
   searchResults = $state.raw<OperatorUserSummary[]>([]);
   searchQueried = $state(false);
   selectedUserId = $state<string | undefined>(undefined);
-
-  auditEntries = $state.raw<OperatorAuditEntry[]>([]);
-  auditNextBefore = $state<string | undefined>(undefined);
-  auditUninspectedOnly = $state(false);
-  auditLoading = $state(false);
-  auditError = $state.raw<unknown>(undefined);
-  auditLoaded = false;
-
-  privilegeEntries = $state.raw<AdminPrivilegeEntry[]>([]);
-  privilegeNextBefore = $state<string | undefined>(undefined);
-  privilegeLoading = $state(false);
-  privilegeError = $state.raw<unknown>(undefined);
-  privilegesLoaded = false;
-
-  destructionEntries = $state.raw<PrivacyDestructionEntry[]>([]);
-  destructionNextBefore = $state<string | undefined>(undefined);
-  destructionLoading = $state(false);
-  destructionError = $state.raw<unknown>(undefined);
-  destructionsLoaded = false;
 
   readonly mail: OperatorMailStore;
   readonly plans: OperatorPlansStore;
@@ -81,15 +58,13 @@ export class OperatorAdminStore {
   #overviewGen = 0;
   #searchGen = 0;
   readonly #changes = new SubjectChanges();
-  #auditGen = 0;
-  #privilegeGen = 0;
-  #destructionGen = 0;
 
   constructor(api: OperatorAdminApi, shell?: OperatorAdminShell) {
+    super(api);
     this.#api = api;
     this.#shell = shell;
     const hooks = {
-      intercept: (error: unknown) => this.#intercept(error),
+      intercept: (error: unknown) => this.intercept(error),
       changed: () => this.refreshOverview(),
       secretSwitched: () => this.#shell?.onSecretModulesSwitched?.(),
     };
@@ -99,7 +74,7 @@ export class OperatorAdminStore {
     this.pendingDeletions = new OperatorPendingDeletionsStore(api, hooks);
   }
 
-  #intercept(error: unknown, initialLoad = false): boolean {
+  protected override intercept(error: unknown, initialLoad = false): boolean {
     if (isPasswordConfirmationRequired(error)) {
       if (initialLoad || this.status !== 'ready') this.status = 'stepUp';
       else this.stepUpModal = true;
@@ -140,11 +115,11 @@ export class OperatorAdminStore {
       if (this.#isStatus('loading')) this.status = 'ready';
     } catch (error) {
       if (loadGen !== this.#loadGen) return;
-      if (!this.#intercept(error, true)) this.status = 'failed';
+      if (!this.intercept(error, true)) this.status = 'failed';
     }
   }
 
-  async refreshOverview(): Promise<void> {
+  override async refreshOverview(): Promise<void> {
     const gen = ++this.#overviewGen;
     try {
       const overview = await this.#api.overview();
@@ -154,7 +129,7 @@ export class OperatorAdminStore {
       this.overview = overview;
       this.latestUninspectedId = latest;
     } catch (error) {
-      if (gen === this.#overviewGen) this.#intercept(error);
+      if (gen === this.#overviewGen) this.intercept(error);
     }
   }
 
@@ -180,7 +155,7 @@ export class OperatorAdminStore {
     try {
       result = await this.#api.inspectAudit(upToId, note);
     } catch (error) {
-      if (this.#intercept(error)) return undefined;
+      if (this.intercept(error)) return undefined;
       throw error;
     }
     await this.refreshOverview();
@@ -200,7 +175,7 @@ export class OperatorAdminStore {
       await this.refreshOverview();
       return updated;
     } catch (error) {
-      if (this.#intercept(error)) return undefined;
+      if (this.intercept(error)) return undefined;
       throw error;
     }
   }
@@ -221,7 +196,7 @@ export class OperatorAdminStore {
       return reconciled;
     } catch (error) {
       if (gen !== this.#searchGen) return undefined;
-      if (this.#intercept(error)) return undefined;
+      if (this.intercept(error)) return undefined;
       throw error;
     }
   }
@@ -235,7 +210,7 @@ export class OperatorAdminStore {
       await this.refreshOverview();
       return pkg;
     } catch (error) {
-      if (this.#intercept(error)) return undefined;
+      if (this.intercept(error)) return undefined;
       throw error;
     }
   }
@@ -256,7 +231,7 @@ export class OperatorAdminStore {
       await this.refreshOverview();
       return result;
     } catch (error) {
-      if (this.#intercept(error)) return undefined;
+      if (this.intercept(error)) return undefined;
       throw error;
     }
   }
@@ -272,7 +247,7 @@ export class OperatorAdminStore {
       await this.refreshOverview();
       return true;
     } catch (error) {
-      if (this.#intercept(error)) return false;
+      if (this.intercept(error)) return false;
       throw error;
     }
   }
@@ -281,7 +256,7 @@ export class OperatorAdminStore {
     try {
       await this.#api.eraseUser(userId, reason);
     } catch (error) {
-      if (this.#intercept(error)) return false;
+      if (this.intercept(error)) return false;
       throw error;
     }
     this.#changes.erased(userId);
@@ -307,7 +282,7 @@ export class OperatorAdminStore {
       await this.refreshOverview();
       return true;
     } catch (error) {
-      if (this.#intercept(error)) return false;
+      if (this.intercept(error)) return false;
       throw error;
     }
   }
@@ -328,7 +303,7 @@ export class OperatorAdminStore {
       await this.refreshOverview();
       return updated;
     } catch (error) {
-      if (this.#intercept(error)) return undefined;
+      if (this.intercept(error)) return undefined;
       throw error;
     }
   }
@@ -338,95 +313,11 @@ export class OperatorAdminStore {
     try {
       await this.#api.purgeOrganization(orgId, reason);
     } catch (error) {
-      if (this.#intercept(error)) return false;
+      if (this.intercept(error)) return false;
       throw error;
     }
     await this.refreshOverview();
     await this.#rereadDestroyed();
     return true;
-  }
-
-  async loadAudit(options: { reset?: boolean; uninspectedOnly?: boolean } = {}): Promise<void> {
-    const gen = ++this.#auditGen;
-    const reset = options.reset ?? true;
-    const nextUninspectedOnly = options.uninspectedOnly ?? this.auditUninspectedOnly;
-    const before = reset ? undefined : this.auditNextBefore;
-    this.auditLoading = true;
-    this.auditError = undefined;
-    try {
-      const page = await this.#api.listAudit({
-        limit: REGISTER_PAGE_SIZE,
-        before,
-        uninspectedOnly: nextUninspectedOnly,
-      });
-      if (gen !== this.#auditGen) return;
-      this.auditUninspectedOnly = nextUninspectedOnly;
-      this.auditEntries = reset ? page.entries : [...this.auditEntries, ...page.entries];
-      this.auditNextBefore = page.nextBefore ?? undefined;
-      this.auditLoaded = true;
-    } catch (error) {
-      if (gen === this.#auditGen) {
-        if (reset) this.auditLoaded = false;
-        if (!this.#intercept(error)) {
-          this.auditError = error;
-          throw error;
-        }
-      }
-    } finally {
-      if (gen === this.#auditGen) this.auditLoading = false;
-    }
-  }
-
-  async loadPrivileges(options: { reset?: boolean } = {}): Promise<void> {
-    const gen = ++this.#privilegeGen;
-    const reset = options.reset ?? true;
-    const before = reset ? undefined : this.privilegeNextBefore;
-    this.privilegeLoading = true;
-    this.privilegeError = undefined;
-    try {
-      const page = await this.#api.listPrivileges({ limit: REGISTER_PAGE_SIZE, before });
-      if (gen !== this.#privilegeGen) return;
-      this.privilegeEntries = reset ? page.entries : [...this.privilegeEntries, ...page.entries];
-      this.privilegeNextBefore = page.nextBefore ?? undefined;
-      this.privilegesLoaded = true;
-      await this.refreshOverview();
-    } catch (error) {
-      if (gen === this.#privilegeGen) {
-        if (reset) this.privilegesLoaded = false;
-        if (!this.#intercept(error)) {
-          this.privilegeError = error;
-          throw error;
-        }
-      }
-    } finally {
-      if (gen === this.#privilegeGen) this.privilegeLoading = false;
-    }
-  }
-
-  async loadDestructions(options: { reset?: boolean } = {}): Promise<void> {
-    const gen = ++this.#destructionGen;
-    const reset = options.reset ?? true;
-    const before = reset ? undefined : this.destructionNextBefore;
-    this.destructionLoading = true;
-    this.destructionError = undefined;
-    try {
-      const page = await this.#api.listDestructions({ limit: REGISTER_PAGE_SIZE, before });
-      if (gen !== this.#destructionGen) return;
-      this.destructionEntries = reset
-        ? page.entries
-        : [...this.destructionEntries, ...page.entries];
-      this.destructionNextBefore = page.nextBefore ?? undefined;
-      this.destructionsLoaded = true;
-    } catch (error) {
-      if (gen === this.#destructionGen) {
-        if (reset) this.destructionsLoaded = false;
-        if (!this.#intercept(error)) {
-          this.destructionError = error;
-          throw error;
-        }
-      }
-    } finally {
-      if (gen === this.#destructionGen) this.destructionLoading = false;
-    }
   }
 }
