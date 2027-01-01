@@ -21,7 +21,11 @@ use fvoci_collab::testing::{copy_of, with_update};
 use fvoci_collab::{FIELD, UpdateLimits, new_doc};
 use fvoci_model::Body;
 use serde_json::Value;
-use yrs::{Doc, ReadTxn as _, Transact as _, TransactionMut, XmlFragmentRef};
+use yrs::updates::decoder::Decode as _;
+use yrs::{
+    ClientID, Doc, OffsetKind, Options, ReadTxn as _, Transact as _, TransactionMut,
+    Update as YrsUpdate, XmlFragmentRef,
+};
 
 /// Limits no vector comes near.
 pub(crate) const ROOMY: UpdateLimits = UpdateLimits {
@@ -193,4 +197,30 @@ pub(crate) fn edited(
         edit(&root, &mut txn);
     }
     client.transact().encode_diff_v1(&before)
+}
+
+/// Builds an editor update against `state` using client `client` that applies `edit`.
+pub(crate) fn peer_edit(
+    state: &[u8],
+    client: u64,
+    edit: impl FnOnce(&mut TransactionMut<'_>, &XmlFragmentRef),
+) -> Vec<u8> {
+    let options = Options {
+        offset_kind: OffsetKind::Utf16,
+        skip_gc: true,
+        ..Options::with_client_id(ClientID::new(client))
+    };
+    let peer = Doc::with_options(options);
+    peer.get_or_insert_xml_fragment(FIELD);
+    let initial = YrsUpdate::decode_v1(state).expect("state decodes");
+    peer.transact_mut()
+        .apply_update(initial)
+        .expect("state applies");
+    let before = peer.transact().state_vector();
+    {
+        let root = peer.get_or_insert_xml_fragment(FIELD);
+        let mut txn = peer.transact_mut();
+        edit(&mut txn, &root);
+    }
+    peer.transact().encode_diff_v1(&before)
 }

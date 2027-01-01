@@ -20,13 +20,11 @@ use fvoci_model::{
 use serde_json::json;
 use support::random::{self, Random};
 use support::wire::{Change, Content, Parent, Update, value};
-use support::{ROOMY, body_of};
+use support::{ROOMY, body_of, peer_edit};
 use yrs::types::Attrs;
-use yrs::updates::decoder::Decode as _;
 use yrs::{
-    Any, Array as _, ArrayRef, ClientID, Doc, OffsetKind, Options, ReadTxn as _, Text as _,
-    Transact as _, TransactionMut, Update as YrsUpdate, Xml, XmlElementPrelim, XmlFragment as _,
-    XmlFragmentRef, XmlOut, XmlTextPrelim,
+    Any, Array as _, ArrayRef, ReadTxn as _, Text as _, Transact as _, TransactionMut, Xml,
+    XmlElementPrelim, XmlFragment as _, XmlFragmentRef, XmlOut, XmlTextPrelim,
 };
 
 #[path = "block_cache/adversarial.rs"]
@@ -212,30 +210,20 @@ impl Held {
     }
 }
 
-/// Builds an editor update against `state` using client `client` that applies `edit`.
-fn peer_edit(
-    state: &[u8],
-    client: u64,
-    edit: impl FnOnce(&mut TransactionMut<'_>, &XmlFragmentRef),
-) -> Vec<u8> {
-    let options = Options {
-        offset_kind: OffsetKind::Utf16,
-        skip_gc: true,
-        ..Options::with_client_id(ClientID::new(client))
-    };
-    let peer = Doc::with_options(options);
-    peer.get_or_insert_xml_fragment(FIELD);
-    let initial = YrsUpdate::decode_v1(state).expect("state decodes");
-    peer.transact_mut()
-        .apply_update(initial)
-        .expect("state applies");
-    let before = peer.transact().state_vector();
-    {
-        let root = peer.get_or_insert_xml_fragment(FIELD);
-        let mut txn = peer.transact_mut();
-        edit(&mut txn, &root);
+/// A peer's update that adds an image of the file `file_id` at the end of the body.
+fn peer_image(state: &[u8], client: u64, file_id: &str) -> Vec<u8> {
+    peer_edit(state, client, |txn, root| {
+        let img = root.push_back(txn, XmlElementPrelim::empty("image"));
+        img.insert_attribute(txn, "fileId", file_id);
+    })
+}
+
+/// [`ROOMY`], but for a body of no more than `body_bytes`.
+fn body_limit(body_bytes: usize) -> UpdateLimits {
+    UpdateLimits {
+        body_bytes,
+        ..ROOMY
     }
-    peer.transact().encode_diff_v1(&before)
 }
 
 /// Inserts a rich block of kind `choice` into `root` at `at` (covering paragraphs,
@@ -470,10 +458,7 @@ fn incremental_block_cache_matches_full_projection_across_rich_edit_sequences() 
                     // Post-apply Dirty refusal: tight body_bytes must report exact size.
                     let grow = Editor::join(500 + seed, &held.state)
                         .append_paragraph("exceeds tight body_bytes limit");
-                    let tight = UpdateLimits {
-                        body_bytes: 5,
-                        ..ROOMY
-                    };
+                    let tight = body_limit(5);
                     held.step(&grow, &tight, &format!("{ctx} dirty-body-too-large"));
                 }
                 // Settle at fold/close and continue editing incrementally afterward.
@@ -538,10 +523,7 @@ fn file_ids_document_order_and_empty_document_transitions_match_full_projection(
     let empty_para = peer_edit(&held.state, 10, |txn, root| {
         root.push_back(txn, XmlElementPrelim::empty("paragraph"));
     });
-    let tiny = UpdateLimits {
-        body_bytes: 1,
-        ..ROOMY
-    };
+    let tiny = body_limit(1);
     held.step(
         &empty_para,
         &tiny,
@@ -555,27 +537,18 @@ fn file_ids_document_order_and_empty_document_transitions_match_full_projection(
     });
     held.step(
         &second_empty,
-        &UpdateLimits {
-            body_bytes: 67,
-            ..ROOMY
-        },
+        &body_limit(67),
         "two empty paragraphs refused at 67 bytes",
     );
     held.step(
         &second_empty,
-        &UpdateLimits {
-            body_bytes: 68,
-            ..ROOMY
-        },
+        &body_limit(68),
         "two empty paragraphs accepted at 68 bytes",
     );
 
     // 3. Insert images/files out of client-ID order (higher client ID at index 0!) to
     //    prove `file_ids` follows document order, not `BTreeMap<ID, _>` key order.
-    let add_b = peer_edit(&held.state, 5, |txn, root| {
-        let img = root.push_back(txn, XmlElementPrelim::empty("image"));
-        img.insert_attribute(txn, "fileId", "b.png");
-    });
+    let add_b = peer_image(&held.state, 5, "b.png");
     held.step(&add_b, &ROOMY, "add b");
 
     let prepend_a = peer_edit(&held.state, 999, |txn, root| {
@@ -586,10 +559,7 @@ fn file_ids_document_order_and_empty_document_transitions_match_full_projection(
     assert_eq!(held.doc.file_ids(), vec!["a.pdf", "b.png"]);
 
     // 4. Duplicate fileId in a third block + delete all blocks back to empty root.
-    let dup_a = peer_edit(&held.state, 20, |txn, root| {
-        let img = root.push_back(txn, XmlElementPrelim::empty("image"));
-        img.insert_attribute(txn, "fileId", "a.pdf");
-    });
+    let dup_a = peer_image(&held.state, 20, "a.pdf");
     held.step(&dup_a, &ROOMY, "dup a");
     assert_eq!(held.doc.file_ids(), vec!["a.pdf", "b.png"]);
 
@@ -674,10 +644,7 @@ fn limit_boundaries_and_invalid_root_values_match_full_projection() {
 fn settle_unchanged_converged_and_failed_preserve_exact_equivalence() {
     // 1. Canonical (unchanged pass 1) settle with file blocks, then more edits.
     let mut held = Held::of(BodyDoc::new());
-    let add_img = peer_edit(&held.state, 10, |txn, root| {
-        let img = root.push_back(txn, XmlElementPrelim::empty("image"));
-        img.insert_attribute(txn, "fileId", "settled-a.png");
-    });
+    let add_img = peer_image(&held.state, 10, "settled-a.png");
     held.step(&add_img, &ROOMY, "add img");
     held.settle("pass-1 settle");
     assert_eq!(held.doc.file_ids(), vec!["settled-a.png"]);
@@ -731,10 +698,7 @@ fn settle_unchanged_converged_and_failed_preserve_exact_equivalence() {
         state: converged.state,
         changes: converged.changes,
     };
-    let follow_up = peer_edit(&held_nc.state, 99, |txn, root| {
-        let img = root.push_back(txn, XmlElementPrelim::empty("image"));
-        img.insert_attribute(txn, "fileId", "after-converge.png");
-    });
+    let follow_up = peer_image(&held_nc.state, 99, "after-converge.png");
     held_nc.step(&follow_up, &ROOMY, "edit after pass-2 converged settle");
     assert_eq!(held_nc.doc.file_ids(), vec!["after-converge.png"]);
 }
