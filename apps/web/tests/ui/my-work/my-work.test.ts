@@ -6,6 +6,7 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import MyWorkScreen from '$lib/features/my-work/MyWorkScreen.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import { cardProperty, type Card } from '$lib/logic/wire.ts';
 import { READ_ONLY_PERMISSIONS, type Backend } from '$lib/state/backend.ts';
 
@@ -283,6 +284,74 @@ describe('the quick actions', () => {
     for (const action of ['my-work-claim', 'my-work-reschedule']) {
       expect(screen.queryByTestId(action)).toBeNull();
     }
+  });
+});
+
+describe('a wait for the turn at the plan', () => {
+  const told = () => screen.getByTestId('my-work-plan-wait').textContent.trim();
+  /** The page with two cards to plan, each answered as the test lets it; its timers wait for the test. */
+  async function waited() {
+    const made = await world();
+    await made.addCard('Soon', '2026-12-27');
+    const turns: ReturnType<typeof held>[] = [];
+    const onPlanToday = (): Promise<'refused'> => {
+      const turn = held();
+      turns.push(turn);
+      return turn.asked.then(() => 'refused');
+    };
+    const { workspace, workspaceId } = made;
+    const props = { workspace, workspaceId, hrefOf: () => '#', onOpenCard, onPlanToday };
+    const { unmount } = render(MyWorkScreen, { props });
+    await list();
+    vi.useFakeTimers();
+    const [first, second] = screen.getAllByTestId('my-work-plan');
+    if (!first || !second) throw new Error('two cards are to be planned');
+    const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    return { turns, first, second, pass, unmount };
+  }
+
+  it('is told to nobody where it is over in less than 300 ms', async () => {
+    const { turns, first, pass } = await waited();
+    await fireEvent.click(first);
+    await pass(299);
+    expect(told()).toBe('');
+    firstOf(turns).answer();
+    await pass(1000);
+    expect(told()).toBe('');
+  });
+
+  it('is told after 300 ms, whatever is pressed since, until the last of them is over', async () => {
+    const { turns, first, second, pass } = await waited();
+    const region = screen.getByTestId('my-work-plan-wait');
+    expect(region).toHaveAttribute('aria-live', 'polite');
+    expect(region).toHaveAttribute('aria-atomic', 'true');
+    await fireEvent.click(first);
+    await pass(200);
+    await fireEvent.click(second);
+    await pass(99);
+    expect(told()).toBe('');
+    await pass(1);
+    expect(told()).toBe("Updating today's plan…");
+    expect(m.today_plan_updating({}, { locale: 'ko' })).toBe('오늘 계획을 반영하고 있습니다…');
+    turns[0]?.answer();
+    await pass(0);
+    expect(told()).toBe(m.today_plan_updating());
+    turns[1]?.answer();
+    await pass(0);
+    expect(told()).toBe('');
+    expect(screen.getByTestId('my-work-plan-wait')).toBe(region);
+  });
+
+  it('leaves no timer behind where the page is gone before it is told', async () => {
+    const { turns, first, pass, unmount } = await waited();
+    await fireEvent.click(first);
+    await pass(1); // Svelte has a timer of its own, of no length, for a press.
+    expect(vi.getTimerCount()).toBe(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    firstOf(turns).answer();
+    await pass(1000);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 

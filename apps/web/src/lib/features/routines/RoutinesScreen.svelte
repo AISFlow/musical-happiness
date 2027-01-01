@@ -52,6 +52,8 @@
   const THREE_COLUMNS_AT = 1220;
   /** How long what came of a press is said, in milliseconds. */
   const SAID_MS = 8000;
+  /** How long a turn at the plan is waited for before the reader is told so, in milliseconds. */
+  const WAIT_TOLD_MS = 300;
 
   // The screen is made anew for another workspace or reader (`RoutinesPage` keys it).
   // svelte-ignore state_referenced_locally
@@ -116,6 +118,18 @@
 
   /** The routines that wait for their turn at the plan: another tab may be at it, for seconds even. */
   const planningIds = new SvelteSet<string>();
+  const waiting = $derived(planningIds.size > 0);
+  let isWaitTold = $state(false);
+  $effect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => {
+      isWaitTold = true;
+    }, WAIT_TOLD_MS);
+    return () => {
+      clearTimeout(timer);
+      isWaitTold = false;
+    };
+  });
 
   async function planToday(
     { id, title }: RoutineView,
@@ -153,6 +167,16 @@
 </script>
 
 <div class="screen routine-hues" data-testid="routines-page">
+  <!-- There before it says anything, for it to be read out; to the eye the button pressed shows the wait. -->
+  <p
+    class="sr-only"
+    role="status"
+    aria-live="polite"
+    aria-atomic="true"
+    data-testid="routine-plan-wait"
+  >
+    {isWaitTold ? m.today_plan_updating() : ''}
+  </p>
   <div class="inner" bind:clientWidth={width}>
     <header class="head">
       <div>
