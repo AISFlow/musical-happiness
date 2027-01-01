@@ -16,18 +16,18 @@
 <script lang="ts">
   import { tick } from 'svelte';
 
-  import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
-  import Trash2Icon from '@lucide/svelte/icons/trash-2';
-
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
-  import { displayDateTime, relativeTime } from '$lib/logic/format.ts';
-  import { trashDaysLeft } from '$lib/logic/trash-days.ts';
   import type { DeletedItem } from '$lib/state/backend.ts';
   import type { DavTrash, Trash } from '$lib/state/trash.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
+
+  import TrashDeletion from './TrashDeletion.svelte';
+  import TrashFiles from './TrashFiles.svelte';
+  import TrashListEnd from './TrashListEnd.svelte';
+  import TrashRowActions from './TrashRowActions.svelte';
 
   interface Props {
     open: boolean;
@@ -77,12 +77,6 @@
     },
   );
 
-  const context = $derived({
-    locale: workspace.locale,
-    timeZone: workspace.regional.timeZone,
-    hourCycle: workspace.regional.hourCycle,
-  });
-
   let list = $state<HTMLElement>();
   let closer = $state<HTMLElement | null>(null);
 
@@ -104,11 +98,6 @@
       this.tab = tab;
       this.confirmPurgeId = undefined;
       if (tab === 'files' && this.files?.status === 'idle') void this.files.read();
-    }
-
-    async purge(of: Trash, id: string): Promise<void> {
-      this.confirmPurgeId = undefined;
-      await of.purge(id);
     }
 
     async empty(): Promise<void> {
@@ -141,18 +130,6 @@
     (trash?.items.length ?? 0) > 0 ||
       (davTrash?.clearsOnEmpty === true && davTrash.items.length > 0),
   );
-
-  /** How long one deleted at `deletedAt` has left in the trash, as of when the list was drawn. */
-  function leftOf(deletedAt: number): string {
-    const retention = workspace.trashRetentionDays;
-    if (retention === null) return m.shell_trash_kept_indefinitely();
-    const days = trashDaysLeft(deletedAt, retention, Date.now());
-    if (days === 0) return m.shell_trash_left_today();
-    return days === 1 ? m.shell_trash_left_one() : m.shell_trash_left_days({ days });
-  }
-
-  const nameOf = (userId: string): string =>
-    (userId === '' ? undefined : workspace.userName(userId)) ?? m['centerPanel.unknown-user']();
 </script>
 
 <Dialog.Root bind:open>
@@ -210,118 +187,7 @@
     {/if}
 
     {#if opening.tab === 'files' && davTrash}
-      <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        {#if davTrash.restoreProblem}
-          <p class="pb-2 text-xs text-destructive" role="alert" data-testid="trash-dav-problem">
-            {davTrash.restoreProblem === 'parent_in_trash'
-              ? m.shell_trash_parent_in_trash()
-              : m.shell_trash_name_conflict()}
-          </p>
-        {/if}
-        {#if davTrash.items.length > 0}
-          <ul class="grid gap-1" data-testid="trash-dav-items">
-            {#each davTrash.items as item (item.id)}
-              <li
-                class="flex min-h-8 items-center gap-2 roomy:min-h-touch"
-                data-trash-dav-item={item.name}
-              >
-                <span class="grid min-w-0 flex-1 gap-0.5">
-                  <span class="truncate font-medium">{item.name}</span>
-                  <span class="text-xs text-pretty text-muted-foreground">
-                    {#if item.below > 0}
-                      <span>{m.shell_trash_files_below({ count: item.below })}</span> ·
-                    {/if}
-                    {m.shell_trash_deleted_by({ name: nameOf(item.deletedBy) })} ·
-                    <time
-                      datetime={new Date(item.deletedAt).toISOString()}
-                      title={displayDateTime(item.deletedAt, context)}
-                    >
-                      {relativeTime(item.deletedAt, workspace.locale)}
-                    </time>
-                    · <span>{leftOf(item.deletedAt)}</span>
-                  </span>
-                </span>
-                {#if opening.confirmPurgeId === item.id}
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    class="roomy:min-h-touch"
-                    data-confirm-purge
-                    disabled={davTrash.purging.includes(item.id)}
-                    onclick={() => {
-                      opening.confirmPurgeId = undefined;
-                      void davTrash.purge(item.id);
-                    }}
-                  >
-                    {m.shell_trash_purge_confirm()}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    class="roomy:min-h-touch"
-                    onclick={() => {
-                      opening.confirmPurgeId = undefined;
-                    }}
-                  >
-                    {m.shared_cancel()}
-                  </Button>
-                {:else}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    class="roomy:min-h-touch"
-                    aria-label={m.shell_trash_restore_named({ title: item.name })}
-                    data-restore
-                    disabled={davTrash.restoring.includes(item.id) ||
-                      davTrash.purging.includes(item.id)}
-                    onclick={() => void davTrash.restore(item.id)}
-                  >
-                    <RotateCcwIcon aria-hidden="true" />
-                    {m.shell_trash_restore()}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    class="roomy:min-h-touch"
-                    aria-label={m.shell_trash_purge_named({ title: item.name })}
-                    data-purge
-                    disabled={davTrash.purging.includes(item.id)}
-                    onclick={() => {
-                      opening.confirmPurgeId = item.id;
-                    }}
-                  >
-                    <Trash2Icon class="size-4" aria-hidden="true" />
-                  </Button>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        {:else if davTrash.status === 'ready'}
-          <p class="py-4 text-center text-muted-foreground" data-testid="trash-dav-empty">
-            {m.shell_trash_empty()}
-          </p>
-        {/if}
-        {#if davTrash.status === 'loading'}
-          <p class="py-2 text-center text-muted-foreground" role="status">{m.app_loading()}</p>
-        {:else if davTrash.status === 'failed'}
-          <div class="grid justify-items-center gap-2 py-4 text-center">
-            <p role="alert">{m.shell_trash_failed()}</p>
-            <Button
-              variant="outline"
-              class="roomy:min-h-touch"
-              onclick={() => void davTrash.retry()}
-            >
-              {m.app_retry()}
-            </Button>
-          </div>
-        {:else if davTrash.hasMore}
-          <div class="flex justify-center py-2">
-            <Button variant="ghost" class="roomy:min-h-touch" onclick={() => void davTrash.more()}>
-              {m.shell_trash_more()}
-            </Button>
-          </div>
-        {/if}
-      </div>
+      <TrashFiles trash={davTrash} {workspace} bind:confirming={opening.confirmPurgeId} />
     {:else if trash}
       <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {#if trash.items.length > 0}
@@ -350,66 +216,17 @@
                     {#if item.below}
                       <span data-testid="trash-below">{belowLabel(item.below)}</span> ·
                     {/if}
-                    {m.shell_trash_deleted_by({ name: nameOf(item.deletedBy) })} ·
-                    <time
-                      datetime={new Date(item.deletedAt).toISOString()}
-                      title={displayDateTime(item.deletedAt, context)}
-                    >
-                      {relativeTime(item.deletedAt, workspace.locale)}
-                    </time>
-                    · <span data-testid="trash-days-left">{leftOf(item.deletedAt)}</span>
+                    <TrashDeletion {workspace} {item} leftTestId="trash-days-left" />
                   </span>
                 </span>
-                {#if opening.confirmPurgeId === item.id && trash.canPurge}
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    class="roomy:min-h-touch"
-                    data-confirm-purge
-                    disabled={trash.purging.includes(item.id)}
-                    onclick={() => void opening.purge(trash, item.id)}
-                  >
-                    {m.shell_trash_purge_confirm()}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    class="roomy:min-h-touch"
-                    onclick={() => {
-                      opening.confirmPurgeId = undefined;
-                    }}
-                  >
-                    {m.shared_cancel()}
-                  </Button>
-                {:else}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    class="roomy:min-h-touch"
-                    aria-label={m.shell_trash_restore_named({ title: name })}
-                    data-restore
-                    disabled={trash.restoring.includes(item.id) || trash.purging.includes(item.id)}
-                    onclick={() => void restore(trash, item.id)}
-                  >
-                    <RotateCcwIcon aria-hidden="true" />
-                    {m.shell_trash_restore()}
-                  </Button>
-                  {#if trash.canPurge}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      class="roomy:min-h-touch"
-                      aria-label={m.shell_trash_purge_named({ title: name })}
-                      data-purge
-                      disabled={trash.purging.includes(item.id)}
-                      onclick={() => {
-                        opening.confirmPurgeId = item.id;
-                      }}
-                    >
-                      <Trash2Icon class="size-4" aria-hidden="true" />
-                    </Button>
-                  {/if}
-                {/if}
+                <TrashRowActions
+                  {trash}
+                  id={item.id}
+                  {name}
+                  canPurge={trash.canPurge}
+                  bind:confirming={opening.confirmPurgeId}
+                  onRestore={() => void restore(trash, item.id)}
+                />
               </li>
             {/each}
           </ul>
@@ -419,22 +236,7 @@
           </p>
         {/if}
 
-        {#if trash.status === 'loading'}
-          <p class="py-2 text-center text-muted-foreground" role="status">{m.app_loading()}</p>
-        {:else if trash.status === 'failed'}
-          <div class="grid justify-items-center gap-2 py-4 text-center">
-            <p role="alert">{m.shell_trash_failed()}</p>
-            <Button variant="outline" class="roomy:min-h-touch" onclick={() => void trash.retry()}>
-              {m.app_retry()}
-            </Button>
-          </div>
-        {:else if trash.hasMore}
-          <div class="flex justify-center py-2">
-            <Button variant="ghost" class="roomy:min-h-touch" onclick={() => void trash.more()}>
-              {m.shell_trash_more()}
-            </Button>
-          </div>
-        {/if}
+        <TrashListEnd {trash} />
       </div>
     {/if}
 
