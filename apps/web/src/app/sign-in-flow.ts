@@ -4,6 +4,7 @@
  * are created idempotently on the server (`workspaces.welcomed_at`).
  */
 import { BackendError, type Account, type AccountSettings } from '$lib/state/backend.ts';
+import { signingInHere } from '$lib/state/view-looks.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { restorableWorkspace } from './address.svelte.ts';
@@ -61,6 +62,7 @@ async function afterSignIn(ctx: SignInFlowContext, email: string | undefined): P
   const isNew =
     email !== undefined &&
     email.trim().toLowerCase() === ctx.registered?.email.trim().toLowerCase();
+  signingInHere();
   await workspace?.load(
     workspaceIdOf(router.route),
     isNew ? undefined : (settings) => ctx.followsLanguage(settings),

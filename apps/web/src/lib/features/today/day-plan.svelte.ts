@@ -28,7 +28,7 @@ import {
   removeBlock,
   type TimeBlock,
 } from '$lib/logic/today-time-blocks.ts';
-import { VIEW_READER } from '$lib/state/view-looks.ts';
+import { VIEW_READER, wasSignedInHere } from '$lib/state/view-looks.ts';
 
 const PREFIX = 'fvoci:day-plan:';
 /** Days a plan is kept past its own: a reader who flies west is on the day before again. */
@@ -43,8 +43,13 @@ const TRIES = 5;
 const HANDED_ON_MS = 200;
 /** How long a tab that hangs in its turn is waited for. */
 const TURN_WAIT_MS = 5000;
-/** And how long once it has hung: as long as a tab that does not hang may hold the turn after it. */
+/**
+ * And how long once it has hung, while it has the turn still: as long as a tab that does not hang
+ * may hold the one after it, for where the browser does not tell the two apart.
+ */
 const HUNG_WAIT_MS = 2 * HANDED_ON_MS;
+/** Stands for the tab that has a turn where the browser does not say which one that is. */
+const SOME_TAB = '';
 
 export interface PlanPlace {
   readonly userId: string;
@@ -79,9 +84,9 @@ export const putIn =
 const turns = new Map<string, Promise<PlanChange>>();
 /** Makes the turn this page has at a plan go on for longer. */
 const lasting = new Map<string, () => void>();
-/** The plans whose turn did not come in time: until one comes again, it is waited for but shortly. */
-const hung = new Set<string>();
-/** Whom this page has seen the browser signed in as. */
+/** Of each plan, the tab that hangs in its turn at it (`holderOf`). */
+const hung = new Map<string, string>();
+/** Whom a plan of this page has seen the browser signed in as. */
 const readers = new Set<string>();
 /** The plans that follow what is kept: the browser tells a page of every write but its own. */
 const following = new Set<DayPlan>();
@@ -90,13 +95,15 @@ const following = new Set<DayPlan>();
 /**
  * Whether the browser is signed in as `userId`: not once they have signed out, in this tab or
  * another, nor while someone else is signed in. What they had kept is gone by then
- * (`forgetTodayKept`), and nothing is to bring any of it back. Where the browser could not note
- * who is signed in, there is nobody to tell it by.
+ * (`forgetTodayKept`), and nothing is to bring any of it back: not in a page either that opens its
+ * first plan after that. Where the browser could not note who is signed in, there is nobody to
+ * tell it by.
  */
 function isSignedIn(userId: string): boolean {
   const reader = readStored(VIEW_READER);
   if (reader === userId) readers.add(userId);
-  return reader === userId || (reader === null && !readers.has(userId));
+  if (reader !== null) return reader === userId;
+  return !readers.has(userId) && !wasSignedInHere(userId);
 }
 
 /** Ends `HANDED_ON_MS` after the last change kept in this turn. */
@@ -113,11 +120,34 @@ async function handOn(key: string): Promise<void> {
   lasting.delete(key);
 }
 
+/** The tab whose turn it is at the plan at `key`: none for undefined. */
+async function holderOf(key: string): Promise<string | undefined> {
+  const { locks } = navigator as { readonly locks: Partial<LockManager> };
+  if (typeof locks.query !== 'function') return SOME_TAB;
+  try {
+    const { held } = await locks.query();
+    const lock = held?.find(({ name }) => name === key);
+    return lock && (lock.clientId ?? SOME_TAB);
+  } catch {
+    return SOME_TAB;
+  }
+}
+
+/** Notes that `holder` hangs in its turn at the plan at `key`, until that turn has ended. */
+function noteHung(key: string, holder: string): void {
+  hung.set(key, holder);
+  const forget = (): void => void hung.delete(key);
+  // A turn of no work, next in line, tells when: the browser names the tab and not its turn, and a
+  // tab that has gone on is to be waited for in full again.
+  navigator.locks.request(key, {}, forget).catch(forget);
+}
+
 /**
  * Runs `work` in the turn this page has at the plan at `key`, or else in its next one. In no turn
  * where the browser has no locks (it has them over HTTPS alone), refuses them, or has given this
- * one to a tab that hangs: that one is waited for once, and but shortly by each change after it. A
- * moment even then: the turn may be another tab's by now, whose write is not to be seen here yet.
+ * one to a tab that hangs: that one is waited for once, and but shortly by each change after it.
+ * Any other tab is waited for as at first, from when its turn began and however often it changes
+ * the plan in it: what it has just written may not be seen here yet.
  */
 async function amongTabs(key: string, work: () => PlanChange): Promise<PlanChange> {
   const { locks } = navigator as { readonly locks?: Partial<LockManager> };
@@ -137,22 +167,40 @@ async function amongTabs(key: string, work: () => PlanChange): Promise<PlanChang
       return made;
     };
     const waiting = new AbortController();
-    const limit = setTimeout(
-      () => {
-        hung.add(key);
-        waiting.abort();
-      },
-      hung.has(key) ? HUNG_WAIT_MS : TURN_WAIT_MS,
-    );
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const waitFor = (holder: Promise<string | undefined>): void => {
+      limit = setTimeout(() => void giveUp(holder), TURN_WAIT_MS);
+    };
+    const giveUp = async (holder: Promise<string | undefined>): Promise<void> => {
+      const now = holderOf(key);
+      const [had, has] = await Promise.all([holder, now]);
+      if (isBegun) return;
+      if (has !== undefined && had !== has) {
+        waitFor(now);
+        return;
+      }
+      waiting.abort();
+      if (has !== undefined) noteHung(key, has);
+    };
+    waitFor(holderOf(key));
+    const look = async (): Promise<void> => {
+      const has = await holderOf(key);
+      if (has !== undefined && has === hung.get(key)) waiting.abort();
+    };
+    // Looked for then and not now: by then the turn may have gone on to another tab.
+    const early = hung.has(key) ? setTimeout(() => void look(), HUNG_WAIT_MS) : undefined;
+    const stopWaiting = (): void => {
+      clearTimeout(limit);
+      clearTimeout(early);
+    };
     navigator.locks
       .request(key, { signal: waiting.signal }, async () => {
-        clearTimeout(limit);
-        hung.delete(key);
+        stopWaiting();
         if ((await begin()) === 'kept') await handOn(key);
       })
       .catch(() => {
         // No lock was given. Where `work` was begun it threw, and who asked for it is told.
-        clearTimeout(limit);
+        stopWaiting();
         if (!isBegun) void begin();
       });
   });

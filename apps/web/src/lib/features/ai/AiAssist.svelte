@@ -17,13 +17,9 @@
   picked of the body or of the whole of it, and gone over in a dialog of their own.
 -->
 <script lang="ts">
-  import CopyIcon from '@lucide/svelte/icons/copy';
-  import ListPlusIcon from '@lucide/svelte/icons/list-plus';
   import SparklesIcon from '@lucide/svelte/icons/sparkles';
-  import SquareIcon from '@lucide/svelte/icons/square';
   import { onDestroy, tick } from 'svelte';
 
-  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
     AI_MAX_PROMPT_CHARS,
@@ -39,8 +35,9 @@
   import { Switch } from '$lib/ui/switch/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
-  import { actionItemsDialogChunk, flashcardDraftsDialogChunk } from './ai-chunks.ts';
   import { assistProblem } from './ai-problem.ts';
+  import AiAssistAnswer from './AiAssistAnswer.svelte';
+  import AiAssistDrafts from './AiAssistDrafts.svelte';
   import type { AiDraftAsk, AiDraftPlaces } from './draft-rows.svelte.ts';
   import { normalizeQuizMarkdown } from './quiz-markdown.ts';
 
@@ -111,12 +108,8 @@
       }
       checkingFailed = state === 'failed';
       view.state = state;
-      if (state === 'available' && openAfterRetry) {
-        openAfterRetry = false;
-        view.open = true;
-      } else {
-        openAfterRetry = false;
-      }
+      if (state === 'available' && openAfterRetry) view.open = true;
+      openAfterRetry = false;
     });
   }
 
@@ -392,83 +385,28 @@
           {m.ai_drafts_whole()}
         </Button>
       {/if}
-      {#if asking !== undefined || text !== ''}
-        <div
-          class="max-h-64 overflow-y-auto rounded-md border bg-muted/40 px-3 py-2 text-sm whitespace-pre-wrap"
-          aria-live="polite"
-          aria-busy={asking !== undefined}
-          data-testid="ai-assist-result"
-        >
-          {text === '' ? m.ai_assist_working() : text}
-        </div>
-      {/if}
-      {#if asking}
-        <Button variant="outline" size="sm" class="self-start roomy:min-h-touch" onclick={stop}>
-          <SquareIcon class="size-3 fill-current" aria-hidden="true" />
-          {m.ai_assist_stop()}
-        </Button>
-      {:else if suggestion}
-        <div class="flex flex-wrap items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            class="roomy:min-h-touch"
-            data-testid="ai-assist-copy"
-            onclick={() => void copy()}
-          >
-            <CopyIcon class="size-3.5" aria-hidden="true" />
-            {m.ai_assist_copy()}
-          </Button>
-          {#if insertable}
-            <Button
-              variant="outline"
-              size="sm"
-              class="roomy:min-h-touch"
-              data-testid="ai-assist-insert"
-              onclick={() => void put()}
-            >
-              <ListPlusIcon class="size-3.5" aria-hidden="true" />
-              {m.ai_assist_insert()}
-            </Button>
-          {/if}
-          {#if suggestion.model}
-            <span class="text-xs text-muted-foreground">
-              {m.ai_assist_model({ model: suggestion.model })}
-            </span>
-          {/if}
-        </div>
-        {#if suggestion.truncated}
-          <p class="text-xs text-muted-foreground" data-testid="ai-assist-truncated">
-            {m.ai_assist_truncated()}
-            {#if cutRewrite && canEdit}{m.ai_assist_truncated_rewrite()}{/if}
-          </p>
-        {/if}
-      {/if}
-      {#if problem}
-        <p class="text-sm text-destructive" role="alert" data-testid="ai-assist-problem">
-          {problem}
-        </p>
-      {:else if notice}
-        <p class="text-sm text-muted-foreground" role="status">{notice}</p>
-      {/if}
+      <AiAssistAnswer
+        asking={asking !== undefined}
+        {text}
+        {suggestion}
+        cutRewrite={cutRewrite && canEdit}
+        {problem}
+        {notice}
+        onStop={stop}
+        onCopy={() => void copy()}
+        onInsert={insertable ? () => void put() : undefined}
+      />
     </Popover.Content>
   </Popover.Root>
   {#if drafts && drafted}
-    {@const props = { assistant, workspaceId, ask: drafted.ask, places: drafts }}
     {#key drafted}
-      {#if drafted.of === 'actions'}
-        <LazyDialog chunk={actionItemsDialogChunk} bind:open={draftsOpen}>
-          {#snippet children(ActionItemsDialog)}
-            <ActionItemsDialog bind:open={draftsOpen} {...props} />
-          {/snippet}
-        </LazyDialog>
-      {:else}
-        <LazyDialog chunk={flashcardDraftsDialogChunk} bind:open={draftsOpen}>
-          {#snippet children(FlashcardDraftsDialog)}
-            <FlashcardDraftsDialog bind:open={draftsOpen} {...props} />
-          {/snippet}
-        </LazyDialog>
-      {/if}
+      <AiAssistDrafts
+        bind:open={draftsOpen}
+        {assistant}
+        {workspaceId}
+        {...drafted}
+        places={drafts}
+      />
     {/key}
   {/if}
 {:else if availability.state === 'failed' || availability.state === 'retrying'}

@@ -15,11 +15,13 @@
     title: string;
     done: boolean;
     planned: boolean;
+    /** Waiting for its turn at the plan, and not disabled: that would drop the focus. */
+    planning: boolean;
     onPlan: () => void;
     onFocus: () => void;
   }
 
-  let { title, done, planned, onPlan, onFocus }: Props = $props();
+  let { title, done, planned, planning, onPlan, onFocus }: Props = $props();
 </script>
 
 <div class="loop">
@@ -27,8 +29,9 @@
     <Button
       variant="outline"
       size="sm"
-      class="roomy:min-h-touch"
-      aria-disabled={planned ? 'true' : undefined}
+      class={['roomy:min-h-touch', !planned && 'aria-disabled:opacity-50']}
+      aria-busy={planning}
+      aria-disabled={planned || planning ? 'true' : undefined}
       data-testid="routine-plan"
       onclick={() => {
         if (!planned) onPlan();

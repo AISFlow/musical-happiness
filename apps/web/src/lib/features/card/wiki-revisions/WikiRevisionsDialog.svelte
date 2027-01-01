@@ -5,21 +5,18 @@
 
   import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
   import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
-  import SaveIcon from '@lucide/svelte/icons/save';
   import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
   import XIcon from '@lucide/svelte/icons/x';
 
-  import Avatar from '$lib/components/avatar/Avatar.svelte';
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
-  import { KEPT_SAID } from '../body-notes.ts';
   import { bodyReferences } from '../body-references.ts';
   import type { VersionsReading } from '../body-versions.svelte.ts';
   import VersionCompare from '../VersionCompare.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { isSaveKey, shortcutKeys, shortcutLabel } from '$lib/keys.ts';
+  import { isSaveKey } from '$lib/keys.ts';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
-  import { displayDateTime, relativeTime } from '$lib/logic/format.ts';
+  import { displayDateTime } from '$lib/logic/format.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import type { BodyVersion, BodyVersionCause } from '$lib/state/body-versions.ts';
   import type { WikiRevisions, WikiRevisionSeal } from '$lib/state/wiki-revisions-types.ts';
@@ -28,6 +25,7 @@
 
   import RevisionSealPanel from './RevisionSealPanel.svelte';
   import WikiLineDiff from './WikiLineDiff.svelte';
+  import WikiRevisionsList from './WikiRevisionsList.svelte';
 
   type SealChangeInfo = { isNew: boolean; knownTotal?: number | undefined };
 
@@ -236,130 +234,19 @@
 
     {#if reading}
       <div class="flex min-h-0 flex-1">
-        <div
-          class={[
-            'min-h-0 w-full overflow-y-auto overscroll-contain sm:w-72 sm:shrink-0 sm:border-e',
-            chosen && 'max-sm:hidden',
-          ]}
-        >
-          {#if container.canEdit}
-            <div class="grid justify-items-start gap-1.5 border-b p-3">
-              <Button
-                variant="outline"
-                size="sm"
-                class="roomy:min-h-touch"
-                aria-keyshortcuts={shortcutKeys('S')}
-                data-testid="body-versions-keep"
-                onclick={() => void reading.keep()}
-              >
-                <SaveIcon aria-hidden="true" />
-                {m.card_version_keep_now()}
-                <kbd class="font-sans text-xs text-muted-foreground">{shortcutLabel('S')}</kbd>
-              </Button>
-              <p
-                class="text-xs text-muted-foreground"
-                role="status"
-                data-testid="body-versions-kept"
-              >
-                {reading.kept ? KEPT_SAID[reading.kept]() : ''}
-              </p>
-            </div>
-          {/if}
-          {#if sealsLoad?.status === 'failed'}
-            <div class="grid justify-items-start gap-1.5 border-b p-3">
-              <p class="text-xs text-destructive" role="alert" data-testid="wiki-seals-failed">
-                {m.wiki_rev_seals_failed()}
-              </p>
-              <Button variant="outline" class="roomy:min-h-touch" onclick={readSealsAgain}>
-                {m.app_retry()}
-              </Button>
-            </div>
-          {/if}
-          {#if reading.status === 'loading'}
-            <p class="p-4 text-muted-foreground" role="status">{m.app_loading()}</p>
-          {:else if reading.status === 'failed'}
-            <div class="grid justify-items-start gap-2 p-4">
-              <p role="alert">{m.card_versions_failed()}</p>
-              <Button variant="outline" class="roomy:min-h-touch" onclick={() => reading.read()}>
-                {m.app_retry()}
-              </Button>
-            </div>
-          {:else if reading.versions.length === 0}
-            <p class="p-4 text-muted-foreground" data-testid="body-versions-empty">
-              {m.card_versions_empty()}
-            </p>
-          {:else}
-            <ol class="grid p-1.5" data-testid="body-versions-list">
-              {#each reading.versions as version (version.version)}
-                {@const when = whenKept(version)}
-                {@const seal = sealsByVersion[version.version]}
-                <li>
-                  <button
-                    type="button"
-                    class="grid w-full gap-1 rounded-md px-2.5 py-2 text-start outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-[current=true]:bg-muted roomy:min-h-touch"
-                    aria-current={chosen?.version === version.version}
-                    disabled={reading.restoring}
-                    data-version={version.version}
-                    onclick={(event) => read(event, version)}
-                  >
-                    <span class="flex flex-wrap items-center gap-1.5">
-                      <time class="font-medium" datetime={new Date(version.keptAt).toISOString()}>
-                        {relativeTime(version.keptAt, workspace.locale)}
-                      </time>
-                      {#if version.isCurrent}
-                        <span
-                          class="rounded-sm bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary"
-                          data-testid="body-version-current"
-                        >
-                          {m.card_version_current()}
-                        </span>
-                      {/if}
-                      {#if seal}
-                        <span
-                          class="inline-flex items-center gap-0.5 rounded-sm bg-accent px-1.5 py-0.5 text-xs font-medium text-accent-foreground"
-                          data-testid="wiki-version-sealed-badge"
-                        >
-                          <ShieldCheckIcon class="size-3" aria-hidden="true" />
-                          {m.wiki_rev_badge_sealed()}
-                        </span>
-                        {#if seal.signOffs.length > 0}
-                          <span
-                            class="rounded-sm bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary"
-                            data-testid="wiki-version-signed-badge"
-                          >
-                            {m.wiki_rev_badge_signed({ count: seal.signOffs.length })}
-                          </span>
-                        {/if}
-                      {/if}
-                    </span>
-                    <span class="text-xs text-muted-foreground">
-                      v{version.version} · {when} ·
-                      <span data-testid="body-version-cause">{causeOf(version)}</span>
-                    </span>
-                    {#if version.editors.length > 0}
-                      <span class="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                        <span class="flex shrink-0">
-                          {#each version.editors.slice(0, 3) as userId, index (userId)}
-                            <Avatar
-                              name={resolveUser(userId)}
-                              colorKey={userId}
-                              locale={workspace.locale}
-                              decorative
-                              class={['size-5 ring-2 ring-popover', index > 0 && '-ms-1']}
-                            />
-                          {/each}
-                        </span>
-                        <span class="truncate" data-testid="body-version-editors">
-                          {whoWrote(version)}
-                        </span>
-                      </span>
-                    {/if}
-                  </button>
-                </li>
-              {/each}
-            </ol>
-          {/if}
-        </div>
+        <WikiRevisionsList
+          {reading}
+          canEdit={container.canEdit}
+          seals={sealsByVersion}
+          sealsFailed={sealsLoad?.status === 'failed'}
+          onReadSeals={readSealsAgain}
+          locale={workspace.locale}
+          {whenKept}
+          {causeOf}
+          {whoWrote}
+          {resolveUser}
+          onRead={(event: MouseEvent, version: BodyVersion) => void read(event, version)}
+        />
 
         <section
           class={['min-h-0 min-w-0 flex-1 flex-col', chosen ? 'flex' : 'hidden sm:flex']}
