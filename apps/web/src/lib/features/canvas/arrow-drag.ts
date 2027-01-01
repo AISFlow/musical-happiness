@@ -36,18 +36,20 @@ export class ArrowDrag {
     this.#forget();
     if (!(target instanceof Element && target.closest('.svelte-flow__handle'))) return;
     this.#by = pointerId;
-    // Heard here, after the canvas: it may be gone by then, and tell nothing.
-    for (const end of ENDS) window.addEventListener(end, this.#over);
+    // Heard here, the canvas may be gone by then and tell nothing; and heard first: with Shift
+    // the press began a rectangle too, which ends a cancelled one with a `pointerup` of its own.
+    for (const end of ENDS) window.addEventListener(end, this.#over, { capture: true });
   }
 
   /** A press that began no arrow is told of nowhere else: once over, none of it can be cancelled. */
-  readonly #over = ({ pointerId }: PointerEvent): void => {
-    if (pointerId === this.#by) this.#forget();
+  readonly #over = (event: PointerEvent): void => {
+    if (event.type === 'pointercancel') this.cancel(event);
+    else if (event.pointerId === this.#by) this.#forget();
   };
 
   #forget(): void {
     this.#by = undefined;
-    for (const end of ENDS) window.removeEventListener(end, this.#over);
+    for (const end of ENDS) window.removeEventListener(end, this.#over, { capture: true });
   }
 
   readonly #clicked = (): void => {

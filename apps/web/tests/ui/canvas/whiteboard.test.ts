@@ -217,9 +217,9 @@ async function drag(from: keyof typeof PLACES, to?: keyof typeof PLACES) {
 const tell = (type: string, pointerId: number) =>
   fireEvent(window, new PointerEvent(type, { pointerId }));
 const cancel = (pointerId: number) => tell('pointercancel', pointerId);
-const pressOn = (target: EventTarget) =>
+const pressOn = (target: EventTarget, how: PointerEventInit = {}) =>
   target.dispatchEvent(
-    new PointerEvent('pointerdown', { pointerId: 1, isPrimary: true, bubbles: true }),
+    new PointerEvent('pointerdown', { pointerId: 1, isPrimary: true, bubbles: true, ...how }),
   );
 
 /** Notes at `PLACES`. */
@@ -280,6 +280,57 @@ it('ends no arrow when a pointer that only clicked a handle is cancelled later',
 });
 
 it.each([
+  ['led to another handle', true],
+  ['not moved yet', false],
+])(
+  'leaves nothing of a finger on a handle with Shift, %s, the system took over',
+  async (_, led) => {
+    const { stored } = await openCanvas({ canvasItems: notesInARow() });
+    const [pane = document.body] = all('.svelte-flow__pane');
+    const from = handle('a', 'right') as Element;
+    // Svelte Flow's rectangle holds the finger, which is down for it.
+    from.setPointerCapture = () => undefined;
+    document.elementFromPoint = () => pane;
+    const ended = vi.fn();
+    document.addEventListener('touchend', ended);
+    onTestFinished(() => {
+      document.removeEventListener('touchend', ended);
+    });
+    // Once over, a rectangle leaves a frame of the same class around what it selected.
+    const rectangles = () =>
+      all('.svelte-flow__selection').filter(
+        (one) => !one.closest('.svelte-flow__selection-wrapper'),
+      );
+    const drawn = () => [all('.svelte-flow__connection').length, rectangles().length];
+    const at = (clientX: number) => ({ clientX, clientY: Y });
+    const touch = (clientX: number) => ({ touches: [at(clientX)], changedTouches: [at(clientX)] });
+    const finger = { pointerId: 1, isPrimary: true, pointerType: 'touch', bubbles: true };
+
+    // Svelte Flow begins both with it: a rectangle, as Shift is held, and an arrow.
+    await fireEvent.keyDown(document.body, { key: 'Shift', shiftKey: true });
+    pressOn(from, { ...finger, ...at(PLACES.a + 200), shiftKey: true });
+    await fireEvent.touchStart(from, touch(PLACES.a + 200));
+    if (led) {
+      await fireEvent(pane, new PointerEvent('pointermove', { ...finger, ...at(PLACES.b) }));
+      await fireEvent.touchMove(from, touch(PLACES.b));
+    }
+    expect(drawn()).toEqual(led ? [1, 1] : [0, 0]);
+
+    await fireEvent(from, new PointerEvent('pointercancel', finger));
+    expect([...drawn(), ended.mock.calls.length]).toEqual([0, 0, 1]);
+    await fireEvent.keyUp(document.body, { key: 'Shift' });
+    // The next pointer goes over the plane and leaves it: neither goes on with it.
+    const next = { pointerId: 2, isPrimary: true, bubbles: true };
+    await fireEvent(pane, new PointerEvent('pointermove', { ...next, ...at(PLACES.c) }));
+    await fireEvent.mouseMove(document, at(PLACES.c));
+    expect(drawn()).toEqual([0, 0]);
+    document.elementFromPoint = () => handle('c', 'left') as Element;
+    await fireEvent.mouseUp(document, at(PLACES.c));
+    expect([(await stored()).edges, ended.mock.calls.length]).toEqual([{}, 1]);
+  },
+);
+
+it.each([
   ['is lifted', () => tell('pointerup', 1)],
   ['is cancelled', () => cancel(1)],
   [
@@ -292,22 +343,19 @@ it.each([
   ['presses elsewhere', () => pressOn(screen.getByTestId('canvas-surface'))],
 ] as const)('hears no more of a pressed handle once its pointer %s', async (_, end) => {
   await openCanvas({ canvasItems: notesInARow() });
-  const heard = new Set<unknown>();
   const add = vi.spyOn(window, 'addEventListener');
   const remove = vi.spyOn(window, 'removeEventListener');
   onTestFinished(() => {
     add.mockRestore();
     remove.mockRestore();
   });
-  pressOn(handle('a', 'right'));
-  for (const [type, listener] of add.mock.calls) {
-    if (type === 'pointerup' || type === 'pointercancel') heard.add(listener);
-  }
-  expect(heard.size).toBe(1);
+  pressOn(handle('a', 'right'), { shiftKey: true });
+  const heard = add.mock.calls.filter(([type]) => /^pointer(up|cancel)$/.test(type));
+  expect(heard).toHaveLength(2);
   remove.mockClear();
   await end();
-  const dropped = remove.mock.calls.filter(([, listener]) => heard.has(listener));
-  expect(new Set(dropped.map(([type]) => type))).toEqual(new Set(['pointerup', 'pointercancel']));
+  // With what each was added with: one heard first and one heard last are two listeners.
+  expect(remove.mock.calls).toEqual(expect.arrayContaining(heard));
 });
 
 it.each([
