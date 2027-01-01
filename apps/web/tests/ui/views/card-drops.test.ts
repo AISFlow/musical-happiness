@@ -1,20 +1,28 @@
 /**
  * Cards dropped on a board while an earlier drop waits for the store to answer
- * (kanban/card-drops.svelte.ts): its columns keep what every drop did until the last is answered.
+ * (kanban/card-drops.svelte.ts): its columns keep what every drop did until the last is
+ * answered, and none is done twice where the store shows it before it has the answer.
  */
 import { describe, expect, it, vi } from 'vitest';
 
 import { CardDrops } from '$lib/features/views/kanban/card-drops.svelte.ts';
 import { cardLists } from '$lib/features/views/kanban/kanban.ts';
 import type { BoardGroup } from '$lib/logic/group.ts';
+import { orderBetween } from '$lib/logic/page-order.ts';
 import type { BoardView, Card } from '$lib/logic/wire.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 
-const cardById = new Map(['a', 'b', 'c', 'd'].map((id) => [id, { id } as Card]));
+import { openFirstBoard, setup, SMALL, STATUS } from '../../state/support.ts';
+
 const column = (id: string, cardIds: string): BoardGroup => ({
   option: { id, label: id, color: 'default' },
-  cards: Array.from(cardIds).flatMap((cardId) => cardById.get(cardId) ?? []),
+  cards: Array.from(cardIds, (cardId) => {
+    const fields = { order: cardId, properties: { [STATUS]: id } };
+    return { id: cardId, fields } as unknown as Card;
+  }),
 });
+const byId = (groups: readonly BoardGroup[]) =>
+  new Map(groups.flatMap(({ cards }) => cards.map((card) => [card.id, card] as const)));
 
 /** A board of two columns whose store is answered for by hand: the drops, in their turn. */
 function openBoard() {
@@ -23,19 +31,27 @@ function openBoard() {
     () => new Promise<void>((resolve, reject) => answers.push({ resolve, reject })),
   );
   let groups = [column('todo', 'ab'), column('done', 'c')];
+  const board = {
+    dropCards,
+    groupingOf: () => ({ id: STATUS }),
+    card: (id: string) => byId(groups).get(id),
+    get cards() {
+      return [...byId(groups).values()];
+    },
+  };
   const drops: CardDrops = new CardDrops(() => ({
-    board: { dropCards } as unknown as BoardStore,
+    board: board as unknown as BoardStore,
     view: { id: 'v1' } as BoardView,
     selection: { has: () => false, clear: vi.fn() } as never,
     order: ['a', 'b', 'c', 'd'],
-    lists: cardLists(drops.shown(groups, cardById)),
+    lists: cardLists(drops.shown(groups, byId(groups))),
   }));
   /** The cards of the columns the store has now. */
   const has = (todo: string, done: string) => {
     groups = [column('todo', todo), column('done', done)];
   };
   const shown = () =>
-    drops.shown(groups, cardById).map(({ cards }) => cards.map(({ id }) => id).join(''));
+    drops.shown(groups, byId(groups)).map(({ cards }) => cards.map(({ id }) => id).join(''));
   /** `a` below `c`, and then `b` above it. */
   const dropBoth = () => {
     const under = [drops.drop(['a'], 'done', 1, true), drops.drop(['b'], 'done', 0, true)];
@@ -70,7 +86,7 @@ describe('cards dropped while an earlier drop waits', () => {
       answers[last]?.resolve();
       await under[last];
       expect(drops.settling).toBe(false);
-      expect(drops.shown(groups(), cardById)).toBe(groups());
+      expect(drops.shown(groups(), byId(groups()))).toBe(groups());
     },
   );
 
@@ -101,12 +117,210 @@ describe('cards dropped while an earlier drop waits', () => {
     has('a', 'd');
     expect(shown()).toEqual(['', 'ad']);
     const later = column('later', 'b');
-    const [, , untouched] = drops.shown([...groups(), later], cardById);
+    const [, , untouched] = drops.shown([...groups(), later], byId(groups()));
     expect(untouched).toBe(later);
     // Deleted meanwhile: in no column.
     has('', 'd');
-    expect(shown()).toEqual(['', 'd']);
+    expect(drops.shown(groups(), byId(groups()))).toBe(groups());
     answers[0]?.resolve();
     await under;
+  });
+});
+
+/**
+ * A board of the store itself, `a` in "To do" and the others of `orders` below one another in
+ * "Done". The backend does the moves in their turn, all but the one it refuses, no sooner than
+ * one of them is answered.
+ */
+async function openStore(orders = 'VWX', refused?: number) {
+  const cards = Array.from('abcd'.slice(0, orders.length), (id, at) => {
+    const properties = { [STATUS]: id === 'a' ? 'todo' : 'done' };
+    const fields = { icon: '', isTemplate: false, order: orders.charAt(at), properties };
+    return { id, title: id, body: null, fields };
+  });
+  const { backend, board } = await openFirstBoard(setup([{ ...SMALL, cards }]));
+  const [view] = board.views;
+  if (!view) throw new Error('the board has no view');
+  const move = backend.moveViewCards.bind(backend);
+  const turns: (() => ReturnType<typeof move>)[] = [];
+  const answers: (() => void)[] = [];
+  backend.moveViewCards = (...asked) => {
+    const no = turns.length;
+    let done: ReturnType<typeof move> | undefined;
+    turns.push(
+      () => (done ??= no === refused ? Promise.reject(new Error('refused')) : move(...asked)),
+    );
+    return new Promise((resolve, reject) =>
+      answers.push(() => {
+        for (const turn of turns.slice(0, no)) void turn();
+        turns[no]?.().then(resolve, reject);
+      }),
+    );
+  };
+  const stored = () => board.groupsOf(view, board.cardsOf(view), () => '').visible;
+  const groups = () => drops.shown(stored(), byId(stored()));
+  const drops: CardDrops = new CardDrops(() => ({
+    ...{ board, view, order: board.cardsOf(view).map(({ id }) => id), lists: cardLists(groups()) },
+    selection: { has: () => false } as never,
+  }));
+  const under: Promise<void>[] = [];
+  /** The cards of "To do", "Doing" and "Done" by title, and a dot while a drop waits. */
+  const shown = () => {
+    const columns = groups().slice(0, 3);
+    const titles = columns.map(({ cards: all }) => all.map(({ title }) => title).join(''));
+    return `${titles.join('|')}${drops.settling ? '.' : ''}`;
+  };
+  const cardOf = (title: string) => {
+    const card = board.cards.find((one) => one.title === title);
+    if (!card) throw new Error(`the board has no card ${title}`);
+    return card;
+  };
+  /** `ab done 1`: these cards go to a column, to a place among its cards or to theirs by order. */
+  const drop = (asked: string) => {
+    const [titles = '', to = '', at] = asked.split(' ');
+    const ids = Array.from(titles, (title) => cardOf(title).id);
+    under.push(drops.drop(ids, to, at === undefined ? undefined : Number(at), true));
+    return shown();
+  };
+  return {
+    board,
+    cardOf,
+    /** Another's new card `x` comes in right above the one of that title. */
+    comeIn: (title: string) => {
+      const { fields, ...below } = cardOf(title);
+      const column = stored().find(({ cards: all }) => all.some(({ id }) => id === below.id));
+      const at = column?.cards.findIndex(({ id }) => id === below.id) ?? 0;
+      const order = orderBetween(column?.cards[at - 1]?.fields.order, fields.order);
+      board.receiveCard({ ...below, id: 'x', title: 'x', fields: { ...fields, order } });
+      return shown();
+    },
+    drop,
+    /** As a card that repeats is, which waits for what is being written of it, until it may go. */
+    dropLate: (asked: string) => {
+      const dropCards = board.dropCards.bind(board);
+      let ready = (): void => undefined;
+      const waited = new Promise<void>((resolve) => (ready = resolve));
+      board.dropCards = (late) => waited.then(() => dropCards(late));
+      const now = drop(asked);
+      board.dropCards = dropCards;
+      return { now, go: () => (ready(), waited.then(shown)) };
+    },
+    answer: async (...all: number[]) => {
+      for (const no of all) answers[no]?.();
+      await Promise.all(under.filter((_, no) => all.includes(no)));
+      return shown();
+    },
+    shown,
+  };
+}
+
+describe('a drop the store shows before it has the answer', () => {
+  it.each<[name: string, orders: string, steps: string, refused?: string]>([
+    ['the card above it was moved on', 'VWX', 'a done 1 > ||bac, b done 2 > ||acb'],
+    ['that was within its column', 'VWX', 'b done 1 > a||cb, c done 1 > a||bc'],
+    ['it had its place by order', 'VWX', 'c todo > ac||b, a todo 1 > ca||b'],
+    ['it went back', 'VWX', 'a done > ||abc, a todo > a||bc'],
+    ['it went back, below another', 'VWX', 'a done 0 > ||abc, a todo 0 > a||bc, c todo 0 > ca||b'],
+    ['it went back first', 'VWXY', 'c done 0 > a||cbd, c done 1 > a||bcd, b done 2 > a||cdb'],
+    ['it went on first', 'VWX', 'a doing > |a|bc, a done 1 > ||bac, b done 2 > ||acb'],
+    [
+      'it was dropped with another, and a third above them',
+      'VWX',
+      'ab done 0 > ||abc, c done 0 > ||cab',
+    ],
+    ['it was there, dropped with another', 'ZWXY', 'ca done 1 > ||bcad, b done 3 > ||cadb'],
+    [
+      'it is given the number of the one above it',
+      'VWXX',
+      'd doing 0 > a|d|bc, c doing 1 > a|dc|b',
+    ],
+    ['the earlier is refused', 'VWX', 'a done 1 > ||bac, b done 2 > ||acb', 'a||cb'],
+    ['the one before its own is refused', 'VWX', 'a done > ||abc, a doing > |a|bc', '|a|bc'],
+    // `a` and `b` have one number: nothing fits between them, and all are given another.
+    ['one that numbered all anew is', 'WWX', 'c done 0 > a||cb, a doing > |a|cb', '|a|bc'],
+  ])('stays where it was dropped when %s', async (_, orders, steps, refused) => {
+    const dropped = steps.split(', ').map((step) => step.split(' > '));
+    const last = dropped.at(-1)?.[1] ?? '';
+    const card = dropped.at(-2)?.[0]?.charAt(0) ?? '';
+    const turns = [...dropped.keys()];
+    for (const turn of refused === undefined ? [turns, turns.toReversed()] : [turns]) {
+      const { answer, board, comeIn, drop } = await openStore(
+        orders,
+        refused === undefined ? undefined : 0,
+      );
+      for (const [asked = '', now] of dropped) expect(drop(asked)).toBe(`${now}.`);
+      const { cards } = board;
+      expect(comeIn(card)).toBe(`${last.replace(card, `x${card}`)}.`);
+      board.cards = cards;
+      for (const no of turn) {
+        expect(await answer(no)).toBe(`${refused ?? last}${no === turn.at(-1) ? '' : '.'}`);
+      }
+    }
+  });
+
+  it('goes back when it is refused itself, and it alone', async () => {
+    const { answer, drop } = await openStore('VWX', 1);
+    drop('a done 1');
+    expect(drop('b done 2')).toBe('||acb.');
+    expect(await answer(1)).toBe('||bac.');
+    expect(await answer(0)).toBe('||bac');
+    // Also where all were given other numbers by then, and the store reads them again.
+    const tied = await openStore('VVVV', 1);
+    tied.drop('b todo 1');
+    expect(tied.drop('a done 0')).toBe('b||acd.');
+    expect(await tied.answer(1)).toBe('ab||cd.');
+    expect(await tied.answer(0)).toBe('ab||cd');
+  });
+
+  it('stays where it was dropped when the whole board is given other numbers', async () => {
+    const { answer, cardOf, comeIn, drop, dropLate } = await openStore('VWXX');
+    expect(drop('a done 1')).toBe('||bacd.');
+    const number = cardOf('a').fields.order;
+    // Nothing fits between `c` and `d`, and `a` was dropped below the card that goes there.
+    expect(drop('b done 2')).toBe('||acbd.');
+    expect(cardOf('a').fields.order).not.toBe(number);
+    // Nor are the two done again for one after them that the store has yet to do.
+    expect(comeIn('a')).toBe('||xacbd.');
+    const { now, go } = dropLate('d todo');
+    expect(now).toBe('d||xacb.');
+    await go();
+    expect(await answer(2)).toBe('d||xacb.');
+    expect(await answer(1)).toBe('d||xacb.');
+    expect(await answer(0)).toBe('d||xacb');
+  });
+
+  it('is shown until the store does it, also when its whole column is given other numbers', async () => {
+    const { answer, drop, dropLate } = await openStore('VWXX');
+    const { now, go } = dropLate('b done 1');
+    expect(now).toBe('a||cbd.');
+    expect(drop('a done 1')).toBe('||cabd.');
+    expect(await go()).toBe('||cabd.');
+    // The store does `b` last, and so puts it right below `c`.
+    expect(await answer(0, 1)).toBe('||cbad');
+  });
+
+  it('is shown until the store does it, whatever number its card is given meanwhile', async () => {
+    const { answer, board, cardOf, drop, dropLate, shown } = await openStore('WWX');
+    expect(drop('a doing')).toBe('|a|bc.');
+    const { now, go } = dropLate('a done 1');
+    expect(now).toBe('||bac.');
+    expect(drop('c done 0')).toBe('||cba.');
+    const a = cardOf('a');
+    expect(a.fields.order).not.toBe('W');
+    // Another's write, which this board did not ask for.
+    board.receiveCard({ ...a, fields: { ...a.fields, order: `${a.fields.order}V` } });
+    expect(shown()).toBe('||cba.');
+    expect(await go()).toBe('||cba.');
+    expect(await answer(0, 1, 2)).toBe('||cba');
+  });
+
+  it('is shown until the store does it, also when its card gets its old number back', async () => {
+    const { answer, drop, dropLate } = await openStore('VXX', 0);
+    expect(drop('a done 1')).toBe('||bac.');
+    const { now, go } = dropLate('b done 2');
+    expect(now).toBe('||acb.');
+    expect(await answer(0)).toBe('a||cb.');
+    await go();
+    expect(await answer(1)).toBe('a||cb');
   });
 });

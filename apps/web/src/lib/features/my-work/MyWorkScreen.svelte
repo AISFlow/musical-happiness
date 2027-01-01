@@ -69,6 +69,7 @@
   const triage = new WorkTriage(workspace, store, view);
   onDestroy(() => {
     store.dispose();
+    gone = true;
     clearTimeout(silence);
   });
   nameWindow(() => [m.my_work_title()]);
@@ -127,8 +128,11 @@
 
   let said = $state('');
   let silence: ReturnType<typeof setTimeout> | undefined;
+  let gone = false;
 
+  /** Says `text` for a while; what was waited for past the end of the screen is said to nobody. */
   function say(text: string): void {
+    if (gone) return;
     said = text;
     clearTimeout(silence);
     silence = setTimeout(() => {
@@ -165,17 +169,19 @@
     await keepFocus(0);
   }
 
-  function planToday({ card }: WorkItem): void {
-    const planned = onPlanToday?.(card.id);
+  async function planToday({ card }: WorkItem): Promise<void> {
+    // Taken away first: the same words said again are heard again.
+    said = '';
+    const planned = await onPlanToday?.(card.id);
     const title = cardTitle(card.title);
-    if (!planned) {
-      say(m.today_plan_no_room({ title }));
-      return;
+    if (!planned) return;
+    if (planned === 'no-room') say(m.today_plan_no_room({ title }));
+    else if (planned === 'refused') say(m.today_plan_not_saved());
+    else {
+      const { hourCycle } = workspace.regional;
+      const time = displayTime(planned.at, { ...context, hourCycle });
+      say(m.my_work_plan_added({ title, time }));
     }
-    const { hourCycle } = workspace.regional;
-    const time = displayTime(planned.at, { ...context, hourCycle });
-    const added = m.my_work_plan_added({ title, time });
-    say(planned.kept ? added : `${added} ${m.today_plan_not_kept()}`);
   }
 
   async function focusCard(item: WorkItem): Promise<void> {
@@ -201,7 +207,7 @@
       change(item, claimPatch(item, view.reader.me));
     },
     get plan() {
-      return onPlanToday && planToday;
+      return onPlanToday && ((item: WorkItem) => void planToday(item));
     },
     get focus() {
       return onFocusCard && ((item: WorkItem) => void focusCard(item));

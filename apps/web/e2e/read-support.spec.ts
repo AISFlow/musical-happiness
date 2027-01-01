@@ -17,8 +17,15 @@ test('untilRead passes a style sheet turned off and one not to be had, and names
   const held = new Promise<void>((resolve) => {
     letGo = resolve;
   });
+  let reached = (): void => undefined;
+  const asked = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
   await page.route(`${SHEETS}**`, async (route) => {
-    if (route.request().url().endsWith('held.css')) await held;
+    if (route.request().url().endsWith('held.css')) {
+      reached();
+      await held;
+    }
     await route.abort();
   });
   const link = (name: string, more = ''): string =>
@@ -35,6 +42,9 @@ test('untilRead passes a style sheet turned off and one not to be had, and names
     await page.evaluate((markup) => {
       document.head.insertAdjacentHTML('beforeend', markup);
     }, link('held.css'));
+    // A request is told of as it is handed to its route, whoever listens then: the wait begun
+    // only now has not heard of this one, and has to find it by its link.
+    await asked;
     const waited = untilRead(page, () => Promise.resolve(), 500);
     await expect(waited).rejects.toThrow(/style sheets linked and not read[^]*held\.css/);
   } finally {

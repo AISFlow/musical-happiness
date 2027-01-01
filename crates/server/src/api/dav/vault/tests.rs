@@ -21,8 +21,7 @@ fn if_match_of_a_scratch_write_is_met_under_the_lock_by_the_tag_of_the_file() {
     let made = put("made".to_owned(), &ScratchPutGuard::default());
     let (created, mut etag) = made.expect("a file where none was");
     assert!(created, "nothing was there");
-    let fields = IF_MATCH_FIELDS.into_iter().chain([("\"stale\"", false)]);
-    for (field, names) in fields {
+    for (field, names) in IF_MATCH_FIELDS {
         let asked = if_match_headers(field, &format!("\"{etag}\""));
         let guard = ScratchPutGuard {
             if_match: parse_etag_match_spec(&asked, &IF_MATCH),

@@ -117,6 +117,32 @@ fn json_ids(
         .collect()
 }
 
+/// A server, its first member with the password confirmed, and the identifiers of that
+/// member and of another: those whose export slots a run holds, or gives back.
+async fn two_members() -> (TestServer, Client, String, String) {
+    let ts = Setup::native().start().await.init_basic().await;
+    let first = confirm_password(&ts, &ts.client).await;
+    let me = first.me().await.id;
+    let other = ts.client2.me().await.id;
+    (ts, first, me, other)
+}
+
+/// The answer of `download`, which must come within a minute, as `awaited` says, and be
+/// that of a run given up at its time (503 `personal_export_too_long`).
+async fn given_up(download: JoinHandle<ApiResponse>, awaited: &str) {
+    let given_up = tokio::time::timeout(Duration::from_mins(1), download)
+        .await
+        .expect(awaited)
+        .expect("the download ends");
+    given_up.check_status(StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        given_up.error_reason(),
+        "personal_export_too_long",
+        "{}",
+        given_up.text()
+    );
+}
+
 /// Trashes the container `container_id` as `client`, who may.
 async fn trash(client: &Client, container_id: &str) {
     client
@@ -363,10 +389,7 @@ async fn bodies_heavier_together_than_a_page_are_read_over_more_pages() {
 /// its archive.
 #[tokio::test]
 async fn a_run_past_its_time_is_given_up_and_gives_its_slots_back() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let first = confirm_password(&ts, &ts.client).await;
-    let me = first.me().await.id;
-    let other = ts.client2.me().await.id;
+    let (ts, first, me, other) = two_members().await;
     let journal = journal_with(&first, TEST_WS, "Long Log", &["Many words"]).await;
 
     // The run waits at the journal's first read, its archive open, and is never let go.
@@ -387,22 +410,7 @@ async fn a_run_past_its_time_is_given_up_and_gives_its_slots_back() {
         1,
         "the archive is open"
     );
-    let given_up = tokio::time::timeout(Duration::from_mins(1), download)
-        .await
-        .expect("the run is given up at its time")
-        .expect("the download ends");
-    assert_eq!(
-        given_up.status,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "{}",
-        given_up.text()
-    );
-    assert_eq!(
-        given_up.error_reason(),
-        "personal_export_too_long",
-        "{}",
-        given_up.text()
-    );
+    given_up(download, "the run is given up at its time").await;
     assert_eq!(
         exports_being_written(&ts.app),
         Vec::<String>::new(),
@@ -424,12 +432,7 @@ async fn a_run_past_its_time_is_given_up_and_gives_its_slots_back() {
 /// `personal_export_rate_limited`).
 async fn check_too_many(client: &Client, path: &str) {
     let refused = client.get(path).await;
-    assert_eq!(
-        refused.status,
-        StatusCode::TOO_MANY_REQUESTS,
-        "{}",
-        refused.text()
-    );
+    refused.check_status(StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(
         refused.error_reason(),
         "personal_export_rate_limited",
@@ -479,7 +482,7 @@ async fn a_run_whose_session_ended_is_not_counted_against_the_member() {
     first.post_empty("/logout").await.check_no_content();
     go.notify_one();
     let ended = download.await.expect("the download ends");
-    assert_eq!(ended.status, StatusCode::UNAUTHORIZED, "{}", ended.text());
+    ended.check_status(StatusCode::UNAUTHORIZED);
 
     let again = confirm_password(&ts, &ts.login(USER1_USERNAME, PASSWORD).await).await;
     archive(&again).await;
@@ -492,10 +495,7 @@ async fn a_run_whose_session_ended_is_not_counted_against_the_member() {
 /// the slots are free again.
 #[tokio::test]
 async fn a_session_that_ends_while_the_archive_is_written_stops_it() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let first = confirm_password(&ts, &ts.client).await;
-    let me = first.me().await.id;
-    let other = ts.client2.me().await.id;
+    let (ts, first, me, other) = two_members().await;
     let journal = journal_with(&first, TEST_WS, "Signed Log", &["Signed words"]).await;
 
     let (waiting, go) = ts
@@ -506,12 +506,7 @@ async fn a_session_that_ends_while_the_archive_is_written_stops_it() {
     first.post_empty("/logout").await.check_no_content();
     go.notify_one();
     let stopped = download.await.expect("the download ends");
-    assert_eq!(
-        stopped.status,
-        StatusCode::UNAUTHORIZED,
-        "{}",
-        stopped.text()
-    );
+    stopped.check_status(StatusCode::UNAUTHORIZED);
     assert_eq!(exports_being_written(&ts.app), Vec::<String>::new());
     check_slots_free(&ts, &me, &other);
     ts.teardown().await;
@@ -550,12 +545,7 @@ async fn a_session_the_organization_no_longer_takes_stops_the_run() {
         .check_ok();
     go.notify_one();
     let stopped = download.await.expect("the download ends");
-    assert_eq!(
-        stopped.status,
-        StatusCode::UNAUTHORIZED,
-        "{}",
-        stopped.text()
-    );
+    stopped.check_status(StatusCode::UNAUTHORIZED);
     assert_eq!(stopped.error_reason(), "sso_required", "{}", stopped.text());
     ts.teardown().await;
 }
@@ -761,10 +751,7 @@ pub(crate) async fn slots_come_back(ts: &TestServer, user_id: &str, other_id: &s
 /// made after what was to remove it had gone, and stayed until the server started again.
 #[tokio::test]
 async fn a_run_dropped_while_its_archive_is_made_leaves_no_file() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let first = confirm_password(&ts, &ts.client).await;
-    let me = first.me().await.id;
-    let other = ts.client2.me().await.id;
+    let (ts, first, me, other) = two_members().await;
     let session = stored_session(&ts, &first).await;
 
     let (reached, go) = ts.app.pause_export_archive(ArchiveStep::Create);
@@ -790,10 +777,7 @@ async fn a_run_dropped_while_its_archive_is_made_leaves_no_file() {
 /// go. Before, the file was removed under the write and the slots were free at once.
 #[tokio::test]
 async fn a_run_dropped_during_a_blocked_write_holds_its_file_and_slots_until_it_ended() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let first = confirm_password(&ts, &ts.client).await;
-    let me = first.me().await.id;
-    let other = ts.client2.me().await.id;
+    let (ts, first, me, other) = two_members().await;
     let session = stored_session(&ts, &first).await;
 
     let (reached, go) = ts.app.pause_export_archive(ArchiveStep::Write);
@@ -827,10 +811,7 @@ async fn a_run_dropped_during_a_blocked_write_holds_its_file_and_slots_until_it_
 /// Before, it answered at once, and the write went on into a file already let go of.
 #[tokio::test]
 async fn a_run_given_up_during_a_blocked_write_answers_once_the_write_ended() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let first = confirm_password(&ts, &ts.client).await;
-    let me = first.me().await.id;
-    let other = ts.client2.me().await.id;
+    let (ts, first, me, other) = two_members().await;
 
     ts.app.set_personal_export_run_time(Duration::from_secs(3));
     let (mut reached, go) = ts.app.pause_export_archive(ArchiveStep::Write);
@@ -852,17 +833,7 @@ async fn a_run_given_up_during_a_blocked_write_answers_once_the_write_ended() {
         "the member's export slot is held while the write is blocked"
     );
     go.send(Release::Go).expect("the write goes on");
-    let given_up = tokio::time::timeout(Duration::from_mins(1), download)
-        .await
-        .expect("the run answers once the write ended")
-        .expect("the download ends");
-    assert_eq!(
-        given_up.status,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "{}",
-        given_up.text()
-    );
-    assert_eq!(given_up.error_reason(), "personal_export_too_long");
+    given_up(download, "the run answers once the write ended").await;
     assert_eq!(exports_being_written(&ts.app), Vec::<String>::new());
     check_slots_free(&ts, &me, &other);
     ts.teardown().await;
@@ -873,10 +844,7 @@ async fn a_run_given_up_during_a_blocked_write_answers_once_the_write_ended() {
 /// was past the bound, and the run answered 200 however late.
 #[tokio::test]
 async fn a_run_past_its_time_while_its_archive_is_opened_again_is_given_up() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let first = confirm_password(&ts, &ts.client).await;
-    let me = first.me().await.id;
-    let other = ts.client2.me().await.id;
+    let (ts, first, me, other) = two_members().await;
 
     ts.app.set_personal_export_run_time(Duration::from_secs(3));
     let (mut reached, go) = ts.app.pause_export_archive(ArchiveStep::Open);
@@ -890,17 +858,7 @@ async fn a_run_past_its_time_while_its_archive_is_opened_again_is_given_up() {
     }
     tokio::time::sleep(Duration::from_secs(4)).await;
     go.send(Release::Go).expect("the opening goes on");
-    let given_up = tokio::time::timeout(Duration::from_mins(1), download)
-        .await
-        .expect("the run answers")
-        .expect("the download ends");
-    assert_eq!(
-        given_up.status,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "{}",
-        given_up.text()
-    );
-    assert_eq!(given_up.error_reason(), "personal_export_too_long");
+    given_up(download, "the run answers").await;
     assert_eq!(exports_being_written(&ts.app), Vec::<String>::new());
     check_slots_free(&ts, &me, &other);
     ts.teardown().await;
@@ -911,10 +869,7 @@ async fn a_run_past_its_time_while_its_archive_is_opened_again_is_given_up() {
 /// started when the run answered.
 #[tokio::test]
 async fn a_run_whose_archive_cannot_be_opened_again_removes_it_before_it_answers() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let first = confirm_password(&ts, &ts.client).await;
-    let me = first.me().await.id;
-    let other = ts.client2.me().await.id;
+    let (ts, first, me, other) = two_members().await;
 
     let (mut reached, go) = ts.app.pause_export_archive(ArchiveStep::Open);
     let mut download = answered(&first);
@@ -927,12 +882,7 @@ async fn a_run_whose_archive_cannot_be_opened_again_removes_it_before_it_answers
     }
     go.send(Release::Fail).expect("the opening fails");
     let failed = download.await.expect("the download ends");
-    assert_eq!(
-        failed.status,
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "{}",
-        failed.text()
-    );
+    failed.check_status(StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(
         exports_being_written(&ts.app),
         Vec::<String>::new(),

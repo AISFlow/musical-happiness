@@ -11,6 +11,7 @@ import { DayPlan } from '$lib/features/today/day-plan.svelte.ts';
 import { STUDY_DAYS_ALL } from '$lib/logic/course-schedule.ts';
 import { calendarDate } from '$lib/logic/dates.ts';
 import { CourseStore } from '$lib/state/course.svelte.ts';
+import { VIEW_READER } from '$lib/state/view-looks.ts';
 
 import CourseSectionPanels from '../../../src/app/CourseSectionPanels.svelte';
 import { Router } from '../../../src/app/router.svelte.ts';
@@ -153,6 +154,30 @@ it('tells no time of the longest day where a lecture on it has none', async () =
   }
 });
 
+it('tells the time of some lectures as theirs alone, on the screen and in the note of it', async () => {
+  const made = await openCourse();
+  made.store.setLecturePace({ speed: 1.5, bufferMin: 15 });
+  await openTab(made);
+  expect(screen.queryByTestId('plan-untimed')).toBeNull();
+  await addLectures(made, day(0));
+  await addLectures(made, day(2));
+  expect(text(await screen.findByTestId('plan-untimed'))).toBe(
+    '시간이 적히지 않은 강의 2개는 시간 계산에서 뺐습니다.',
+  );
+  const loads = screen.getAllByTestId('plan-day-load').map(text);
+  expect(loads.slice(1, 4)).toEqual([
+    '강의 2개 · 그중 시간이 적힌 1개: 1시간 15분 (1.5x 실소요 1시간 5분)',
+    '강의 1개',
+    '강의 1개 · 42분 (1.5x 실소요 43분)',
+  ]);
+  const writeText = vi.fn((_note: string) => Promise.resolve());
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  await fireEvent.click(screen.getByTestId('plan-copy-markdown'));
+  vi.unstubAllGlobals();
+  const headings = writeText.mock.lastCall?.[0].match(/(?<=^## .*)강의.*/gm);
+  expect(headings).toEqual(loads);
+});
+
 describe('the lectures of today in the plan of the day', () => {
   const planOf = ({ workspace, spaceId }: Opened) =>
     new DayPlan({
@@ -167,29 +192,34 @@ describe('the lectures of today in the plan of the day', () => {
     await settle();
   };
   const told = () => screen.getByTestId('plan-today-told');
+  const keyOf = ({ workspace, spaceId }: Opened): string =>
+    `fvoci:day-plan:${workspace.me?.id ?? ''}:${spaceId}:${day(0)}`;
+  const lectureOf = ({ store }: Opened, title: string): string => {
+    const found = store.units.find((unit) => unit.title === title);
+    if (!found) throw new Error(`no lecture ${title}`);
+    return found.id;
+  };
+  const planned = (made: Opened) => planOf(made).blocks.map(({ refId }) => refId);
 
   it('go in once each, at the pace, around what is planned, with the way there', async () => {
     const made = await openCourse();
     await addLectures(made, day(0));
     made.store.setLecturePace({ speed: 1.5, bufferMin: 15 });
     const { router } = await openTab(made);
-    // The time of one of two lectures is not told as the day's: under the day it is said whose.
     expect(week()[0]).toBe('오늘 30 강의 2개 2026-12-30 (수)');
-    const loads = screen.getAllByTestId('plan-day-load').map(text);
-    expect(loads.slice(1, 3)).toEqual([
-      '강의 2개 · 그중 시간이 적힌 1개: 1시간 15분 (1.5x 실소요 1시간 5분)',
-      '강의 1개 · 42분 (1.5x 실소요 43분)',
-    ]);
     // Another tab puts a card in as the lectures are given their times: right before the write.
-    const read = vi.spyOn(Storage.prototype, 'getItem');
-    read
-      .mockReturnValueOnce(null)
-      .mockReturnValueOnce(null)
-      .mockImplementationOnce((key) => {
-        planOf(made).add({ kind: 'card', refId: 'c', durationMin: 30 }, () => 13 * 60);
-        return localStorage.getItem(key);
-      });
+    const card = { kind: 'card', refId: 'c', startMin: 13 * 60, durationMin: 30 };
+    const read = localStorage.getItem.bind(localStorage);
+    let looks = 0;
+    const reading = vi.spyOn(Storage.prototype, 'getItem').mockImplementation((key) => {
+      if (key === keyOf(made) && (looks += 1) === 2) {
+        localStorage.setItem(key, JSON.stringify({ blocks: [card] }));
+      }
+      return read(key);
+    });
     await add();
+    reading.mockRestore();
+    expect(looks).toBe(3);
     expect(told()).toHaveTextContent('강의 2개를 하루 계획에 담았습니다.');
     // 75 minutes are 50 at the speed and 15 to go over them, from noon; no length counts as 45.
     const blocks = planOf(made).blocks.map((one) => [one.kind, one.startMin, one.durationMin]);
@@ -254,9 +284,7 @@ describe('the lectures of today in the plan of the day', () => {
   it('go in once from the hub while another tab is at the plan, however often it is pressed', async () => {
     const locks = browserLocks();
     const made = await openCourse();
-    const userId = made.workspace.me?.id ?? '';
-    const key = `fvoci:day-plan:${userId}:${made.spaceId}:${day(0)}`;
-    const letGo = await locks.hold(key);
+    const letGo = await locks.hold(keyOf(made));
     await openHub(made);
     await add();
     await add();
@@ -270,7 +298,7 @@ describe('the lectures of today in the plan of the day', () => {
     expect(planOf(made).blocks).toHaveLength(1);
     expect(locks.request).toHaveBeenCalledTimes(2);
     // Pressed again, what was said is taken away: the same words would not be heard again.
-    const letGoAgain = await locks.hold(key);
+    const letGoAgain = await locks.hold(keyOf(made));
     await add();
     expect(text(told())).toBe('');
     await letGoAgain();
@@ -278,17 +306,68 @@ describe('the lectures of today in the plan of the day', () => {
     expect(told()).toHaveTextContent('오늘 강의는 모두 하루 계획에 있습니다.');
   });
 
-  it('are told of only while they are the lectures shown', async () => {
+  it('are those asked for, and told of while none has come since', async () => {
     const locks = browserLocks();
     const made = await openCourse();
-    const userId = made.workspace.me?.id ?? '';
     await openTab(made);
-    const letGo = await locks.hold(`fvoci:day-plan:${userId}:${made.spaceId}:${day(0)}`);
+    const letGo = await locks.hold(keyOf(made));
     await add();
     await addLectures(made, day(0));
     await letGo();
     expect(button()).toHaveAttribute('aria-busy', 'false');
-    expect([text(told()), planOf(made).blocks.length]).toEqual(['', 1]);
+    expect(text(told())).toBe('');
+    expect(planned(made)).toEqual([lectureOf(made, '02강 연속')]);
+  });
+
+  it.each([
+    ['one of two is completed', 1, [750]],
+    ['the only one is completed', 0, []],
+    ['the page is left', 0, [750]],
+  ])('go in as it is when their turn comes: %s', async (what, others, starts) => {
+    const locks = browserLocks();
+    const made = await openCourse();
+    await addLectures(made, day(0), others);
+    vi.setSystemTime(Date.UTC(2026, 11, 30, 12, 15, 59));
+    const { shown } = await openTab(made);
+    const letGo = await locks.hold(keyOf(made));
+    await add();
+    if (what === 'the page is left') shown.unmount();
+    else await made.store.progress.toggleComplete(lectureOf(made, '02강 연속'));
+    await settle();
+    vi.setSystemTime(Date.UTC(2026, 11, 30, 12, 16, 1));
+    await letGo();
+    await settle();
+    expect(planOf(made).blocks.map(({ startMin }) => startMin)).toEqual(starts);
+    if (others > 0) expect(told()).toHaveTextContent('강의 1개를 하루 계획에 담았습니다.');
+  });
+
+  it('go in from the hub though another course is picked while they wait', async () => {
+    const locks = browserLocks();
+    const made = await openCourse();
+    const { course } = made.backend;
+    const { id } = await course.createCourse(made.spaceId, { title: 'B', visibility: 'open' });
+    await course.createUnit(id, { kind: 'unit', title: 'B1', scheduledDate: day(0) });
+    await openHub(made);
+    /** The first chip is every course, and the last one the other. */
+    const pick = (at: number) =>
+      fireEvent.click(screen.getAllByTestId('learning-course-chip').at(at) ?? document);
+    const pressThenPick = async (at: number): Promise<void> => {
+      const letGo = await locks.hold(keyOf(made));
+      await add();
+      await pick(at);
+      await letGo();
+      await settle();
+    };
+    await pick(-1);
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    await pressThenPick(0);
+    expect(told()).toHaveTextContent('이 브라우저에 계획을 저장하지 못해');
+    write.mockRestore();
+    await pressThenPick(-1);
+    expect(planOf(made).blocks).toHaveLength(2);
+    expect(told()).toHaveTextContent('강의 2개를 하루 계획에 담았습니다.');
   });
 
   it('stay out from the hub while one of them is being completed or given another day', async () => {
@@ -343,5 +422,16 @@ describe('the lectures of today in the plan of the day', () => {
     await openTab(made);
     expect(screen.queryByTestId('plan-week')).not.toBeNull();
     expect(screen.queryByTestId('plan-today-lectures')).toBeNull();
+  });
+
+  // The last one: the page remembers that its reader has left.
+  it('stay out once the reader has signed out in another tab', async () => {
+    const made = await openCourse();
+    localStorage.setItem(VIEW_READER, made.workspace.me?.id ?? '');
+    await openTab(made);
+    localStorage.clear();
+    await add();
+    expect(told()).toHaveTextContent('이 브라우저에 계획을 저장하지 못해');
+    expect(localStorage.getItem(keyOf(made))).toBeNull();
   });
 });

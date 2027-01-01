@@ -307,7 +307,8 @@ export class Router {
     const next = this.#captureTokens(paths.settled(route));
     const path = paths.routePath(next, this.basePath);
     if (!this.#memory && paths.isSharedRoute(next) !== paths.isSharedRoute(previous)) {
-      window.location.assign(path);
+      const own = back.ownPath(path);
+      if (own !== undefined) window.location.assign(own);
       return;
     }
     const before = this.#snapshot();

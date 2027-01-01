@@ -6,30 +6,29 @@
 
 mod csp;
 mod discovery;
+mod routes;
 mod site_meta;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use axum::Router;
 use axum::body::Body;
-use axum::extract::{OriginalUri, State};
+use axum::extract::State;
 use axum::http::header::{
-    ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE,
-    HeaderName, REFERRER_POLICY, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS,
+    ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderName,
+    REFERRER_POLICY, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS,
 };
-use axum::http::{HeaderValue, Method, Request, StatusCode, Uri};
+use axum::http::{HeaderValue, Request, StatusCode, Uri};
 use axum::middleware;
-use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::get;
+use axum::response::{IntoResponse, Response};
 use tower::ServiceExt as _;
 use tower_http::services::ServeDir;
 
 pub(crate) use discovery::{origin_routes, send_robots_tag};
+pub(crate) use routes::{app_routes, handle_root};
 
 use crate::config::SecurityContact;
-use crate::error::AppError;
 use csp::{CspManifest, index_csp_without_hashes, strict_index_csp};
 use discovery::{SecurityTxt, https_origin_of};
 
@@ -329,86 +328,6 @@ pub(crate) async fn send_security_headers(
     response
 }
 
-/// The routes of the web app, served from `web`: its files under `/static/`, and its page
-/// for every path that no other route takes ([`handle_fallback`]). The fallback is this
-/// router's: merged into one that has its own, it would panic.
-pub(crate) fn app_routes(app: &crate::app::App) -> Router<Arc<WebRoot>> {
-    Router::new()
-        .route("/static/{*path}", get(handle_static))
-        .merge(site_meta::routes(app))
-        .fallback(handle_fallback)
-}
-
-/// Serves a static file under `/static/`.
-async fn handle_static(State(web): State<Arc<WebRoot>>, request: Request<Body>) -> Response {
-    // The path as the client sent it, still percent-encoded: the file service decodes
-    // it, once.
-    let path = request
-        .uri()
-        .path()
-        .strip_prefix("/static/")
-        .unwrap_or_default()
-        .to_owned();
-    web.serve_static(&path, request).await
-}
-
-/// The page that starts the web app, for its root.
-pub(crate) async fn handle_root(State(web): State<Arc<WebRoot>>) -> Response {
-    web.serve_index().await
-}
-
-/// Everything that is neither an API route nor a static file is a route of the web app:
-/// the page that starts it is the answer to a `GET`.
-///
-/// A path that ends in a slash is redirected to the one without, so that every screen
-/// has one address. The root is the exception; with a base path it is the base path
-/// itself, with or without the slash.
-async fn handle_fallback(
-    State(web): State<Arc<WebRoot>>,
-    method: Method,
-    uri: Uri,
-    OriginalUri(original): OriginalUri,
-) -> Response {
-    let path = uri.path();
-    if path == "/api" || path.starts_with("/api/") {
-        return AppError::not_found("route").into_response();
-    }
-    if path == "/static" || path.starts_with("/static/") {
-        return not_found().into_response();
-    }
-    if method != Method::GET && method != Method::HEAD {
-        let mut response = AppError::method_not_allowed().into_response();
-        response
-            .headers_mut()
-            .insert(ALLOW, HeaderValue::from_static("GET, HEAD"));
-        return response;
-    }
-    if path.len() > 1 && path.ends_with('/') {
-        return match without_trailing_slash(&original) {
-            Some(location) => Redirect::permanent(&location).into_response(),
-            None => not_found().into_response(),
-        };
-    }
-    web.serve_index().await
-}
-
-/// The address a path with a trailing slash is redirected to: the same path without
-/// the slash, with its query.
-///
-/// `None` for a path with an empty segment or a backslash, such as `//host/` and
-/// `/\host/`: without its last slash it would read as an address on another host.
-fn without_trailing_slash(uri: &Uri) -> Option<String> {
-    let path = uri.path().trim_end_matches('/');
-    // Browsers read a backslash as a slash, so `/\host` is `//host` to them.
-    if path.is_empty() || path.contains("//") || path.contains('\\') {
-        return None;
-    }
-    Some(match uri.query() {
-        Some(query) => format!("{path}?{query}"),
-        None => path.to_owned(),
-    })
-}
-
 /// The plain-text 404 response for an unmatched path.
 pub fn not_found() -> Response {
     (
@@ -454,26 +373,22 @@ fn has_content_hash(file_name: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// Extracts the base path from `server_url`, falling back to `/` for invalid URLs.
+    /// The base path is the path of `server_url` without its query: none where the URL has
+    /// no path, and none for what is no URL.
     #[test]
     fn base_url_is_the_path_of_the_server_url() {
-        let cases = [
+        for (server_url, want) in [
             ("https://some-fake-server.com/fake-url", "/fake-url"),
             ("https://localhost:8080/fake-url", "/fake-url"),
             // "should return '/' as base url is not good!"
             ("https://localhost:8080/#!@$@#@", "/"),
-        ];
-        for (server_url, want) in cases {
+            ("http://localhost:8000", ""),
+            ("http://localhost:8000/", "/"),
+            ("http://host/boards/sub?x=1", "/boards/sub"),
+            ("not a url", ""),
+        ] {
             assert_eq!(base_url(server_url), want, "server_url {server_url}");
         }
-    }
-
-    #[test]
-    fn base_url_edge_cases() {
-        assert_eq!(base_url("http://localhost:8000"), "");
-        assert_eq!(base_url("http://localhost:8000/"), "/");
-        assert_eq!(base_url("http://host/boards/sub?x=1"), "/boards/sub");
-        assert_eq!(base_url("not a url"), "");
     }
 
     #[test]

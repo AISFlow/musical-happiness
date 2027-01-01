@@ -156,12 +156,27 @@
   }
 </script>
 
+{#snippet kindAndTime(kind: UnitNoteKind, { updatedAt }: UnitNote)}
+  <div class="flex flex-wrap items-center gap-2">
+    <span
+      class={['rounded-full border px-2 py-0.5 text-xs font-medium', KIND_BADGE_CLASS[kind]]}
+      data-testid="unit-note-kind-badge"
+    >
+      {kindLabel(kind)}
+    </span>
+    <span class="text-xs text-muted-foreground">
+      {relativeTime(updatedAt, locale, Math.max(Date.now(), updatedAt))}
+    </span>
+  </div>
+{/snippet}
+
 {#if canTrack && !shown && !hideCollapsedTrigger}
   <Button
     variant="ghost"
     size="sm"
     class="text-muted-foreground roomy:min-h-touch"
     data-testid="unit-notes-add"
+    data-print-hide
     onclick={startNote}
   >
     <PlusIcon class="size-3.5" aria-hidden="true" />
@@ -172,6 +187,7 @@
     class="flex flex-col gap-3 border-t pt-5"
     aria-label={m.unit_notes_title()}
     data-testid="unit-notes-panel"
+    data-print-hide={filteredNotes.length === 0 || store.notesStatus === 'failed' ? '' : undefined}
   >
     <div class="flex flex-wrap items-center gap-2">
       <h2 class="flex items-center gap-1.5 text-base font-semibold">
@@ -192,6 +208,7 @@
         class="flex flex-wrap items-center gap-1.5"
         role="group"
         aria-label={m.unit_notes_filter_label()}
+        data-print-hide
       >
         <button
           type="button"
@@ -233,6 +250,7 @@
     <form
       class="flex flex-col gap-2 rounded-lg border bg-muted/30 p-3"
       data-testid="unit-note-composer"
+      data-print-hide
       onsubmit={(event) => void submitNew(event)}
     >
       <div
@@ -307,7 +325,7 @@
     {#if store.notesStatus === 'loading' && unitNotes.length === 0}
       <p class="text-sm text-muted-foreground" role="status">{m.app_loading()}</p>
     {:else if store.notesStatus === 'failed'}
-      <div class="flex items-center gap-2" role="alert">
+      <div class="flex items-center gap-2" role="alert" data-print-hide>
         <p class="text-sm text-muted-foreground">{m.app_problem_load()}</p>
         <Button
           variant="outline"
@@ -333,9 +351,14 @@
             data-note-kind={note.kind}
           >
             {#if editingId === note.id}
+              <div class="on-paper" data-testid="unit-note-edit-printed">
+                {@render kindAndTime(editKind, note)}
+                <p class="mt-2 text-sm break-words whitespace-pre-wrap">{editContent}</p>
+              </div>
               <form
                 class="flex flex-col gap-2"
                 data-testid="unit-note-edit-form"
+                data-print-hide
                 onsubmit={(event) => void submitEdit(event, note)}
               >
                 <div
@@ -411,21 +434,8 @@
               </form>
             {:else}
               <div class="flex items-start justify-between gap-2">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span
-                    class={[
-                      'rounded-full border px-2 py-0.5 text-xs font-medium',
-                      KIND_BADGE_CLASS[note.kind],
-                    ]}
-                    data-testid="unit-note-kind-badge"
-                  >
-                    {kindLabel(note.kind)}
-                  </span>
-                  <span class="text-xs text-muted-foreground">
-                    {relativeTime(note.updatedAt, locale, Math.max(Date.now(), note.updatedAt))}
-                  </span>
-                </div>
-                <div class="flex shrink-0 items-center gap-0.5">
+                {@render kindAndTime(note.kind, note)}
+                <div class="flex shrink-0 items-center gap-0.5" data-print-hide>
                   <IconButton
                     label={m.unit_notes_edit()}
                     disabled={busy}
@@ -461,3 +471,16 @@
     {/if}
   </section>
 {/if}
+
+<style>
+  /* A note being edited, as paper has it: the field cuts a long one off. */
+  .on-paper {
+    display: none;
+  }
+
+  @media print {
+    .on-paper {
+      display: block;
+    }
+  }
+</style>

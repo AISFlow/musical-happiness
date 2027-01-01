@@ -9,19 +9,19 @@
 import { readStoredJson, writeStored } from '$lib/device-storage.ts';
 import { buildUrl } from '$lib/logic/urls.ts';
 
-import { parseRoute, type Router } from './router.svelte.ts';
+import { isSharedRoute, parseRoute, type Router } from './router.svelte.ts';
 
 const KEY = 'fvoci:return-to';
 
 /** How long a sign-in may take to come back: longer than the server lets it (ten minutes). */
 const KEPT_FOR = 15 * 60 * 1000;
 
-/** A path of this site: not another site's address, however written. */
+/** A path of this site, and its query: not another site's address, however written. */
 function isOwnPath(path: unknown): path is string {
   return typeof path === 'string' && /^\/(?![/\\])/.test(path) && !path.includes('\\');
 }
 
-/** Keeps the path for the tab; without storage the reader comes back to the root. */
+/** Keeps the path, and its query, for the tab; without storage the reader comes back to the root. */
 export function keepReturn(path: string, now: number = Date.now()): void {
   if (isOwnPath(path)) writeStored(KEY, JSON.stringify({ path, at: now }), 'session');
 }
@@ -48,12 +48,14 @@ export function resume(router: Router, cameBack: URLSearchParams): void {
     history.replaceState(null, '', location.pathname);
   }
   if (kept === undefined || router.route.kind !== 'home') return;
-  const route = parseRoute(kept, router.basePath);
+  const query = kept.indexOf('?');
+  const [path, search] = query < 0 ? [kept] : [kept.slice(0, query), kept.slice(query)];
+  const route = parseRoute(path, router.basePath, search);
   if (route.kind === 'invite') {
     location.replace(
       route.invitation ? router.inviteHref(route.invitation) : buildUrl('/invite', router.basePath),
     );
-  } else if (route.kind !== 'unknown') {
+  } else if (route.kind !== 'unknown' && !isSharedRoute(route)) {
     router.go(route, { replace: true });
   }
 }

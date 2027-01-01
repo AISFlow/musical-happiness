@@ -311,7 +311,11 @@ test('a board made in a workspace that was left meanwhile does not take the read
       (answer) => answer.request().method() === 'GET' && views.test(new URL(answer.url()).pathname),
     );
     release();
-    const made = (await (await answered).json()) as { id: string };
+    const made: unknown = await (await answered).json();
+    if (typeof made !== 'object' || made === null || !('id' in made)) {
+      throw new Error('the answer to making a board is no board');
+    }
+    if (typeof made.id !== 'string') throw new Error('the board made has no id');
     // The views of the board just made, answered well and to the end: the page has them.
     const read = await viewsRead;
     expect(new URL(read.url()).pathname).toContain(`/boards/${made.id}/views`);

@@ -1,5 +1,8 @@
 //! What the transaction that commits an uploaded blob records with it: a `files` row
-//! (and the TUS upload it completes), or the cover of a catalog entry.
+//! (and the TUS upload it completes), or the cover of a catalog entry. And what ends a
+//! transaction that staged `files` rows without their blobs: the blobs are attached in
+//! one sorted pass of locks (`attach_staged_files_in_tx`), and the references counted for
+//! them before the transaction are taken off their listing (`take_staged_in_tx`).
 
 use std::collections::{BTreeSet, HashSet};
 

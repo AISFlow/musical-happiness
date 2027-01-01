@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { DocNode } from '$lib/editor/schema.ts';
+import { createBoardView } from '$lib/logic/wire.ts';
 import { BackendError, isConflict, type Change } from '$lib/state/backend.ts';
 import { LIMITS } from '$lib/state/memory/backend.ts';
 
@@ -20,7 +21,7 @@ async function firstBoard(made = setup()) {
     if (!card) throw new Error(`no card ${title}`);
     return card;
   };
-  return { ...made, boardId: board.id, cards, byTitle };
+  return { ...made, workspaceId: workspace?.id ?? '', boardId: board.id, cards, byTitle };
 }
 
 const rejection = async (promise: Promise<unknown>): Promise<BackendError> => {
@@ -175,10 +176,9 @@ describe('deleting', () => {
   });
 
   it('takes a board out of every sidebar and puts it back with its blocks', async () => {
-    const { backend, boardId } = await firstBoard();
-    const [workspace] = await backend.workspaces();
+    const { backend, workspaceId, boardId } = await firstBoard();
     await backend.deleteContainer(boardId);
-    expect(await backend.boards(workspace?.id ?? '')).toHaveLength(0);
+    expect(await backend.boards(workspaceId)).toHaveLength(0);
     await backend.restoreContainer(boardId);
     expect(await backend.cards(boardId)).toHaveLength(3);
   });
@@ -297,18 +297,20 @@ describe('file blocks', () => {
 
   it('reads the name and size of a file of the board, and no file of another', async () => {
     const made = setup();
-    const { backend, boardId } = await firstBoard(made);
+    const { backend, workspaceId, boardId } = await firstBoard(made);
     const uploaded = await backend.upload(boardId, new File(['%PDF'], 'minutes.pdf'));
     expect(await backend.fileDetails(boardId, uploaded.fileId)).toEqual({
       name: 'minutes.pdf',
       size: 4,
     });
     expect((await rejection(backend.fileDetails(boardId, 'nowhere'))).status).toBe(404);
-    const [workspace] = await backend.workspaces();
-    const other = (await backend.boards(workspace?.id ?? '')).find((one) => one.id !== boardId);
-    expect((await rejection(backend.fileDetails(other?.id ?? '', uploaded.fileId))).status).toBe(
-      404,
+    // Asked for through another board the reader is on, it is not there either.
+    const { board: other } = await backend.createBoard(
+      workspaceId,
+      { title: 'Other' },
+      { title: 'View', fields: createBoardView().fields },
     );
+    expect((await rejection(backend.fileDetails(other.id, uploaded.fileId))).status).toBe(404);
   });
 
   it('stores a card body naming a file of the board, and refuses one of no board', async () => {
@@ -350,7 +352,7 @@ describe('file blocks', () => {
   });
 
   it('refuses an archive whose comment has a file block, whole, as the server does', async () => {
-    const { backend, boardId, byTitle } = await firstBoard();
+    const { backend, workspaceId, boardId, byTitle } = await firstBoard();
     const exported = await backend.exportContainer(boardId);
     const comment = {
       type: 'block',
@@ -368,8 +370,6 @@ describe('file blocks', () => {
     };
     const archive = `${await exported.bytes.text()}${JSON.stringify(comment)}
 `;
-    const [workspace] = await backend.workspaces();
-    const workspaceId = workspace?.id ?? '';
     const before = (await backend.boards(workspaceId)).length;
     const refused = await rejection(
       backend.importArchive(workspaceId, new File([archive], 'with-a-file.fvoci')),
@@ -398,7 +398,7 @@ describe('file blocks', () => {
   });
 
   it('clears deletedAt on containers and blocks imported from an archive', async () => {
-    const { backend, boardId } = await firstBoard();
+    const { backend, workspaceId, boardId } = await firstBoard();
     const exported = await backend.exportContainer(boardId);
     const stamped = (await exported.bytes.text())
       .trim()
@@ -411,8 +411,6 @@ describe('file blocks', () => {
         return JSON.stringify(entry);
       })
       .join('\n');
-    const [workspace] = await backend.workspaces();
-    const workspaceId = workspace?.id ?? '';
     const beforeIds = new Set((await backend.boards(workspaceId)).map((b) => b.id));
     await backend.importArchive(workspaceId, new File([`${stamped}\n`], 'trashed.fvoci'));
     const imported = (await backend.boards(workspaceId)).find((b) => !beforeIds.has(b.id));
@@ -428,7 +426,7 @@ describe('file blocks', () => {
   it('normalizes legacy board archives missing container.kind to board, rejects unknown kinds, and supports presence', async () => {
     vi.useFakeTimers();
     try {
-      const { backend, boardId } = await firstBoard();
+      const { backend, workspaceId, boardId } = await firstBoard();
       const exported = await backend.exportContainer(boardId);
       const rawLines = (await exported.bytes.text()).trim().split('\n');
       const legacy = rawLines
@@ -439,8 +437,6 @@ describe('file blocks', () => {
         })
         .join('\n');
 
-      const [workspace] = await backend.workspaces();
-      const workspaceId = workspace?.id ?? '';
       const beforeIds = new Set((await backend.boards(workspaceId)).map((b) => b.id));
       const summary = await backend.importArchive(
         workspaceId,
@@ -484,15 +480,14 @@ describe('file blocks', () => {
   });
 
   it('gives a copy of the board files of its own for its file blocks, with the same bytes', async () => {
-    const { backend, boardId, byTitle } = await firstBoard();
+    const { backend, workspaceId, boardId, byTitle } = await firstBoard();
     const uploaded = await backend.upload(boardId, new File(['%PDF'], 'minutes.pdf'));
     const card = await backend.card(boardId, byTitle('Alpha').id);
     await backend.writeCardBody(boardId, card.id, {
       body: withFile(uploaded.fileId),
       readAt: card.updatedAt,
     });
-    const [workspace] = await backend.workspaces();
-    const copy = await backend.duplicateContainer(boardId, false, workspace?.id ?? '');
+    const copy = await backend.duplicateContainer(boardId, false, workspaceId);
     const copied = (await backend.cards(copy.id)).find((one) => one.title === 'Alpha');
     const body = (await backend.card(copy.id, copied?.id ?? '')).body;
     const [node] = body?.content ?? [];
@@ -528,9 +523,7 @@ describe('the name of an upload', () => {
 
 describe('a copy of a board', () => {
   it('is titled as the server does: in the language of the settings, or else of the browser', async () => {
-    const { backend, boardId } = await firstBoard();
-    const [workspace] = await backend.workspaces();
-    const to = workspace?.id ?? '';
+    const { backend, workspaceId: to, boardId } = await firstBoard();
     const source = (await backend.boards(to)).find((board) => board.id === boardId)?.title;
     expect(source).toBeTruthy();
     const browser = vi.spyOn(navigator, 'languages', 'get');

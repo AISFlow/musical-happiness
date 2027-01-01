@@ -5,12 +5,11 @@
  * scoped by the entered workspace (`${workspaceId}/${id}`); a change heard
  * while a request is in flight always wins over the stale response.
  */
-import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-
 import { cardsNamed } from '../logic/card-numbers.ts';
 
 import { isBackendError, type Change, type WorkspaceInfo } from './backend.ts';
 import type { BoardStore } from './board.svelte.ts';
+import { KnownReferences } from './known-references.ts';
 import {
   linkedBlocksOfChange,
   linkedOfCard,
@@ -50,36 +49,22 @@ interface Batch {
   answered: Promise<void>;
 }
 
-interface ReadStamp {
-  readonly session: number;
-  readonly workspaceEpoch: number;
-  readonly asked: number;
-}
-
 const plainSet = <T>(values?: Iterable<T>): Set<T> => new Set(values);
 const plainMap = <K, V>(): Map<K, V> => new Map();
 
 export class ReferenceTitles {
   readonly #workspace: Workspace;
   places = $state.raw<ReferencePlaces>();
-  readonly #known = new SvelteMap<string, LinkedBlock | null>();
-  readonly #pending = plainMap<string, Promise<void>>();
+  readonly #known = new KnownReferences();
   readonly #watched = plainMap<string, () => void>();
-  readonly #workspaceEpochs = plainMap<string, number>();
-  readonly #stampedWorkspaces = plainSet<string>();
   readonly #allowedContainers = plainMap<string, Set<string>>();
-  readonly #containerEvictedAt = plainMap<string, number>();
-  readonly #changedAt = plainMap<string, number>();
-  readonly #unanswered = new SvelteSet<string>();
   #syncedContainers: readonly unknown[] | undefined;
   #batch: Batch | undefined;
   #following = false;
   #stopSelf: (() => void) | undefined;
-  #session = 0;
   #searches = 0;
   #latest: Promise<LinkedBlock[]> = Promise.resolve([]);
   #entered: string | undefined;
-  #ticks = 0;
   #retryWait = RETRY_FIRST_MS;
   #retry: ReturnType<typeof setTimeout> | undefined;
 
@@ -89,19 +74,6 @@ export class ReferenceTitles {
     workspace.onClose(() => {
       this.close();
     });
-  }
-
-  #epochOf(workspaceId: string): number {
-    return this.#workspaceEpochs.get(workspaceId) ?? 0;
-  }
-
-  #stamp(wsId: string, session = this.#session, epoch = this.#epochOf(wsId)): ReadStamp {
-    if (wsId) this.#stampedWorkspaces.add(wsId);
-    return { session, workspaceEpoch: epoch, asked: this.#tick() };
-  }
-
-  #isValid(workspaceId: string, session: number, workspaceEpoch: number): boolean {
-    return session === this.#session && workspaceEpoch === this.#epochOf(workspaceId);
   }
 
   #syncAllowedHere(workspaceId: string): void {
@@ -121,25 +93,17 @@ export class ReferenceTitles {
     this.#unwatchAll();
     clearTimeout(this.#retry);
     [this.#retry, this.#batch, this.#entered] = [undefined, undefined, undefined];
-    this.#session += 1;
-    this.#ticks += 1;
     this.#searches += 1;
     this.#latest = Promise.resolve([]);
-    const state = [this.#workspaceEpochs, this.#stampedWorkspaces, this.#allowedContainers];
-    const cache = [this.#containerEvictedAt, this.#pending, this.#known, this.#changedAt];
-    for (const col of [...state, ...cache, this.#unanswered]) col.clear();
+    this.#allowedContainers.clear();
+    this.#known.clear();
   }
 
   /** Purges cached reference titles, pending reads, and watches for `workspaceId` on access loss. */
   evictWorkspace(workspaceId: string): void {
-    this.#workspaceEpochs.set(workspaceId, this.#epochOf(workspaceId) + 1);
-    this.#stampedWorkspaces.delete(workspaceId);
     this.#allowedContainers.delete(workspaceId);
     if (this.#batch?.workspaceId === workspaceId) this.#batch = undefined;
-    const prefix = `${workspaceId}/`;
-    for (const col of [this.#pending, this.#known, this.#changedAt, this.#unanswered]) {
-      for (const key of [...col.keys()]) if (key.startsWith(prefix)) col.delete(key);
-    }
+    this.#known.leave(workspaceId);
     if (this.#entered === workspaceId) {
       this.#syncedContainers = undefined;
       this.#unwatchAll();
@@ -151,15 +115,7 @@ export class ReferenceTitles {
     this.#watched.get(containerId)?.();
     this.#watched.delete(containerId);
     for (const set of this.#allowedContainers.values()) set.delete(containerId);
-    const tick = this.#tick();
-    this.#containerEvictedAt.set(containerId, tick);
-    for (const [key, linked] of [...this.#known]) {
-      if (linked?.containerId === containerId) {
-        this.#changedAt.set(key, tick);
-        this.#unanswered.delete(key);
-        this.#known.set(key, null);
-      }
-    }
+    this.#known.loseContainer(containerId);
   }
 
   /** Prunes cached titles and pending reads for workspaces that are closed or removed. */
@@ -169,11 +125,8 @@ export class ReferenceTitles {
     const check = (wsId: string | undefined): void => {
       if (wsId && !allowed.has(wsId)) dropped.add(wsId);
     };
-    for (const wsId of [...this.#stampedWorkspaces, ...this.#allowedContainers.keys()]) check(wsId);
-    for (const key of [...this.#known.keys(), ...this.#pending.keys(), ...this.#unanswered]) {
-      const slash = key.indexOf('/');
-      check(slash >= 0 ? key.slice(0, slash) : '');
-    }
+    for (const wsId of [...this.#known.workspaces(), ...this.#allowedContainers.keys()])
+      check(wsId);
     check(this.#entered);
     for (const wsId of dropped) this.evictWorkspace(wsId);
   }
@@ -235,13 +188,13 @@ export class ReferenceTitles {
 
   /** Whether the last resolution of `id` failed transiently and awaits retry. */
   isUnanswered(id: string): boolean {
-    return this.#unanswered.has(`${this.#here()}/${id}`);
+    return this.#known.unanswered.has(`${this.#here()}/${id}`);
   }
 
   /** Whether the reader may see what the identifier names, asked if it is not known. */
   async seen(id: string): Promise<boolean> {
     const key = `${this.#here()}/${id}`;
-    if (!this.#known.has(key) || this.#unanswered.has(key) || this.#pending.has(key))
+    if (!this.#known.has(key) || this.#known.unanswered.has(key) || this.#known.pending.has(key))
       await this.#ask([id]);
     return (this.#known.get(key) ?? null) !== null;
   }
@@ -249,10 +202,10 @@ export class ReferenceTitles {
   /** What names the block, a page of it; what is read is known from then on. */
   async to(blockId: string, paging?: Paging): Promise<LinkedBlock[]> {
     const workspaceId = this.#here();
-    const stamp = this.#stamp(workspaceId);
+    const stamp = this.#known.stamp(workspaceId);
     try {
       const found = await this.#workspace.backend.references.to(workspaceId, blockId, paging);
-      this.#learn(workspaceId, found, stamp);
+      this.#known.learn(workspaceId, found, stamp);
       return found;
     } catch (error) {
       this.#failed(error);
@@ -268,15 +221,15 @@ export class ReferenceTitles {
     const found = (async (): Promise<LinkedBlock[]> => {
       if (term.trim() === '' && board) {
         const recent = recentLinkedCards(board.realCards);
-        this.#learn(workspaceId, recent, this.#stamp(workspaceId));
+        this.#known.learn(workspaceId, recent, this.#known.stamp(workspaceId));
         return recent;
       }
       await new Promise((resolve) => setTimeout(resolve, SEARCH_WAIT_MS));
       if (mine !== this.#searches) return this.#latest;
       try {
-        const stamp = this.#stamp(workspaceId);
+        const stamp = this.#known.stamp(workspaceId);
         const blocks = await this.#workspace.backend.references.search(workspaceId, term);
-        this.#learn(workspaceId, blocks, stamp);
+        this.#known.learn(workspaceId, blocks, stamp);
         return mine === this.#searches ? blocks : await this.#latest;
       } catch (error) {
         this.#failed(error);
@@ -292,7 +245,7 @@ export class ReferenceTitles {
     const workspaceId = this.#here();
     const others = board.realCards.filter((card) => card.id !== around);
     const found = cardsNamed(others, typed).map(linkedOfCard);
-    this.#learn(workspaceId, found, this.#stamp(workspaceId));
+    this.#known.learn(workspaceId, found, this.#known.stamp(workspaceId));
     return found;
   }
 
@@ -300,29 +253,6 @@ export class ReferenceTitles {
     // A session that is over signs out, whichever workspace is shown by then.
     if (isBackendError(error) && error.status === 401) this.#workspace.report('load', error);
     else if (!isBackendError(error)) console.error(error);
-  }
-
-  /** A new moment, after everything heard so far. */
-  #tick(): number {
-    return ++this.#ticks;
-  }
-
-  #learn(workspaceId: string, blocks: readonly LinkedBlock[], stamp: ReadStamp): void {
-    for (const linked of blocks) this.#set(workspaceId, linked.id, linked, stamp);
-  }
-
-  /** Holds what was answered for `stamp`, unless evicted or superseded by a newer change. */
-  #set(workspaceId: string, id: string, linked: LinkedBlock | null, stamp: ReadStamp): void {
-    if (!this.#isValid(workspaceId, stamp.session, stamp.workspaceEpoch)) return;
-    const key = `${workspaceId}/${id}`;
-    if ((this.#changedAt.get(key) ?? 0) > stamp.asked) return;
-    if (linked && (this.#containerEvictedAt.get(linked.containerId) ?? 0) > stamp.asked) {
-      this.#unanswered.delete(key);
-      this.#known.set(key, null);
-      return;
-    }
-    this.#unanswered.delete(key);
-    this.#known.set(key, linked);
   }
 
   #watch(containerId: string): void {
@@ -343,19 +273,19 @@ export class ReferenceTitles {
   /** Asks for the identifiers that are not being asked, with all that is asked this turn. */
   #ask(ids: readonly string[]): Promise<void> {
     const wsId = this.#here();
-    const [s, epoch] = [this.#session, this.#epochOf(wsId)];
+    const [s, epoch] = [this.#known.session, this.#known.epochOf(wsId)];
     this.#follow();
     const waited: Promise<void>[] = [];
     for (const id of ids) {
       const key = `${wsId}/${id}`;
-      const asked = this.#pending.get(key);
+      const asked = this.#known.pending.get(key);
       if (asked) {
         waited.push(asked);
         continue;
       }
       let batch = this.#batch;
       if (batch?.workspaceId !== wsId || batch.session !== s || batch.workspaceEpoch !== epoch) {
-        if (wsId) this.#stampedWorkspaces.add(wsId);
+        this.#known.enter(wsId);
         const made: Batch = {
           workspaceId: wsId,
           session: s,
@@ -370,7 +300,7 @@ export class ReferenceTitles {
         this.#batch = batch = made;
       }
       batch.ids.push(id);
-      this.#pending.set(key, batch.answered);
+      this.#known.pending.set(key, batch.answered);
       waited.push(batch.answered);
     }
     return Promise.all(waited).then(() => undefined);
@@ -381,25 +311,30 @@ export class ReferenceTitles {
     let start = 0;
     try {
       for (; start < ids.length; start += REFERENCES_AT_ONCE) {
-        if (!this.#isValid(workspaceId, session, workspaceEpoch)) return;
+        if (!this.#known.isValid(workspaceId, session, workspaceEpoch)) return;
         const part = ids.slice(start, start + REFERENCES_AT_ONCE);
-        const stamp = this.#stamp(workspaceId, session, workspaceEpoch);
+        const stamp = this.#known.stamp(workspaceId, session, workspaceEpoch);
         const found = await this.#workspace.backend.references.resolve(workspaceId, part);
-        if (!this.#isValid(workspaceId, session, workspaceEpoch)) return;
+        if (!this.#known.isValid(workspaceId, session, workspaceEpoch)) return;
         for (const id of part) {
-          this.#set(workspaceId, id, found.find((linked) => linked.id === id) ?? null, stamp);
+          this.#known.answer(
+            workspaceId,
+            id,
+            found.find((linked) => linked.id === id) ?? null,
+            stamp,
+          );
         }
       }
       this.#retryWait = RETRY_FIRST_MS;
     } catch (error) {
-      if (!this.#isValid(workspaceId, session, workspaceEpoch)) return;
+      if (!this.#known.isValid(workspaceId, session, workspaceEpoch)) return;
       this.#failed(error);
       const again = !isBackendError(error) || error.status >= 500;
       this.#notAnswered(batch, ids.slice(start), again);
     } finally {
       for (const id of ids) {
         const key = `${workspaceId}/${id}`;
-        if (this.#pending.get(key) === answered) this.#pending.delete(key);
+        if (this.#known.pending.get(key) === answered) this.#known.pending.delete(key);
       }
     }
   }
@@ -407,13 +342,13 @@ export class ReferenceTitles {
   /** Marks unanswered IDs as unseen and schedules exponential-backoff retry for transient errors. */
   #notAnswered(batch: Batch, ids: readonly string[], again: boolean): void {
     const { workspaceId, session, workspaceEpoch } = batch;
-    if (!this.#isValid(workspaceId, session, workspaceEpoch)) return;
-    const stamp = this.#stamp(workspaceId, session, workspaceEpoch);
+    if (!this.#known.isValid(workspaceId, session, workspaceEpoch)) return;
+    const stamp = this.#known.stamp(workspaceId, session, workspaceEpoch);
     for (const id of ids) {
       const key = `${workspaceId}/${id}`;
-      if (!this.#known.has(key)) this.#set(workspaceId, id, null, stamp);
-      if (again) this.#unanswered.add(key);
-      else this.#unanswered.delete(key);
+      if (!this.#known.has(key)) this.#known.answer(workspaceId, id, null, stamp);
+      if (again) this.#known.unanswered.add(key);
+      else this.#known.unanswered.delete(key);
     }
     if (!again || this.#retry !== undefined) return;
     const wait = this.#retryWait;
@@ -422,9 +357,9 @@ export class ReferenceTitles {
       this.#retry = undefined;
       const prefix = `${this.#here()}/`;
       const retryIds: string[] = [];
-      for (const key of [...this.#unanswered]) {
+      for (const key of [...this.#known.unanswered]) {
         if (key.startsWith(prefix)) retryIds.push(key.slice(prefix.length));
-        else this.#unanswered.delete(key);
+        else this.#known.unanswered.delete(key);
       }
       if (retryIds.length > 0) void this.#ask(retryIds);
     }, wait);
@@ -432,10 +367,7 @@ export class ReferenceTitles {
 
   /** The identifiers known in the workspace entered that `wanted` picks. */
   #knownHere(wanted: (linked: LinkedBlock | null) => boolean): string[] {
-    const prefix = `${this.#here()}/`;
-    return [...this.#known]
-      .filter(([key, linked]) => key.startsWith(prefix) && wanted(linked))
-      .map(([key]) => key.slice(prefix.length));
+    return this.#known.idsIn(this.#here(), wanted);
   }
 
   /** Follows what is the reader's own: a connection that is back, a board that came into sight. */
@@ -456,34 +388,22 @@ export class ReferenceTitles {
     if (change.kind === 'blocks' || change.kind === 'pages' || change.kind === 'units') {
       const numOf = (id: string): number | undefined => this.#known.get(`${wsId}/${id}`)?.number;
       for (const linked of linkedBlocksOfChange(change, numOf)) {
-        const key = `${wsId}/${linked.id}`;
-        if (!this.#held(key)) continue;
-        this.#changedAt.set(key, this.#tick());
-        this.#known.set(key, linked);
+        this.#known.hear(`${wsId}/${linked.id}`, linked);
       }
     } else if (change.kind === 'journalEntries') {
-      const ids = change.entryIds.filter((id) => this.#held(`${wsId}/${id}`));
+      const ids = change.entryIds.filter((id) => this.#known.held(`${wsId}/${id}`));
       if (ids.length > 0) void this.#ask(ids);
     } else if (change.kind === 'blocksDeleted') {
-      for (const id of change.blockIds) this.#unsee(`${wsId}/${id}`);
+      for (const id of change.blockIds) this.#known.unsee(`${wsId}/${id}`);
       const nested = this.#knownHere(
         (l) => (l?.kind === 'page' || l?.kind === 'unit') && l.containerId === change.containerId,
       );
       if (nested.length > 0) void this.#ask(nested);
     } else if (change.kind === 'containerDeleted') {
       for (const id of this.#knownHere((l) => l?.containerId === change.containerId)) {
-        this.#unsee(`${wsId}/${id}`);
+        this.#known.unsee(`${wsId}/${id}`);
       }
     }
-  }
-
-  #held = (key: string): boolean => this.#known.has(key) || this.#pending.has(key);
-
-  #unsee(key: string): void {
-    this.#unanswered.delete(key);
-    if (!this.#held(key) || this.#known.get(key) === null) return;
-    this.#changedAt.set(key, this.#tick());
-    this.#known.set(key, null);
   }
 }
 

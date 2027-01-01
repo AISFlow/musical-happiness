@@ -109,6 +109,12 @@ function readBack(markdown: string): DocNode[] {
   return canonical(content);
 }
 
+/** A line of a paragraph is copied as `written`, and what is written is read back as the line. */
+function asWritten(_kind: string, line: DocNode[], written: string): void {
+  expect(copied(paragraph(...line))).toBe(`${written}\n`);
+  expect(readBack(written)).toEqual(canonical([paragraph(...line)]));
+}
+
 describe('a body copied as Markdown', () => {
   it('is what a person would write', () => {
     expect(
@@ -302,10 +308,7 @@ describe('a body copied as Markdown', () => {
       [text('취소', 'strike'), text('(중요)', 'bold')],
       '~~취소~~<strong>(중요)</strong>',
     ],
-  ])('writes a mark in HTML where Markdown has none: %s', (_kind, line, written) => {
-    expect(copied(paragraph(...line))).toBe(`${written}\n`);
-    expect(readBack(written)).toEqual(canonical([paragraph(...line)]));
-  });
+  ])('writes a mark in HTML where Markdown has none: %s', asWritten);
 
   it.each<[string, DocNode[], string]>([
     ['letters on both sides', [text('가'), text('나', 'bold'), text('다')], '가**나**다'],
@@ -315,10 +318,7 @@ describe('a body copied as Markdown', () => {
     ['the end of the line', [text('꼭 '), text('확인?', 'italic')], '꼭 *확인?*'],
     ['spaces around', [text('a '), text('"b"', 'bold'), text(' c')], 'a **"b"** c'],
     ['a sign before a letter in ASCII', [text('(a', 'bold'), text('b')], '**(a**b'],
-  ])('writes a mark in its signs where Markdown reads them: %s', (_kind, line, written) => {
-    expect(copied(paragraph(...line))).toBe(`${written}\n`);
-    expect(readBack(written)).toEqual(canonical([paragraph(...line)]));
-  });
+  ])('writes a mark in its signs where Markdown reads them: %s', asWritten);
 
   it('has a reason for the tags: Markdown reads the signs there as letters', () => {
     for (const letters of [
@@ -353,10 +353,7 @@ describe('a body copied as Markdown', () => {
       [text('https://b.test/a\u3000'), text('굵게', 'bold')],
       'https\\://b.test/a\u3000**굵게**',
     ],
-  ])('makes no link of an address in the text that would take %s', (_kind, line, written) => {
-    expect(copied(paragraph(...line))).toBe(`${written}\n`);
-    expect(readBack(written)).toEqual(canonical([paragraph(...line)]));
-  });
+  ])('makes no link of an address in the text that would take %s', asWritten);
 
   it('leaves an address as it is where nothing would be taken', () => {
     for (const line of [

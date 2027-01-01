@@ -71,9 +71,10 @@ fn if_match_names_the_tag_beside_one_that_is_no_text() {
 async fn if_match_of_a_get_or_head_is_met_by_the_tag_of_what_is_read() {
     Box::pin(App::with_test_upload_org(1, |app| async move {
         let shown = app.test_pages_that_show_files().await;
+        let org = app.organization().await.expect("the test's organization");
         let verified = VerifiedDavToken {
             token_id: new_id(),
-            org_id: new_id(),
+            org_id: org.id,
             org_kind: OrgKind::Shared,
             user_id: shown.reader.user_id.clone(),
             workspace_id: None,

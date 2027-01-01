@@ -88,70 +88,6 @@ pub(crate) async fn private(ts: &TestServer, kind: &str, title: &str) -> Contain
         .created_json()
 }
 
-pub(crate) async fn send(
-    ts: &TestServer,
-    method: &str,
-    path: &str,
-    tok: &str,
-    body: &[u8],
-) -> DavResp {
-    dav_send(&ts.base_url, method, path, Some(tok), &[], body.to_vec()).await
-}
-
-pub(crate) async fn send_hdr(
-    ts: &TestServer,
-    method: &str,
-    path: &str,
-    tok: &str,
-    headers: &[(&str, &str)],
-    body: &[u8],
-) -> DavResp {
-    dav_send(
-        &ts.base_url,
-        method,
-        path,
-        Some(tok),
-        headers,
-        body.to_vec(),
-    )
-    .await
-}
-
-pub(crate) async fn propfind(ts: &TestServer, path: &str, tok: &str, depth: &str) -> DavResp {
-    send_hdr(ts, "PROPFIND", path, tok, &[("depth", depth)], &[]).await
-}
-
-pub(crate) async fn check(
-    ts: &TestServer,
-    method: &str,
-    path: &str,
-    tok: &str,
-    body: &[u8],
-    want: StatusCode,
-) {
-    assert_eq!(
-        send(ts, method, path, tok, body).await.status,
-        want,
-        "{method} {path}"
-    );
-}
-
-pub(crate) async fn check_hdr(
-    ts: &TestServer,
-    method: &str,
-    path: &str,
-    tok: &str,
-    headers: &[(&str, &str)],
-    body: &[u8],
-    want: StatusCode,
-) {
-    assert_eq!(
-        send_hdr(ts, method, path, tok, headers, body).await.status,
-        want,
-        "{method} {path}"
-    );
-}
-
 /// A vault as one device mounts it: what it asks of the server carries the device's token.
 #[derive(Clone, Copy)]
 pub(crate) struct Mount<'a> {
@@ -165,7 +101,7 @@ impl<'a> Mount<'a> {
     }
 
     pub(crate) async fn send(self, method: &str, path: &str, body: &[u8]) -> DavResp {
-        send(self.ts, method, path, self.tok, body).await
+        self.send_hdr(method, path, &[], body).await
     }
 
     pub(crate) async fn send_hdr(
@@ -175,19 +111,29 @@ impl<'a> Mount<'a> {
         headers: &[(&str, &str)],
         body: &[u8],
     ) -> DavResp {
-        send_hdr(self.ts, method, path, self.tok, headers, body).await
+        dav_send(
+            &self.ts.base_url,
+            method,
+            path,
+            Some(self.tok),
+            headers,
+            body.to_vec(),
+        )
+        .await
     }
 
     pub(crate) async fn propfind(self, path: &str, depth: &str) -> DavResp {
-        propfind(self.ts, path, self.tok, depth).await
+        self.send_hdr("PROPFIND", path, &[("depth", depth)], &[])
+            .await
     }
 
-    /// Asks, and holds the answer to the status `want`.
+    /// Asks, and holds the answer to the status `want`: see [`Mount::check_hdr`].
     pub(crate) async fn check(self, method: &str, path: &str, body: &[u8], want: StatusCode) {
-        check(self.ts, method, path, self.tok, body, want).await;
+        self.check_hdr(method, path, &[], body, want).await;
     }
 
-    /// Asks with `headers`, and holds the answer to the status `want`.
+    /// Asks with `headers`, and holds the answer to the status `want`. Another status is
+    /// told with the request and with what was answered.
     pub(crate) async fn check_hdr(
         self,
         method: &str,
@@ -196,7 +142,48 @@ impl<'a> Mount<'a> {
         body: &[u8],
         want: StatusCode,
     ) {
-        check_hdr(self.ts, method, path, self.tok, headers, body, want).await;
+        let answer = self.send_hdr(method, path, headers, body).await;
+        assert_eq!(answer.status, want, "{method} {path}: {}", answer.text());
+    }
+
+    /// Moves `src` to `dst`, and holds the answer to the status `want`. Another status is
+    /// told with both names and with what was answered.
+    pub(crate) async fn mv(self, src: &str, dst: &str, want: StatusCode) {
+        let answer = self
+            .send_hdr("MOVE", src, &[("destination", dst)], &[])
+            .await;
+        assert_eq!(
+            answer.status,
+            want,
+            "MOVE {src} to {dst}: {}",
+            answer.text()
+        );
+    }
+
+    /// Locks `path`, and returns the lock's token as the `Lock-Token` header has it.
+    pub(crate) async fn lock(self, path: &str) -> String {
+        let locked = self.send("LOCK", path, LOCK_XML).await;
+        assert_eq!(
+            locked.status,
+            StatusCode::OK,
+            "LOCK {path}: {}",
+            locked.text()
+        );
+        locked.header("lock-token").expect("lock-token").to_owned()
+    }
+
+    /// Gives back the lock of `path` that `token` names.
+    pub(crate) async fn unlock(self, path: &str, token: &str) {
+        let header = [("lock-token", token)];
+        self.check_hdr("UNLOCK", path, &header, &[], StatusCode::NO_CONTENT)
+            .await;
+    }
+
+    /// The text of what is at `path`, which must be there.
+    pub(crate) async fn text_at(self, path: &str) -> String {
+        let got = self.send("GET", path, &[]).await;
+        assert_eq!(got.status, StatusCode::OK, "GET {path}: {}", got.text());
+        got.text()
     }
 }
 

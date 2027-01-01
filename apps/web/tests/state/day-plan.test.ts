@@ -12,6 +12,10 @@ import {
   type TimeBlock,
 } from '$lib/logic/today-time-blocks.ts';
 
+import { VIEW_READER } from '$lib/state/view-looks.ts';
+
+import { forgetTodayKept, forgetUnscoped } from '../../src/app/last-workspace.ts';
+
 import { browserLocks } from '../ui/today/support.ts';
 import { settle } from './support.ts';
 
@@ -27,9 +31,9 @@ const block = (refId: string, startMin: number): TimeBlock => ({
 const add = (plan: DayPlan, refId: string, startMin: number): void => {
   plan.change((blocks) => placeBlock(blocks, block(refId, startMin)));
 };
-/** Adds at the first free half hour from nine on, as the screens do. */
-const addNext = (plan: DayPlan, refId: string): number | undefined =>
-  plan.add({ kind: 'card', refId, durationMin: 30 }, (blocks) => freeStart(blocks, 30, 540));
+/** An edit that adds at the first free half hour from nine on. */
+const adding = (refId: string) =>
+  putIn({ kind: 'card', refId, durationMin: 30 }, (blocks) => freeStart(blocks, 30, 540));
 const planned = (plan: DayPlan): string[] => plan.blocks.map((one) => one.refId);
 /** What a tab opened now would show. */
 const kept = (): string[] => planned(new DayPlan(PLACE));
@@ -119,31 +123,23 @@ it.each([
   expect([here.kept, kept()]).toEqual([isKept, there]);
 });
 
-describe('a thing added at the next free time', () => {
-  it('goes after what another tab has just put there', () => {
-    const [here, there] = [new DayPlan(PLACE), new DayPlan(PLACE)];
-    expect([addNext(there, 'paper'), addNext(here, 'email')]).toEqual([540, 570]);
-    expect(kept()).toEqual(['paper', 'email']);
-  });
-
-  it('is said not to be in the plan where another tab has just filled the day', () => {
-    const [here, there] = [new DayPlan(PLACE), new DayPlan(PLACE)];
-    there.change((blocks) =>
-      Array.from({ length: MAX_BLOCKS }, (_, at) => block(`card-${String(at)}`, 360)).reduce(
-        placeBlock,
-        blocks,
-      ),
-    );
-    const written = vi.spyOn(Storage.prototype, 'setItem');
-    expect(addNext(here, 'email')).toBeUndefined();
-    // The day that refused it is the one shown, and showing it writes nothing.
-    expect(planned(here)).toEqual(planned(there));
-    expect(written).not.toHaveBeenCalled();
-    expect(kept()).toHaveLength(MAX_BLOCKS);
-    // What was refused was learned too: the next change is made to that plan, and kept.
-    here.change((blocks) => removeBlock(blocks, blockKey(block('card-0', 360))));
-    expect([here.kept, kept().length]).toEqual([true, MAX_BLOCKS - 1]);
-  });
+it('is said not to be in the plan where another tab has just filled the day', () => {
+  const [here, there] = [new DayPlan(PLACE), new DayPlan(PLACE)];
+  there.change((blocks) =>
+    Array.from({ length: MAX_BLOCKS }, (_, at) => block(`card-${String(at)}`, 360)).reduce(
+      placeBlock,
+      blocks,
+    ),
+  );
+  const written = vi.spyOn(Storage.prototype, 'setItem');
+  expect(here.change(adding('email'))).toBe(false);
+  // The day that refused it is the one shown, and showing it writes nothing.
+  expect(planned(here)).toEqual(planned(there));
+  expect(written).not.toHaveBeenCalled();
+  expect(kept()).toHaveLength(MAX_BLOCKS);
+  // What was refused was learned too: the next change is made to that plan, and kept.
+  here.change((blocks) => removeBlock(blocks, blockKey(block('card-0', 360))));
+  expect([here.kept, kept().length]).toEqual([true, MAX_BLOCKS - 1]);
 });
 
 describe('a plan the browser had no room for', () => {
@@ -184,9 +180,7 @@ describe('a plan the browser had no room for', () => {
 describe('changes made in turn', () => {
   /** Adds at the first free half hour from nine on, once it is this tab's turn. */
   const addInTurn = (plan: DayPlan, refId: string): Promise<PlanChange> =>
-    plan.changeInTurn(
-      putIn({ kind: 'card', refId, durationMin: 30 }, (blocks) => freeStart(blocks, 30, 540)),
-    );
+    plan.changeInTurn(adding(refId));
   /** The plan in a tab of its own, which has none of this page's memory of its turns. */
   const inNewTab = async (): Promise<DayPlan> => {
     vi.resetModules();
@@ -238,7 +232,7 @@ describe('changes made in turn', () => {
     const { request } = browserLocks();
     // Each tab reads a copy of the storage that is some milliseconds behind, as Safari's is.
     let copy: string | null = null;
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => copy);
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation((key) => (key === KEY ? copy : null));
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation((_key, text) => {
       setTimeout(() => (copy = text), 90);
     });
@@ -270,16 +264,39 @@ describe('changes made in turn', () => {
     expect(otherTab).toHaveBeenCalledOnce();
   });
 
-  it('are made all the same where a tab hangs in its turn for five seconds', async () => {
-    await browserLocks().hold(KEY);
+  it('wait five seconds for a tab that hangs, and but shortly until it gives a turn again', async () => {
+    const { hold } = browserLocks();
+    const letGo = await hold(KEY);
+    const here = await inNewTab();
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
-    const made = addInTurn(new DayPlan(PLACE), 'paper');
-    await vi.advanceTimersByTimeAsync(4900);
-    expect(kept()).toEqual([]);
-    await vi.advanceTimersByTimeAsync(100);
-    expect(await made).toBe('kept');
-    expect(kept()).toEqual(['paper']);
+    /** Adds in turn, which is waited for so long, and no less. */
+    const waited = async (plan: DayPlan, refId: string, wait: number) => {
+      const made = addInTurn(plan, refId);
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      const isEarly = planned(plan).includes(refId);
+      await vi.advanceTimersByTimeAsync(1);
+      expect([isEarly, await made]).toEqual([false, 'kept']);
+    };
+    await waited(here, 'paper', 5000);
+    for (const refId of ['email', 'call']) await waited(here, refId, 400);
+    await hold(KEY.replace(':w:', ':other:'));
+    const elsewhere = new (here.constructor as typeof DayPlan)({ ...PLACE, workspaceId: 'other' });
+    await waited(elsewhere, 'note', 5000);
+    // That tab goes on, and the turn is another's, whose write is seen here 90 ms later.
+    void letGo();
+    await vi.advanceTimersByTimeAsync(200);
+    const letGoOther = await hold(KEY);
+    const post = addInTurn(here, 'post');
+    setTimeout(() => {
+      add(new DayPlan(PLACE), 'there', 900);
+    }, 90);
+    setTimeout(() => void letGoOther(), 200);
+    await vi.advanceTimersByTimeAsync(400);
+    expect([await post, kept()]).toEqual(['kept', ['paper', 'email', 'call', 'post', 'there']]);
+    // Given one, it waits as long as at first.
+    await hold(KEY);
+    await waited(here, 'last', 5000);
   });
 
   it('are seen by the plan that is open in this page, which the browser tells nothing of them', async () => {
@@ -323,5 +340,71 @@ describe('changes made in turn', () => {
     await expect(broken).rejects.toThrow('a bug');
     expect(bug).toHaveBeenCalledOnce();
     expect([await next, kept()]).toEqual(['kept', ['paper']]);
+  });
+});
+
+it.each([undefined, 'somebody else'])(
+  'writes nothing for a reader who has signed out (signed in since: %s)',
+  async (next) => {
+    // Of a reader of their own: the page remembers who has left.
+    const place = { ...PLACE, userId: 'left' };
+    const key = KEY.replace(':u:', ':left:');
+    /** What a page notes as it starts, of who the server says is signed in (`signedInHere`). */
+    const signIn = (id: string): void => {
+      localStorage.setItem(VIEW_READER, id);
+    };
+    /** In whichever tab it is. */
+    const signOut = (): void => {
+      forgetUnscoped();
+      forgetTodayKept();
+      if (next) signIn(next);
+    };
+    signIn('left');
+    const here = new DayPlan(place);
+    add(here, 'paper', 540);
+    const letGo = await browserLocks().hold(key);
+    const edit = vi.fn(adding('email'));
+    const made = [here.changeInTurn(edit), here.planNext(block('call', 0), 'UTC')];
+    await settle();
+    signOut();
+    await letGo();
+    // Nor by a plan opened since, as at midnight in a tab that has not heard of it.
+    made.push(new DayPlan(place).changeInTurn(edit));
+    expect(await Promise.all(made)).toEqual(Array(3).fill('refused'));
+    expect([edit.mock.calls, localStorage.getItem(key)]).toEqual([[], null]);
+    // The plan is theirs again once they are back, but for one signed out of as it is written.
+    signIn('left');
+    expect(await here.changeInTurn(edit)).toBe('kept');
+    edit.mockImplementation((blocks) => (signOut(), adding('call')(blocks)));
+    expect(await here.changeInTurn(edit)).toBe('refused');
+    expect(localStorage.getItem(key)).toBeNull();
+  },
+);
+
+describe('a thing planned for the next free time as another tab is at the plan', () => {
+  const at = (hour: number, minute: number, second = 0, day = 27): number =>
+    Date.UTC(2026, 11, day, hour, minute, second);
+  const passTo = (time: number) => (): void => void vi.setSystemTime(time);
+
+  it.each([
+    ['goes after the quarter that has gone by', passTo(at(12, 16, 1)), { at: at(12, 30) }],
+    ['goes nowhere on a day that has ended', passTo(at(0, 1, 0, 28)), 'no-room'],
+    [
+      'stays where that one has put it',
+      () => {
+        add(new DayPlan(PLACE), 'call', 15 * 60);
+      },
+      { at: at(15, 0) },
+    ],
+  ])('%s', async (_, meanwhile, came) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: at(12, 15) });
+    onTestFinished(() => void vi.useRealTimers());
+    const letGo = await browserLocks().hold(KEY);
+    const made = new DayPlan(PLACE).planNext(block('call', 0), 'UTC');
+    await settle();
+    meanwhile();
+    await letGo();
+    expect(await made).toEqual(came);
+    expect(kept()).toEqual(came === 'no-room' ? [] : ['call']);
   });
 });
