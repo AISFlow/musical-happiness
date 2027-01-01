@@ -27,8 +27,11 @@ const answerOf = (body: unknown, status = 200): Response =>
     headers: { 'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json' },
   });
 
+/** What each address answers, by its method and path. */
+type Answers = Record<string, { status?: number; body?: unknown }>;
+
 /** Answers each request by its address, and keeps what was sent. */
-function serve(answers: Record<string, { status?: number; body?: unknown }>): Sent[] {
+function serve(answers: Answers): Sent[] {
   const sent: Sent[] = [];
   vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
     const method = init.method ?? 'GET';
@@ -47,6 +50,22 @@ const organizations = (): ServerOrganizations => new ServerOrganizations(new Htt
 
 const ADA = { userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' };
 const BEA = { userId: 'u2', username: 'bea', displayName: 'Bea', role: 'member' };
+
+/** What the screen of an open organization reads: no workspace, no record, and these members. */
+const openWith = (members: unknown[] = [], nextCursor: string | null = null): Answers => ({
+  'GET /api/v1/org/o': { body: { id: 'o', name: 'Acme', publicLinks: true } },
+  'GET /api/v1/org/o/workspaces': { body: [] },
+  'GET /api/v1/org/o/members': { body: { members, nextCursor } },
+  'GET /api/v1/org/o/audit': { body: [] },
+});
+
+/** All the screen of the organization reads, answered alike. */
+const eachWith = (answer: Answers[string]): Answers => ({
+  'GET /api/v1/org/o': answer,
+  'GET /api/v1/org/o/workspaces': answer,
+  'GET /api/v1/org/o/members': answer,
+  'GET /api/v1/org/o/audit': answer,
+});
 
 /** A page of the roster, and the cursor of the next. */
 const rosterPage = (members: unknown[], nextCursor: string | null = null): Response =>
@@ -191,13 +210,8 @@ describe('the organization screen', () => {
   });
 
   it('removes a member, reports 409 refusals, and reloads members on 404', async () => {
-    const empty = { body: [] };
-    const members = [{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }];
     serve({
-      'GET /api/v1/org/o': { body: { id: 'o', name: 'Acme', publicLinks: true } },
-      'GET /api/v1/org/o/workspaces': empty,
-      'GET /api/v1/org/o/members': { body: { members, nextCursor: null } },
-      'GET /api/v1/org/o/audit': empty,
+      ...openWith([ADA]),
       'DELETE /api/v1/org/o/members/u2': { status: 204 },
       'DELETE /api/v1/org/o/members/u1': {
         status: 409,
@@ -221,12 +235,8 @@ describe('the organization screen', () => {
   });
 
   it('keeps a refusal to tell, and reads the lists again', async () => {
-    const empty = { body: [] };
     serve({
-      'GET /api/v1/org/o': { body: { id: 'o', name: 'Acme', publicLinks: true } },
-      'GET /api/v1/org/o/workspaces': empty,
-      'GET /api/v1/org/o/members': { body: { members: [], nextCursor: null } },
-      'GET /api/v1/org/o/audit': empty,
+      ...openWith(),
       'POST /api/v1/org/o/workspaces': {
         status: 409,
         body: { status: 409, reason: 'workspace_name_taken' },
@@ -242,25 +252,14 @@ describe('the organization screen', () => {
 
   it('asks for single sign-on where the organization takes no other session, at once or after a change', async () => {
     const closed = { status: 401, body: { status: 401, reason: 'sso_required', orgId: 'o' } };
-    const answers: Record<string, { status?: number; body?: unknown }> = {
-      'GET /api/v1/org/o': closed,
-      'GET /api/v1/org/o/workspaces': closed,
-      'GET /api/v1/org/o/members': closed,
-      'GET /api/v1/org/o/audit': closed,
-    };
+    const answers = eachWith(closed);
     serve(answers);
     const admin = new OrgAdmin(organizations(), 'o');
     await admin.load();
     expect(admin.status).toBe('sso');
 
     // Closed while the screen was open: the change is refused, and the screen says why.
-    const empty = { body: [] };
-    serve({
-      'GET /api/v1/org/o': { body: { id: 'o', name: 'Acme', publicLinks: true } },
-      'GET /api/v1/org/o/workspaces': empty,
-      'GET /api/v1/org/o/members': { body: { members: [], nextCursor: null } },
-      'GET /api/v1/org/o/audit': empty,
-    });
+    serve(openWith());
     const open = new OrgAdmin(organizations(), 'o');
     await open.load();
     expect(open.status).toBe('ready');
@@ -271,12 +270,7 @@ describe('the organization screen', () => {
 
   it('passes on a session that ended with a change, and not one the organization closed', async () => {
     const ended = { status: 401, body: { status: 401, reason: 'unauthorized' } };
-    serve({
-      'GET /api/v1/org/o': ended,
-      'GET /api/v1/org/o/workspaces': ended,
-      'GET /api/v1/org/o/members': ended,
-      'GET /api/v1/org/o/audit': ended,
-    });
+    serve(eachWith(ended));
     const signedOut = vi.fn();
     const admin = new OrgAdmin(organizations(), 'o', { report: signedOut });
     await admin.load();
@@ -284,12 +278,7 @@ describe('the organization screen', () => {
     expect(signedOut).toHaveBeenCalledExactlyOnceWith('load', expect.any(BackendError));
 
     const closed = { status: 401, body: { status: 401, reason: 'sso_required', orgId: 'o' } };
-    serve({
-      'GET /api/v1/org/o': closed,
-      'GET /api/v1/org/o/workspaces': closed,
-      'GET /api/v1/org/o/members': closed,
-      'GET /api/v1/org/o/audit': closed,
-    });
+    serve(eachWith(closed));
     const notice = vi.fn();
     const walled = new OrgAdmin(organizations(), 'o', { report: notice });
     await walled.load();
@@ -408,18 +397,7 @@ describe('the organization screen', () => {
   });
 
   it('transitions to sso and evicts org on 401 sso_required during member search while keeping sign-out reporting', async () => {
-    const empty = { body: [] };
-    serve({
-      'GET /api/v1/org/o': { body: { id: 'o', name: 'Acme', publicLinks: true } },
-      'GET /api/v1/org/o/workspaces': empty,
-      'GET /api/v1/org/o/members': {
-        body: {
-          members: [{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }],
-          nextCursor: 'c1',
-        },
-      },
-      'GET /api/v1/org/o/audit': empty,
-    });
+    serve(openWith([ADA], 'c1'));
     const report = vi.fn();
     const evictOrg = vi.fn();
     const admin = new OrgAdmin(organizations(), 'o', { report, evictOrg });
