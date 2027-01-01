@@ -38,6 +38,7 @@ function open(): void {
 function watchLocation(): void {
   const real = window.location;
   vi.stubGlobal('location', {
+    origin: real.origin,
     get pathname() {
       return real.pathname;
     },
