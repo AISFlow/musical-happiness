@@ -76,6 +76,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** Lets `ms` pass with nothing put in: the editor rests then. */
+async function restsAfter(lease: EditLease, ms: number): Promise<void> {
+  await vi.advanceTimersByTimeAsync(ms);
+  expect(lease.resting).toBe(true);
+}
+
 describe('the lease of a file open in the editor', () => {
   it('is held on to every while and as the window is shown again, and let go of on close', async () => {
     const { source, asked } = sourceOf();
@@ -139,8 +145,7 @@ describe('the lease of an editor nobody puts anything into', () => {
     expect(lease.idleSoon).toBe(true);
     expect(lease.resting).toBe(false);
     expect(asked.filter((one) => one.startsWith('release'))).toEqual([]);
-    await vi.advanceTimersByTimeAsync(3_000);
-    expect(lease.resting).toBe(true);
+    await restsAfter(lease, 3_000);
     expect(lease.idleSoon).toBe(false);
     expect(asked.at(-1)).toBe('release l1');
     const before = asked.length;
@@ -168,8 +173,7 @@ describe('the lease of an editor nobody puts anything into', () => {
 
   it('is taken again at the next input, where nobody else took it meanwhile', async () => {
     const { asked, lease } = await taken();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(lease.resting).toBe(true);
+    await restsAfter(lease, 10_000);
     lease.touch();
     expect(lease.resting).toBe(false);
     await vi.advanceTimersByTimeAsync(0);
@@ -188,8 +192,7 @@ describe('the lease of an editor nobody puts anything into', () => {
       new Promise((resolve) => {
         answer = resolve;
       });
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(lease.resting).toBe(true);
+    await restsAfter(lease, 10_000);
     lease.touch();
     await vi.advanceTimersByTimeAsync(0);
     expect(asked.at(-1)).toBe('release l1');
@@ -205,8 +208,7 @@ describe('the lease of an editor nobody puts anything into', () => {
   it('is held on to by its name at the next input where letting it go did not reach the server', async () => {
     const { state, asked, lease } = await taken();
     state.letGo = () => Promise.reject(new Error('unreached'));
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(lease.resting).toBe(true);
+    await restsAfter(lease, 10_000);
     lease.touch();
     await vi.advanceTimersByTimeAsync(0);
     // Still the editor's on the server: held on to, not taken anew and found held.
@@ -220,8 +222,7 @@ describe('the lease of an editor nobody puts anything into', () => {
     state.holding = 'editing';
     await vi.advanceTimersByTimeAsync(1_000);
     expect(lease.lost).toBe(true);
-    await vi.advanceTimersByTimeAsync(9_000);
-    expect(lease.resting).toBe(true);
+    await restsAfter(lease, 9_000);
     expect(lease.lost).toBe(true);
     lease.touch();
     await vi.advanceTimersByTimeAsync(0);
@@ -266,8 +267,7 @@ describe('the lease of an editor nobody puts anything into', () => {
   it('is held on to by its name a turn after the input where letting it go is not answered', async () => {
     const { state, asked, lease } = await taken();
     state.letGo = () => new Promise(() => undefined);
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(lease.resting).toBe(true);
+    await restsAfter(lease, 10_000);
     lease.touch();
     await vi.advanceTimersByTimeAsync(0);
     expect(asked.at(-1)).toBe('release l1');
@@ -285,8 +285,7 @@ describe('the lease of an editor nobody puts anything into', () => {
           reject(new Error('unreached'));
         };
       });
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(lease.resting).toBe(true);
+    await restsAfter(lease, 10_000);
     await lease.release();
     expect(asked.filter((one) => one.startsWith('release'))).toEqual(['release l1']);
     fail();
@@ -410,8 +409,7 @@ async function rested(server = serverOf()) {
   const me = server.personOf('me');
   const lease = new EditLease(me.source, TIMES);
   expect(await lease.take()).toBe('held');
-  await vi.advanceTimersByTimeAsync(10_000);
-  expect(lease.resting).toBe(true);
+  await restsAfter(lease, 10_000);
   return { server, lease, ...me };
 }
 
@@ -467,8 +465,7 @@ describe('the lease of an editor whose request to the server was given up on', (
     const lease = new EditLease(me.source, TIMES);
     await lease.take();
     me.fates.release = 'unreached';
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(lease.resting).toBe(true);
+    await restsAfter(lease, 10_000);
     // Still held on the server, until its term ends.
     expect(server.holder()).toBe('l1');
     lease.touch();

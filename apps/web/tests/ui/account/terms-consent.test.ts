@@ -9,7 +9,7 @@
  * forms are as they were.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import InvitePage from '$lib/features/account/InvitePage.svelte';
@@ -51,6 +51,12 @@ const unconsented = (pointer: string): BackendError =>
 const focused = (box: HTMLElement): Promise<void> =>
   waitFor(() => {
     expect(box).toHaveFocus();
+  });
+
+/** Waits until `spy` was called, once. */
+const calledOnce = (spy: MockInstance): Promise<void> =>
+  waitFor(() => {
+    expect(spy).toHaveBeenCalledOnce();
   });
 
 /** What an operator changes while the form is open: each asks for the box to be checked anew. */
@@ -138,9 +144,7 @@ describe('the pages of the terms on the sign-in page', () => {
     expect(screen.queryByTestId('problem-consent')).toBeNull();
     expect(box).not.toHaveAttribute('aria-invalid');
     await fireEvent.submit(screen.getByTestId('register-form'));
-    await waitFor(() => {
-      expect(onSignIn).toHaveBeenCalledOnce();
-    });
+    await calledOnce(onSignIn);
     expect(onRegister).toHaveBeenCalledExactlyOnceWith(agreed());
   });
 
@@ -278,9 +282,7 @@ describe('the pages of the terms on the sign-in page', () => {
     }
     await fireEvent.click(box);
     await fireEvent.submit(screen.getByTestId('register-form'));
-    await waitFor(() => {
-      expect(onRegister).toHaveBeenCalledOnce();
-    });
+    await calledOnce(onRegister);
   });
 
   it('asks again for a policy that was replaced as the registration was on its way', async () => {
@@ -485,9 +487,7 @@ describe('the pages of the terms on the page of an invitation', () => {
 
     await fireEvent.click(box);
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
-    await waitFor(() => {
-      expect(onJoined).toHaveBeenCalledOnce();
-    });
+    await calledOnce(onJoined);
     expect(accept).toHaveBeenCalledExactlyOnceWith('the-token', agreed());
   });
 
@@ -523,9 +523,7 @@ describe('the pages of the terms on the page of an invitation', () => {
     // Agreed again, the same form goes through.
     await fireEvent.click(box);
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
-    await waitFor(() => {
-      expect(onJoined).toHaveBeenCalledOnce();
-    });
+    await calledOnce(onJoined);
     expect(accept).toHaveBeenLastCalledWith('the-token', sent);
   });
 
@@ -547,9 +545,7 @@ describe('the pages of the terms on the page of an invitation', () => {
     expect(legalOf.mock.calls).toEqual([[undefined], [{ fresh: true }]]);
     await fireEvent.click(box);
     await fireEvent.click(await screen.findByRole('button', { name: 'Create account and join' }));
-    await waitFor(() => {
-      expect(onJoined).toHaveBeenCalledOnce();
-    });
+    await calledOnce(onJoined);
   });
 
   it('reserves iOS top and bottom safe-area clearance on the sign-in and invitation pages', async () => {

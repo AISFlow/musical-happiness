@@ -53,6 +53,22 @@ const closedBackTo = (overlay: string, opener: HTMLElement): Promise<void> =>
     expect(document.activeElement).toBe(opener);
   });
 
+/** Waits until nothing with `testId` is on the page. */
+const gone = (testId: string): Promise<void> =>
+  waitFor(() => {
+    expect(screen.queryByTestId(testId)).toBeNull();
+  });
+
+/** The overlay holds the focus; its button `name` closes it, with the focus back on `opener`. */
+async function closedBy(testId: string, name: string, opener: HTMLElement): Promise<void> {
+  const overlay = await screen.findByTestId(testId);
+  await waitFor(() => {
+    expect(overlay.contains(document.activeElement)).toBe(true);
+  });
+  await fireEvent.click(within(overlay).getByRole('button', { name }));
+  await closedBackTo(testId, opener);
+}
+
 function createBannerHost(overrides: Partial<PageBannerHost> = {}): PageBannerHost {
   let current: PageAppearance = {
     ...defaultAppearance(
@@ -92,12 +108,7 @@ describe('overlay focus restoration and clearance across Dialog, AlertDialog, Sh
     expect(document.activeElement).toBe(document.body);
     await fireEvent.pointerDown(alertBtn);
     await fireEvent.click(alertBtn);
-    const alertDialog = await screen.findByTestId('direct-alert-content');
-    await waitFor(() => {
-      expect(alertDialog.contains(document.activeElement)).toBe(true);
-    });
-    await fireEvent.click(within(alertDialog).getByRole('button', { name: 'Dismiss' }));
-    await closedBackTo('direct-alert-content', alertBtn);
+    await closedBy('direct-alert-content', 'Dismiss', alertBtn);
 
     // Opener blurred before sheet opens via pointerdown.
     const sheetBtn = screen.getByTestId('open-direct-sheet');
@@ -116,21 +127,11 @@ describe('overlay focus restoration and clearance across Dialog, AlertDialog, Sh
     // AlertDialog and Sheet opened from an ActionMenu line (`withDialogOpener`).
     const menuTrigger = await pressed('open-overlay-menu');
     await fireEvent.click(await screen.findByRole('menuitem', { name: 'Open alert from menu' }));
-    const menuAlert = await screen.findByTestId('direct-alert-content');
-    await waitFor(() => {
-      expect(menuAlert.contains(document.activeElement)).toBe(true);
-    });
-    await fireEvent.click(within(menuAlert).getByRole('button', { name: 'Dismiss' }));
-    await closedBackTo('direct-alert-content', menuTrigger);
+    await closedBy('direct-alert-content', 'Dismiss', menuTrigger);
 
     await fireEvent.click(menuTrigger);
     await fireEvent.click(await screen.findByRole('menuitem', { name: 'Open sheet from menu' }));
-    const menuSheet = await screen.findByTestId('direct-sheet-content');
-    await waitFor(() => {
-      expect(menuSheet.contains(document.activeElement)).toBe(true);
-    });
-    await fireEvent.click(within(menuSheet).getByRole('button', { name: 'Close' }));
-    await closedBackTo('direct-sheet-content', menuTrigger);
+    await closedBy('direct-sheet-content', 'Close', menuTrigger);
   });
 
   it('applies pr-10 close-button clearance on Dialog.Title and returns focus on close', async () => {
@@ -275,9 +276,7 @@ describe('PageBannerHeader Escape isolation inside an enclosing Dialog', () => {
         '01930000-0000-7000-8000-00000000a002',
       ),
     );
-    await waitFor(() => {
-      expect(screen.queryByTestId('banner-cover-picker')).toBeNull();
-    });
+    await gone('banner-cover-picker');
 
     // Re-add cover to reopen cover picker and verify Escape with isComposing is ignored.
     await fireEvent.click(await within(dialog).findByTestId('banner-add-cover'));
@@ -290,9 +289,7 @@ describe('PageBannerHeader Escape isolation inside an enclosing Dialog', () => {
 
     // Real Escape closes ONLY the cover picker, keeps the dialog open, and returns focus to banner-change-cover.
     await fireEvent.keyDown(oceanSwatch, { key: 'Escape' });
-    await waitFor(() => {
-      expect(screen.queryByTestId('banner-cover-picker')).toBeNull();
-    });
+    await gone('banner-cover-picker');
     expect(screen.getByTestId('banner-enclosing-dialog')).toBeVisible();
     expect(document.activeElement).toBe(within(dialog).getByTestId('banner-change-cover'));
 
@@ -302,17 +299,13 @@ describe('PageBannerHeader Escape isolation inside an enclosing Dialog', () => {
     await within(dialog).findByTestId('banner-random-icon');
     dialog.focus();
     await fireEvent.keyDown(dialog, { key: 'Escape' });
-    await waitFor(() => {
-      expect(screen.queryByTestId('banner-random-icon')).toBeNull();
-    });
+    await gone('banner-random-icon');
     expect(screen.getByTestId('banner-enclosing-dialog')).toBeVisible();
     expect(document.activeElement).toBe(iconChip);
 
     // Next Escape with both menus closed dismisses the enclosing dialog normally.
     await fireEvent.keyDown(iconChip, { key: 'Escape' });
-    await waitFor(() => {
-      expect(screen.queryByTestId('banner-enclosing-dialog')).toBeNull();
-    });
+    await gone('banner-enclosing-dialog');
   });
 
   it('does not hijack Escape from a sibling portaled overlay while the cover picker is open', async () => {
@@ -475,9 +468,7 @@ describe('controls, page-chrome primitives, StepUpDialog, and Problems snackbar'
 
       finishPassword?.();
       expect(await asking).toBe(true);
-      await waitFor(() => {
-        expect(screen.queryByTestId('step-up-dialog')).toBeNull();
-      });
+      await gone('step-up-dialog');
     } finally {
       if (prevCredentials) Object.defineProperty(navigator, 'credentials', prevCredentials);
       else Reflect.deleteProperty(navigator, 'credentials');
