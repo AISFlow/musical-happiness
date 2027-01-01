@@ -153,9 +153,9 @@ describe('the plan of the day', () => {
         expect(move).toHaveAttribute('aria-disabled', 'true');
       }
     }
-    const [settle] = screen.getAllByTestId('plan-settle');
-    if (!settle) throw new Error('nothing overlaps');
-    await press(settle);
+    const [settleButton] = screen.getAllByTestId('plan-settle');
+    if (!settleButton) throw new Error('nothing overlaps');
+    await press(settleButton);
     expect(rows()).toEqual(before);
     expect(screen.getByTestId('plan-said')).toHaveTextContent('stays where it is');
   });
@@ -225,15 +225,21 @@ describe('the plan of the day', () => {
     // Nor does the field go on showing a time that was not taken.
     await choose(screen.getByRole('combobox', { name: 'Start time of Email' }), String(9 * 60));
     stays(['Paper 12:00 PM', 'Email 12:30 PM']);
+    const first = screen.getByTestId('plan-refused');
     await press(screen.getByRole('button', { name: 'Take Email off the plan' }));
     stays(['Paper 12:00 PM', 'Email 12:30 PM']);
+    // Put in anew: an alert that stays as it is is not read out a second time.
+    expect(first).not.toBeInTheDocument();
   });
 
   it('waits for its turn while another tab changes the plan, and loses nothing of either', async () => {
     const locks = browserLocks();
     const made = await planning();
-    const letGo = locks.hold(keyOf(made));
+    const letGo = await locks.hold(keyOf(made));
+    await choose(screen.getByTestId('plan-into'), 'afternoon');
     await add('Email');
+    // It goes where it was asked for: this is for the next one.
+    await choose(screen.getByTestId('plan-into'), 'evening');
     expect(rows()).toEqual([]);
     const block: TimeBlock = {
       kind: 'card',
@@ -248,12 +254,62 @@ describe('the plan of the day', () => {
     expect(screen.getByTestId('plan-said')).toHaveTextContent('Email added at 1:00 PM');
   });
 
+  it('leaves the focus with a reader who has gone on while a change waited', async () => {
+    const locks = browserLocks();
+    const made = await planning();
+    await add('Paper');
+    await add('Email');
+    const startOfEmail = () => screen.getByRole('combobox', { name: 'Start time of Email' });
+    const takeEmailOff = () => screen.getByRole('button', { name: 'Take Email off the plan' });
+    for (const [control, change] of [
+      [startOfEmail, () => choose(startOfEmail(), String(9 * 60))],
+      [takeEmailOff, () => press(takeEmailOff())],
+    ] as const) {
+      const letGo = await locks.hold(keyOf(made));
+      control().focus();
+      await change();
+      screen.getByTestId('plan-into').focus();
+      await letGo();
+      await settle();
+      expect(screen.getByTestId('plan-into')).toHaveFocus();
+    }
+    expect(rows()).toEqual(['Paper 12:00 PM']);
+  });
+
+  it('moves a block for as long as it is by its turn, which another tab may have changed', async () => {
+    const locks = browserLocks();
+    const made = await planning();
+    const block = (refId: string, startMin: number, durationMin: number): TimeBlock => ({
+      kind: 'card',
+      refId,
+      startMin,
+      durationMin,
+    });
+    const keep = (length: number): void => {
+      const { paper, email } = made;
+      const plan = [block(paper.id, 720, 60), block(email.id, 750, length), block('x', 810, 30)];
+      localStorage.setItem(keyOf(made), JSON.stringify(keptPlan(plan)));
+    };
+    keep(30);
+    window.dispatchEvent(new StorageEvent('storage', { key: keyOf(made) }));
+    await settle();
+    const letGo = await locks.hold(keyOf(made));
+    const [, second] = screen.getAllByTestId('plan-settle');
+    if (!second) throw new Error('nothing overlaps');
+    await press(second);
+    keep(60);
+    await letGo();
+    await settle();
+    // Not at one, where it had room for half an hour.
+    expect(rows().filter((row) => row.startsWith('Email'))).toEqual(['Email 2:00 PM']);
+  });
+
   it('says nothing of a change once the plan of another workspace is shown in its place', async () => {
     const locks = browserLocks();
     const made = await planning();
     const { workspace } = made;
     await add('Paper');
-    const letGo = locks.hold(keyOf(made));
+    const letGo = await locks.hold(keyOf(made));
     await press(screen.getByRole('button', { name: 'Take Paper off the plan' }));
     workspace.info = workspace.workspaces.find(isOwnSpace);
     await settle();

@@ -112,9 +112,13 @@
   );
 
   /** Where `item` goes among `blocks` when it is added; undefined where nothing that long is free. */
-  function startFor(item: PlanItem, blocks: readonly TimeBlock[]): number | undefined {
-    if (into === 'next' && item.startMin !== undefined) return item.startMin;
-    const part = DAY_PARTS.find((one) => one.part === into);
+  function startFor(
+    item: PlanItem,
+    blocks: readonly TimeBlock[],
+    wanted = into,
+  ): number | undefined {
+    if (wanted === 'next' && item.startMin !== undefined) return item.startMin;
+    const part = DAY_PARTS.find((one) => one.part === wanted);
     const from = Math.max(nowMin, part?.from ?? DAY_START_MIN);
     return freeStart(blocks, item.durationMin, from, part?.to);
   }
@@ -142,16 +146,25 @@
     change: (blocks: readonly TimeBlock[]) => readonly TimeBlock[],
   ): Promise<PlanChange | undefined> {
     const at = plan;
+    // Taken away first: the same words said again are heard again.
+    [said, refused] = ['', undefined];
     const came = await at.changeInTurn(change);
     if (plan !== at) return undefined;
-    refused = came === 'refused' ? at : undefined;
-    if (came === 'refused') said = '';
+    if (came === 'refused') refused = at;
     return came;
+  }
+
+  /** Puts the focus on `control`, but for a reader who has gone on from `from` meanwhile. */
+  function refocus(from: Element | null, control: HTMLElement | null | undefined): void {
+    const at = document.activeElement;
+    if (!at || at === from || at === document.body) control?.focus();
   }
 
   async function add(item: PlanItem): Promise<void> {
     const title = itemTitle(item);
-    const came = await make(putIn(item, (blocks) => startFor(item, blocks)));
+    // The part picked as it was pressed: another may be picked for the next one meanwhile.
+    const wanted = into;
+    const came = await make(putIn(item, (blocks) => startFor(item, blocks, wanted)));
     const startMin = plan.startOf(item);
     if (came === 'kept' && startMin !== undefined)
       said = m.today_plan_added({ title, time: timeText(startMin) });
@@ -168,6 +181,7 @@
     control: PlanControl,
     change: (blocks: readonly TimeBlock[]) => readonly TimeBlock[],
   ): Promise<boolean> {
+    const from = document.activeElement;
     const came = await make(change);
     if (!came) return false;
     const title = titleOf(key);
@@ -179,22 +193,24 @@
     const row = Array.from(root?.querySelectorAll<HTMLElement>('[data-plan-key]') ?? []).find(
       (one) => one.dataset.planKey === key,
     );
-    row?.querySelector<HTMLElement>(`[data-control="${control}"]`)?.focus();
+    refocus(from, row?.querySelector<HTMLElement>(`[data-control="${control}"]`));
     return came === 'kept';
   }
 
   async function remove(key: string): Promise<void> {
-    const title = titleOf(key);
+    const [title, from] = [titleOf(key), document.activeElement];
     if ((await make((blocks) => removeBlock(blocks, key))) !== 'kept') return;
     said = m.today_plan_removed({ title });
     await tick();
-    root?.querySelector<HTMLElement>('h3')?.focus();
+    refocus(from, root?.querySelector<HTMLElement>('h3'));
   }
 
   /** Moves a block that shares time with another to the next time it has to itself. */
-  function settle(block: TimeBlock): void {
-    const key = blockKey(block);
+  function settle(key: string): void {
     void edit(key, 'start', (blocks) => {
+      // As it is by then: another tab may have made it longer.
+      const block = blocks.find((one) => blockKey(one) === key);
+      if (!block) return blocks;
       const startMin = freeStart(removeBlock(blocks, key), block.durationMin, block.startMin);
       return startMin === undefined ? blocks : changeBlock(blocks, key, { startMin });
     });
@@ -263,7 +279,7 @@
                   onSwap={(control: PlanControl, direction: -1 | 1) =>
                     void edit(key, control, (all) => swapBlock(all, key, direction))}
                   onSettle={() => {
-                    settle(block);
+                    settle(key);
                   }}
                   onRemove={() => void remove(key)}
                   onFocus={item

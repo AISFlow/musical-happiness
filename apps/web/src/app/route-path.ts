@@ -168,7 +168,7 @@ export function isSharedRoute(route: Route): boolean {
   return route.kind === 'shared' || (route.kind === 'unknown' && route.shared === true);
 }
 
-/** The workspace `route` is scoped to, if any; `/today?ws=` only asks for one (`Router`). */
+/** The workspace `route` is scoped to, if any; `/today?ws=` only asks for one (`restorableWorkspace`). */
 export function workspaceIdOf(route: Route): string | undefined {
   return 'workspaceId' in route && route.kind !== 'todayHub' ? route.workspaceId : undefined;
 }

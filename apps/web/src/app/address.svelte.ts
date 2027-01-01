@@ -5,7 +5,7 @@
  * entered is the one to come back to on this browser. Called while the app's
  * component is made: the effects are that component's.
  */
-import { isOpen } from '$lib/state/workspace-entry.ts';
+import { firstChoiceOf, isOpen } from '$lib/state/workspace-entry.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { rememberWorkspace } from './last-workspace.ts';
@@ -15,17 +15,23 @@ function isNonSpaceRoute(kind: Router['route']['kind']): boolean {
   return kind === 'meTime' || kind === 'todayHub';
 }
 
+/**
+ * The workspace an entry without one in its path is shown in: the one `/today?ws=` names, or the
+ * one the entry was left in by this account. Neither where it is not listed for the reader or
+ * closed to the session.
+ */
 export function restorableWorkspace(
   router: Pick<Router, 'route' | 'historyWorkspaceId' | 'historyWorkspaceUserId'>,
   workspace: Pick<Workspace, 'workspaces' | 'me'>,
 ): string | undefined {
-  if (!isNonSpaceRoute(router.route.kind)) return undefined;
-  const remembered = router.historyWorkspaceId;
-  if (!remembered) return undefined;
+  const { route } = router;
+  if (!isNonSpaceRoute(route.kind)) return undefined;
+  const isOpenTo = (id: string | undefined): boolean =>
+    workspace.workspaces.some((one) => one.id === id && isOpen(one));
+  if (route.kind === 'todayHub' && isOpenTo(route.workspaceId)) return route.workspaceId;
   const stateUser = router.historyWorkspaceUserId;
   if (!stateUser || stateUser !== workspace.me?.id) return undefined;
-  const listed = workspace.workspaces.find((one) => one.id === remembered);
-  return listed && isOpen(listed) ? remembered : undefined;
+  return isOpenTo(router.historyWorkspaceId) ? router.historyWorkspaceId : undefined;
 }
 
 function followNonSpaceRoutes(routerOf: () => Router, shown: () => Workspace | undefined): void {
@@ -68,6 +74,13 @@ function followNonSpaceRoutes(routerOf: () => Router, shown: () => Workspace | u
       }
       return;
     }
+    // The one the address names closed as it was entered: in one that is open, where there is one.
+    const isNamed = route.kind === 'todayHub' && route.workspaceId === workspace.asked;
+    if (isNamed && (workspace.entered === 'sso' || workspace.entered === 'password')) {
+      const open = firstChoiceOf(workspace.workspaces.filter(isOpen), undefined);
+      if (open) void workspace.enter(open);
+      return;
+    }
     const chosen = workspace.firstChoice();
     if (
       chosen &&
@@ -85,12 +98,13 @@ function followNonSpaceRoutes(routerOf: () => Router, shown: () => Workspace | u
     const infoId = workspace.info.id;
     const listed = workspace.workspaces.find((one) => one.id === infoId);
     if (!listed || !isOpen(listed)) return;
-    if (restorableWorkspace(router, workspace)) return;
-    if (
-      !router.historyWorkspaceId ||
-      router.historyWorkspaceUserId === undefined ||
-      router.historyWorkspaceUserId !== workspace.me?.id
-    ) {
+    const target = restorableWorkspace(router, workspace);
+    const isOwn =
+      router.historyWorkspaceUserId !== undefined &&
+      router.historyWorkspaceUserId === workspace.me?.id;
+    const stamped = isOwn ? router.historyWorkspaceId : undefined;
+    // An entry whose address names a workspace may have come with the stamp of another.
+    if (!stamped || (target && target !== stamped)) {
       router.rememberHistoryWorkspace(infoId, workspace.me?.id);
     }
   });

@@ -2767,7 +2767,7 @@
   "course_plan_earlier": "Show from the first day",
   "course_plan_more": "Show {count} more",
   "course_plan_day_load": "Lectures {count}",
-  "course_plan_day_timed": "{time} for the {count} with a length",
+  "course_plan_day_timed": "{count} with a length: {time}",
   "course_week_title": "7 days from today",
   "course_week_rest": "Rest day",
   "course_today_plan_add": "Add today’s lectures to my day plan",

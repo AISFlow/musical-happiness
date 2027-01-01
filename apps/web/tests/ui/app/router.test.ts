@@ -113,6 +113,7 @@ describe('reading an address', () => {
     ['/today', { kind: 'todayHub' }],
     ['/app/today?ws=w-1', { kind: 'todayHub', workspaceId: 'w-1' }, 'app'],
     ['/today?ws=..%2Fadmin', { kind: 'todayHub' }, '', '/today'],
+    [`/today?ws=${'a'.repeat(129)}`, { kind: 'todayHub' }, '', '/today'],
     // A trip at its note and pane; a pane it has not is the notes.
     ['/w/t/trips/x', trip],
     ['/w/t/trips/x?note=n&tab=money', { ...trip, tripTab: 'money', tripNote: 'n' }],
@@ -605,8 +606,7 @@ describe('moving about', () => {
     };
     const today = { kind: 'todayHub', workspaceId: 'ws-asked' } as const;
     const router = new Router('', { initialRoute: today, memory: true });
-    router.setActiveUser('user-1');
-    expect([router.route, ...workspaceOf(router)]).toEqual([today, 'ws-asked', 'user-1']);
+    expect(router.route).toEqual(today);
     untouched();
 
     const stop = router.listen();

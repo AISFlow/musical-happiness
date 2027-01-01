@@ -187,6 +187,12 @@ describe('changes made in turn', () => {
     plan.changeInTurn(
       putIn({ kind: 'card', refId, durationMin: 30 }, (blocks) => freeStart(blocks, 30, 540)),
     );
+  /** The plan in a tab of its own, which has none of this page's memory of its turns. */
+  const inNewTab = async (): Promise<DayPlan> => {
+    vi.resetModules();
+    const tab = await import('$lib/features/today/day-plan.svelte.ts');
+    return new tab.DayPlan(PLACE);
+  };
   const full = (): never => {
     throw new DOMException('full', 'QuotaExceededError');
   };
@@ -195,35 +201,37 @@ describe('changes made in turn', () => {
     ['the browser has locks', () => browserLocks()],
     ['it has none, as over HTTP', () => undefined],
     [
+      'it has but the name of them',
+      () => (browserLocks(), void Object.assign(navigator.locks, { request: undefined })),
+    ],
+    [
       'it refuses them, as with its storage blocked',
       () => browserLocks().request.mockRejectedValue(new DOMException('no', 'SecurityError')),
     ],
-  ])('keep what two tabs add at once where %s, in the order asked for', async (_, prepare) => {
+  ])('keep what two tabs add at once where %s, each at a time of its own', async (_, prepare) => {
     prepare();
-    const [here, there] = [new DayPlan(PLACE), new DayPlan(PLACE)];
+    const [here, there] = [await inNewTab(), await inNewTab()];
     const asked = ['a', 'b', 'c', 'd'].map((id, at) => addInTurn(at % 2 ? there : here, id));
     expect(await Promise.all(asked)).toEqual(['kept', 'kept', 'kept', 'kept']);
-    const starts = new DayPlan(PLACE).blocks.map(({ refId, startMin }) => [refId, startMin]);
-    expect(starts).toEqual([
-      ['a', 540],
-      ['b', 570],
-      ['c', 600],
-      ['d', 630],
-    ]);
+    const { blocks } = new DayPlan(PLACE);
+    expect(blocks.map(({ startMin }) => startMin)).toEqual([540, 570, 600, 630]);
+    expect(blocks.map(({ refId }) => refId).sort()).toEqual(['a', 'b', 'c', 'd']);
   });
 
-  it('wait for the tab whose turn it is, and are made to what that one has kept', async () => {
-    const letGo = browserLocks().hold(KEY);
+  it('wait for the tab whose turn it is, and are made in one turn to what that one has kept', async () => {
+    const { hold, request } = browserLocks();
+    const letGo = await hold(KEY);
     const here = new DayPlan(PLACE);
     const edit = vi.fn((blocks: readonly TimeBlock[]) => placeBlock(blocks, block('email', 600)));
-    const made = here.changeInTurn(edit);
+    const made = [here.changeInTurn(edit), addInTurn(here, 'call')];
     await settle();
     expect(edit).not.toHaveBeenCalled();
     add(new DayPlan(PLACE), 'paper', 540);
     await letGo();
-    expect(await made).toBe('kept');
+    expect(await Promise.all(made)).toEqual(['kept', 'kept']);
     expect(edit).toHaveBeenCalledOnce();
-    expect(kept()).toEqual(['paper', 'email']);
+    expect(kept()).toEqual(['paper', 'call', 'email']);
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it('hold their turn until the other tabs can read what was kept, and no longer for nothing', async () => {
@@ -232,9 +240,9 @@ describe('changes made in turn', () => {
     let copy: string | null = null;
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => copy);
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation((_key, text) => {
-      setTimeout(() => (copy = text), 10);
+      setTimeout(() => (copy = text), 90);
     });
-    const [here, there] = [new DayPlan(PLACE), new DayPlan(PLACE)];
+    const [here, there] = [await inNewTab(), await inNewTab()];
     await Promise.all([addInTurn(here, 'paper'), addInTurn(there, 'email')]);
     expect(planned(there)).toEqual(['paper', 'email']);
     await request.mock.results.at(-1)?.value;
@@ -242,6 +250,47 @@ describe('changes made in turn', () => {
     onTestFinished(() => void vi.useRealTimers());
     expect(await here.changeInTurn((blocks) => blocks)).toBe('same');
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('go on with the turn this page has, as long again after each that is kept', async () => {
+    const { request } = browserLocks();
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const here = new DayPlan(PLACE);
+    expect(await addInTurn(here, 'paper')).toBe('kept');
+    const otherTab = vi.fn();
+    void request(KEY, {}, otherTab);
+    await vi.advanceTimersByTimeAsync(150);
+    // At once, and not after the other tab, which would read what was there before it.
+    expect(await addInTurn(new DayPlan(PLACE), 'email')).toBe('kept');
+    expect(kept()).toEqual(['paper', 'email']);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(otherTab).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(otherTab).toHaveBeenCalledOnce();
+  });
+
+  it('are made all the same where a tab hangs in its turn for five seconds', async () => {
+    await browserLocks().hold(KEY);
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const made = addInTurn(new DayPlan(PLACE), 'paper');
+    await vi.advanceTimersByTimeAsync(4900);
+    expect(kept()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await made).toBe('kept');
+    expect(kept()).toEqual(['paper']);
+  });
+
+  it('are seen by the plan that is open in this page, which the browser tells nothing of them', async () => {
+    const shown = new DayPlan(PLACE);
+    const stop = shown.follow();
+    await addInTurn(new DayPlan(PLACE), 'paper');
+    await addInTurn(new DayPlan({ ...PLACE, workspaceId: 'other' }), 'email');
+    expect(planned(shown)).toEqual(['paper']);
+    stop();
+    await addInTurn(new DayPlan(PLACE), 'call');
+    expect(planned(shown)).toEqual(['paper']);
   });
 
   it.each([

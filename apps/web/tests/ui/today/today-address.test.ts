@@ -5,7 +5,7 @@
 import { flushSync } from 'svelte';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { isOwnSpace } from '$lib/state/backend.ts';
+import { BackendError, isOwnSpace, type Backend } from '$lib/state/backend.ts';
 
 import { restorableWorkspace } from '../../../src/app/address.svelte.ts';
 import { Router, workspaceIdOf } from '../../../src/app/router.svelte.ts';
@@ -18,14 +18,29 @@ afterEach(() => {
 
 const shown = (): string => `${location.pathname}${location.search}`;
 
-/** The app on `address`, as it starts: loaded in the shared space unless the address says another. */
-async function openAt(address: (own: string, shared: string) => string) {
+/** Has every reading of a workspace to enter it fail with `error`. */
+function refuse(backend: Backend, workspaceId: string, error: BackendError) {
+  const read = backend.users.bind(backend);
+  return vi
+    .spyOn(backend, 'users')
+    .mockImplementation((id) => (id === workspaceId ? Promise.reject(error) : read(id)));
+}
+
+/**
+ * The app on `address`, as it starts: loaded in the shared space unless the address says another.
+ * `prepare` comes before it starts.
+ */
+async function openAt(
+  address: (own: string, shared: string) => string,
+  prepare?: (backend: Backend, own: string, shared: string) => void,
+) {
   const made = setup();
   const { workspace, backend } = made;
   const spaces = await backend.workspaces();
   const own = spaces.find(isOwnSpace)?.id ?? '';
   const shared = spaces.find((one) => !isOwnSpace(one))?.id ?? '';
   vi.spyOn(workspace, 'firstChoice').mockReturnValue(shared);
+  prepare?.(backend, own, shared);
   history.replaceState(null, '', address(own, shared));
   const router = new Router('');
   onTestFinished(router.listen());
@@ -42,7 +57,7 @@ async function openAt(address: (own: string, shared: string) => string) {
     }
   };
   await rest();
-  return { workspace, router, own, shared, entered, rest };
+  return { workspace, backend, router, own, shared, entered, rest };
 }
 
 /** Goes back a step, and waits to be there. */
@@ -65,10 +80,6 @@ describe('the hub of today in a workspace', () => {
     await back();
     await rest();
     expect([workspace.info?.id, shown()]).toEqual([own, `/today?ws=${own}`]);
-    // The sidebar's link names none: the hub stays where it is.
-    router.go({ todayHub: true });
-    await rest();
-    expect([workspace.info?.id, shown()]).toEqual([own, '/today']);
   });
 
   it('is left for another by the switcher, which stays there when the page is loaded again', async () => {
@@ -86,10 +97,71 @@ describe('the hub of today in a workspace', () => {
     const { workspace, router, own, shared, rest } = await openAt(() => '/today');
     expect(workspace.info?.id).toBe(shared);
     router.go({ todayHub: true, workspaceId: own });
-    // Kept with the entry at once: loaded again, the page goes to no other first.
-    expect(history.state).toMatchObject({ fvociWorkspaceId: own });
     await rest();
     expect([workspace.info?.id, shown()]).toEqual([own, `/today?ws=${own}`]);
+    // The sidebar's link names none: the hub stays where it is, with no step to come back from.
+    const steps = history.length;
+    router.go({ todayHub: true });
+    await rest();
+    expect([workspace.info?.id, shown(), history.length]).toEqual([own, '/today', steps]);
+    // What is opened from there is in it too, and not in the one before.
+    router.go({ meTime: true });
+    await rest();
+    expect([workspace.info?.id, router.historyWorkspaceId]).toEqual([own, own]);
+  });
+
+  it('opens in the one a link names though the one the reader was in last cannot be read', async () => {
+    const { workspace, own } = await openAt(
+      (id) => `/today?ws=${id}`,
+      (backend, _own, shared) => refuse(backend, shared, new BackendError(500)),
+    );
+    expect([workspace.status, workspace.info?.id]).toEqual(['ready', own]);
+  });
+
+  it.each([
+    ['closes', 401, '/today'],
+    ['closes', 401, undefined],
+    ['is gone', 404, '/today'],
+    ['is gone', 404, undefined],
+  ] as const)(
+    'is shown in one that is open where the one named %s (%i) as it is entered from %s',
+    async (_, status, from) => {
+      const error = new BackendError(status, { reason: 'password_sign_in_required' });
+      const { workspace, router, own, shared, rest } = await openAt(
+        (id) => from ?? `/today?ws=${id}`,
+        (backend, id) => refuse(backend, id, error),
+      );
+      router.go({ todayHub: true, workspaceId: own });
+      await rest();
+      expect([workspace.info?.id, workspace.entered]).toEqual([shared, 'ready']);
+      // And is what is opened from there, and comes back with it.
+      expect(router.historyWorkspaceId).toBe(shared);
+    },
+  );
+
+  it('goes to no other by itself where the one the reader was last in closes', async () => {
+    const closed = new BackendError(401, { reason: 'sso_required', orgId: 'o' });
+    const { workspace, shared, entered } = await openAt(
+      () => '/today',
+      (backend, _own, last) => refuse(backend, last, closed),
+    );
+    // As before: the way through its single sign-on is the reader's to take.
+    expect([workspace.asked, workspace.entered]).toEqual([shared, 'sso']);
+    expect(entered).not.toHaveBeenCalled();
+  });
+
+  it('comes back in the one it was shown in, where the one named was not the reader’s', async () => {
+    const { workspace, router, own, shared, rest } = await openAt(() => '/today');
+    router.go({ todayHub: true, workspaceId: 'ws-of-others' });
+    await rest();
+    router.go({ todayHub: true });
+    await rest();
+    router.go({ workspaceId: own });
+    await rest();
+    expect(workspace.info?.id).toBe(own);
+    await back();
+    await rest();
+    expect([workspace.info?.id, shown()]).toEqual([shared, '/today']);
   });
 
   it.each([

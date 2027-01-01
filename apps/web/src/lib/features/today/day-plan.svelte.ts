@@ -28,10 +28,13 @@ const KEPT_DAYS = 2;
 /** How often an edit is made anew to what another tab has kept meanwhile. */
 const TRIES = 5;
 /**
- * How long a turn goes on after its write. A tab reads its own process's copy of the storage, and
- * Safari hands that copy a write of another tab later than it hands it the lock.
+ * How long a turn goes on after its last write. A tab reads its own process's copy of the storage,
+ * and Safari hands that copy a write of another tab later than it hands it the lock: by 1 ms as a
+ * rule, and by up to 89 ms where the browser had a quarter of a processor.
  */
-const HANDED_ON_MS = 25;
+const HANDED_ON_MS = 200;
+/** How long a tab that hangs in its turn is waited for. */
+const TURN_WAIT_MS = 5000;
 
 export interface PlanPlace {
   readonly userId: string;
@@ -58,43 +61,77 @@ export const putIn =
     return placeBlock(blocks, { kind, refId, startMin, durationMin });
   };
 
-/** The last turn asked for of each plan in this page. */
-// eslint-disable-next-line svelte/prefer-svelte-reactivity -- no screen reads it
+/* eslint-disable svelte/prefer-svelte-reactivity -- no screen reads these */
+/** The last change asked for of each plan in this page. */
 const turns = new Map<string, Promise<PlanChange>>();
+/** Makes the turn this page has at a plan go on for longer. */
+const lasting = new Map<string, () => void>();
+/** The plans that follow what is kept: the browser tells a page of every write but its own. */
+const following = new Set<DayPlan>();
+/* eslint-enable svelte/prefer-svelte-reactivity */
 
-/** Runs `work` after what this page asked for before of the plan at `key`. */
-async function inPageTurn(key: string, work: () => PlanChange): Promise<PlanChange> {
-  const turn = Promise.allSettled([turns.get(key)]).then(work);
+/** Ends `HANDED_ON_MS` after the last change kept in this turn. */
+async function handOn(key: string): Promise<void> {
+  await new Promise<void>((done) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const goOn = (): void => {
+      clearTimeout(timer);
+      timer = setTimeout(done, HANDED_ON_MS);
+    };
+    lasting.set(key, goOn);
+    goOn();
+  });
+  lasting.delete(key);
+}
+
+/**
+ * Runs `work` in the turn this page has at the plan at `key`, or else in its next one. In no turn
+ * where the browser has no locks (it has them over HTTPS alone), refuses them, or has given this
+ * one to a tab that hangs.
+ */
+async function amongTabs(key: string, work: () => PlanChange): Promise<PlanChange> {
+  const { locks } = navigator as { readonly locks?: Partial<LockManager> };
+  if (typeof locks?.request !== 'function') return work();
+  const goOn = lasting.get(key);
+  if (goOn) {
+    const came = work();
+    if (came === 'kept') goOn();
+    return came;
+  }
+  return new Promise((resolve) => {
+    let isGiven = false;
+    const waiting = new AbortController();
+    const limit = setTimeout(() => {
+      waiting.abort();
+    }, TURN_WAIT_MS);
+    const begin = (): Promise<PlanChange> => {
+      const made = Promise.resolve().then(work);
+      resolve(made);
+      return made;
+    };
+    navigator.locks
+      .request(key, { signal: waiting.signal }, async () => {
+        isGiven = true;
+        clearTimeout(limit);
+        if ((await begin()) === 'kept') await handOn(key);
+      })
+      .catch(() => {
+        // No lock was given. Where one was, `work` threw, and who asked for it is told.
+        clearTimeout(limit);
+        if (!isGiven) void begin();
+      });
+  });
+}
+
+/** Runs `work` alone among the changes made in turn to the plan at `key`, in this page and any tab. */
+async function inTurn(key: string, work: () => PlanChange): Promise<PlanChange> {
+  const turn = Promise.allSettled([turns.get(key)]).then(() => amongTabs(key, work));
   turns.set(key, turn);
   try {
     return await turn;
   } finally {
     if (turns.get(key) === turn) turns.delete(key);
   }
-}
-
-/**
- * Runs `work` alone among the changes any tab makes in turn to the plan at `key`; among this
- * page's where the browser has no locks (it has them over HTTPS alone) or refuses them.
- */
-function inTurn(key: string, work: () => PlanChange): Promise<PlanChange> {
-  if (!('locks' in navigator)) return inPageTurn(key, work);
-  return new Promise((resolve) => {
-    let isGiven = false;
-    navigator.locks
-      .request(key, async () => {
-        isGiven = true;
-        const turn = Promise.resolve().then(work);
-        resolve(turn);
-        if ((await turn) === 'kept') {
-          await new Promise((handedOn) => setTimeout(handedOn, HANDED_ON_MS));
-        }
-      })
-      .catch(() => {
-        // No lock is given with the storage blocked. Where one was, `work` threw, and `turn` says so.
-        if (!isGiven) resolve(inPageTurn(key, work));
-      });
-  });
 }
 
 export class DayPlan {
@@ -145,7 +182,9 @@ export class DayPlan {
     this.blocks = next;
     const text = next.length > 0 ? JSON.stringify(keptPlan(next)) : null;
     this.kept = look.ok && look.text === this.#seen && writeStored(this.#key, text);
-    if (this.kept) this.#seen = text;
+    if (!this.kept) return true;
+    this.#seen = text;
+    for (const plan of following) if (plan !== this) plan.#hear(this.#key);
     return true;
   }
 
@@ -183,14 +222,23 @@ export class DayPlan {
     return this.blocks.find((one) => blockKey(one) === key)?.startMin;
   }
 
-  /** Follows what other tabs make of the plan, and forgets this reader's old ones. */
+  /** Takes what has been kept at `key` (all there was is gone for null), where this is its plan. */
+  #hear(key: string | null): void {
+    if (this.kept && (key === null || key === this.#key)) this.#read();
+  }
+
+  /** Follows what others make of the plan, here and in other tabs, and forgets this reader's old ones. */
   follow(): () => void {
     const oldest = addDays(this.place.date, -KEPT_DAYS);
     const mine = `${PREFIX}${this.place.userId}:`;
     forgetStored((key) => key.startsWith(mine) && key.slice(key.lastIndexOf(':') + 1) < oldest);
-    return on(window, 'storage', (event) => {
-      if (!this.kept || (event.key !== null && event.key !== this.#key)) return;
-      this.#read();
+    following.add(this);
+    const off = on(window, 'storage', ({ key }) => {
+      this.#hear(key);
     });
+    return () => {
+      following.delete(this);
+      off();
+    };
   }
 }

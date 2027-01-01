@@ -44,7 +44,8 @@
   async function add(): Promise<void> {
     if (planning) return;
     const asked = which;
-    planning = true;
+    // Taken away first: the same words said again are heard again.
+    [told, planning] = [undefined, true];
     try {
       const came = await planner.add(
         lectures.map((unit) => ({

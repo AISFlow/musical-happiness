@@ -41,27 +41,50 @@ export function stopClock({ now = NOON_IN_SEOUL, ticks = false } = {}): void {
 
 /**
  * The locks a browser has for its tabs, which jsdom has not: one at a time by name, in the order
- * asked for. `hold` is another tab with one of them; what it gives lets go of it, and waits until
- * everyone who has asked for one has had it.
+ * asked for, and none for who gives up before. `hold` is another tab, from when it has one of
+ * them; what it gives lets go of it, and waits until everyone who has asked for one has had it.
  */
 export function browserLocks() {
   const last = new Map<string, Promise<unknown>>();
-  const request = vi.fn((name: string, work: () => unknown): Promise<unknown> => {
-    const turn = Promise.allSettled([last.get(name)]).then(work);
-    last.set(name, turn);
-    return turn;
-  });
+  const request = vi.fn(
+    (name: string, { signal }: LockOptions, work: () => unknown): Promise<unknown> => {
+      const before = last.get(name);
+      const givenUp = new Promise<void>((resolve) => {
+        signal?.addEventListener('abort', () => {
+          resolve();
+        });
+      });
+      const turn = Promise.race([Promise.allSettled([before]), givenUp]).then(() => {
+        signal?.throwIfAborted();
+        return work();
+      });
+      last.set(name, Promise.allSettled([before, turn]));
+      return turn;
+    },
+  );
   Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
-  onTestFinished(() => void Reflect.deleteProperty(navigator, 'locks'));
-  const hold = (name: string): (() => Promise<unknown>) => {
+  const held: (() => void)[] = [];
+  const allHad = (): Promise<unknown> => Promise.allSettled(last.values());
+  onTestFinished(async () => {
+    for (const letGo of held) letGo();
+    await allHad();
+    Reflect.deleteProperty(navigator, 'locks');
+  });
+  const hold = async (name: string): Promise<() => Promise<unknown>> => {
     let letGo: () => void = () => undefined;
-    const held = new Promise<void>((resolve) => {
+    const turn = new Promise<void>((resolve) => {
       letGo = resolve;
     });
-    void request(name, () => held);
+    held.push(letGo);
+    await new Promise<void>((resolve) => {
+      void request(name, {}, () => {
+        resolve();
+        return turn;
+      });
+    });
     return () => {
       letGo();
-      return Promise.allSettled(last.values());
+      return allHad();
     };
   };
   return { request, hold };

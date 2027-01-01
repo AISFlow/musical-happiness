@@ -85,9 +85,6 @@ export class Router {
   /** Records the active signed-in user ID for history-state ownership checks. */
   setActiveUser(userId: string | undefined): void {
     this.#activeUserId = userId;
-    // `/today?ws=` asks for its workspace as a stamped entry does (`restorableWorkspace`).
-    const asked = this.route.kind === 'todayHub' ? this.route.workspaceId : undefined;
-    if (asked && userId) this.rememberHistoryWorkspace(asked, userId);
   }
 
   /** Subscribes to new `#token` arrivals on the active auth screen (`popstate` / `hashchange`). */
@@ -317,17 +314,16 @@ export class Router {
     this.#applySnapshot(
       routeHistory.transitionRouteHistoryState(previous, next, before, this.#activeUserId, options),
     );
-    if (next.kind === 'todayHub' && next.workspaceId) {
-      this.historyWorkspaceId = next.workspaceId;
-      this.historyWorkspaceUserId = this.#activeUserId;
-    }
     if (this.#memory) {
       this.route = next;
       return;
     }
     const shown = this.#address();
     if (path !== shown) {
-      const replace = options.replace === true;
+      // Today asked for on the hub, which its address named a workspace for: no step to go back.
+      const isSameHub =
+        previous.kind === 'todayHub' && next.kind === 'todayHub' && !next.workspaceId;
+      const replace = options.replace === true || isSameHub;
       const kept = replace ? this.#currentEntryKey : undefined;
       const entryKey = (this.#currentEntryKey = kept ?? routeHistory.nextEntryKey());
       const nextState = routeHistory.buildRouteHistoryState(next, this.#snapshot(), entryKey);

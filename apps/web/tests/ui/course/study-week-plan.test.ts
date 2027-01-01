@@ -113,7 +113,7 @@ describe('the week over the schedule', () => {
     expect(screen.getByTestId('plan-show-completed')).not.toBeChecked();
 
     // An exam is led to where there is no lecture at all, whatever was picked while there were:
-    // nothing is there to filter, to take along or to say that nothing of it is left.
+    // there is nothing to filter, and only the Markdown has exams to take along.
     await fireEvent.click(screen.getByTestId('plan-filter-overdue'));
     for (const { id, parentId } of store.units) {
       if (parentId === '') await backend.course.deleteUnit(store.courseId, id);
@@ -121,8 +121,10 @@ describe('the week over the schedule', () => {
     await store.schedule.refresh();
     expect(await screen.findByTestId('plan-no-units')).toBeInTheDocument();
     expect(drawn()).toEqual([day(3)]);
-    for (const gone of ['plan-filter-all', 'plan-show-completed', 'plan-export-ics', 'plan-empty'])
-      expect(screen.queryByTestId(gone)).toBeNull();
+    for (const gone of ['filter-all', 'show-completed', 'export-ics', 'export-incomplete', 'empty'])
+      expect(screen.queryByTestId(`plan-${gone}`)).toBeNull();
+    for (const there of ['copy-markdown', 'download-markdown'])
+      expect(screen.getByTestId(`plan-${there}`)).toBeEnabled();
     await goTo(exam, '2027-01-02 (토)');
   });
 
@@ -253,7 +255,8 @@ describe('the lectures of today in the plan of the day', () => {
     const locks = browserLocks();
     const made = await openCourse();
     const userId = made.workspace.me?.id ?? '';
-    const letGo = locks.hold(`fvoci:day-plan:${userId}:${made.spaceId}:${day(0)}`);
+    const key = `fvoci:day-plan:${userId}:${made.spaceId}:${day(0)}`;
+    const letGo = await locks.hold(key);
     await openHub(made);
     await add();
     await add();
@@ -266,6 +269,13 @@ describe('the lectures of today in the plan of the day', () => {
     expect(button()).toHaveAttribute('aria-busy', 'false');
     expect(planOf(made).blocks).toHaveLength(1);
     expect(locks.request).toHaveBeenCalledTimes(2);
+    // Pressed again, what was said is taken away: the same words would not be heard again.
+    const letGoAgain = await locks.hold(key);
+    await add();
+    expect(text(told())).toBe('');
+    await letGoAgain();
+    await settle();
+    expect(told()).toHaveTextContent('오늘 강의는 모두 하루 계획에 있습니다.');
   });
 
   it('are told of only while they are the lectures shown', async () => {
@@ -273,7 +283,7 @@ describe('the lectures of today in the plan of the day', () => {
     const made = await openCourse();
     const userId = made.workspace.me?.id ?? '';
     await openTab(made);
-    const letGo = locks.hold(`fvoci:day-plan:${userId}:${made.spaceId}:${day(0)}`);
+    const letGo = await locks.hold(`fvoci:day-plan:${userId}:${made.spaceId}:${day(0)}`);
     await add();
     await addLectures(made, day(0));
     await letGo();
