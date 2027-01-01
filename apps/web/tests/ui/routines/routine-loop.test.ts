@@ -107,12 +107,13 @@ describe('planning a routine for today', () => {
 
   it('says that the browser keeps no plan, and shows the routine as it was', async () => {
     const { workspace, workspaceId } = await opened();
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('full', 'QuotaExceededError');
     });
     await plan(TITLE);
     expect(said()).toBe(m.today_plan_not_saved());
     expect(planOf(TITLE)).toHaveTextContent(m.routine_plan_today());
+    write.mockRestore();
     // Another tab is at the plan. What was said is taken away: said again, it is heard again.
     await browserLocks().hold(`fvoci:day-plan:${workspace.me?.id}:${workspaceId}:2026-12-27`);
     await plan(TITLE);

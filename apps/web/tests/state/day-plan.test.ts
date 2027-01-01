@@ -264,35 +264,39 @@ describe('changes made in turn', () => {
     expect(otherTab).toHaveBeenCalledOnce();
   });
 
-  it('wait five seconds for a tab that hangs, and but once until it gives a turn again', async () => {
-    const { hold, request } = browserLocks();
+  it('wait five seconds for a tab that hangs, and but shortly until it gives a turn again', async () => {
+    const { hold } = browserLocks();
     const letGo = await hold(KEY);
     const here = await inNewTab();
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
-    const first = addInTurn(here, 'paper');
-    await vi.advanceTimersByTimeAsync(4900);
-    expect(kept()).toEqual([]);
-    await vi.advanceTimersByTimeAsync(100);
-    expect(await first).toBe('kept');
-    // No time passes for the next ones, nor to hold a turn that was not given.
-    for (const refId of ['email', 'call']) expect(await addInTurn(here, refId)).toBe('kept');
-    expect([vi.getTimerCount(), request.mock.lastCall?.[1]]).toEqual([0, { ifAvailable: true }]);
+    /** Adds in turn, which is waited for so long, and no less. */
+    const waited = async (plan: DayPlan, refId: string, wait: number) => {
+      const made = addInTurn(plan, refId);
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      const isEarly = planned(plan).includes(refId);
+      await vi.advanceTimersByTimeAsync(1);
+      expect([isEarly, await made]).toEqual([false, 'kept']);
+    };
+    await waited(here, 'paper', 5000);
+    for (const refId of ['email', 'call']) await waited(here, refId, 400);
+    await hold(KEY.replace(':w:', ':other:'));
     const elsewhere = new (here.constructor as typeof DayPlan)({ ...PLACE, workspaceId: 'other' });
-    expect(await addInTurn(elsewhere, 'note')).toBe('kept');
-    expect(request.mock.lastCall?.[1]).toHaveProperty('signal');
-    // That tab goes on: the turn is had at once, and the one after it is waited for again.
+    await waited(elsewhere, 'note', 5000);
+    // That tab goes on, and the turn is another's, whose write is seen here 90 ms later.
     void letGo();
     await vi.advanceTimersByTimeAsync(200);
-    expect(await addInTurn(here, 'post')).toBe('kept');
-    await vi.advanceTimersByTimeAsync(200);
-    const letGoAgain = await hold(KEY);
-    const last = addInTurn(here, 'last');
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(planned(here)).toEqual(['paper', 'email', 'call', 'post']);
-    void letGoAgain();
-    expect(await last).toBe('kept');
-    await vi.advanceTimersByTimeAsync(200); // the turn held for the last one
+    const letGoOther = await hold(KEY);
+    const post = addInTurn(here, 'post');
+    setTimeout(() => {
+      add(new DayPlan(PLACE), 'there', 900);
+    }, 90);
+    setTimeout(() => void letGoOther(), 200);
+    await vi.advanceTimersByTimeAsync(400);
+    expect([await post, kept()]).toEqual(['kept', ['paper', 'email', 'call', 'post', 'there']]);
+    // Given one, it waits as long as at first.
+    await hold(KEY);
+    await waited(here, 'last', 5000);
   });
 
   it('are seen by the plan that is open in this page, which the browser tells nothing of them', async () => {
@@ -340,33 +344,40 @@ describe('changes made in turn', () => {
 });
 
 it.each([undefined, 'somebody else'])(
-  'writes nothing for a reader who has signed out while it waited (signed in since: %s)',
+  'writes nothing for a reader who has signed out (signed in since: %s)',
   async (next) => {
+    // Of a reader of their own: the page remembers who has left.
+    const place = { ...PLACE, userId: 'left' };
+    const key = KEY.replace(':u:', ':left:');
     /** What a page notes as it starts, of who the server says is signed in (`signedInHere`). */
     const signIn = (id: string): void => {
       localStorage.setItem(VIEW_READER, id);
     };
-    const early = new DayPlan(PLACE);
-    signIn('u');
-    expect(await early.changeInTurn((blocks) => blocks)).toBe('same');
-    const here = new DayPlan(PLACE);
+    /** In whichever tab it is. */
+    const signOut = (): void => {
+      forgetUnscoped();
+      forgetTodayKept();
+      if (next) signIn(next);
+    };
+    signIn('left');
+    const here = new DayPlan(place);
     add(here, 'paper', 540);
-    const letGo = await browserLocks().hold(KEY);
+    const letGo = await browserLocks().hold(key);
     const edit = vi.fn(adding('email'));
     const made = [here.changeInTurn(edit), here.planNext(block('call', 0), 'UTC')];
     await settle();
-    // In whichever tab it is.
-    forgetUnscoped();
-    forgetTodayKept();
-    if (next) signIn(next);
+    signOut();
     await letGo();
-    expect(await Promise.all([...made, early.changeInTurn(edit)])).toEqual(
-      Array(3).fill('refused'),
-    );
-    expect([edit.mock.calls, localStorage.getItem(KEY)]).toEqual([[], null]);
-    // The plan is theirs again once they are back.
-    signIn('u');
-    expect([await here.changeInTurn(edit), kept()]).toEqual(['kept', ['email']]);
+    // Nor by a plan opened since, as at midnight in a tab that has not heard of it.
+    made.push(new DayPlan(place).changeInTurn(edit));
+    expect(await Promise.all(made)).toEqual(Array(3).fill('refused'));
+    expect([edit.mock.calls, localStorage.getItem(key)]).toEqual([[], null]);
+    // The plan is theirs again once they are back, but for one signed out of as it is written.
+    signIn('left');
+    expect(await here.changeInTurn(edit)).toBe('kept');
+    edit.mockImplementation((blocks) => (signOut(), adding('call')(blocks)));
+    expect(await here.changeInTurn(edit)).toBe('refused');
+    expect(localStorage.getItem(key)).toBeNull();
   },
 );
 

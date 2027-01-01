@@ -13,19 +13,23 @@
   import type { LecturePlanner, LecturesPlanned } from './lecture-plan.ts';
   import { openLink } from './open-link.ts';
 
+  type Lecture = Pick<StudyUnit, 'unitId' | 'amount' | 'amountUnit'>;
+
   interface Props {
-    lectures: readonly Pick<StudyUnit, 'unitId' | 'amount' | 'amountUnit'>[];
+    lectures: readonly Lecture[];
+    /** All there are to do today, where the reader may have picked some of them to be shown. */
+    due?: readonly Lecture[] | undefined;
     pace: LecturePace;
     planner: LecturePlanner;
     /** The day of one of them is being changed, or whether it is done: they may not be today's. */
     busy: boolean;
   }
 
-  let { lectures, pace, planner, busy }: Props = $props();
+  let { lectures, due, pace, planner, busy }: Props = $props();
 
   const which = $derived(lectures.map((unit) => unit.unitId).join());
   const nothingOf = (_which: string): LecturesPlanned | undefined => undefined;
-  /** Of the lectures there were as it was pressed: nothing is said of others. */
+  /** Of the lectures there were as it was pressed: of others only that it could not be kept. */
   let told = $derived(nothingOf(which));
   /** Pressed, and waiting for its turn: another tab may be at the plan. */
   let planning = $state(false);
@@ -47,14 +51,15 @@
     // Taken away first: the same words said again are heard again.
     [told, planning] = [undefined, true];
     try {
-      // Those asked for that are still shown as the turn comes: one finished or moved by then is
-      // no longer to do today, and one that has come since was not asked for.
+      // Those asked for that are still to do as the turn comes, shown or not: one finished or
+      // moved by then is not, and one that has come since was not asked for. `due` has no default:
+      // that would be as it was once the button is gone, as it is with the last of them.
       const came = await planner.add(() =>
-        lectures
+        (due ?? lectures)
           .filter(({ unitId }) => asked.has(unitId))
           .map((unit) => ({ unitId: unit.unitId, minutes: studyLoad([unit], pace).minutes })),
       );
-      if (lectures.every(({ unitId }) => asked.has(unitId))) told = came;
+      if (!came.kept || lectures.every(({ unitId }) => asked.has(unitId))) told = came;
     } finally {
       planning = false;
     }

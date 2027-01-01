@@ -341,14 +341,33 @@ describe('the lectures of today in the plan of the day', () => {
     if (others > 0) expect(told()).toHaveTextContent('강의 1개를 하루 계획에 담았습니다.');
   });
 
-  it('stay out once the reader has signed out in another tab', async () => {
+  it('go in from the hub though another course is picked while they wait', async () => {
+    const locks = browserLocks();
     const made = await openCourse();
-    localStorage.setItem(VIEW_READER, made.workspace.me?.id ?? '');
-    await openTab(made);
-    localStorage.clear();
-    await add();
+    const { course } = made.backend;
+    const { id } = await course.createCourse(made.spaceId, { title: 'B', visibility: 'open' });
+    await course.createUnit(id, { kind: 'unit', title: 'B1', scheduledDate: day(0) });
+    await openHub(made);
+    /** The first chip is every course, and the last one the other. */
+    const pick = (at: number) =>
+      fireEvent.click(screen.getAllByTestId('learning-course-chip').at(at) ?? document);
+    const pressThenPick = async (at: number): Promise<void> => {
+      const letGo = await locks.hold(keyOf(made));
+      await add();
+      await pick(at);
+      await letGo();
+      await settle();
+    };
+    await pick(-1);
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    await pressThenPick(0);
     expect(told()).toHaveTextContent('이 브라우저에 계획을 저장하지 못해');
-    expect(localStorage.getItem(keyOf(made))).toBeNull();
+    write.mockRestore();
+    await pressThenPick(-1);
+    expect(planOf(made).blocks).toHaveLength(2);
+    expect(told()).toHaveTextContent('강의 2개를 하루 계획에 담았습니다.');
   });
 
   it('stay out from the hub while one of them is being completed or given another day', async () => {
@@ -403,5 +422,16 @@ describe('the lectures of today in the plan of the day', () => {
     await openTab(made);
     expect(screen.queryByTestId('plan-week')).not.toBeNull();
     expect(screen.queryByTestId('plan-today-lectures')).toBeNull();
+  });
+
+  // The last one: the page remembers that its reader has left.
+  it('stay out once the reader has signed out in another tab', async () => {
+    const made = await openCourse();
+    localStorage.setItem(VIEW_READER, made.workspace.me?.id ?? '');
+    await openTab(made);
+    localStorage.clear();
+    await add();
+    expect(told()).toHaveTextContent('이 브라우저에 계획을 저장하지 못해');
+    expect(localStorage.getItem(keyOf(made))).toBeNull();
   });
 });

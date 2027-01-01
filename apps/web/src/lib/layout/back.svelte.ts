@@ -379,8 +379,8 @@ export function releaseOverlayEntries(): number {
 
 /**
  * `address` as a path of this site; undefined for one of another site, or one that runs a script,
- * however it is written. Whatever the browser is sent to goes through here: a part of it may have
- * come out of the address bar, or of what the tab keeps.
+ * however it is written. What `loadAnew` and the router send the browser to goes through here: a
+ * part of it may have come out of the address bar, or of what the tab keeps.
  */
 export function ownPath(address: string): string | undefined {
   const { origin } = window.location;

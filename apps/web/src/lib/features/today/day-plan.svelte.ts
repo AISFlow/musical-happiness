@@ -3,11 +3,9 @@
  * and the same in every tab. It holds what is planned by identifier alone
  * (`today-time-blocks.ts`).
  *
- * Where the browser keeps nothing (storage off, blocked or full) the plan is
- * this page's alone, and `kept` says so for the screen to tell the reader:
- * another tab's plan does not take its place then, nor does this one take the
- * place of what another tab has kept since. A change made in turn
- * (`changeInTurn`) is not made at all there, nor once the reader has signed out.
+ * The screens change it in turn among the tabs (`changeInTurn`): a change that
+ * the browser does not keep (storage off, blocked or full), or that comes once
+ * the reader has signed out, is not made at all, and is answered as refused.
  */
 import { on } from 'svelte/events';
 
@@ -45,6 +43,8 @@ const TRIES = 5;
 const HANDED_ON_MS = 200;
 /** How long a tab that hangs in its turn is waited for. */
 const TURN_WAIT_MS = 5000;
+/** And how long once it has hung: as long as a tab that does not hang may hold the turn after it. */
+const HUNG_WAIT_MS = 2 * HANDED_ON_MS;
 
 export interface PlanPlace {
   readonly userId: string;
@@ -79,11 +79,25 @@ export const putIn =
 const turns = new Map<string, Promise<PlanChange>>();
 /** Makes the turn this page has at a plan go on for longer. */
 const lasting = new Map<string, () => void>();
-/** The plans whose turn did not come in time: until one comes again, it is asked for with no wait. */
+/** The plans whose turn did not come in time: until one comes again, it is waited for but shortly. */
 const hung = new Set<string>();
+/** Whom this page has seen the browser signed in as. */
+const readers = new Set<string>();
 /** The plans that follow what is kept: the browser tells a page of every write but its own. */
 const following = new Set<DayPlan>();
 /* eslint-enable svelte/prefer-svelte-reactivity */
+
+/**
+ * Whether the browser is signed in as `userId`: not once they have signed out, in this tab or
+ * another, nor while someone else is signed in. What they had kept is gone by then
+ * (`forgetTodayKept`), and nothing is to bring any of it back. Where the browser could not note
+ * who is signed in, there is nobody to tell it by.
+ */
+function isSignedIn(userId: string): boolean {
+  const reader = readStored(VIEW_READER);
+  if (reader === userId) readers.add(userId);
+  return reader === userId || (reader === null && !readers.has(userId));
+}
 
 /** Ends `HANDED_ON_MS` after the last change kept in this turn. */
 async function handOn(key: string): Promise<void> {
@@ -102,7 +116,8 @@ async function handOn(key: string): Promise<void> {
 /**
  * Runs `work` in the turn this page has at the plan at `key`, or else in its next one. In no turn
  * where the browser has no locks (it has them over HTTPS alone), refuses them, or has given this
- * one to a tab that hangs: that one is waited for once, and not again by each change after it.
+ * one to a tab that hangs: that one is waited for once, and but shortly by each change after it. A
+ * moment even then: the turn may be another tab's by now, whose write is not to be seen here yet.
  */
 async function amongTabs(key: string, work: () => PlanChange): Promise<PlanChange> {
   const { locks } = navigator as { readonly locks?: Partial<LockManager> };
@@ -122,17 +137,18 @@ async function amongTabs(key: string, work: () => PlanChange): Promise<PlanChang
       return made;
     };
     const waiting = new AbortController();
-    const limit = setTimeout(() => {
-      hung.add(key);
-      waiting.abort();
-    }, TURN_WAIT_MS);
-    const options = hung.has(key) ? { ifAvailable: true } : { signal: waiting.signal };
+    const limit = setTimeout(
+      () => {
+        hung.add(key);
+        waiting.abort();
+      },
+      hung.has(key) ? HUNG_WAIT_MS : TURN_WAIT_MS,
+    );
     navigator.locks
-      .request(key, options, async (lock) => {
+      .request(key, { signal: waiting.signal }, async () => {
         clearTimeout(limit);
-        if (lock) hung.delete(key);
-        const came = await begin();
-        if (lock && came === 'kept') await handOn(key);
+        hung.delete(key);
+        if ((await begin()) === 'kept') await handOn(key);
       })
       .catch(() => {
         // No lock was given. Where `work` was begun it threw, and who asked for it is told.
@@ -160,8 +176,6 @@ export class DayPlan {
   readonly #key: string;
   /** What the browser had of the plan when this page last read it or wrote it. */
   #seen: string | null = null;
-  /** Whether the browser was signed in as the reader of the plan while it has been open. */
-  #wasReader: boolean;
   blocks = $state.raw<readonly TimeBlock[]>([]);
   /** Whether the browser has the plan as it is here. */
   kept = $state(true);
@@ -169,7 +183,7 @@ export class DayPlan {
   constructor(place: PlanPlace) {
     this.place = place;
     this.#key = `${PREFIX}${place.userId}:${place.workspaceId}:${place.date}`;
-    this.#wasReader = readStored(VIEW_READER) === place.userId;
+    isSignedIn(place.userId); // noted for after they have signed out
     this.#read();
     this.startedPlanned = this.blocks.length > 0;
   }
@@ -211,24 +225,13 @@ export class DayPlan {
   }
 
   /**
-   * Whether the plan is still its reader's here: not once they have signed out, in this tab or
-   * another, nor while someone else is signed in. What they had kept is gone by then
-   * (`forgetTodayKept`), and a change that waited for its turn is not to bring any of it back.
-   * Where the browser could not note who is signed in, there is nobody to tell it by.
-   */
-  #isReaders(): boolean {
-    const reader = readStored(VIEW_READER);
-    if (reader === this.place.userId) this.#wasReader = true;
-    return reader === this.place.userId || (reader === null && !this.#wasReader);
-  }
-
-  /**
    * `change`, one tab after another: each edit is made to what the one before has kept. Where the
    * browser does not keep it, or the reader has signed out, the plan is the one it was.
    */
   changeInTurn(edit: PlanEdit): Promise<PlanChange> {
     return inTurn(this.#key, () => {
-      if (!this.#isReaders()) return 'refused';
+      const { userId } = this.place;
+      if (!isSignedIn(userId)) return 'refused';
       const wasKept = this.kept;
       let before = this.blocks;
       const isChanged = this.change((blocks) => {
@@ -236,7 +239,11 @@ export class DayPlan {
         return edit(blocks);
       });
       if (!isChanged) return 'same';
-      if (this.kept) return 'kept';
+      if (this.kept && isSignedIn(userId)) return 'kept';
+      // Signed out of in another tab as it was written, maybe after that one had cleared what was
+      // kept: taken away, though a session that ended by itself (401), which leaves a plan be, looks
+      // the same from here.
+      if (this.kept) writeStored(this.#key, null);
       [this.blocks, this.kept] = [before, wasKept];
       return 'refused';
     });
