@@ -43,6 +43,8 @@
 //! holds it, which keeps the next server from sending it again if it has not yet.
 
 mod attempt;
+mod claim;
+mod ended;
 mod prune;
 #[cfg(test)]
 mod tests;
@@ -51,23 +53,21 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fvoci_model::{MailError, MailLane, MailOutcome};
-use fvoci_store::{ClaimedMail, MailAttempt, MailClaim, MailPayload, ServerFence};
+use fvoci_model::MailLane;
+use fvoci_store::ServerFence;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 use tracing::Instrument as _;
 
+use self::claim::Claimed;
+use self::ended::Ended;
+pub(in crate::app) use self::ended::{GuestLink, Written};
 use self::prune::{PRUNE_INTERVAL, PruneStop};
-use super::Letter;
 use crate::app::App;
 use crate::auth::now_millis;
 use crate::config::smtp::SmtpSettings;
-use crate::error::AppError;
 
-/// How long a claim leases its message: longer than it waits for its turn and its
-/// attempt.
-const LEASE: Duration = Duration::from_hours(1);
 /// The wait after the first attempt the way asked to try later; each next is four times
 /// as long.
 const FIRST_BACKOFF: Duration = Duration::from_secs(1);
@@ -86,9 +86,6 @@ const STORE_PAUSE: Duration = Duration::from_secs(5);
 const WRITES: u32 = 3;
 /// The wait before the end of an attempt is written again, doubled each time.
 const WRITE_PAUSE: Duration = Duration::from_millis(500);
-
-/// Every lane, first first.
-const LANES: [MailLane; 3] = [MailLane::Recovery, MailLane::Invitations, MailLane::Notices];
 
 /// The sendings of the outbox, and what wakes its drain.
 #[derive(Debug)]
@@ -171,58 +168,6 @@ impl Drop for Held {
         drop(sending);
         self.drain.wake.notify_one();
     }
-}
-
-/// What a message was written as when its attempt came.
-pub(in crate::app) enum Written {
-    /// The message, and the guest link made or reused for it, if one was.
-    Letter(Letter, Option<Box<GuestLink>>),
-    /// What it was written of no longer stands.
-    Withdrawn,
-    /// A secret it carries did not open, or its payload did not read.
-    Unreadable,
-    /// The message is no longer held by this claim, or the server's lock was lost.
-    NotHeld,
-}
-
-/// A guest link made or reused for one recipient of an invitation, by the sender.
-pub(in crate::app) struct GuestLink {
-    pub(in crate::app) sender: String,
-    pub(in crate::app) workspace_id: String,
-    pub(in crate::app) id: String,
-    /// True when reused from a prior uncertain delivery attempt (never auto-revoked).
-    pub(in crate::app) reused: bool,
-    /// Updated outbox payload carrying the sealed child link, persisted on uncertain
-    /// delivery timeout so the retry reuses this link instead of minting another.
-    pub(in crate::app) retry_payload: Option<MailPayload>,
-}
-
-/// What one claim of [`App::claim_mail`] found.
-enum Claimed {
-    /// A message to send, with what it holds while it is sent.
-    Message(Box<(ClaimedMail, Held)>),
-    /// Nothing due in `lanes`, passing over `passing`.
-    Nothing {
-        lanes: &'static [MailLane],
-        passing: Vec<String>,
-    },
-}
-
-/// What follows an attempt.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Ended {
-    /// The message's outcome, and why its last attempt did not send it.
-    Finished(MailOutcome, Option<MailError>),
-    /// Another attempt after this, for this reason, the attempt counted or not,
-    /// optionally persisting an updated payload for the next attempt.
-    Later {
-        after: Duration,
-        error: Option<MailError>,
-        attempt: MailAttempt,
-        payload: Option<MailPayload>,
-    },
-    /// The message is no longer the claim's, or the lock is lost: nothing is written.
-    NotHeld,
 }
 
 impl Drain {
@@ -436,60 +381,5 @@ impl App {
                 STORE_PAUSE
             }
         }
-    }
-
-    /// Claims the next message `connection` may send: a recovery message only, unless
-    /// one of the others' sendings is free; and passing over the organizations that
-    /// send their share already, unless no other's message is due.
-    async fn claim_mail(
-        &self,
-        drain: &Arc<Drain>,
-        fence: ServerFence,
-        connection: OwnedSemaphorePermit,
-    ) -> Result<Claimed, AppError> {
-        let other = Arc::clone(&drain.others).try_acquire_owned().ok();
-        let lanes: &'static [MailLane] = if other.is_some() { &LANES } else { &LANES[..1] };
-        let (passing, crowded) = {
-            let sending = drain.sending();
-            let crowded: Vec<String> = sending
-                .orgs
-                .iter()
-                .filter(|(_, count)| **count >= drain.per_org)
-                .map(|(org, _)| org.clone())
-                .collect();
-            (sending.ids.iter().cloned().collect::<Vec<_>>(), crowded)
-        };
-        let now = now_millis();
-        let mut claim = MailClaim {
-            now,
-            lease_until: now.saturating_add(millis(LEASE)),
-            lanes,
-            passing_orgs: &crowded,
-            passing: &passing,
-        };
-        let mut claimed = self.store().claim_mail(&fence, &claim).await?;
-        if claimed.is_none() && !crowded.is_empty() {
-            claim.passing_orgs = &[];
-            claimed = self.store().claim_mail(&fence, &claim).await?;
-        }
-        let Some(mail) = claimed else {
-            return Ok(Claimed::Nothing { lanes, passing });
-        };
-        let mut sending = drain.sending();
-        sending.ids.insert(mail.id.clone());
-        if let Some(org) = &mail.org_id {
-            *sending.orgs.entry(org.clone()).or_default() += 1;
-        }
-        drop(sending);
-        let held = Held {
-            drain: Arc::clone(drain),
-            fence,
-            id: Some(mail.id.clone()),
-            org: mail.org_id.clone(),
-            token: Some(self.inner.background.token()),
-            _connection: connection,
-            _other: other.filter(|_| mail.kind.lane() != MailLane::Recovery),
-        };
-        Ok(Claimed::Message(Box::new((mail, held))))
     }
 }
