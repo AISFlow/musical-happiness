@@ -94,18 +94,7 @@ const moveOf = (
 ): SortableMove => ({ itemId, itemIds: [itemId], from, to });
 
 /** A sortable for the groups, attached, and the drops it reported. */
-function groups(): { sortable: Sortable; drops: SortableMove[] } {
-  const drops: SortableMove[] = [];
-  const sortable = new Sortable({
-    scope: 'group',
-    axis: 'x',
-    order: () => GROUPS,
-    onDrop: (move) => drops.push(move),
-    messages: MESSAGES,
-  });
-  detach.push(sortable.attach(root));
-  return { sortable, drops };
-}
+const groups = () => cards({ scope: 'group', axis: 'x', order: () => GROUPS });
 
 function key(target: EventTarget, name: string): void {
   target.dispatchEvent(
@@ -569,11 +558,12 @@ describe('the focus after a keyboard drop', () => {
    * Picks card a up with the keyboard, the stand-in drawn and given the focus
    * as a page does, and drops it a place lower. The page takes the stand-in
    * away with the drop, and the card too when `drawnLater`: it is drawn again
-   * by the test. Returns the list the card is drawn in.
+   * by the test. Returns the card and the list it is drawn in.
    */
-  async function dropA(drawnLater: boolean): Promise<HTMLElement> {
+  async function dropA(drawnLater: boolean): Promise<{ card: HTMLElement; list: HTMLElement }> {
+    const card = item('a');
     const list = element('[data-drag-list="g1"]');
-    key(item('a'), ' ');
+    key(card, ' ');
     list.insertAdjacentHTML('beforeend', '<li data-drag-carried tabindex="0">a</li>');
     await settle();
     const carried = element('[data-drag-carried]');
@@ -581,9 +571,9 @@ describe('the focus after a keyboard drop', () => {
     key(window, 'ArrowDown');
     key(window, ' ');
     carried.remove();
-    if (drawnLater) item('a').remove();
+    if (drawnLater) card.remove();
     await settle();
-    return list;
+    return { card, list };
   }
 
   /** Draws the card again in its list and lets a frame pass: `focused` has the focus then. */
@@ -595,8 +585,7 @@ describe('the focus after a keyboard drop', () => {
 
   test('a card the page draws a frame after the drop gets the focus then', async () => {
     const { drops } = cards();
-    const card = item('a');
-    const list = await dropA(true);
+    const { card, list } = await dropA(true);
     expect(drops.map((move) => move.to)).toEqual([{ kind: 'index', listId: 'g1', index: 1 }]);
     expect(document.activeElement).toBe(document.body);
 
@@ -605,8 +594,7 @@ describe('the focus after a keyboard drop', () => {
 
   test('a card drawn anew frames later, which takes the focus with it, gets it back', async () => {
     cards();
-    const card = item('a');
-    const list = await dropA(false);
+    const { card, list } = await dropA(false);
     expect(document.activeElement).toBe(card);
     runFrame();
     expect(document.activeElement).toBe(card);
@@ -636,8 +624,7 @@ describe('the focus after a keyboard drop', () => {
 
   test('the focus the reader has put elsewhere is left there', async () => {
     cards();
-    const card = item('a');
-    const list = await dropA(true);
+    const { card, list } = await dropA(true);
     const other = item('c');
     other.focus();
 
@@ -647,8 +634,7 @@ describe('the focus after a keyboard drop', () => {
 
   test('the wait ends when the list is taken away', async () => {
     cards();
-    const card = item('a');
-    const list = await dropA(true);
+    const { card, list } = await dropA(true);
     for (const off of detach) off();
     detach = [];
     expect(frames.size).toBe(0);
@@ -658,8 +644,7 @@ describe('the focus after a keyboard drop', () => {
 
   test('the wait ends when another card is picked up', async () => {
     const { sortable } = cards();
-    const card = item('a');
-    const list = await dropA(true);
+    const { card, list } = await dropA(true);
     key(item('c'), ' ');
     expect(sortable.active?.itemId).toBe('c');
     list.insertAdjacentHTML('beforeend', '<li data-drag-carried tabindex="0">c</li>');
@@ -673,8 +658,7 @@ describe('the focus after a keyboard drop', () => {
 
   test('the wait is a few frames long', async () => {
     cards();
-    const card = item('a');
-    const list = await dropA(true);
+    const { card, list } = await dropA(true);
     for (let frame = 0; frame < 30 && frames.size > 0; frame += 1) runFrame();
     expect(frames.size).toBe(0);
 

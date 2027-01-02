@@ -97,9 +97,11 @@ async function views(
  */
 function hiding(page: Page, workspaceId: string, boardId: string) {
   // What the latest reading begun is to the write, as a wait that runs out says it: there is
-  // none; it began before the write set out; it has not ended, or another has begun since;
-  // it ended and does not say the board is hidden; it says so.
-  type Latest = 'no-reading' | 'before-write' | 'in-flight' | 'still-visible' | 'hidden';
+  // none; it began before the write set out; it failed, or the page could not be given its
+  // turn, and why; it has not ended, or another has begun since; it ended and does not say
+  // the board is hidden; it says so.
+  type Latest =
+    'no-reading' | 'before-write' | `failed: ${string}` | 'in-flight' | 'still-visible' | 'hidden';
   const reads = (request: Request): boolean =>
     request.method() === 'GET' &&
     new URL(request.url()).pathname === `/api/v1/w/${workspaceId}/entry`;
@@ -126,8 +128,18 @@ function hiding(page: Page, workspaceId: string, boardId: string) {
       expect(answer.status(), 'the answer to the write that hides the board').toBe(204);
     });
   const shown = async (): Promise<Latest> => {
-    await heardOut(page);
+    // What failed is said and not thrown, as that would end the wait: the page may read again,
+    // or be given its turn at the next try. A reading that failed never ends.
+    let unheard: string | undefined;
+    try {
+      await heardOut(page);
+    } catch (error) {
+      unheard = error instanceof Error ? error.message : String(error);
+    }
     const reading = last;
+    const failure = reading && counted.has(reading) ? reading.failure() : null;
+    if (failure !== null) return `failed: ${failure.errorText}`;
+    if (unheard !== undefined) return `failed: probe ${unheard}`;
     if (reading === undefined) return 'no-reading';
     if (!counted.has(reading)) return 'before-write';
     if (!ended.has(reading)) return 'in-flight';

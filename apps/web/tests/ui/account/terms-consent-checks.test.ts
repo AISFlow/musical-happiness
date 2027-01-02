@@ -16,7 +16,7 @@ import {
 import { legalPolicyOf, type LegalLinks, type PolicyReading } from '$lib/logic/legal-links.ts';
 import { BackendError } from '$lib/state/backend.ts';
 
-import { BOTH, AGREE, REQUIRED, fill, registering } from './terms-consent.support.ts';
+import { BOTH, AGREE, REQUIRED, fill, fillAccount, registering } from './terms-consent.support.ts';
 
 afterEach(() => {
   cleanup();
@@ -92,9 +92,7 @@ describe('a password changed while the pages are read again as a registration is
       },
     });
     await screen.findByTestId('invite-summary');
-    await fill(/email/i, 'grace@example.test');
-    await fill(/^password$/i, 'a long password');
-    await fill(/^confirm password$/i, 'a long password');
+    await fillAccount();
     await fireEvent.click(await screen.findByRole('checkbox', { name: AGREE }));
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
     await changedMeanwhile(legalOf, release);

@@ -4,7 +4,7 @@
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { createRawSnippet } from 'svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { journalEntryVersions } from '../../src/app/journal-page-tools.ts';
 import JournalPage from '../../src/app/JournalPage.svelte';
@@ -45,6 +45,7 @@ import { newJournal } from '$lib/state/journal-create.ts';
 import { monthBounds, type JournalDraft } from '$lib/state/journal-types.ts';
 import { JournalStore } from '$lib/state/journal.svelte.ts';
 import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
+import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { setup } from '../state/support.ts';
 import { doc, paragraph, reference } from '../support/body-docs.ts';
@@ -59,6 +60,26 @@ async function withJournal(draft: JournalDraft) {
   if (!api) throw new Error('expected journals api');
   const journal = await api.createJournal(made.world.workspace.id, draft);
   return { ...made, api, journal };
+}
+
+/** The store of a journal, loaded, and closed when the test ends. */
+async function loadedStore(workspace: Workspace, journalId: string): Promise<JournalStore> {
+  const store = new JournalStore(workspace, journalId);
+  onTestFinished(() => {
+    store.close();
+  });
+  await store.load();
+  return store;
+}
+
+/** An entry made in the journal of `store`, and that entry open. */
+async function shownEntry(store: JournalStore, title: string) {
+  const created = await store.createEntry({ title });
+  if (!created) throw new Error('expected entry');
+  store.showEntry(created.id);
+  const open = store.openEntry;
+  if (!open) throw new Error('expected openEntry');
+  return { created, open };
 }
 
 function stubRouter(overrides: Partial<Router> = {}): Router {
@@ -93,8 +114,7 @@ describe('P1-2: workspace admin unjoined private journal ManagedContainer flow',
       };
     });
 
-    const store = new JournalStore(workspace, journal.id);
-    await store.load();
+    const store = await loadedStore(workspace, journal.id);
     expect(store.missing).toBe(true);
     expect(store.status).toBe('failed');
     expect(reportSpy).not.toHaveBeenCalled();
@@ -113,57 +133,35 @@ describe('P1-2: workspace admin unjoined private journal ManagedContainer flow',
     });
     const managed = await screen.findByTestId('journal-managed');
     expect(managed).toHaveTextContent(m.app_journal_managed_hint());
-    store.close();
   });
 });
 
 describe('P2-2: joinsOnWrite gating on Trash, Keep/Restore Version, and ELN Seal/Counter-sign', () => {
   it('hides Trash tool while joinable and wraps keep/restore and ELN seal in writeJoined', async () => {
-    const { workspace, world } = setup();
-    await workspace.load();
-    const toolsWhileJoinable = journalBarTools({
-      title: 'Open Journal',
-      canEdit: true,
-      canManage: false,
-      workspace,
-      containerId: 'j1',
-      joinable: true,
-      onShare: vi.fn(),
-      onTrash: vi.fn(),
-      onEdit: vi.fn(),
-      onDelete: vi.fn(),
-    });
-    expect(toolsWhileJoinable.trash).toBeUndefined();
-
-    const toolsWhenJoined = journalBarTools({
-      title: 'Open Journal',
-      canEdit: true,
-      canManage: false,
-      workspace,
-      containerId: 'j1',
-      joinable: false,
-      onShare: vi.fn(),
-      onTrash: vi.fn(),
-      onEdit: vi.fn(),
-      onDelete: vi.fn(),
-    });
-    expect(toolsWhenJoined.trash).toBeDefined();
+    const { workspace, api, journal } = await withJournal({ title: 'Open Log' });
+    const tools = (joinable: boolean) =>
+      journalBarTools({
+        title: 'Open Journal',
+        canEdit: true,
+        canManage: false,
+        workspace,
+        containerId: 'j1',
+        joinable,
+        onShare: vi.fn(),
+        onTrash: vi.fn(),
+        onEdit: vi.fn(),
+        onDelete: vi.fn(),
+      });
+    expect(tools(true).trash).toBeUndefined();
+    expect(tools(false).trash).toBeDefined();
 
     // Verify journalEntryVersions wraps keep/restore in writeJoined.
-    const api = await workspace.backend.journals?.();
-    if (!api) throw new Error('expected journals api');
-    const journal = await api.createJournal(world.workspace.id, { title: 'Open Log' });
-    const store = new JournalStore(workspace, journal.id);
-    await store.load();
-    const created = await store.createEntry({ title: 'Run 1' });
-    if (!created) throw new Error('expected entry');
-    store.showEntry(created.id);
-    if (!store.openEntry) throw new Error('expected openEntry');
+    const store = await loadedStore(workspace, journal.id);
+    const { created, open } = await shownEntry(store, 'Run 1');
     const joinSpy = vi.spyOn(store, 'writeJoined');
-    const src = journalEntryVersions(store.openEntry, api);
+    const src = journalEntryVersions(open, api);
     await src.versions.keep(journal.id, created.id);
     expect(joinSpy).toHaveBeenCalledOnce();
-    store.close();
 
     // Verify RevisionSealPanel calls writeJoined around api.seal.
     let sealJoinCalls = 0;
@@ -231,8 +229,7 @@ describe('P2-3 & P2-4: WS live sync, filter compliance, and #refreshTags sequenc
     const learnSpy = vi.spyOn(workspace, 'learnUsers');
     const evictSpy = vi.spyOn(workspace, 'evictContainer');
 
-    const store = new JournalStore(workspace, journal.id);
-    await store.load();
+    const store = await loadedStore(workspace, journal.id);
     const created = await store.createEntry({ title: 'PCR', tags: ['pcr'] });
     if (!created) throw new Error('expected entry');
     await waitFor(() => {
@@ -275,14 +272,12 @@ describe('P2-3 & P2-4: WS live sync, filter compliance, and #refreshTags sequenc
     expect(store.openEntry).toBeUndefined();
     expect(store.missing).toBe(true);
     expect(evictSpy).toHaveBeenCalledWith(journal.id);
-    store.close();
   });
 
   it('evicts non-matching entries in receiveEntryDetail and guards #refreshTags against stale responses', async () => {
     const { workspace, journal } = await withJournal({ title: 'Filtered Journal' });
 
-    const store = new JournalStore(workspace, journal.id);
-    await store.load();
+    const store = await loadedStore(workspace, journal.id);
     const e1 = await store.createEntry({
       title: 'Tagged entry',
       recordedAt: Date.UTC(2026, 4, 15, 12, 0, 0),
@@ -318,7 +313,6 @@ describe('P2-3 & P2-4: WS live sync, filter compliance, and #refreshTags sequenc
     resolveSlow?.([{ tag: 'stale', count: 1 }]);
     await slowReload;
     expect(store.tags).toEqual([{ tag: 'fresh', count: 3 }]);
-    store.close();
   });
 });
 
@@ -448,13 +442,8 @@ describe('P2-5: SharedJournalPage races, intra-journal references, and single h2
 describe('P2-6 & P2-7: JournalEntryView deleted-entry destroy guard and TopBar journal handling', () => {
   it('does not PATCH title on unmount when the entry was just deleted', async () => {
     const { workspace, journal } = await withJournal({ title: 'Lab' });
-    const store = new JournalStore(workspace, journal.id);
-    await store.load();
-    const created = await store.createEntry({ title: 'Draft' });
-    if (!created) throw new Error('expected entry');
-    store.showEntry(created.id);
-    const open = store.openEntry;
-    if (!open) throw new Error('expected openEntry');
+    const store = await loadedStore(workspace, journal.id);
+    const { created, open } = await shownEntry(store, 'Draft');
     const onPatch = vi.fn(() => Promise.resolve(true));
     const body = createRawSnippet(() => ({ render: () => '<div></div>' }));
 
@@ -473,16 +462,12 @@ describe('P2-6 & P2-7: JournalEntryView deleted-entry destroy guard and TopBar j
     open.markRemoved('reader');
     rendered.unmount();
     expect(onPatch).not.toHaveBeenCalled();
-    store.close();
   });
 
   it('omits TopBar h1 when JournalStore has an open entry to prevent duplicate h1 landmarks', async () => {
     const { workspace, journal } = await withJournal({ title: 'Bench Journal' });
-    const store = new JournalStore(workspace, journal.id);
-    await store.load();
-    const created = await store.createEntry({ title: 'Entry 1' });
-    if (!created) throw new Error('expected entry');
-    store.showEntry(created.id);
+    const store = await loadedStore(workspace, journal.id);
+    const { created } = await shownEntry(store, 'Entry 1');
     await waitFor(() => {
       expect(store.openEntry?.detail?.id).toBe(created.id);
     });
@@ -498,7 +483,6 @@ describe('P2-6 & P2-7: JournalEntryView deleted-entry destroy guard and TopBar j
     expect(document.querySelectorAll('h1')).toHaveLength(0);
     expect(screen.getByTestId('board-title-text')).toHaveTextContent('Bench Journal');
     deactivate();
-    store.close();
   });
 });
 

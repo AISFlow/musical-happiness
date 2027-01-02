@@ -10,3 +10,8 @@ allowBuilds:
   esbuild: false
   sharp: false
   workerd: false
+
+# Miniflare pins ws 8.23.1, which has four advisories; 8.23.4 is the first 8.x without
+# them. Remove this once a Wrangler release brings that or a later one.
+overrides:
+  'ws@<8.23.4': '8.23.4'

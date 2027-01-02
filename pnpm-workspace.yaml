@@ -23,13 +23,26 @@ allowBuilds:
 # (upstream names eslint ^9), and eslint 9 is marked deprecated. Accepted for that one
 # version, not overridden: an ESLint 10 under the autofixer could change what it
 # reports unseen. Remove this once a release of @sveltejs/mcp takes ESLint 10.
+#
+# openapi-typescript 7.13.0 is the last of its line: upstream marked the package deprecated
+# and names no successor. It runs to write the client's types (`api:types`) and to compare
+# them with the contract (web `check`), and ships nothing. Accepted for that one version,
+# until another generator takes its place.
 allowedDeprecatedVersions:
   eslint: '9.39.5'
+  openapi-typescript: '7.13.0'
 
+# js-yaml 4.3.3 is the first 4.x without GHSA-2xrw-5p2q-h55j. Two development tools allow
+# 4.3.2: @eslint/eslintrc (ESLint 9) names ^4.3.2, and @redocly/openapi-core 1.34.24
+# (openapi-typescript) pins 4.3.2 itself, which comes back if this goes too soon. Remove
+# this once @redocly/openapi-core is 1.34.25 or later, or openapi-typescript is replaced,
+# and ESLint resolves to 4.3.3 or later without it.
+#
 # openapi-typescript 7.13.0 names TypeScript ^5 only, and makes the client's types
 # from the contract under TypeScript 6 as it did under 5 (web `check` compares them).
 # Upstream the gap is only that range (openapi-ts/openapi-typescript#2550): remove
 # the `:peer` override once a release names 6.
 overrides:
+  'js-yaml@<4.3.3': '4.3.3'
   katex: '0.19.1'
   'openapi-typescript>typescript:peer': '^5 || ^6'

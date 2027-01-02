@@ -89,6 +89,13 @@ const progress = ({ progress: { completedUnits, totalUnits, percent } }: CourseS
   percent,
 ];
 
+/** The unit `id` opened in `store`, once its first reading has ended. */
+async function openedUnit(store: CourseStore, id: string) {
+  const shown = store.showUnit(id);
+  await settle();
+  return shown;
+}
+
 /** What a reader sees of the way into the course. */
 const entry = ({ status, joinable, canEdit }: CourseStore) => ({ status, joinable, canEdit });
 
@@ -157,8 +164,7 @@ describe('an open course', () => {
     await workspace.undoLast();
     expect(titles(store)).toEqual(['[C] Part 1', '  Lesson 1', 'Lesson 2']);
 
-    const shown = store.showUnit(u1.id);
-    await settle();
+    const shown = await openedUnit(store, u1.id);
     expect(shown?.status).toBe('ready');
 
     await store.deleteUnit(ch.id);
@@ -180,8 +186,7 @@ describe('an open course', () => {
     await settle();
     expect(titles(store)).toEqual(['[C] Their Chapter', '  Their Unit']);
 
-    const shown = store.showUnit(u.id);
-    await settle();
+    const shown = await openedUnit(store, u.id);
     await other.course.deleteUnit(courseId, ch.id);
     await settle();
     expect(titles(store)).toEqual([]);
@@ -196,8 +201,7 @@ describe('an open course', () => {
     const u = await store.createUnit({ kind: 'unit', title: 'Unit A', parentId: ch?.id });
     if (!ch || !u) throw new Error('expected unit');
 
-    const shown = store.showUnit(u.id);
-    await settle();
+    const shown = await openedUnit(store, u.id);
     if (!shown) throw new Error('expected open unit');
     expect([shown.status, shown.comments.status]).toEqual(['ready', 'ready']);
     expect([shown.canWatch, shown.watching]).toEqual([true, true]);
@@ -240,8 +244,7 @@ describe('an open course', () => {
     const unit = await made.add('Lesson 1');
     const { store } = await forOther(made, 'joined');
     await store.load();
-    const firstOpen = store.showUnit(unit.id);
-    await settle();
+    const firstOpen = await openedUnit(store, unit.id);
     expect(firstOpen?.status).toBe('ready');
 
     // A containerDeleted event on a private course marks it missing and drops openUnit.
@@ -254,8 +257,7 @@ describe('an open course', () => {
     await made.backend.restoreContainer(made.courseId);
     await store.load();
     expect(store.missing).toBe(false);
-    const secondOpen = store.showUnit(unit.id);
-    await settle();
+    const secondOpen = await openedUnit(store, unit.id);
     expect(secondOpen).toBeDefined();
     expect(secondOpen).not.toBe(firstOpen);
     expect(secondOpen?.status).toBe('ready');
@@ -278,8 +280,7 @@ describe('an open course', () => {
     };
     const store = storeOf(workspace, courseId);
     await store.load();
-    const open = store.showUnit(unit.id);
-    await settle();
+    const open = await openedUnit(store, unit.id);
     expect(open?.status).toBe('ready');
 
     // 401 during UnitStore.refresh() reports session expiration to Workspace.
@@ -311,8 +312,7 @@ describe('an open course', () => {
     const { workspace, store } = await forOther(made, 'joined');
     const evictSpy = vi.spyOn(workspace, 'evictContainer');
     await store.load();
-    store.showUnit(unit.id);
-    await settle();
+    await openedUnit(store, unit.id);
 
     // Removing the member from an open course keeps it readable (joinable) without eviction.
     await made.backend.removeMember(made.courseId, made.other.userId);
@@ -419,8 +419,7 @@ describe('an open course', () => {
     const doomed = await made.add('Deleted Meanwhile');
     const { store } = await forOther(made, 'not joined');
     await store.load();
-    const shown = store.showUnit(doomed.id);
-    await settle();
+    const shown = await openedUnit(store, doomed.id);
     expect(shown?.status).toBe('ready');
 
     // `doomed` is deleted on the backend without a live `blocksDeleted` message before the reading.
