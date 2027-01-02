@@ -129,7 +129,7 @@
     { id, title }: RoutineView,
     { onPlanToday }: RoutineLoop,
   ): Promise<void> {
-    const begun = waits;
+    const begun = waits; // the day's own, for this one to end there past midnight too
     if (begun.has(id)) return;
     begun.set(id, performance.now());
     // Taken away first: the same words said again are heard again.

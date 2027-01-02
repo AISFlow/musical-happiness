@@ -183,7 +183,7 @@
   const planningIds = $derived(new Set(waits.keys()));
 
   async function planToday({ card }: WorkItem): Promise<void> {
-    const begun = waits;
+    const begun = waits; // the day's own, for this one to end there past midnight too
     if (begun.has(card.id)) return;
     begun.set(card.id, performance.now());
     // Taken away first: the same words said again are heard again.
