@@ -51,8 +51,10 @@ pub(super) fn check_attrs_match<'a>(
 /// bytes with the commas between them; the `fileId` of an image or of a file is noted in
 /// `files`. `None` only if a value is of a kind the stored form never holds
 /// ([`AttrBytes::Unsupported`]: a number that is no whole `i64`, `null`, a list or an
-/// object). An attribute left out, as one at its fallback is ([`AttrBytes::Omitted`]), is
-/// not counted, and the answer is still `Some`.
+/// object). An attribute left out ([`AttrBytes::Omitted`]) is not counted, and the answer
+/// is still `Some`: one not given that has no fallback, and the three whose fallback is not
+/// written ([`AtFallback::LeftOut`]: `colspan` and `rowspan` of a cell, `start` of an
+/// ordered list), given as 1 or not given. Any other at its fallback is counted.
 pub(super) fn count_element_attrs<'a>(
     kind: &str,
     schema_attrs: &[Attribute],
