@@ -10,7 +10,6 @@
   import { parseDate, type DateValue as PickedDay } from '@internationalized/date';
   import { tick, untrack } from 'svelte';
 
-  import TimeFields from '$lib/components/properties/parts/TimeFields.svelte';
   import BottomSheet from '$lib/components/sheet/BottomSheet.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { insets } from '$lib/layout/room.svelte.ts';
@@ -29,7 +28,6 @@
     addDays,
     dateOfInstant,
     daysBetween,
-    endOfDay,
     type CalendarDate,
     type DateValue,
   } from '$lib/logic/dates.ts';
@@ -41,12 +39,13 @@
     type PropertyTemplate,
   } from '$lib/logic/wire.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
-  import { Button } from '$lib/ui/button/index.js';
   import { Calendar, Day as CalendarDay } from '$lib/ui/calendar/index.js';
   import * as Popover from '$lib/ui/popover/index.js';
 
+  import { draftTimes } from './day-picker-draft.ts';
+  import DayPickerTime from './DayPickerTime.svelte';
   import type { Placed } from './placed.ts';
-  import { DEFAULT_DURATION_MS, MIN_DURATION_MINUTES } from './time-grid-layout.ts';
+  import { MIN_DURATION_MINUTES } from './time-grid-layout.ts';
   import { moveCard, writeDateValue } from './write.ts';
 
   interface Props {
@@ -129,17 +128,7 @@
       const baseDay = span?.first ?? selected;
       timeOn = hasTime(currentValue);
       draftDay = span?.first;
-      const start =
-        currentValue.from?.instant ??
-        instantOfWallTime({ date: baseDay, hour: DEFAULT_HOUR, minute: 0 }, zone);
-      const explicitEnd =
-        currentValue.to?.instant !== undefined && currentValue.to.instant > start
-          ? currentValue.to.instant
-          : undefined;
-      startInstant = start;
-      endInstant = explicitEnd ?? start + DEFAULT_DURATION_MS;
-      multiDayEnd =
-        explicitEnd !== undefined && explicitEnd > endOfDay(dateOfInstant(start, zone), zone);
+      ({ startInstant, endInstant, multiDayEnd } = draftTimes(currentValue, baseDay, zone));
       editedFor = undefined;
     });
   });
@@ -181,17 +170,7 @@
       return;
     }
     const converted = withTime(movedValue(storedValue, baseDay, zone), zone);
-    const start =
-      converted.from?.instant ??
-      instantOfWallTime({ date: baseDay, hour: DEFAULT_HOUR, minute: 0 }, zone);
-    const explicitEnd =
-      converted.to?.instant !== undefined && converted.to.instant > start
-        ? converted.to.instant
-        : undefined;
-    startInstant = start;
-    endInstant = explicitEnd ?? start + DEFAULT_DURATION_MS;
-    multiDayEnd =
-      explicitEnd !== undefined && explicitEnd > endOfDay(dateOfInstant(start, zone), zone);
+    ({ startInstant, endInstant, multiDayEnd } = draftTimes(converted, baseDay, zone));
   }
 
   function updateStartTime(hour: number, minute: number): void {
@@ -387,74 +366,19 @@
     </Calendar>
 
     {#if template?.type === 'date'}
-      <div class="flex flex-col gap-1.5 border-t px-1 pt-1.5 pb-1">
-        <div
-          role="group"
-          aria-label={m.calendar_timegrid_mode()}
-          data-testid="day-picker-mode"
-          class="grid grid-cols-2 rounded-md border p-0.5"
-        >
-          <Button
-            variant={!timeOn ? 'secondary' : 'ghost'}
-            size="sm"
-            aria-pressed={!timeOn}
-            data-testid="day-picker-mode-allday"
-            class="h-7 text-xs roomy:h-9"
-            onclick={() => {
-              setTimeMode(false);
-            }}
-          >
-            {m.calendar_timegrid_all_day()}
-          </Button>
-          <Button
-            variant={timeOn ? 'secondary' : 'ghost'}
-            size="sm"
-            aria-pressed={timeOn}
-            data-testid="day-picker-mode-timed"
-            class="h-7 text-xs roomy:h-9"
-            onclick={() => {
-              setTimeMode(true);
-            }}
-          >
-            {m.calendar_timegrid_timed()}
-          </Button>
-        </div>
-
-        {#if timeOn}
-          <TimeFields
-            label={m.property_date_start_time()}
-            instant={startInstant}
-            timeZone={zone}
-            {hourCycle}
-            {locale}
-            onChange={updateStartTime}
-          />
-          <TimeFields
-            label={m.property_date_end_time()}
-            instant={endInstant}
-            timeZone={zone}
-            {hourCycle}
-            {locale}
-            onChange={updateEndTime}
-          />
-          <p class="px-2 text-xs text-muted-foreground">
-            {m.property_date_time_zone({ timeZone: zone })}
-          </p>
-        {/if}
-
-        {#if dirty}
-          <div class="flex justify-end px-1 pt-0.5">
-            <Button
-              size="sm"
-              data-testid="day-picker-apply"
-              class="h-8 px-3 roomy:h-touch"
-              onclick={applyDraft}
-            >
-              {m.calendar_timegrid_apply()}
-            </Button>
-          </div>
-        {/if}
-      </div>
+      <DayPickerTime
+        {timeOn}
+        {startInstant}
+        {endInstant}
+        {zone}
+        {hourCycle}
+        {locale}
+        {dirty}
+        {setTimeMode}
+        {updateStartTime}
+        {updateEndTime}
+        {applyDraft}
+      />
     {/if}
   </div>
 {/snippet}

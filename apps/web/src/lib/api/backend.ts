@@ -14,9 +14,6 @@ import {
 import type { BlockPatch, BoardView, Container, ContainerPatch } from '../logic/wire.ts';
 import type {
   Account,
-  AccountSettings,
-  AccountSettingsPatch,
-  AccountToday,
   Attachment,
   Backend,
   BoardDraft,
@@ -51,9 +48,7 @@ import type {
   PersonalPrivacy,
   UploadedFile,
   UploadOptions,
-  User,
   ViewDraft,
-  WorkspaceToday,
 } from '../state/backend.ts';
 import { openRoomLater } from '../state/doc-opener.ts';
 import type { ReadBounds } from '../state/page-reads.ts';
@@ -65,16 +60,15 @@ import { ServerBlocks } from './block-requests.ts';
 import { ServerBulk } from './bulk-requests.ts';
 import { ServerContainers } from './container-requests.ts';
 import { ClientConfig, mapBasemapOf, ServerContentSearch } from './content-search.ts';
-import { settingsChangeOf, settingsOf, todayCardOf, userOf, type Schemas } from './convert.ts';
-import { todayUnitOf } from './course-schedules.ts';
+import type { Schemas } from './convert.ts';
 import { Http } from './http.ts';
 import { LiveChanges } from './live.ts';
-import { JournalRequests } from './journal-requests.ts';
-import { type ServerRequests, underWorkspace } from './requests.ts';
+import { PersonRequests } from './person-requests.ts';
+import type { ServerRequests } from './requests.ts';
 import { ServerSidebar } from './sidebar-requests.ts';
 import { ServerTransfers } from './upload-slot.ts';
 
-export class ServerBackend extends JournalRequests implements Backend, Account {
+export class ServerBackend extends PersonRequests implements Backend, Account {
   readonly #basePath: string;
   readonly #http: Http;
   readonly #turns = new BlockTurns();
@@ -167,49 +161,6 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
     }
   }
 
-  async users(workspaceId: string): Promise<User[]> {
-    const users = await this.#http.request<Schemas['User'][]>(underWorkspace('/users'), {
-      workspaceId,
-    });
-    return users.map(userOf);
-  }
-
-  async searchUsers(workspaceId: string, query: string): Promise<User[]> {
-    const users = await this.#http.request<Schemas['User'][]>(
-      underWorkspace('/users'),
-      { workspaceId },
-      { query: { search: query } },
-    );
-    return users.map(userOf);
-  }
-
-  async settings(): Promise<AccountSettings> {
-    return settingsOf(
-      await this.#http.request<Schemas['UserSettings']>('/api/v1/users/me/settings'),
-    );
-  }
-
-  async patchSettings(patch: AccountSettingsPatch): Promise<AccountSettings> {
-    const settings = await this.#http.request<Schemas['UserSettings']>(
-      '/api/v1/users/me/settings',
-      {},
-      { method: 'PATCH', json: settingsChangeOf(patch) },
-    );
-    return settingsOf(settings);
-  }
-
-  async screenState(): Promise<Record<string, string>> {
-    return this.#http.request<Record<string, string>>('/api/v1/users/me/client-state');
-  }
-
-  async patchScreenState(updated: Record<string, string>, deleted: string[] = []): Promise<void> {
-    const patch: Schemas['ClientStatePatch'] = {
-      updatedFields: updated,
-      deletedFields: deleted,
-    };
-    await this.#http.request('/api/v1/users/me/client-state', {}, { method: 'PATCH', json: patch });
-  }
-
   createBoard(
     w: string,
     d: BoardDraft,
@@ -294,23 +245,6 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
   ): Promise<CopiedContainerOutput> {
     return this.#containers.copyContainerToWorkspace(containerId, request);
   }
-  async accountToday(): Promise<AccountToday> {
-    const today = await this.#http.request<Schemas['AccountToday']>('/api/v1/users/me/today');
-    // What the hub changes of these (a card done) is asked for under the space each is in.
-    this.learnPlaces([
-      ...today.cards.map(({ boardId: id, workspace }) => ({ id, ...workspace })),
-      ...today.units.map(({ courseId: id, workspace }) => ({ id, ...workspace })),
-      ...today.trips.map(({ containerId: id, workspace }) => ({ id, ...workspace })),
-    ]);
-    return { ...today, cards: today.cards.map(todayCardOf), units: today.units.map(todayUnitOf) };
-  }
-  async workspaceToday(workspaceId: string): Promise<WorkspaceToday> {
-    const today = await this.#http.request<Schemas['WorkspaceToday']>(underWorkspace('/today'), {
-      workspaceId,
-    });
-    return { ...today, cards: today.cards.map(todayCardOf), units: today.units.map(todayUnitOf) };
-  }
-
   createCategory(workspaceId: string, draft: CategoryDraft): Promise<Category> {
     return this.#sidebar.createCategory(workspaceId, draft);
   }
