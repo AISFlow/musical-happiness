@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use fvoci_model::{Container, OrgRole, User, WorkspaceRole, new_id};
+use fvoci_model::{Container, OrgRole, User, UserWorkspace, WorkspaceRole, new_id};
 use fvoci_server::config::Configuration;
 
 use crate::common::{PASSWORD, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer, USER1_USERNAME};
@@ -16,6 +16,9 @@ use crate::templates::with_templates;
 
 /// How many built-in templates a reader is listed: each once, in one language.
 const TEMPLATES: usize = 10;
+
+/// The title of the built-in welcome board, in English.
+const WELCOME_TITLE: &str = "Getting started with FVOCI";
 
 /// A directory of the test `name` that exists and takes no file.
 fn dead_storage(name: &str) -> PathBuf {
@@ -56,9 +59,9 @@ async fn started_on_dead_storage(configure: fn(&mut Configuration)) -> TestServe
         .try_start()
         .await
         .expect("run as an unprivileged user: the server starts though the write fails");
-    // Seed user1 directly in the store without going through `/register` (which now
-    // requests a welcome board and triggers `restock_templates_soon`), so these tests
-    // control the exact moment owed templates are first requested.
+    // Seed user1 directly in the store without going through `/register` (which asks for a
+    // welcome board and so tries to store the templates), so these tests control the exact
+    // moment owed templates are first requested.
     let mut user = User {
         id: new_id(),
         username: USER1_USERNAME.to_owned(),
@@ -212,43 +215,71 @@ async fn a_first_board_asked_for_while_the_templates_are_owed_stores_them() {
     ts.teardown().await;
 }
 
-/// Somebody a link lets in while the templates are owed is let in without a welcome
-/// board, and makes the server try: the templates are there once the work the request
-/// started in the background is done.
+/// The titles of the containers whose `column` is `id`, in whichever organization, once the
+/// work the requests started is done: waited for as work, not by the clock, as an attempt
+/// to store the templates takes a second alone, and more than ten under the load of a whole
+/// run on one database.
+async fn titles_once_settled(ts: &TestServer, column: &str, id: &str) -> Vec<String> {
+    assert!(
+        ts.app.finish_background(Duration::from_mins(1)).await,
+        "the work the request started ends"
+    );
+    let query =
+        format!("SELECT title FROM containers WHERE CAST({column} AS TEXT) = '{id}' ORDER BY id");
+    let titles = ts.app.store().system().texts_unchecked(&query).await;
+    titles.expect("the boards are read")
+}
+
+/// Somebody a link lets in while the templates are owed is let in all the same: with no
+/// board, whole or half made, while the storage takes nothing, and with their welcome board
+/// once it does, as the work that makes it stores the templates in the background first.
 #[tokio::test]
 async fn a_member_let_in_while_the_templates_are_owed_has_them_stored_in_the_background() {
     fn configure(config: &mut Configuration) {
         config.file_storage_path = dead_storage("joined").display().to_string();
     }
     let ts = started_on_dead_storage(configure).await;
-    set_mode(Path::new(&ts.app.config().file_storage_path), WRITABLE);
+    for (name, mode, board) in [
+        ("early", READ_ONLY, None),
+        ("late", WRITABLE, Some(WELCOME_TITLE)),
+    ] {
+        set_mode(Path::new(&ts.app.config().file_storage_path), mode);
+        let request = serde_json::json!({
+            "token": ts.member_link().await,
+            "account": {"username": name, "email": format!("{name}@sample.com"), "password": PASSWORD},
+        });
+        ts.anonymous()
+            .post("/invitations/accept", &request)
+            .await
+            .check_ok();
+        let member = ts.login(name, PASSWORD).await.me().await.id;
+        let made = titles_once_settled(&ts, "created_by", &member).await;
+        assert_eq!(made, Vec::from_iter(board), "{name}");
+        assert_eq!(ts.app.owes_templates(), board.is_none(), "{name}");
+    }
+    ts.teardown().await;
+}
 
-    let request = serde_json::json!({
-        "token": ts.member_link().await,
-        "account": {"username": "late", "email": "late@sample.com", "password": PASSWORD},
-    });
-    ts.anonymous()
-        .post("/invitations/accept", &request)
-        .await
-        .check_ok();
-    // Waited for as work, not by the clock: the attempt takes a second alone, and
-    // more than ten under the load of a whole run on one database.
-    assert!(
-        ts.app.finish_background(Duration::from_mins(1)).await,
-        "the work the request started ends"
-    );
-    assert!(!ts.app.owes_templates(), "stored by that work");
-    let late = ts.login("late", PASSWORD).await;
-    let boards = ts
-        .app
-        .store()
-        .texts_unchecked(&format!(
-            "SELECT title FROM containers WHERE CAST(created_by AS TEXT) = '{}'",
-            late.me().await.id
-        ))
-        .await
-        .expect("the boards are read");
-    assert_eq!(boards, Vec::<String>::new(), "let in without one");
+/// An organization founded while the templates are owed is founded all the same, its first
+/// workspace with the welcome board or with none, as a new member is.
+#[tokio::test]
+async fn a_workspace_founded_while_the_templates_are_owed_has_its_board_once_they_are_stored() {
+    fn configure(config: &mut Configuration) {
+        config.file_storage_path = dead_storage("founded").display().to_string();
+        "open".clone_into(&mut config.org_creation);
+    }
+    let ts = started_on_dead_storage(configure).await;
+    for (name, mode, board) in [
+        ("Early", READ_ONLY, None),
+        ("Late", WRITABLE, Some(WELCOME_TITLE)),
+    ] {
+        set_mode(Path::new(&ts.app.config().file_storage_path), mode);
+        let request = serde_json::json!({"name": name});
+        let founded: UserWorkspace = ts.client.post("/org", &request).await.created_json();
+        let made = titles_once_settled(&ts, "workspace_id", &founded.id).await;
+        assert_eq!(made, Vec::from_iter(board), "{name}");
+        assert_eq!(ts.app.owes_templates(), board.is_none(), "{name}");
+    }
     ts.teardown().await;
 }
 

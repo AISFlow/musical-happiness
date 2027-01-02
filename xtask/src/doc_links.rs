@@ -103,11 +103,21 @@ fn copies_of_manifests(root: &Path, files: &[String]) -> Result<BTreeSet<String>
     Ok(copies)
 }
 
+/// git in `root`, whatever repository the caller's environment names: in a hook git sets
+/// these variables, and they would be read before the directory.
+fn git_in(root: &Path) -> Command {
+    let mut git = Command::new("git");
+    git.current_dir(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_WORK_TREE");
+    git
+}
+
 /// Lists files tracked in the git index (`--cached`), excluding untracked working-tree drafts.
 fn index_files(root: &Path) -> Result<Vec<String>> {
-    let output = Command::new("git")
+    let output = git_in(root)
         .args(["-c", "core.quotePath=false", "ls-files", "-z", "--cached"])
-        .current_dir(root)
         .output()
         .context("running git ls-files --cached")?;
     if !output.status.success() {
