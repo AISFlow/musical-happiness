@@ -157,8 +157,7 @@ async function undoCardDrop(board: BoardStore, plan: PlannedCardDrop, did: DropD
     const order = plan.prevPlaces.get(cardId);
     if (order !== undefined && !plan.targetIds.includes(cardId)) items.push({ cardId, order });
   }
-  await revertCardsForUndo(board, items);
-  keepUndone(board);
+  keepUndone(board, await revertCardsForUndo(board, items));
 }
 
 /** The drops of a board that are not over yet, those that wait to be shown among them. */
