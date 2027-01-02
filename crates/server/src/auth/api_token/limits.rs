@@ -47,7 +47,8 @@ struct Windows {
     swept: Option<Instant>,
 }
 
-/// The counts of the requests of tokens, by token and by organization, and of the
+/// The counts of the requests of tokens: of each token, of the tokens that reach one
+/// organization together, of each known token that is valid no longer, and of the
 /// tokens that stood for nobody, by address.
 ///
 /// The tokens that stand for nobody are counted apart from the attempts to sign in
@@ -99,7 +100,10 @@ impl TokenLimits {
         let (Some(address), Some(limit)) = (address, self.guesses_per_minute) else {
             return;
         };
-        // The request is answered 401 whatever this says; the next one is refused.
+        // The request is answered 401 whatever this says, so what `admit` answers is
+        // dropped; `admit_address` refuses the address's next token once `limit` are
+        // counted. While `MAX_WINDOWS` windows are live, `admit` counts no new address:
+        // `admit_address` finds no window of it and lets its next token go on to the lookup.
         let _counted = self.admit(Counted::Guesses(AddressKey::from(address)), limit, now);
     }
 

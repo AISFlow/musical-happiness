@@ -49,7 +49,10 @@ pub(super) fn check_attrs_match<'a>(
 
 /// The attributes written for an element of `kind`, as how many there are and their
 /// bytes with the commas between them; the `fileId` of an image or of a file is noted in
-/// `files`. `None` if a value is one that is not written.
+/// `files`. `None` only if a value is of a kind the stored form never holds
+/// ([`AttrBytes::Unsupported`]: a number that is no whole `i64`, `null`, a list or an
+/// object). An attribute left out, as one at its fallback is ([`AttrBytes::Omitted`]), is
+/// not counted, and the answer is still `Some`.
 pub(super) fn count_element_attrs<'a>(
     kind: &str,
     schema_attrs: &[Attribute],
