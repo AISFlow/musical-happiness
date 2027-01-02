@@ -6,14 +6,14 @@
  * A drop that is refused is taken back alone: what the board was given since stays. The undo
  * of one gives back what the server had before it, whatever became of those before.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { cardPlace } from '$lib/logic/wire.ts';
 import { BackendError, type CardSummary } from '$lib/state/backend.ts';
 import type { SeedTemplate } from '$lib/state/memory/seed.ts';
 
-import { held, holdNext } from '../support/held.ts';
-import { openFirstBoard, setup, SMALL, STATUS } from './support.ts';
+import { held, holdNext, type Held } from '../support/held.ts';
+import { openFirstBoard, settle, setup, SMALL, STATUS } from './support.ts';
 
 /** SMALL with its three cards at the same place: a card dropped between two of them numbers the board. */
 const TIED: SeedTemplate = {
@@ -71,12 +71,23 @@ describe('a drop that numbers the board anew', () => {
   });
 });
 
+/** The drops the steps of a scene refuse: `0!` the first one. */
+const refusedIn = (steps: string): number[] =>
+  steps.split(', ').flatMap((step) => (step.endsWith('!') ? [Number.parseInt(step, 10)] : []));
+
 /** A board whose backend does a move once it is let, and answers once let, or refuses it then. */
 async function openHeld(refused: readonly number[], template = SMALL) {
   const made = setup([template]);
   let now = Date.now();
   // No two writes in one millisecond: a card's time is its version.
   made.world.now = () => (now += 1);
+  const watch = made.backend.watchContainer.bind(made.backend);
+  const news: { told: Promise<void> | undefined } = { told: undefined };
+  made.backend.watchContainer = (id, hear) =>
+    watch(id, (change) => {
+      if (news.told) void news.told.then(hear.bind(undefined, change));
+      else hear(change);
+    });
   const { backend, board, other, workspace } = await openFirstBoard(made);
   const report = vi.spyOn(workspace, 'report').mockReturnValue(undefined);
   const move = backend.moveViewCards.bind(backend);
@@ -129,6 +140,8 @@ async function openHeld(refused: readonly number[], template = SMALL) {
     /** The server does a drop, and its answer is under way until it is let. */
     serve: (no: number) => turns[no]?.serve(),
     answer: (no: number) => (turns[no]?.tell(), drops[no]),
+    /** What is told of changes: it waits for `told`, where there is one. */
+    news,
     other,
     report,
     shown: () => told(board.realCards),
@@ -180,6 +193,26 @@ describe('a drop under way', () => {
     for (const { write } of writes) write.refuse(new BackendError(403));
     await Promise.all(writes.map(({ done }) => done));
     expect(shown()).toEqual(await stored());
+  });
+
+  it('has the board listened to until a while after the last answer', async () => {
+    const { answer, backend, drop } = await openHeld([1]);
+    const stop = vi.fn();
+    const watch = vi.spyOn(backend, 'watchContainer').mockReturnValue(stop);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
+    for (const step of ['Alpha > done 0', 'Beta > done 1', 'Gamma > done 2']) drop(step);
+    for (const no of [0, 1, 2]) {
+      vi.advanceTimersByTime(60_000);
+      await answer(no);
+    }
+    vi.advanceTimersByTime(1000);
+    drop('Alpha > todo 0');
+    vi.advanceTimersByTime(60_000);
+    expect(stop).not.toHaveBeenCalled();
+    await answer(3);
+    vi.advanceTimersByTime(60_000);
+    expect([watch, stop].map(({ mock }) => mock.calls.length)).toEqual([1, 1]);
   });
 
   it('is not taken for shown once its card is given a value of another property', async () => {
@@ -275,40 +308,6 @@ describe('a drop that is refused', () => {
     expect([await stored(), shown()]).toEqual([before, before]);
   });
 
-  it.each([[[0, 1]], [[1, 0]]])(
-    'leaves the undo of a later one what another saved between them, answered %j',
-    async (turns) => {
-      const { answer, board, cardOf, drop, other, shown, stored } = await openHeld([0]);
-      const { id, updatedAt } = cardOf('Alpha');
-      drop('Alpha > doing 0');
-      const doing = { updatedProperties: { [STATUS]: 'doing' } };
-      board.receiveCard(await other.patchCard(board.boardId, id, doing));
-      expect(cardOf('Alpha').updatedAt).toBeGreaterThan(updatedAt);
-      const saved = await stored();
-      drop('Alpha > done 0');
-      for (const no of turns) expect(await answer(no)).toBe(no === 1);
-      expect(await stored()).not.toEqual(saved);
-      await board.workspace.undoLast();
-      expect([await stored(), shown()]).toEqual([saved, saved]);
-    },
-  );
-
-  it('leaves the undo of a later one the place another gave between them', async () => {
-    const cards = boardOf('a D todo, b H doing, c L done, d P done');
-    const { answer, board, cardOf, drop, other, shown, stored } = await openHeld([0, 1], cards);
-    drop('a > done 2');
-    drop('b > done 3');
-    // Another puts it where the board has it by the drop before, which is done again after.
-    const order = cardPlace(cardOf('b')) ?? '';
-    const saved = await other.revertCards(board.boardId, [{ cardId: cardOf('b').id, order }]);
-    board.receiveCards(saved.cards);
-    const before = await stored();
-    drop('b > todo 0');
-    for (const no of [0, 1, 2]) expect(await answer(no)).toBe(no === 2);
-    await board.workspace.undoLast();
-    expect([await stored(), shown()]).toEqual([before, before]);
-  });
-
   it('is told apart from one that the server did, as one that moves nothing is', async () => {
     const { board, cardOf, report } = await openHeld([]);
     const [view] = board.views;
@@ -326,111 +325,80 @@ describe('a drop that is refused', () => {
 });
 
 describe('the undo of a drop', () => {
-  // `b > done 3` is a drop, `0.` the server doing the first one, and `0` its answer.
+  // `b > done 3` is a drop, `0.` the server doing the first one, `0` its answer, `0!` its refusal.
   it.each([
     [
       'one done again below a refused one',
-      [0],
       'a D todo, b H doing, c L done, d P done',
-      'a > done 2, b > done 3, b > doing 0, 0, 1, 2',
+      'a > done 2, b > done 3, b > doing 0, 0!, 1, 2',
     ],
     [
       'two refused ones, the other made over the first',
-      [0, 1],
       'a F todo, b V done, c k todo',
-      'a > todo 0, c > done 0, c > done 3, 0, 1, 2',
+      'a > todo 0, c > done 0, c > done 3, 0!, 1!, 2',
     ],
     [
       'a refused one that numbered its card anew',
-      [0],
       'a V todo, b V done, c V doing',
-      'a > todo 2, b > done 0, 0, 1',
+      'a > todo 2, b > done 0, 0!, 1',
     ],
     [
       'one the server gave another place',
-      [],
       'a F todo, b V doing, c k todo',
       'c > done 0, c > todo 3, 0, 1',
     ],
     [
       'two of its card, the first given another place',
-      [],
       'a F todo, b V todo, c k doing',
       'c > done 0, c > todo 3, c > done 3, 0, 1, 2',
     ],
     [
       'answers in another order than the drops',
-      [],
       'a V doing, b V doing, c V todo, d V done',
       'b > todo 2, a > todo 1, 1, c > doing 0, 0, 2',
     ],
     [
       'the answer of a later one, over the place of an earlier',
-      [],
       'a V done, b V done, c V doing',
       'a > done 1, c > done 3, b > doing 1, 1, 0, 2',
     ],
     [
-      'a refused one under two of its card, the first answered before',
-      [0],
-      'a V todo, b V done, c V doing',
-      'a > todo 1, a > doing 2, a > todo 0, 1, 0, 2',
-    ],
-    [
-      'it, two before it refused only then',
-      [0, 1],
-      'a F todo, b V done, c k todo',
-      'a > done 2, b > todo 1, c > done 3, 2, 0, 1',
-    ],
-    [
       'an answer that came after the next drop of its card',
-      [],
       'a F done, b V done, c k done',
       'c > done 1, c > doing 2, 0, c > todo 1, 1, 2',
     ],
     [
       'two of its card that the server did the other way round',
-      [],
-      'a V doing, b V todo, c V doing',
-      'a > doing 0, a > done 1, 1, a > todo, 0, 2',
+      'a V doing, b V done, c V doing',
+      'a > todo, a > todo 0, b > done 3, b > doing, 2., 0, 2, 1, 3',
     ],
     [
-      'one that gave no place, done after one that did',
-      [],
-      'a V todo, b V todo, c V done',
-      'a > doing, b > done 0, b > todo 1, 1, 0, 2',
+      'one that showed no other order',
+      'a D doing, b H done, c L doing, d P done, e T doing',
+      'd c > doing 0, 0, e > todo 0, 1',
+    ],
+    [
+      'two of its card that the server did first, the other without a place',
+      'a F done, b V doing, c k todo',
+      'b > doing 1, b > done 0, 1, b > doing, 2, 0, b > todo 2, 3',
     ],
     [
       'one of its card by another property',
-      [],
       'a F todo, b V todo, c k doing',
       'a > done 0 stage, a > doing 1, 0, 1',
     ],
     [
       'answers in another order than the server did them in',
-      [],
       'a F doing, b V todo, c k todo',
       'a > todo 2, a > todo 1, 1., a > done 0, 0, 1, 2',
     ],
     [
-      'refused ones under a drop of the same card, answered first',
-      [0, 1],
-      'a V todo, b V todo, c V doing, d V todo',
-      'a c > todo 0, d > doing 1, a > doing 1, 2, 0, 1',
-    ],
-    [
-      'a refused one under two of its card, one of them without a place',
-      [0],
-      'a F done, b V doing, c k doing',
-      'a > todo 2, a > done, a > todo 1, 0, 1, 2',
-    ],
-    [
       'a refused one, its card numbered anew by another between',
-      [0],
       'a V todo, b V done, c V todo, d V doing, e V todo',
-      'b > todo 3, e > todo 1, b > todo 1, 1., 2, d > done 3, 3., 1, 0, 3',
+      'b > todo 3, e > todo 1, b > todo 1, 1., 2, d > done 3, 3., 1, 0!, 3',
     ],
-  ])('gives back what the server had before it, after %s', async (_, refused, cards, steps) => {
+  ])('gives back what the server had before it, after %s', async (_, cards, steps) => {
+    const refused = refusedIn(steps);
     const { answer, board, drop, serve, shown, stored } = await openHeld(refused, boardOf(cards));
     const start = await stored();
     let before = start;
@@ -455,15 +423,77 @@ describe('the undo of a drop', () => {
     expect([await stored(), shown()]).toEqual([start, start]);
   });
 
-  it('gives a place back also where the board showed no other order', async () => {
-    const cards = boardOf('a D doing, b H done, c L doing, d P done, e T doing');
-    const { answer, board, drop, shown, stored } = await openHeld([], cards);
-    const before = await stored();
-    for (const [no, step] of ['d c > doing 0', 'e > todo 0'].entries()) {
-      drop(step);
-      expect(await answer(no)).toBe(true);
+  // `~a K doing done` is another's change of a: its place, status and stage, `-` for one left,
+  // and `=` for the place the board shows it at. `*a done` is the reader's, of its status,
+  // `*a done held` one that waits for its refusal, `refuse`.
+  it.each([
+    ['told before the answer', 'a > done 0, ~a K doing, news, 0', 'a K doing'],
+    ['after a refused one', 'a > doing 0, ~a - doing, news, a > done 0, 0!, 1', 'a U doing'],
+    ['before a refused one', 'a > doing 0, ~a - doing, news, a > done 0, 1, 0!', 'a U doing'],
+    ['where a refused one has it', 'a > done 1, ~a = -, news, a > todo 0, 0!, 1', 'a c todo'],
+    ['told after the answer', 'a > done 0, ~a K doing, 0, news', 'a K doing'],
+    ['read again before the answer', 'a > done 0, ~a K doing, read, 0', 'a K doing'],
+    [
+      'read before a refusal',
+      'a > done 0, b > todo, ~a K doing, read, 1!, 0., read, 0',
+      'a K doing',
+    ],
+    ['told out of turn', 'a > done 0, ~a K doing, ~a M doing, read, 0, news', 'a M doing'],
+    ['between two', 'a > done 1, 0., ~a K todo, a > doing 0, 1, 0, news', 'a U todo'],
+    ['of another value', 'a > done 0, a > doing 0, 1., ~a - - done, 0, 1, news', 'a U todo done'],
+    ['but one without a place', 'a > done, a > todo 1, a > doing 1, 2, 0, 1, news', 'a U todo'],
+    ['to another column', 'a > done 0, a > doing 0, 1., ~a - todo, 0, 1, news', 'a c todo'],
+    ['by another control', 'a > doing 0, 0., *a done, a > todo 0, 0, 1, undo', 'a c done'],
+    [
+      'under a write',
+      'c > todo, *a doing, read, *a done held, a > todo, news, 0!, refuse, 1, undo',
+      'a U doing',
+    ],
+    ['by a refused write', 'a > done 0, a > doing, *a todo held, 0!, refuse, 1!', 'a U todo'],
+    ['since, to a place it left', 'a > done 0, 0, ~a x -, news, undo', 'a x todo'],
+    ['of a card that was in its column', 'a b > done 0, 0, ~b - doing, news, undo', 'b V doing'],
+    ['not told, where it gave no place', '~a K -, a > done, 0, undo, news', 'a K todo'],
+    ['but an earlier one, answered later', 'a > done 1, 0., a > doing 0, 1, undo, 0', 'a c done'],
+    ['or a refusal after it was asked for', 'a > done 1, a > todo 0, 1, undo, 0!', 'a U todo'],
+    [
+      'over one done again below a refused one',
+      'a > done 1, c > done 2, 0!, 1., ~c K todo, news, c > doing 0, 1, 2, undo',
+      'c K todo',
+    ],
+  ])('leaves what no drop did, %s', async (_, steps, left) => {
+    const cards = 'a U todo, b V done, c k doing';
+    const scene = await openHeld(refusedIn(steps), boardOf(cards));
+    const { board, cardOf } = scene;
+    const { undo } = board.workspace;
+    const waiting = held<undefined>();
+    scene.news.told = waiting.promise;
+    const undone: Promise<unknown>[] = [];
+    const refused: { write?: Held<CardSummary> } = {};
+    for (const step of steps.split(', ')) {
+      const [title = '', order = '-', status = '-', stage = '-'] = step.slice(1).split(' ');
+      const no = Number.parseInt(step, 10);
+      if (step.startsWith('~')) {
+        const given = Object.entries({ [STATUS]: status, stage }).filter(([, to]) => to !== '-');
+        const { id } = cardOf(title);
+        const item = { cardId: id, updatedProperties: Object.fromEntries(given) };
+        const place = order === '=' ? (cardPlace(cardOf(title)) ?? '') : order;
+        const changed = place === '-' ? item : { ...item, order: place };
+        await scene.other.revertCards(board.boardId, [changed]);
+      } else if (step.startsWith('*')) {
+        if (status === 'held') refused.write = holdNext(vi.spyOn(scene.backend, 'patchCard'));
+        void board.setCardProperty(cardOf(title).id, STATUS, order);
+      } else if (step === 'refuse') refused.write?.refuse(new BackendError(403));
+      else if (step === 'news') waiting.answer(undefined);
+      else if (step === 'undo') undone.push(undo.undo());
+      else if (step === 'read') await board.refresh();
+      else if (step.includes('>')) scene.drop(step);
+      else if (step.endsWith('.')) await scene.serve(no);
+      else expect(await scene.answer(no)).toBe(!step.endsWith('!'));
+      if (/^[a-z]+$/u.test(step)) await settle();
     }
-    for (let left = 2; left > 0; left -= 1) await board.workspace.undoLast();
-    expect([await stored(), shown()]).toEqual([before, before]);
+    await Promise.all(undone);
+    while (undone.length === 0 && undo.canUndo) await undo.undo();
+    const all = cards.split(', ').map((card) => (card.startsWith(left.charAt(0)) ? left : card));
+    expect([await scene.stored(), scene.shown()]).toEqual([all, all]);
   });
 });

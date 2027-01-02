@@ -1,7 +1,7 @@
 /**
  * The steps of an undo history in the order they were made (`UndoManager`), as its changes
  * rearrange them: which one a gesture goes on in, one that changed nothing taken out, one
- * that failed halfway split. Each changes `entries` in place.
+ * that failed halfway split. The last two change `entries` in place.
  */
 import { replaceCut, type Entry, type Gesture, type Step } from './undo-parts.ts';
 
