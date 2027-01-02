@@ -118,6 +118,8 @@ const wordsOf = (buttons: HTMLElement[]) => buttons.map((button) => button.textC
 /** Two organizations that sign in through a provider. */
 const ACME = { orgId: 'org-acme', name: 'Acme' };
 const BETA = { orgId: 'org-beta', name: 'Beta' };
+/** A space whose part of the archive is offered. */
+const LAB = { id: 'ws-lab', name: 'Lab' };
 
 /** What an organization answers of itself to `signInChoices`: whether it has a provider. */
 const organizationOf = (id: string, name: string, oidc = true) =>
@@ -234,10 +236,7 @@ describe('PersonalPrivacySection', () => {
       .fn<(workspaceId?: string) => Promise<Blob>>()
       .mockRejectedValueOnce(new BackendError(503, { reason: 'personal_export_too_long' }))
       .mockRejectedValueOnce(new BackendError(429, { reason: 'personal_export_rate_limited' }));
-    renderSection({
-      exportPersonalArchive,
-      archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
-    });
+    renderSection({ exportPersonalArchive, archiveSpaces: [LAB] });
 
     await fireEvent.click(screen.getByTestId('export-personal-archive'));
     await fireEvent.click(await screen.findByTestId('export-archive-part'));
@@ -258,7 +257,7 @@ describe('PersonalPrivacySection', () => {
     const confirmPassword = vi.fn(() => Promise.resolve());
     renderSection({
       exportPersonalArchive,
-      archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
+      archiveSpaces: [LAB],
       confirmPassword,
     });
 
@@ -280,10 +279,7 @@ describe('PersonalPrivacySection', () => {
     const exportPersonalArchive = vi
       .fn<(workspaceId?: string) => Promise<Blob>>()
       .mockRejectedValue(tooLarge);
-    renderSection({
-      exportPersonalArchive,
-      archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
-    });
+    renderSection({ exportPersonalArchive, archiveSpaces: [LAB] });
 
     await fireEvent.click(screen.getByTestId('export-personal-archive'));
     const parts = await screen.findByTestId('export-archive-parts');

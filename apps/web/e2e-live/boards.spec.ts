@@ -97,9 +97,10 @@ async function views(
  */
 function hiding(page: Page, workspaceId: string, boardId: string) {
   // What the latest reading begun is to the write, as a wait that runs out says it: there is
-  // none; it began before the write set out; it has not ended, or another has begun since;
-  // it ended and does not say the board is hidden; it says so.
-  type Latest = 'no-reading' | 'before-write' | 'in-flight' | 'still-visible' | 'hidden';
+  // none; it began before the write set out; it failed, and why; it has not ended, or
+  // another has begun since; it ended and does not say the board is hidden; it says so.
+  type Latest =
+    'no-reading' | 'before-write' | `failed: ${string}` | 'in-flight' | 'still-visible' | 'hidden';
   const reads = (request: Request): boolean =>
     request.method() === 'GET' &&
     new URL(request.url()).pathname === `/api/v1/w/${workspaceId}/entry`;
@@ -130,6 +131,9 @@ function hiding(page: Page, workspaceId: string, boardId: string) {
     const reading = last;
     if (reading === undefined) return 'no-reading';
     if (!counted.has(reading)) return 'before-write';
+    // One that failed never ends. It is said, not thrown: the page may read again.
+    const failure = reading.failure();
+    if (failure !== null) return `failed: ${failure.errorText}`;
     if (!ended.has(reading)) return 'in-flight';
     const answer = await reading.response();
     if (!answer?.ok()) throw new Error(`the list read after the write: ${answer?.status()}`);

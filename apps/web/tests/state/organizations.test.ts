@@ -105,7 +105,7 @@ function serveRoster(members: (url: URL) => Response | Promise<Response>): {
   return { asked };
 }
 
-/** The administration of the organization `o`, once it has read all it shows. */
+/** The administration of the organization `o`, once its first load has ended, whatever came of it. */
 async function opened(hooks?: ConstructorParameters<typeof OrgAdmin>[2]): Promise<OrgAdmin> {
   const admin = new OrgAdmin(organizations(), 'o', hooks);
   await admin.load();
