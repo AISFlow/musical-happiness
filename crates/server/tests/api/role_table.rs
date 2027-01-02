@@ -697,12 +697,8 @@ fn check_template(template: &Table, board: &Table) {
 /// added to it, and to every other actor it is as nothing is, under both the personal
 /// workspace and the shared one.
 async fn check_diary(ts: &TestServer, people: &People) {
-    let workspaces: Vec<fvoci_model::UserWorkspace> =
-        ts.client.get("/users/me/workspaces").await.ok_json();
-    let mut own = workspaces
-        .iter()
-        .filter(|w| w.kind == fvoci_model::OrgKind::Personal);
-    let own = format!("/w/{}", own.next().expect("owner personal workspace").id);
+    let own = crate::own_space::own_workspace(&ts.client).await;
+    let own = format!("/w/{}", own.id);
     let made = ts
         .client
         .post(&format!("{own}/diaries"), &json!({"title": "Journal"}))

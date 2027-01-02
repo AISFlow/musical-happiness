@@ -1,6 +1,8 @@
 //! A card's body written whole while its document holds what editors typed: the
 //! editors' updates are never written over, nor is a body written past the document.
 
+use std::time::Duration;
+
 use fvoci_server::collab::DocChange;
 use serde_json::json;
 
@@ -166,7 +168,10 @@ async fn a_document_past_a_lowered_state_limit_is_written_before_it_is_made_agai
     let e = editing(&th, &paragraphs(&["first"])).await;
     let collab = e.app.collab();
     // The two hundred updates below may take a loaded machine longer than a body
-    // waits to be written: the server is killed before it writes this one.
+    // waits to be written, or than the server takes to start, which folds what it
+    // finds unfolded: it is killed before it writes this one.
+    let started = e.app.finish_background(Duration::from_mins(1)).await;
+    assert!(started, "the server saw to what an ended one had left");
     collab.leave_due_writes();
     let (editor, epoch) = joined(collab, &e.app, &e.card_id, 101).await;
     let take = async |update: Vec<u8>| {
@@ -183,13 +188,7 @@ async fn a_document_past_a_lowered_state_limit_is_written_before_it_is_made_agai
         take(editor.delete_last()).await;
     }
     take(editor.append_paragraph("the last word")).await;
-    let stored = e
-        .app
-        .store()
-        .get_body_doc(&e.card_id)
-        .await
-        .expect("read")
-        .expect("a document");
+    let stored = crate::collab_written_past::stored(&e).await;
     assert!(
         stored.state_seq == 200
             && u64::try_from(stored.state.len()).is_ok_and(|bytes| bytes > LOWER),
@@ -218,13 +217,7 @@ async fn a_document_past_a_lowered_state_limit_is_written_before_it_is_made_agai
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
     assert_eq!(editor_body(&again), wanted);
     assert_eq!(body_of(&card(&th.client, &e.card_id).await), wanted);
-    let stored = e
-        .app
-        .store()
-        .get_body_doc(&e.card_id)
-        .await
-        .expect("read")
-        .expect("a document");
+    let stored = crate::collab_written_past::stored(&e).await;
     assert!(
         stored.state.len() < 1024 * 1024,
         "made again: {} bytes",
@@ -269,13 +262,7 @@ async fn an_unreadable_log_gives_way_to_the_card() {
         Some(paragraphs(&["first"])),
         "the card's body"
     );
-    let stored = e
-        .app
-        .store()
-        .get_body_doc(&e.card_id)
-        .await
-        .expect("read")
-        .expect("a document");
+    let stored = crate::collab_written_past::stored(&e).await;
     assert_eq!(
         (stored.updates.len(), stored.projected_seq),
         (0, stored.log_end),

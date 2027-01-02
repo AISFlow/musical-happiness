@@ -28,7 +28,16 @@ async fn joined(collab: &Collab, app: &App, card_id: &str, client: u64) -> (Edit
     (Editor::join(client, &loaded.state), loaded.epoch)
 }
 
+/// A card with `body`, its first editor's handle of the server, and its two editors.
+///
+/// The server writes no body of its own accord by then, however long the machine takes
+/// over the test: it is done starting, and it leaves what is due. A start writes and
+/// folds every document it finds unfolded once its dictionary is read, which takes a slow
+/// machine seconds, and would do so to one the test has just sent an update to.
 async fn editing(th: &TestServer, body: Value) -> (App, Card, String, String) {
+    let started = th.app.finish_background(Duration::from_mins(1)).await;
+    assert!(started, "the server saw to what an ended one had left");
+    th.app.collab().leave_due_writes();
     let board = th
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
@@ -97,17 +106,17 @@ async fn an_update_from_an_empty_replaced_document_is_out_of_step() {
 /// A server writes the body to its card before it folds the log, so a log folded
 /// past what the card holds is that of a body that could not be written then (or of
 /// a server that closed the document without writing it). That is made here as the
-/// store holds it: the fold the server would do, of a log one update short of the
-/// one it folds at by itself.
+/// store holds it: the fold the server would do, of a log far shorter than one it
+/// folds by itself, and whose body the test keeps it from writing when that is due
+/// (`leave_due_writes`, in [`editing`]).
 #[tokio::test]
 async fn recovery_after_folding_preserves_the_last_writer() {
     let th = Setup::native().start().await.init_basic().await;
     let (app, card, user1, user2) = editing(&th, paragraph("first")).await;
     let collab = app.collab();
     let (editor, editor_epoch) = joined(collab, &app, &card.id, 102).await;
-    let updates = fvoci_server::collab::FOLD_AFTER - 1;
-    for index in 0..updates {
-        let writer = if index == updates - 1 { &user2 } else { &user1 };
+    let updates = 2;
+    for writer in [&user1, &user2] {
         collab
             .take(
                 &app,
@@ -126,6 +135,7 @@ async fn recovery_after_folding_preserves_the_last_writer() {
         .expect("read")
         .expect("doc");
     assert_eq!(unfolded.state_seq, 0, "the server has not folded the log");
+    assert_eq!(unfolded.log_end, updates, "both updates are in the log");
     let state = collab.open(&app, &card.id).await.expect("opened").state;
     app.store()
         .fold_body_doc(&card.id, &state, unfolded.log_end, unfolded.as_read())

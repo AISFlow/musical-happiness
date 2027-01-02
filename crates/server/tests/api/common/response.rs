@@ -6,12 +6,17 @@ use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+/// Between the path that was asked for and the one that a redirect led to, in
+/// [`ApiResponse::path`]. No path of a URL has a blank in it.
+pub(super) const LED_TO: &str = " -> ";
+
 /// What the server answered.
 #[derive(Clone, Debug)]
 pub(crate) struct ApiResponse {
     /// The method the request was sent with.
     pub(crate) method: Method,
-    /// The path the request was sent to, the server's base path first.
+    /// The path the request was sent to, the server's base path first; and where the
+    /// client followed a redirect, [`LED_TO`] and the path that answered.
     pub(crate) path: String,
     pub(crate) status: StatusCode,
     pub(crate) headers: reqwest::header::HeaderMap,
@@ -23,6 +28,12 @@ impl ApiResponse {
     /// written out only where a check fails.
     fn asked(&self) -> impl Display {
         fmt::from_fn(|f| write!(f, "{} {}", self.method, self.path))
+    }
+
+    /// The path that answered: the one asked for, or the one a redirect led to.
+    fn answered_at(&self) -> &str {
+        let led = self.path.rsplit_once(LED_TO);
+        led.map_or(&self.path, |(_, answered_at)| answered_at)
     }
 
     /// The values of the `Set-Cookie` headers of the answer.
@@ -102,15 +113,25 @@ impl ApiResponse {
     #[track_caller]
     pub(crate) fn refused_place(&self) -> Option<String> {
         let mut places = self.refused_places();
-        assert!(places.len() <= 1, "one thing is refused: {}", self.text());
+        assert!(
+            places.len() <= 1,
+            "{}: one thing is refused: {}",
+            self.asked(),
+            self.text()
+        );
         places.pop()
     }
 
     /// As [`ApiResponse::refused_place`], for an answer that refuses something.
     #[track_caller]
     pub(crate) fn refused_at(&self) -> String {
-        self.refused_place()
-            .unwrap_or_else(|| panic!("the answer names nothing it refused: {}", self.text()))
+        self.refused_place().unwrap_or_else(|| {
+            panic!(
+                "{}: the answer names nothing it refused: {}",
+                self.asked(),
+                self.text()
+            )
+        })
     }
 
     /// Where each thing is that an error answer refused, in the order of `errors`, as
@@ -121,14 +142,25 @@ impl ApiResponse {
         let Some(errors) = body.get("errors") else {
             return Vec::new();
         };
-        let errors = errors.as_array().expect("errors is a list");
-        assert!(!errors.is_empty(), "errors is left out when it is empty");
+        let asked = self.asked();
+        let errors = errors.as_array();
+        let errors = errors.unwrap_or_else(|| panic!("{asked}: errors is a list: {body}"));
+        assert!(
+            !errors.is_empty(),
+            "{asked}: errors is left out when it is empty"
+        );
         errors
             .iter()
             .map(|entry| {
-                let reason = entry["reason"].as_str().expect("entry reason string");
-                assert!(!reason.is_empty(), "an entry has its reason: {entry}");
-                assert!(entry.get("detail").is_none(), "no prose detail: {entry}");
+                let reason = entry["reason"].as_str().unwrap_or_default();
+                assert!(
+                    !reason.is_empty(),
+                    "{asked}: an entry has its reason: {entry}"
+                );
+                assert!(
+                    entry.get("detail").is_none(),
+                    "{asked}: no prose detail: {entry}"
+                );
                 let places: Vec<String> = [
                     ("pointer", ""),
                     ("parameter", "parameter "),
@@ -136,12 +168,17 @@ impl ApiResponse {
                 ]
                 .into_iter()
                 .filter_map(|(member, prefix)| {
-                    entry.get(member).map(|place| {
-                        format!("{prefix}{}", place.as_str().expect("a place is text"))
-                    })
+                    let place = entry.get(member)?.as_str();
+                    let place =
+                        place.unwrap_or_else(|| panic!("{asked}: a place is text: {entry}"));
+                    Some(format!("{prefix}{place}"))
                 })
                 .collect();
-                assert_eq!(places.len(), 1, "an entry is in one place: {entry}");
+                assert_eq!(
+                    places.len(),
+                    1,
+                    "{asked}: an entry is in one place: {entry}"
+                );
                 places.into_iter().next().unwrap_or_default()
             })
             .collect()
@@ -217,10 +254,11 @@ impl ApiResponse {
             || of_status.to_owned(),
             |r| r.as_str().expect("reason").replace('_', "-"),
         );
+        let answered_at = self.answered_at();
         let base_path = ["/api/v1", "/problems"]
             .iter()
-            .find_map(|marker| self.path.find(marker))
-            .map_or("", |at| &self.path[..at]);
+            .find_map(|marker| answered_at.find(marker))
+            .map_or("", |at| &answered_at[..at]);
         assert_eq!(
             body["type"],
             format!("{base_path}/problems/{name}"),
@@ -306,10 +344,16 @@ impl ApiResponse {
     #[track_caller]
     pub(crate) fn check_no_content(&self) {
         self.check_status(StatusCode::NO_CONTENT);
-        assert!(self.body.is_empty(), "a 204 has no body: {:?}", self.text());
+        assert!(
+            self.body.is_empty(),
+            "{}: a 204 has no body: {:?}",
+            self.asked(),
+            self.text()
+        );
         assert!(
             !self.headers.contains_key(reqwest::header::CONTENT_TYPE),
-            "a 204 names no content type: {:?}",
+            "{}: a 204 names no content type: {:?}",
+            self.asked(),
             self.header("content-type")
         );
     }

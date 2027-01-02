@@ -13,7 +13,7 @@ use fvoci_model::{
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::diaries::{a_diary, text_of, write_body, written};
 use crate::guests::guest_of_the_workspace;
 use crate::own_space::own_workspace;
@@ -30,7 +30,12 @@ pub(crate) async fn archive(client: &Client) -> BTreeMap<String, String> {
 /// The archive `client` downloads from `path` (the download, or a part of it), entry by
 /// entry.
 pub(crate) async fn archive_at(client: &Client, path: &str) -> BTreeMap<String, String> {
-    let exported = client.get(path).await;
+    entries_of(&client.get(path).await)
+}
+
+/// The entries of the archive that `exported` answers with.
+#[track_caller]
+pub(crate) fn entries_of(exported: &ApiResponse) -> BTreeMap<String, String> {
     exported.check_ok();
     read_zip_entries(&exported.body)
 }
@@ -185,32 +190,19 @@ async fn what_the_archive_held_before_keeps_its_bytes() {
 async fn the_download_keeps_its_step_up_slot_and_limiter() {
     let ts = Setup::native().start().await.init_basic().await;
     let refused = ts.client.get(EXPORT).await;
-    refused.check_forbidden();
-    assert_eq!(
-        refused.error_reason(),
-        "password_confirmation_required",
-        "{}",
-        refused.text()
-    );
+    refused.check_reason(StatusCode::FORBIDDEN, "password_confirmation_required");
     let confirmed = confirm_password(&ts, &ts.client).await;
     let me = confirmed.me().await.id;
     let held = ts.app.start_export(&me).expect("a place for the member");
     let busy = confirmed.get(EXPORT).await;
     let limit = StatusCode::TOO_MANY_REQUESTS;
-    assert_eq!(busy.status, limit, "{}", busy.text());
-    assert_eq!(busy.error_reason(), "export_running", "{}", busy.text());
+    busy.check_reason(limit, "export_running");
     drop(held);
     for _ in 0..5 {
         archive(&confirmed).await;
     }
     let limited = confirmed.get(EXPORT).await;
-    assert_eq!(limited.status, limit, "{}", limited.text());
-    assert_eq!(
-        limited.error_reason(),
-        "personal_export_rate_limited",
-        "{}",
-        limited.text()
-    );
+    limited.check_reason(limit, "personal_export_rate_limited");
     ts.teardown().await;
 }
 
@@ -222,6 +214,7 @@ pub(crate) async fn made(client: &Client, path: &str, body: &Value) -> Value {
     client.post(path, body).await.created_json()
 }
 
+#[track_caller]
 pub(crate) fn id_of(value: &Value) -> String {
     value["id"].as_str().expect("an id").to_owned()
 }

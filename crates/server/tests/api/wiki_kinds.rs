@@ -545,24 +545,11 @@ fn said() -> Value {
 /// The operations of the contract whose path names a board, a wiki or something of
 /// one: method, path, operation.
 fn operations_that_name_one() -> Vec<(Method, String, String)> {
-    let contract: Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../contracts/openapi.json"
-    )))
-    .expect("the contract is JSON");
-    let mut found = Vec::new();
-    for (path, methods) in contract["paths"].as_object().expect("paths") {
-        if !names_a_container(path) {
-            continue;
-        }
-        for (method, operation) in methods.as_object().expect("operations") {
-            if let Some(operation) = operation["operationId"].as_str() {
-                let method = method.to_uppercase().parse().expect("an HTTP method");
-                found.push((method, path.clone(), operation.to_owned()));
-            }
-        }
-    }
-    found
+    let named = crate::sso::operations().into_iter();
+    named
+        .filter(|(_, path, _)| names_a_container(path))
+        .map(|(method, path, id)| (method.parse().expect("an HTTP method"), path, id))
+        .collect()
 }
 
 #[test]

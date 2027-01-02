@@ -32,6 +32,7 @@ use super::common::{
     ApiResponse, Client, PASSWORD, ROOT_WORKSPACE_ID, Setup, TestServer, UNKNOWN_ID, WebSocket,
     carried_out,
 };
+use super::member_operations::published;
 use super::routes::{
     Asker, Items, a_comment_on, a_page_in, archive_entries, compare_resource_routes,
     compare_workspace_routes, fill_with_nothing, refusing_routes,
@@ -400,13 +401,8 @@ impl Violations {
     /// organization the asker is in: the answers must be the same, and none a success.
     /// The operations come from the contract.
     async fn organization_routes(&mut self, client: &Client, space: &Space, own_org: &str) {
-        let contract: Value = serde_json::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../contracts/openapi.json"
-        )))
-        .expect("the contract");
         let mut asked = 0;
-        for (template, methods) in contract["paths"].as_object().expect("paths") {
+        for (method, template, operation) in published() {
             let Some(rest) = template.strip_prefix("/api/v1/org/{orgId}") else {
                 continue;
             };
@@ -418,33 +414,28 @@ impl Violations {
             if rest.contains("{workspace}") {
                 pairs.push(((own_org, workspace), (own_org, UNKNOWN_ID)));
             }
-            for (method, operation) in methods.as_object().expect("operations") {
-                let Some(operation) = operation["operationId"].as_str() else {
-                    continue;
-                };
-                let method: Method = method.to_uppercase().parse().expect("an HTTP method");
-                // A body the operation takes, so that what answers is not its reading.
-                let body = match operation {
-                    "patchOrganization" | "createOrgWorkspace" | "renameOrgWorkspace" => {
-                        json!({"name": "renamed"})
-                    }
-                    "putOrgRole" => json!({"role": "member"}),
-                    "putOidcProvider" => {
-                        json!({"issuer": "https://provider.example", "clientId": "client"})
-                    }
-                    _ => json!({}),
-                };
-                for (hidden, absent) in &pairs {
-                    let ask = async |(org, workspace): (&str, &str)| {
-                        let rest = fill_with_nothing(&rest.replace("{workspace}", workspace));
-                        let request = client.request(method.clone(), &format!("/org/{org}{rest}"));
-                        Client::send(request.json(&body)).await
-                    };
-                    let (hidden, absent) = (ask(*hidden).await, ask(*absent).await);
-                    asked += 1;
-                    let named = format!("{operation} ({method} {template})");
-                    self.compare(&named, StatusCode::NOT_FOUND, &hidden, &absent);
+            let method: Method = method.parse().expect("an HTTP method");
+            // A body the operation takes, so that what answers is not its reading.
+            let body = match operation.as_str() {
+                "patchOrganization" | "createOrgWorkspace" | "renameOrgWorkspace" => {
+                    json!({"name": "renamed"})
                 }
+                "putOrgRole" => json!({"role": "member"}),
+                "putOidcProvider" => {
+                    json!({"issuer": "https://provider.example", "clientId": "client"})
+                }
+                _ => json!({}),
+            };
+            for (hidden, absent) in pairs {
+                let ask = async |(org, workspace): (&str, &str)| {
+                    let rest = fill_with_nothing(&rest.replace("{workspace}", workspace));
+                    let request = client.request(method.clone(), &format!("/org/{org}{rest}"));
+                    Client::send(request.json(&body)).await
+                };
+                let (hidden, absent) = (ask(hidden).await, ask(absent).await);
+                asked += 1;
+                let named = format!("{operation} ({method} {template})");
+                self.compare(&named, StatusCode::NOT_FOUND, &hidden, &absent);
             }
         }
         assert!(asked >= 10, "the contract was read: {asked} requests");

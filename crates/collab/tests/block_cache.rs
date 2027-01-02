@@ -173,6 +173,13 @@ impl Held {
         }
     }
 
+    /// What the state of a document made of the body `content` opens to.
+    #[track_caller]
+    fn of_body(content: &serde_json::Value) -> Self {
+        let state = BodyDoc::from_body(Some(&body_of(content))).state();
+        Self::opened(BodyDoc::from_state(&state, &ROOMY).expect("the body's state opens"))
+    }
+
     /// The document `state` opens to, at that state.
     fn open(state: Vec<u8>) -> Self {
         let doc = BodyDoc::from_state(&state, &ROOMY).expect("open").doc;
@@ -456,7 +463,9 @@ fn incremental_block_cache_matches_full_projection_across_rich_edit_sequences() 
                         .append_paragraph("exceeds tight body_bytes limit");
                     let tight = body_limit(5);
                     let before = held.state.clone();
-                    assert!(held.scratch_take(&grow).is_ok(), "{ctx}: taken with room");
+                    if let Err(error) = held.scratch_take(&grow) {
+                        panic!("{ctx}: taken with room: {error:?}");
+                    }
                     held.step(&grow, &tight, &format!("{ctx} dirty-body-too-large"));
                     assert_eq!(held.state, before, "{ctx}: refused at 5 bytes");
                 }
@@ -584,7 +593,7 @@ fn limit_boundaries_and_invalid_root_values_match_full_projection() {
         "type": "doc",
         "content": vec![json!({"type": "horizontalRule"}); BODY_MAX_NODES - 2],
     });
-    let mut held = Held::open(BodyDoc::from_body(Some(&body_of(&near_full))).state());
+    let mut held = Held::of_body(&near_full);
 
     // Adding 2 valid horizontalRules exceeds BODY_MAX_NODES (100,001 > 100,000) -> TooManyNodes.
     let over_nodes = peer_edit(&held.state, 10, |txn, root| {
@@ -708,20 +717,14 @@ fn settle_unchanged_converged_and_failed_preserve_exact_equivalence() {
 
 /// Verifies an update is refused with `TakeError::Body(BodyError::TableTooLarge)` on both
 /// `take_in_place` and `take_update`, rolls back cleanly, and allows a subsequent valid edit.
+#[track_caller]
 fn assert_table_too_large_and_recovers(
     initial: &serde_json::Value,
     bad_update: impl FnOnce(&[u8]) -> Vec<u8>,
     client_after: u64,
     label: &str,
 ) {
-    let initial_body = body_of(initial);
-    let initial_state = BodyDoc::from_body(Some(&initial_body)).state();
-    let opened = BodyDoc::from_state(&initial_state, &ROOMY).expect("initial table opens");
-    let mut held = Held {
-        state: opened.state.unwrap_or_else(|| opened.doc.state()),
-        changes: opened.changes,
-        doc: opened.doc,
-    };
+    let mut held = Held::of_body(initial);
     let update = bad_update(&held.state);
     let ref_err = held.scratch_take(&update).expect_err(label);
     assert!(
@@ -795,6 +798,17 @@ fn table_too_large_refuses_in_place_and_matches_take_update() {
     );
 }
 
+/// A body of a paragraph and an image, the file `legit.png`.
+fn paragraph_and_image() -> serde_json::Value {
+    json!({
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "P1"}]},
+            {"type": "image", "attrs": {"fileId": "legit.png"}},
+        ],
+    })
+}
+
 /// Regression tests for `XmlFragment` root map entries (`parent_sub = Some("k")`):
 /// 1. Single update combining an invalid root list item (`XmlText("evil")`) with a valid
 ///    `XmlElement("paragraph")` / `image` / `file` map entry on `root` (and cross-parent
@@ -804,16 +818,7 @@ fn table_too_large_refuses_in_place_and_matches_take_update() {
 ///    cold `take_update` 100% without diverging on rollback or cache invariants.
 #[test]
 fn root_map_entry_injection_matches_scratch_take_and_never_leaks_files() {
-    let initial = body_of(&json!({
-        "type": "doc",
-        "content": [
-            {"type": "paragraph", "content": [{"type": "text", "text": "P1"}]},
-            {"type": "image", "attrs": {"fileId": "legit.png"}},
-        ],
-    }));
-    let opened = BodyDoc::from_state(&BodyDoc::from_body(Some(&initial)).state(), &ROOMY)
-        .expect("initial opens");
-    let mut held = Held::opened(opened);
+    let mut held = Held::of_body(&paragraph_and_image());
 
     // Scenario 1a: wire update injecting `XmlText("evil")` list child + valid `paragraph`
     // and `image`/`file` map entries (`key = Some(b"k")` / `Some(b"f")`) under `root`.
@@ -882,16 +887,7 @@ fn root_map_entry_injection_matches_scratch_take_and_never_leaks_files() {
 /// `take_update` 100% without false `Dirty` divergence, and subsequent valid edits work.
 #[test]
 fn standalone_root_map_entry_matches_scratch_take_and_recovers() {
-    let initial = body_of(&json!({
-        "type": "doc",
-        "content": [
-            {"type": "paragraph", "content": [{"type": "text", "text": "P1"}]},
-            {"type": "image", "attrs": {"fileId": "legit.png"}},
-        ],
-    }));
-    let opened = BodyDoc::from_state(&BodyDoc::from_body(Some(&initial)).state(), &ROOMY)
-        .expect("initial opens");
-    let mut held = Held::opened(opened);
+    let mut held = Held::of_body(&paragraph_and_image());
 
     let scenario_2_wire = Update::of(
         42,

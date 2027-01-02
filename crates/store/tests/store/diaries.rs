@@ -409,6 +409,7 @@ async fn a_diary_holds_entries_and_nothing_else_does() {
         block_type,
         ..Block::default()
     };
+    let stored = async |mut block: Block| own.insert_block(&mut block, &user_id).await;
     for (block_type, parent_id) in [
         (BlockType::Card, ""),
         (BlockType::View, ""),
@@ -416,9 +417,8 @@ async fn a_diary_holds_entries_and_nothing_else_does() {
         (BlockType::Comment, entry.id.as_str()),
         (BlockType::Attachment, entry.id.as_str()),
     ] {
-        let mut other = block(&diary_id, block_type, parent_id);
         assert_eq!(
-            block_refusal(own.insert_block(&mut other, &user_id).await),
+            block_refusal(stored(block(&diary_id, block_type, parent_id)).await),
             BlockError::NotEntryOnDiary,
             "{block_type:?}"
         );
@@ -429,10 +429,7 @@ async fn a_diary_holds_entries_and_nothing_else_does() {
         ..block(container_id, BlockType::Entry, parent_id)
     };
     assert_eq!(
-        block_refusal(
-            own.insert_block(&mut entry_of(&diary_id, "2026-11-22", &entry.id), &user_id)
-                .await
-        ),
+        block_refusal(stored(entry_of(&diary_id, "2026-11-22", &entry.id)).await),
         BlockError::EntryBelowBlock
     );
     for kind in [ContainerKind::Board, ContainerKind::Wiki] {
@@ -444,20 +441,14 @@ async fn a_diary_holds_entries_and_nothing_else_does() {
             .await
             .expect("stored");
         assert_eq!(
-            block_refusal(
-                own.insert_block(&mut entry_of(&container.id, "2026-11-22", ""), &user_id)
-                    .await
-            ),
+            block_refusal(stored(entry_of(&container.id, "2026-11-22", "")).await),
             BlockError::EntryOffDiary,
             "{kind:?}"
         );
     }
     // By the way of any block a second entry of a day is refused too.
     assert_eq!(
-        block_refusal(
-            own.insert_block(&mut entry_of(&diary_id, "2026-11-21", ""), &user_id)
-                .await
-        ),
+        block_refusal(stored(entry_of(&diary_id, "2026-11-21", "")).await),
         BlockError::DayTaken {
             date: "2026-11-21".to_owned()
         }

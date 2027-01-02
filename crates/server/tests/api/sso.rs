@@ -101,23 +101,16 @@ pub(crate) async fn require_sso(
 /// Checks the refusal of a change to an organization's provider: 409 with the reason.
 #[track_caller]
 fn check_refused(response: &ApiResponse, reason: &str) {
-    response.check_status(StatusCode::CONFLICT);
-    assert_eq!(response.error_reason(), reason, "{}", response.text());
+    response.check_reason(StatusCode::CONFLICT, reason);
 }
 
 /// Checks the refusal of a session that does not open the organization: 401, the
 /// problem `sso-required`, and the organization to sign in to.
 #[track_caller]
 pub(crate) fn check_sso_required(response: &ApiResponse, org_id: &str) {
-    assert_eq!(
-        response.status,
-        StatusCode::UNAUTHORIZED,
-        "{}",
-        response.text()
-    );
+    response.check_reason(StatusCode::UNAUTHORIZED, "sso_required");
     let problem = response.check_problem();
     assert_eq!(problem["type"], "/problems/sso-required", "{problem}");
-    assert_eq!(problem["reason"], "sso_required", "{problem}");
     assert_eq!(problem["orgId"], org_id, "{problem}");
 }
 
@@ -185,6 +178,12 @@ impl Scene {
     }
 }
 
+/// An open board that the first user makes in the root workspace.
+async fn open_board(ts: &TestServer) -> Container {
+    let open = ContainerVisibility::Open;
+    ts.create_board(ROOT_WORKSPACE_ID, open).await
+}
+
 /// The boards of the root workspace.
 fn boards() -> String {
     format!("{ROOT_WS}/boards")
@@ -205,9 +204,7 @@ async fn listed(client: &Client) -> Vec<UserWorkspace> {
 async fn an_organization_that_takes_no_password_opens_for_its_providers_sessions_only() {
     let scene = Scene::start().await;
     let (ts, org_id) = (&scene.ts, &scene.org_id);
-    let board = ts
-        .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let board = open_board(ts).await;
     let (boards, provider, by_id) = (boards(), scene.provider(), container_path(&board));
     ts.client.get(&boards).await.check_ok();
     let before = listed(&ts.client).await;
@@ -263,9 +260,7 @@ async fn an_organization_that_takes_no_password_opens_for_its_providers_sessions
 async fn a_link_says_that_its_organization_takes_no_password_and_which_it_is() {
     let scene = Scene::start().await;
     let (ts, org_id) = (&scene.ts, &scene.org_id);
-    let board = ts
-        .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let board = open_board(ts).await;
     let mut tokens = Vec::new();
     for request in [
         json!({"role": "member"}),
@@ -560,9 +555,7 @@ impl Named {
 async fn named(ts: &TestServer, org_id: &str) -> Named {
     let client = &ts.client;
     let make = async |path: String, body: Value| id_of(&made(client, &path, &body).await);
-    let board = ts
-        .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let board = open_board(ts).await;
     let cards = format!("{ROOT_WS}/boards/{}/cards", board.id);
     let card_id = make(cards, json!({ "title": "A card of the organization" })).await;
 
@@ -612,7 +605,7 @@ async fn named(ts: &TestServer, org_id: &str) -> Named {
 
 /// Every operation of the contract, by its method, its path as written there, and its
 /// identifier.
-fn operations() -> Vec<(String, String, String)> {
+pub(crate) fn operations() -> Vec<(String, String, String)> {
     let contract: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../contracts/openapi.json"
@@ -868,9 +861,7 @@ async fn who_has_no_place_in_the_organization_learns_nothing_of_its_wall() {
     let fake = FakeProvider::start().await;
     let two = two_organizations(&fake).await;
     let (ts, ours) = (&two.ts, &two.ours);
-    let board = ts
-        .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let board = open_board(ts).await;
     // Somebody of theirs alone: their provider let them in, and into nothing of ours.
     let outsider = through_provider(ts, &fake, &two.theirs, "subject-of-an-outsider").await;
     let admin = admin_through_provider(ts, &fake, ours).await;

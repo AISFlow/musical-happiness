@@ -495,5 +495,6 @@ mod tests {
         a_check_after_lacks "goes on with no step": joined("GET /a => 200 | lacks b\n  /c is 1");
         two_answers_to_a_step "one `=>`": joined("GET /a => 200\n  => 404");
         no_answer_to_a_step "one `=>`": joined("GET /a");
+        names_what_was_asked "POST a_tool: a 204 has no body": plain("a_tool", (StatusCode::NO_CONTENT, "x".to_owned())).check_no_content();
     }
 }
