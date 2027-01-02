@@ -2,42 +2,26 @@
  * The writes of a board, its cards and its views. A refused write restores
  * only its own optimistic values: what was changed over it stays. What is
  * sent is a copy (inverses are corrected while requests wait).
- *
- * A write whose answer was lost (no answer came: status 0) may have been
- * stored all the same. Before it is taken for refused (its step leaves the
- * history, the screen takes it back), the thing is read again: when what is
- * stored already says everything the write said, the write was stored, and
- * that reading is its answer. A refusal the server answered is a refusal.
- * What is stored may say the same because somebody else wrote the same
- * meanwhile, and a value a later change replaced cannot be told apart: the
- * write is then taken for stored, and its undo writes back a value the
- * reader did make. A completion of a card that advances its own due date is
- * stored as the card's next occurrence, not done again: a newer version of
- * the card, due on the date its rule gives next and on the chain the
- * completion hands on, holds it (`storedAsAdvance`).
+ * One whose answer was lost is read again before it is taken for refused
+ * (`board-writes-sent.ts`).
  */
-import type { BlockPatch, Container, ContainerPatch, BoardView } from '../logic/wire.ts';
+import type { BlockPatch, BoardView, Container, ContainerPatch } from '../logic/wire.ts';
 
-import {
-  containerOnly,
-  isBackendError,
-  type CardPatch,
-  type CardSummary,
-  type CardTelling,
-} from './backend.ts';
-import { keepsWhatWasWritten } from './problems.ts';
+import type { CardPatch, CardSummary } from './backend.ts';
 import type { BoardStore } from './board.svelte.ts';
-import { reckoningOf, storedAsAdvance } from './card-advances.ts';
+import {
+  patchBoardOrStored,
+  patchCardOrStored,
+  patchViewOrStored,
+  propertyValues,
+} from './board-writes-sent.ts';
 import { InverseValues, sameValue } from './inverse-values.ts';
+import { Inverses } from './inverses.ts';
 import { KeptFields, type KeptValue } from './kept-fields.ts';
 import type { KeptSaves } from './kept-saves.svelte.ts';
-import { Inverses } from './inverses.ts';
 import { applyContainerPatch, applyCardPatch, applyViewPatch } from './patches.ts';
+import { keepsWhatWasWritten } from './problems.ts';
 import { PendingWrites, put, take } from './write.ts';
-
-/** The values of a board's or a card's patch: properties by key, definitions by identifier. */
-const propertyValues = new InverseValues('updatedProperties', 'deletedProperties');
-const viewValues = new InverseValues('updatedFields', 'deletedFields');
 
 export class BoardWrites {
   readonly #host: BoardStore;
@@ -79,33 +63,30 @@ export class BoardWrites {
       );
     } finally {
       const latest = this.#pending.end(host.boardId, answer);
-      const shown = this.#shown();
+      // Read anew: it may be another one, or gone, by now.
+      const shown = this.#host.board;
       if (shown) {
         // Restore even if a held server version is older than a board put on screen directly.
-        const current = answer ? shown : this.#restore(shown, written, restore);
+        const current = answer ? shown : takenBack(shown, written, restore);
         host.board = latest && latest.updatedAt >= current.updatedAt ? latest : current;
       }
     }
   }
+}
 
-  #shown(): Container | undefined {
-    return this.#host.board;
+/**
+ * `shown` without what a refused write (`written`) still shows of its own: that is as `restore`
+ * has it. Changes outside its writer may have replaced a value too: that one stays.
+ */
+function takenBack(shown: Container, written: ContainerPatch, restore: ContainerPatch): Container {
+  const failed = propertyValues.read(written as Record<string, unknown>);
+  const own: Record<string, unknown> = {};
+  for (const [field, value] of propertyValues.read(restore as Record<string, unknown>)) {
+    const again: Record<string, unknown> = {};
+    propertyValues.put(again, field, failed.get(field));
+    if (sameValue(applyContainerPatch(shown, again), shown)) propertyValues.put(own, field, value);
   }
-
-  #restore(shown: Container, written: ContainerPatch, restore: ContainerPatch): Container {
-    // Changes outside this writer may have replaced a field too: keep those values.
-    const current = propertyValues.read({
-      ...shown,
-      updatedProperties: shown.properties,
-      updatedCardProperties: shown.cardProperties,
-    });
-    const failed = propertyValues.read(written as Record<string, unknown>);
-    const own: Record<string, unknown> = {};
-    for (const [key, value] of propertyValues.read(restore as Record<string, unknown>)) {
-      if (sameValue(current.get(key), failed.get(key))) propertyValues.put(own, key, value);
-    }
-    return applyContainerPatch(shown, own);
-  }
+  return applyContainerPatch(shown, own);
 }
 
 /** How the store shows and sends the writes of its cards, or of its views. */
@@ -149,6 +130,8 @@ export class BlockWrites<T extends { id: string; updatedAt: number }, P extends 
   readonly #values: InverseValues;
   readonly #ways: BlockWays<T, P>;
   readonly #fields = new KeptFields();
+  /** The blocks told of again, while writes of them are under way, after they had gone. */
+  readonly #back = new Set<string>();
 
   /** `updated` and `deleted` name the map of values a patch sets and the list it clears. */
   constructor(updated: string, deleted: string, ways: BlockWays<T, P>) {
@@ -159,7 +142,14 @@ export class BlockWrites<T extends { id: string; updatedAt: number }, P extends 
 
   /** A version from the backend: true to show it now (`over`), false while writes of it are under way. */
   receive(block: T): boolean {
-    return this.#pending.receive(block);
+    if (this.#pending.receive(block)) return true;
+    if (!this.#ways.shown(block.id)) this.#back.add(block.id);
+    return false;
+  }
+
+  /** The blocks of `ids` were deleted: what was told of them until now is not shown any more. */
+  deleted(ids: Iterable<string>): void {
+    for (const id of ids) this.#back.delete(id);
   }
 
   /** `block` as it is shown: with the values kept unsaved over it that no later write is writing. */
@@ -248,20 +238,21 @@ export class BlockWrites<T extends { id: string; updatedAt: number }, P extends 
     account: string | undefined,
   ): Promise<boolean> {
     const patch: Record<string, unknown> = {};
+    const from = this.#ways.shown(id)?.updatedAt;
     this.#values.put(patch, field, value);
     this.#fields.under(id, [field], order);
     this.#pending.begin(id);
     try {
       const answer = await this.#ways.send(id, patch as P, () => true, quiet, account);
       this.#fields.stored(id, [field], order);
-      const latest = this.#pending.end(id, answer);
+      const latest = this.#ended(id, answer);
       if (latest) this.#ways.answered(this.over(latest));
       this.#settled(id);
       return true;
     } catch (error) {
-      const latest = this.#pending.end(id);
+      const latest = this.#ended(id);
       this.#fields.ended(id, [field], order, new Map([[field, value]]), quiet);
-      if (latest) this.#ways.show(this.over(latest));
+      this.#showUnstored(id, from, latest);
       if (!keepsWhatWasWritten(error)) throw error;
       this.#settled(id, error);
       return false;
@@ -295,7 +286,7 @@ export class BlockWrites<T extends { id: string; updatedAt: number }, P extends 
     const order = this.begin(id, written);
     ways.show(ways.apply(current, written));
     this.#pending.begin(id);
-    let restore: P | undefined;
+    let restore = reverse;
     try {
       const answer = await this.#inverses.write(
         id,
@@ -307,139 +298,41 @@ export class BlockWrites<T extends { id: string; updatedAt: number }, P extends 
         },
       );
       this.#fields.stored(id, this.#names(written), order);
-      const latest = this.#pending.end(id, answer);
+      const latest = this.#ended(id, answer);
       if (latest) ways.answered(this.over(latest));
       this.#settled(id);
     } catch (error) {
-      const latest = this.#pending.end(id);
-      if (this.refused(id, written, order, error, quiet)) {
-        if (latest) ways.show(this.over(latest));
-        return;
-      }
-      const shown = latest ?? ways.shown(id);
-      if (shown) ways.show(this.over(latest ?? ways.apply(shown, restore ?? reverse)));
-      throw error;
+      const latest = this.#ended(id);
+      const isKept = this.refused(id, written, order, error, quiet);
+      this.#showUnstored(id, current.updatedAt, latest, isKept ? undefined : restore);
+      if (!isKept) throw error;
     }
   }
-}
 
-/** A thing as the values a patch of it names (`InverseValues`). */
-type AsPatch<T> = (thing: T) => Record<string, unknown>;
-
-/**
- * `send`'s answer, or, when it was lost, what `read` finds if it holds the
- * write: every value of `patch` that is still the write's on the screen
- * (`own`: no later change replaced it, whatever value that change shows)
- * is stored. A value a later change replaced is not asked for: that change
- * may have been stored over it before the reading. What `held` says holds the
- * write is its answer whatever its values.
- */
-async function answeredOrStored<T>(
-  patch: object,
-  values: InverseValues,
-  as: AsPatch<T>,
-  ways: {
-    send: () => Promise<T>;
-    read: () => Promise<T | undefined>;
-    own: (key: string) => boolean;
-    held?: (stored: T) => boolean;
-  },
-): Promise<T> {
-  try {
-    return await ways.send();
-  } catch (error) {
-    if (!isBackendError(error) || error.status !== 0) throw error;
-    // dropped: unread, the write's own error is thrown on the next line
-    const stored = await ways.read().catch(() => undefined);
-    if (stored === undefined) throw error;
-    if (ways.held?.(stored)) return stored;
-    const storedValues = values.read(as(stored));
-    for (const [key, value] of values.read(patch as Record<string, unknown>)) {
-      if (ways.own(key) && !sameValue(storedValues.get(key), value)) {
-        throw error;
-      }
-    }
-    return stored;
+  /**
+   * A write of `id` came back (`PendingWrites.end`): the version to show now, if any. None of a
+   * block that is gone, unless it was told of since: that is as it was before it went.
+   */
+  #ended(id: string, answer?: T): T | undefined {
+    const latest = this.#pending.end(id, answer);
+    if (!latest) return undefined;
+    const isBack = this.#back.delete(id);
+    return isBack || this.#ways.shown(id) ? latest : undefined;
   }
-}
 
-function patchBoardOrStored(
-  store: BoardStore,
-  patch: ContainerPatch,
-  own: (key: string) => boolean,
-): Promise<Container> {
-  const { backend } = store.workspace;
-  return answeredOrStored(
-    patch,
-    propertyValues,
-    (board: Container) => ({
-      ...board,
-      updatedProperties: board.properties,
-      updatedCardProperties: board.cardProperties,
-    }),
-    {
-      send: () => backend.patchContainer(store.boardId, patch),
-      read: () => backend.container(store.boardId).then(containerOnly),
-      own,
-    },
-  );
-}
-
-function patchCardOrStored(
-  store: BoardStore,
-  cardId: string,
-  patch: CardPatch,
-  own: (key: string) => boolean,
-  telling?: CardTelling,
-): Promise<CardSummary> {
-  const { backend } = store.workspace;
-  // As shown when sent: the write's values on the card as the server last sent it.
-  const before = store.card(cardId);
-  return answeredOrStored(
-    patch,
-    propertyValues,
-    (card: CardSummary) => ({
-      parentId: card.parentId,
-      title: card.title,
-      icon: card.fields.icon,
-      recurrence: card.fields.recurrence ?? null,
-      updatedProperties: card.fields.properties,
-    }),
-    {
-      send: () => backend.patchCard(store.boardId, cardId, patch, telling),
-      read: async () => {
-        // Its reactions are the open card's, read with it there.
-        const {
-          body: _body,
-          reactions: _reactions,
-          ...card
-        } = await backend.card(store.boardId, cardId);
-        return card;
-      },
-      own,
-      held: (card) =>
-        storedAsAdvance(store.board, before, card, patch, reckoningOf(store.workspace.settings)),
-    },
-  );
-}
-
-function patchViewOrStored(
-  store: BoardStore,
-  viewId: string,
-  patch: BlockPatch,
-  own: (key: string) => boolean,
-): Promise<BoardView> {
-  const { backend } = store.workspace;
-  return answeredOrStored(
-    patch,
-    viewValues,
-    (view: BoardView) => ({ title: view.title, updatedFields: view.fields }),
-    {
-      send: () => backend.patchView(store.boardId, viewId, patch),
-      read: async () => (await backend.views(store.boardId)).find((view) => view.id === viewId),
-      own,
-    },
-  );
+  /**
+   * Shows a block once a write of it, made over the version `from`, was not stored: as it was
+   * told of meanwhile (`held`), unless a newer version is shown. What the write changed is taken
+   * back (`restore`; none of a kept one) in the version it was made over alone. Another came on
+   * screen past `receive`, as the server has it: a value like the write's is not the write's.
+   */
+  #showUnstored(id: string, from: number | undefined, held: T | undefined, restore?: P): void {
+    const ways = this.#ways;
+    const shown = ways.shown(id);
+    if (held && (!shown || shown.updatedAt <= held.updatedAt)) ways.show(this.over(held));
+    else if (shown && shown.updatedAt !== from) ways.show(this.over(shown));
+    else if (shown && restore) ways.show(this.over(ways.apply(shown, restore)));
+  }
 }
 
 /** The writes of the cards of `store`: shown at once, answered into its list and its open card. */

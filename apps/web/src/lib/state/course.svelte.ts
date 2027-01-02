@@ -4,15 +4,12 @@
  * `TreeContainer` (`joinsByWrite: false` so learners enroll explicitly).
  */
 import { readStoredJson, writeStored } from '../device-storage.ts';
-import { isEmptyDoc } from '../editor/schema.ts';
 import { lecturePaceKey, lecturePaceOf, type LecturePace } from '../logic/lecture-pacing.ts';
 import type { PagePlace } from '../logic/page-moves.ts';
-import type { Container } from '../logic/wire.ts';
 
 import {
   accessOf,
   containerOnly,
-  type Courses,
   type CourseUnit,
   type CourseUnitDetail,
   type DeletedItem,
@@ -21,6 +18,7 @@ import {
 } from './backend.ts';
 import { containerOfWorkspace } from './board-parts.ts';
 import { CourseMeetingsState } from './course-meetings.svelte.ts';
+import { CourseOutline } from './course-outline.svelte.ts';
 import { CourseProgress } from './course-progress.svelte.ts';
 import { CourseScheduleState } from './course-schedule.svelte.ts';
 import { applyCourseChange, refreshCourse, type CourseSyncHost } from './course-sync.ts';
@@ -31,7 +29,6 @@ import type {
   UnitProgress,
 } from './course-types.ts';
 export type { CourseLooks };
-import { TreeContainer } from './tree-container.svelte.ts';
 import type { TreeSource } from './tree-source.ts';
 import { courseReviewIntervals } from './unit-review-types.ts';
 import { UnitStore } from './unit.svelte.ts';
@@ -54,12 +51,8 @@ export interface ReviewOffer {
   scheduledDate?: string | undefined;
 }
 
-export class CourseStore
-  extends TreeContainer<CourseUnit, CourseUnitDetail, UnitDraft, UnitStore>
-  implements TreeSource<CourseUnit>
-{
+export class CourseStore extends CourseOutline implements TreeSource<CourseUnit> {
   readonly kind = 'course' as const;
-  readonly courseId: string;
 
   readonly canTrackProgress = $derived(this.status === 'ready' && this.role !== '');
 
@@ -74,11 +67,6 @@ export class CourseStore
   #pace = $derived(lecturePaceOf(readStoredJson(this.#paceKey)));
 
   #activeTab: CourseStoreTab = 'units';
-  #watchingIds: Set<string> | undefined;
-  #watchingLoad: Promise<Set<string> | undefined> | undefined;
-  /** The switches noted since the reading of the list under way began: they win over it. */
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is drawn reads it
-  readonly #watchingSwitched = new Map<string, boolean>();
 
   readonly progress: CourseProgress;
   readonly schedule: CourseScheduleState;
@@ -86,17 +74,11 @@ export class CourseStore
   readonly #sync: CourseSyncHost;
 
   constructor(workspace: Workspace, courseId: string) {
-    super({
-      workspace,
-      containerId: courseId,
-      joinsByWrite: false,
-      changeStep: 'changeCourse',
-    });
-    this.courseId = courseId;
+    super(workspace, courseId);
     const base = {
       courseId,
       workspace,
-      courses: () => this.#courses,
+      courses: () => this.courses,
       canTrack: () => this.canTrackProgress,
       isClosed: () => this.isClosed(),
     };
@@ -128,7 +110,7 @@ export class CourseStore
     });
     this.#sync = {
       store: this,
-      courses: () => this.#courses,
+      courses: () => this.courses,
       writes: this.writes,
       people: this.people,
       permGate: this.permGate,
@@ -137,7 +119,7 @@ export class CourseStore
       nextReading: () => this.nextReading(),
       currentReading: () => this.currentReading(),
       clearWatchingCache: () => {
-        this.#watchingIds = undefined;
+        this.forgetWatching();
       },
       takeCourse: (course) => {
         this.takeContainer(course);
@@ -156,112 +138,8 @@ export class CourseStore
     };
   }
 
-  get course(): Container | undefined {
-    return this.container;
-  }
-
-  set course(course: Container | undefined) {
-    this.container = course;
-  }
-
-  get units(): CourseUnit[] {
-    return this.items;
-  }
-
-  set units(units: CourseUnit[]) {
-    this.items = units;
-  }
-
-  get pages(): readonly CourseUnit[] {
-    return this.items;
-  }
-
-  get openUnit(): UnitStore | undefined {
-    return this.openItem;
-  }
-
-  set openUnit(unit: UnitStore | undefined) {
-    this.openItem = unit;
-  }
-
-  get #courses(): Courses {
-    const courses = this.workspace.backend.course;
-    if (!courses) throw new Error('this backend has no courses');
-    return courses;
-  }
-
-  page(id: string | undefined): CourseUnit | undefined {
-    return this.findItem(id);
-  }
-
-  unit(unitId: string | undefined): CourseUnit | undefined {
-    return this.findItem(unitId);
-  }
-
-  protected override sendCreateItem(draft: UnitDraft): Promise<CourseUnitDetail> {
-    return this.#courses.createUnit(this.courseId, draft);
-  }
-
-  protected override async itemHasBody(unitId: string): Promise<boolean> {
-    const { kind, body } = await this.#courses.unit(this.courseId, unitId);
-    return kind === 'unit' && body !== null && !isEmptyDoc(body);
-  }
-
-  protected override sendDeleteItem(unitId: string): Promise<void> {
-    return this.#courses.deleteUnit(this.courseId, unitId);
-  }
-
-  protected override sendRestoreItem(unitId: string): Promise<CourseUnitDetail> {
-    return this.#courses.restoreUnit(this.courseId, unitId);
-  }
-
-  protected override sendMoveItem(unitId: string, to: PagePlace): Promise<CourseUnitDetail> {
-    return this.#courses.moveUnit(this.courseId, unitId, to);
-  }
-
-  protected override sendPatchItemTitle(unitId: string, title: string): Promise<CourseUnitDetail> {
-    return this.#courses.patchUnit(this.courseId, unitId, { title });
-  }
-
   protected override rereadContainer(): void {
     void refreshCourse(this.#sync);
-  }
-
-  async isWatchingUnit(unitId: string): Promise<boolean | undefined> {
-    if (this.#watchingIds) return this.#watchingIds.has(unitId);
-    const workspaceId = this.workspace.info?.id;
-    const meId = this.workspace.me?.id;
-    if (!workspaceId || !meId) return undefined;
-    if (!this.#watchingLoad) {
-      this.#watchingSwitched.clear();
-      this.#watchingLoad = this.#courses
-        .watching(workspaceId, meId)
-        .then((ids) => {
-          // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-rendered subscription cache
-          const set = new Set(ids);
-          for (const [id, watching] of this.#watchingSwitched) {
-            if (watching) set.add(id);
-            else set.delete(id);
-          }
-          this.#watchingIds = set;
-          return set;
-        })
-        // dropped: unread, whether one watches is unknown: undefined, as the method says
-        .catch(() => undefined)
-        .finally(() => {
-          this.#watchingLoad = undefined;
-        });
-    }
-    const set = await this.#watchingLoad;
-    return set?.has(unitId);
-  }
-
-  /** Takes a switch of the reader's into the list, and into the reading of it under way. */
-  noteWatching(unitId: string, watching: boolean): void {
-    if (this.#watchingLoad) this.#watchingSwitched.set(unitId, watching);
-    if (!this.#watchingIds) return;
-    if (watching) this.#watchingIds.add(unitId);
-    else this.#watchingIds.delete(unitId);
   }
 
   isSpeculativeUnit(unitId: string): boolean {
@@ -317,11 +195,11 @@ export class CourseStore
       const permSeq = this.permGate.nextSeq();
       const reads = Promise.all([
         containerOfWorkspace(backend, this.courseId, workspaceId, 'course'),
-        this.#courses.units(this.courseId),
+        this.courses.units(this.courseId),
         backend.members(this.courseId),
-        this.#courses.myProgress(this.courseId, workspaceId),
-        this.#courses.progressSummary(this.courseId, workspaceId),
-        this.#courses.schedule(this.courseId, workspaceId),
+        this.courses.myProgress(this.courseId, workspaceId),
+        this.courses.progressSummary(this.courseId, workspaceId),
+        this.courses.schedule(this.courseId, workspaceId),
       ]);
       if (initialUnitId) this.showUnit(initialUnitId, { speculative: true });
       else this.speculativeItemId = undefined;
@@ -400,7 +278,7 @@ export class CourseStore
   async rereadUnits(): Promise<readonly CourseUnit[]> {
     const before = this.units.map((unit) => unit.id);
     const mark = this.writes.forgettings;
-    const units = await this.#courses.units(this.courseId);
+    const units = await this.courses.units(this.courseId);
     if (!this.isClosed()) this.applyRefreshedItems(units, before, mark);
     return units;
   }
@@ -415,7 +293,7 @@ export class CourseStore
 
   async deletedUnits(paging?: Paging): Promise<DeletedItem[]> {
     await this.writes.deletionsAnswered();
-    return this.#courses.deletedUnits(this.courseId, paging);
+    return this.courses.deletedUnits(this.courseId, paging);
   }
 
   restoreUnit(unitId: string): Promise<void> {

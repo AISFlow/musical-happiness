@@ -4,18 +4,21 @@
  * and the next cards completions made, all or none for each batch. A change
  * of more cards than a batch is set back a batch after another.
  */
-import { CARD_BATCH_LIMIT, type CardRevertInput } from './backend.ts';
+import { CARD_BATCH_LIMIT, type CardRevertInput, type CardSummary } from './backend.ts';
 import type { BoardStore } from './board.svelte.ts';
 import { nextCardNotices, type MadeNext } from './next-cards.svelte.ts';
 
 /**
  * Sets the cards of `items` back, and takes the next cards it took back off the
  * board; says so where the task items of some stay unchecked (`restoreTasks`
- * refused: their body was written since the completion).
+ * refused: their body was written since the completion). `answered` is given the cards of each
+ * batch as the server answered them, also those the board took no longer, showing a newer
+ * version by then: a batch refused later takes back none of those before it.
  */
 export async function revertCardsForUndo(
   store: BoardStore,
   items: readonly CardRevertInput[],
+  answered?: (cards: readonly CardSummary[]) => void,
 ): Promise<void> {
   const { backend } = store.workspace;
   let tasksKept = 0;
@@ -43,6 +46,7 @@ export async function revertCardsForUndo(
     }
     for (const write of writes) store.cardStored(write.cardId, write.patch, write.order);
     store.receiveCards(reverted.cards);
+    answered?.(reverted.cards);
     const gone = new Set(reverted.deletedNextIds);
     if (gone.size > 0) store.cards = store.cards.filter((card) => !gone.has(card.id));
     tasksKept += reverted.tasksNotRestored.length;

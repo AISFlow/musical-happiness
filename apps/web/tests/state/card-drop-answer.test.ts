@@ -79,7 +79,7 @@ async function openHeld(refused: readonly number[], template = SMALL) {
   // No two writes in one millisecond: a card's time is its version.
   made.world.now = () => (now += 1);
   const watch = made.backend.watchContainer.bind(made.backend);
-  const news: { told: Promise<void> | undefined } = { told: undefined };
+  const news: { told?: Promise<void>; undone?: Promise<void> } = {};
   made.backend.watchContainer = (id, hear) =>
     watch(id, (change) => {
       if (news.told) void news.told.then(hear.bind(undefined, change));
@@ -100,6 +100,12 @@ async function openHeld(refused: readonly number[], template = SMALL) {
     };
     turns.push({ serve, tell });
     return promise;
+  };
+  const revert = backend.revertCards.bind(backend);
+  backend.revertCards = async (...asked) => {
+    const reverted = await revert(...asked);
+    await news.undone;
+    return reverted;
   };
   const cardOf = (title: string) => {
     const card = board.cards.find((one) => one.title === title);
@@ -140,7 +146,7 @@ async function openHeld(refused: readonly number[], template = SMALL) {
       drops.push(done);
       return done;
     },
-    /** What is told of changes: it waits for `told`, where there is one. */
+    /** What is told of changes waits for `told`, and the answer of an undo for `undone`, if any. */
     news,
     other,
     report,
@@ -411,7 +417,7 @@ describe('the undo of a drop', () => {
 
   // `~a K doing done` is another's change of a: its place, status and stage, `-` for one left,
   // and `=` for the place the board shows it at. `*a done` is the reader's, of its status,
-  // `*a done held` one that waits for its refusal, `refuse`.
+  // `*a done held` one that waits for its refusal, `refuse`. `slow` has an undo answered at `undone`.
   it.each([
     ['told before the answer', 'a > done 0, ~a K doing, news, 0', 'a K doing'],
     ['after a refused one', 'a > doing 0, ~a - doing, news, a > done 0, 0!, 1', 'a U doing'],
@@ -442,16 +448,9 @@ describe('the undo of a drop', () => {
       'a > done 1, c > done 2, 0!, 1., ~c K todo, news, c > doing 0, 1, 2, undo',
       'c K todo',
     ],
-    [
-      'when a later one is done again',
-      'a > doing, a > done, 1, 0, undo, redo, 2, undo, undo',
-      'a U todo',
-    ],
-    [
-      'when an earlier one is done again before news',
-      'a > doing, a > todo, 0, 1, undo, undo, redo, 2, undo',
-      'a U todo',
-    ],
+    ['with a later one redone', 'a > doing, a > done, 1, 0, undo, redo, 2, undo, undo', 'a U todo'],
+    ['with the first redone', 'a > doing, a > todo, 0, 1, undo, undo, redo, 2, undo', 'a U todo'],
+    ['an undo overtaken', 'a > doing, 0, slow, undo, a > done, 1, undone, undo, news', 'a U todo'],
     [
       'when one is refused as it is done again',
       'a > doing, a > done, 1, 0, undo, redo, 2!, redo, 3, undo, undo',
@@ -462,7 +461,7 @@ describe('the undo of a drop', () => {
     const scene = await openHeld(refusedIn(steps), boardOf(cards));
     const { board, cardOf } = scene;
     const { undo } = board.workspace;
-    const waiting = held<undefined>();
+    const [waiting, slow] = [held<undefined>(), held<undefined>()];
     scene.news.told = waiting.promise;
     const undone: Promise<unknown>[] = [];
     const refused: { write?: Held<CardSummary> } = {};
@@ -481,6 +480,8 @@ describe('the undo of a drop', () => {
         void board.setCardProperty(cardOf(title).id, STATUS, order);
       } else if (step === 'refuse') refused.write?.refuse(new BackendError(403));
       else if (step === 'news') waiting.answer(undefined);
+      else if (step === 'slow') scene.news.undone = slow.promise;
+      else if (step === 'undone') slow.answer(undefined);
       else if (step === 'undo') undone.push(undo.undo());
       else if (step === 'redo') undone.push(scene.redo());
       else if (step === 'read') await board.refresh();
