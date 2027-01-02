@@ -47,7 +47,7 @@ export interface BoardSyncInternals {
 }
 
 export function applyBoardChange(internals: BoardSyncInternals, change: Change): void {
-  const { store, lastComments, boardWrites, people } = internals;
+  const { store, lastComments, boardWrites, cardWrites, viewWrites, people } = internals;
   switch (change.kind) {
     case 'container': {
       if (store.missing) {
@@ -124,6 +124,8 @@ export function applyBoardChange(internals: BoardSyncInternals, change: Change):
       }
       const allGone = [...gone];
       lastComments.deleted(allGone);
+      cardWrites.deleted(allGone);
+      viewWrites.deleted(allGone);
       store.cards = store.cards.filter((card) => !gone.has(card.id));
       store.views = store.views.filter((view) => !gone.has(view.id));
       store.openCard?.forget(allGone);
