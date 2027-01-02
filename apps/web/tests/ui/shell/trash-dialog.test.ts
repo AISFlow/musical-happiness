@@ -3,11 +3,11 @@
  * indefinite (`null`) retention (ENTERPRISE).
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import SidebarDialogs from '$lib/features/shell/SidebarDialogs.svelte';
 import TrashDialog from '$lib/features/shell/TrashDialog.svelte';
-import type { DeletedDavItem } from '$lib/state/backend.ts';
+import { BackendError, type DeletedDavItem } from '$lib/state/backend.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { loadTemplates, seedWorld } from '$lib/state/memory/seed.ts';
 import { DavTrash, davTrash, type Trash } from '$lib/state/trash.svelte.ts';
@@ -301,11 +301,21 @@ describe('TrashDialog opened again (substitute review on #287, Major)', () => {
 });
 
 describe('the focus in the trash, which goes with the button pressed', () => {
+  // As in a browser, where what is shown has a size: the dialog then puts a focus that went
+  // with its row on its first button ("Items"), before the trash can place it.
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([
+      new DOMRect(0, 0, 1, 1),
+    ] as unknown as DOMRectList);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
   /** The tab of the files, over a trash of these. */
-  async function filesShown(...names: string[]): Promise<void> {
+  async function filesShown(...names: string[]) {
     const workspace = await makeWorkspace(30);
     workspace.backend.deletedDavNodes = () => Promise.resolve(names.map(davFile));
-    workspace.backend.restoreDeletedDavNode = () => Promise.resolve();
+    const restoreDeletedDavNode = vi.fn(() => Promise.resolve());
+    workspace.backend.restoreDeletedDavNode = restoreDeletedDavNode;
     render(TrashDialog, {
       props: {
         open: true,
@@ -320,6 +330,7 @@ describe('the focus in the trash, which goes with the button pressed', () => {
     });
     await fireEvent.click(screen.getByTestId('trash-tab-files'));
     await screen.findByTestId('trash-dav-items');
+    return restoreDeletedDavNode;
   }
   const button = (name: string) => screen.getByRole('button', { name });
   async function press(name: string): Promise<void> {
@@ -342,6 +353,36 @@ describe('the focus in the trash, which goes with the button pressed', () => {
       expect(document.activeElement?.closest('[data-slot="dialog-footer"]')).not.toBeNull();
     });
     expect(document.activeElement).toHaveTextContent('Close');
+  });
+
+  it('stays where the reader went while a file is brought back', async () => {
+    const restores = await filesShown('a', 'b', 'c');
+    let answer = (): void => undefined;
+    restores.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    await press('Restore b.pdf');
+    button('Delete permanently: a.pdf').focus();
+    answer();
+    await waitFor(() => {
+      expect(screen.queryByText('b.pdf')).not.toBeInTheDocument();
+    });
+    // A whole turn later, by when a focus that was to be placed has been.
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(button('Delete permanently: a.pdf')).toHaveFocus();
+  });
+
+  it('is on its own button again where a file could not be brought back', async () => {
+    const restores = await filesShown('a', 'b');
+    restores.mockRejectedValue(new BackendError(409, { reason: 'name_conflict' }));
+    await press('Restore b.pdf');
+    // Chromium takes it from a button that is turned off; jsdom leaves it there.
+    button('Restore b.pdf').blur();
+    await waitFor(() => {
+      expect(button('Restore b.pdf')).toHaveFocus();
+    });
   });
 
   it('is on "Cancel" once a deletion for good is asked about, and back on the bin after it', async () => {

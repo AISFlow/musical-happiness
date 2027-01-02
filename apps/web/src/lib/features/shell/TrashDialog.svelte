@@ -15,6 +15,7 @@
 -->
 <script lang="ts">
   import { tick } from 'svelte';
+  import { on } from 'svelte/events';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
@@ -114,15 +115,23 @@
   // showed stays, however it was closed: Escape, "Close", back, or by its page.
   const opening = $derived(new Opening(trash, davTrash));
 
-  /** Brings one back; the focus, lost with its button, goes to the row in its place. */
+  /**
+   * Brings one back; the focus, lost with its button, goes to the row in its place: to its
+   * own again where it could not be brought back.
+   */
   async function restore(of: Trash | DavTrash, id: string): Promise<void> {
     const at = of.items.findIndex((item) => item.id === id);
-    if (!(await of.restore(id))) return;
+    // Where the reader goes meanwhile, which is while the row is there: as it leaves, the
+    // dialog puts a focus lost with it on its first button, and that is no wish of the reader.
+    let went = null as EventTarget | null;
+    const stop = on(document, 'focusin', ({ target }) => {
+      if (of.items.some((item) => item.id === id)) went = target;
+    });
+    await of.restore(id);
     await tick();
-    // Unless the reader has gone on to another control meanwhile.
-    const focused = document.activeElement;
+    stop();
     const control = 'button, a[href], input, [tabindex]:not([tabindex="-1"])';
-    if (focused?.isConnected && focused.matches(control)) return;
+    if (went instanceof Element && went.isConnected && went.matches(control)) return;
     const buttons = list?.querySelectorAll<HTMLElement>('[data-restore]') ?? [];
     (buttons[Math.min(at, buttons.length - 1)] ?? closer)?.focus();
   }
