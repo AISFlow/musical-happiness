@@ -25,7 +25,7 @@ import { performBoardAction } from './board-sync.ts';
 import type { BoardStore } from './board.svelte.ts';
 import {
   answerDrop,
-  forgetAnswered,
+  keepingHistory,
   keepUndone,
   showDrop,
   takeBackDrop,
@@ -157,7 +157,9 @@ async function undoCardDrop(board: BoardStore, plan: PlannedCardDrop, did: DropD
     const order = plan.prevPlaces.get(cardId);
     if (order !== undefined && !plan.targetIds.includes(cardId)) items.push({ cardId, order });
   }
-  keepUndone(board, await revertCardsForUndo(board, items));
+  await revertCardsForUndo(board, items, (cards) => {
+    keepUndone(board, cards);
+  });
 }
 
 /** The drops of a board that are not over yet, those that wait to be shown among them. */
@@ -182,54 +184,46 @@ export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<bo
   const mine = underWay.get(board) ?? new Set<Promise<unknown>>();
   underWay.set(board, mine);
   const earlier = [...mine];
+  const redo = async (): Promise<true> => {
+    // Those it completes that advance their own due date are sent as read once no
+    // write of one of them alone is under way; any other drop is shown at once.
+    const completing = completedAdvancing(board, plan);
+    const move =
+      completing.length === 0
+        ? plan.forwardMove
+        : { ...plan.forwardMove, readAt: await readNow(board, completing) };
+    const prevCards = board.cards;
+    showDrop(board, drop, plan);
+    try {
+      const res = await board.workspace.backend.moveViewCards(
+        board.boardId,
+        plan.viewId,
+        move,
+        said ? { quiet: true } : undefined,
+      );
+      said = true;
+      made.clear();
+      companions.clear();
+      const byId = new Map(prevCards.map((card) => [card.id, card]));
+      const answered = new Map(res.cards.map((card) => [card.id, card]));
+      for (const updated of res.cards) {
+        const next = nextMadeBy(byId.get(updated.id), updated);
+        if (next) made.set(updated.id, next);
+      }
+      const moved = new Map(res.cards.map((card) => [card.id, byId.get(card.id)]));
+      noteAdvances(board.board, moved, (id) => answered.get(id), changed, did.advanced, did.ended);
+      for (const { id } of res.companionCards) companions.add(id);
+      answerDrop(board, drop, [...res.cards, ...res.companionCards]);
+      return true;
+    } catch (error) {
+      takeBackDrop(board, drop);
+      throw error;
+    }
+  };
   const performing = performBoardAction(
     board,
-    async () => {
-      // Those it completes that advance their own due date are sent as read once no
-      // write of one of them alone is under way; any other drop is shown at once.
-      const completing = completedAdvancing(board, plan);
-      const move =
-        completing.length === 0
-          ? plan.forwardMove
-          : { ...plan.forwardMove, readAt: await readNow(board, completing) };
-      const prevCards = board.cards;
-      showDrop(board, drop, plan);
-      try {
-        const res = await board.workspace.backend.moveViewCards(
-          board.boardId,
-          plan.viewId,
-          move,
-          said ? { quiet: true } : undefined,
-        );
-        said = true;
-        made.clear();
-        companions.clear();
-        const byId = new Map(prevCards.map((card) => [card.id, card]));
-        const answered = new Map(res.cards.map((card) => [card.id, card]));
-        for (const updated of res.cards) {
-          const next = nextMadeBy(byId.get(updated.id), updated);
-          if (next) made.set(updated.id, next);
-        }
-        const moved = new Map(res.cards.map((card) => [card.id, byId.get(card.id)]));
-        noteAdvances(
-          board.board,
-          moved,
-          (id) => answered.get(id),
-          changed,
-          did.advanced,
-          did.ended,
-        );
-        for (const { id } of res.companionCards) companions.add(id);
-        answerDrop(board, drop, [...res.cards, ...res.companionCards]);
-        return true;
-      } catch (error) {
-        takeBackDrop(board, drop);
-        throw error;
-      } finally {
-        forgetAnswered(board);
-      }
-    },
-    () => undoCardDrop(board, plan, did),
+    () => keepingHistory(board, redo),
+    () => keepingHistory(board, () => undoCardDrop(board, plan, did)),
     'moveCard',
     undefined,
     // What it gives back is what those before it left: they are answered or refused first.

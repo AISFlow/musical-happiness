@@ -53,8 +53,6 @@ interface ShownDrop {
   readonly places: ReadonlyMap<string, Change<string>>;
   /** The values of the property the cards are grouped by. */
   readonly groups: ReadonlyMap<string, Change<PropertyValue>>;
-  /** When it was shown: the server did it after that. */
-  readonly shownAt: number;
   /** The cards the server answered it with, by id, and when. */
   answered?: ReadonlyMap<string, CardSummary>;
   answeredAt?: number;
@@ -69,7 +67,7 @@ interface Version {
   isDropped: boolean;
 }
 
-/** What is kept of a board from the first drop shown to a while after the last answer. */
+/** What is kept of a board from the first drop made to a while after the last one is over. */
 interface UnderWay {
   /**
    * The drops shown since, in the order they were shown, but for old ones (`pruneOld`). A refused
@@ -78,6 +76,8 @@ interface UnderWay {
   readonly drops: Map<CardDrop, ShownDrop>;
   /** Each card in the versions there was word of since, by their `updatedAt`. */
   readonly versions: Map<string, Map<number, Version>>;
+  /** When each of the drops and undos began that are not over (`keepingHistory`). */
+  readonly out: Set<{ readonly since: number }>;
   readonly stopListening: () => void;
   forgetting?: ReturnType<typeof setTimeout>;
 }
@@ -98,7 +98,7 @@ function listenOn(board: BoardStore): UnderWay {
     keepVersions(versions, change.blocks.filter(isCardBlock), true);
     settle(kept);
   });
-  const kept: UnderWay = { drops: new Map(), versions, stopListening };
+  const kept: UnderWay = { drops: new Map(), versions, out: new Set(), stopListening };
   underWay.set(board, kept);
   return kept;
 }
@@ -195,8 +195,7 @@ function withDrop(
     groups.set(id, { before: cardProperty(card, groupBy), after: value, updatedAt });
     return { ...placed, ...withCardProperty(placed, groupBy, value) };
   });
-  const { shownAt = Date.now(), before = [] } = earlier ?? {};
-  return { cards: next, shown: { plan, places, groups, shownAt, before } };
+  return { cards: next, shown: { plan, places, groups, before: earlier?.before ?? [] } };
 }
 
 /** Whether a card is as a drop left it: it has the value it gave, and the server sent none since. */
@@ -228,7 +227,6 @@ function withoutDrop(
 /** Shows a drop before the server answers, the board's cards changed once for all it moves. */
 export function showDrop(board: BoardStore, drop: CardDrop, plan: PlannedCardDrop): void {
   const kept = underWay.get(board) ?? listenOn(board);
-  clearTimeout(kept.forgetting);
   const { cards, shown: fresh } = withDrop(board.cards, plan);
   const old = kept.drops.get(drop);
   const shown: ShownDrop = old ? { ...fresh, before: answersOf(old) } : fresh;
@@ -349,13 +347,14 @@ function settle({ drops, versions }: UnderWay): void {
 
 /**
  * Forgets what is old, also while drops keep coming. A drop goes a while after its answer, where
- * none made before it is left and none without an answer may have been done before it: `settle`
- * asks it what those are not to give back. Of a card's versions go those before the last one older
- * than all the drops left did, which says what the card had before them.
+ * none made before it is left and it was answered before all that is `out` began: `settle` asks it
+ * what an earlier drop is not to give back, and finds what it gives back itself in an undo it
+ * overtook. Of a card's versions go those before the last one older than all the drops left did,
+ * which says what the card had before them.
  */
-function pruneOld({ drops, versions }: UnderWay, now = Date.now()): void {
+function pruneOld({ drops, versions, out }: UnderWay, now = Date.now()): void {
   const made = [...drops].sort(([, one], [, other]) => one.plan.turn - other.plan.turn);
-  const asked = Math.min(...made.map(([, { answered, shownAt }]) => (answered ? now : shownAt)));
+  const asked = Math.min(now, ...[...out].map(({ since }) => since));
   for (const [drop, { answeredAt = now }] of made) {
     if (now - answeredAt < LATE || answeredAt >= asked) break;
     drops.delete(drop);
@@ -452,7 +451,7 @@ export function answerDrop(
  * Keeps the versions an undo was answered with (`cards`) and what it left on the board: the news
  * of them may be late, and the board takes none older than what it shows by then.
  */
-export function keepUndone(board: BoardStore, cards: readonly CardSummary[] = []): void {
+export function keepUndone(board: BoardStore, cards: readonly CardSummary[]): void {
   const kept = underWay.get(board);
   if (!kept) return;
   keepVersions(kept.versions, cards, true);
@@ -460,14 +459,26 @@ export function keepUndone(board: BoardStore, cards: readonly CardSummary[] = []
   settle(kept);
 }
 
-/** Forgets the drops of a board a while after the last answer, unless one is shown until then. */
-export function forgetAnswered(board: BoardStore): void {
-  const kept = underWay.get(board);
-  if (kept) pruneOld(kept);
-  if (!kept || [...kept.drops.values()].some(({ answered }) => !answered)) return;
+/**
+ * Does `work`, a drop or an undo of one, and forgets nothing it may still ask for until it is over:
+ * a drop may wait before it is shown, and one made after an undo may be answered long before it.
+ * All is forgotten a while after the last one, unless another begins until then.
+ */
+export async function keepingHistory<T>(board: BoardStore, work: () => Promise<T>): Promise<T> {
+  const kept = underWay.get(board) ?? listenOn(board);
   clearTimeout(kept.forgetting);
-  kept.forgetting = setTimeout(() => {
-    kept.stopListening();
-    underWay.delete(board);
-  }, LATE);
+  const one = { since: Date.now() };
+  kept.out.add(one);
+  try {
+    return await work();
+  } finally {
+    kept.out.delete(one);
+    pruneOld(kept);
+    if (kept.out.size === 0) {
+      kept.forgetting = setTimeout(() => {
+        kept.stopListening();
+        underWay.delete(board);
+      }, LATE);
+    }
+  }
 }
