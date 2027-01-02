@@ -1,7 +1,8 @@
 <!--
   The app: starts the backend, loads the reader's workspace, and puts the
-  screens together (`WorkspaceShellHost`, `SignInHost`, `InviteHost`, `OrgHost`),
-  each loaded on demand so pre-authentication screens do not fetch the workspace shell.
+  screens together. `WorkspaceShellHost` and `OrgHost` are loaded on demand, and
+  `SignInHost` and `InviteHost` fetch their pages (`SignInPage`, `InvitePage`) on
+  demand, so pre-authentication screens do not fetch the workspace shell.
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
