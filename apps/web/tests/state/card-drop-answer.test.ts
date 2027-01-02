@@ -1,10 +1,7 @@
 /**
- * A drop that numbers the board anew is answered with every card it
- * renumbered, and the change is told of all of them: the board's cards are
- * set once for what the drop shows at once, once for the answer and once for
- * the change told, however many cards each names (each set copies them all).
- * A drop that is refused is taken back alone: what the board was given since stays. The undo
- * of one gives back what the server had before it, whatever became of those before.
+ * The board's cards are set once for what a drop shows, once for its answer and once for the change
+ * told, however many it numbers anew (each set copies them all). A refused drop is taken back alone,
+ * and the undo of one gives back what the server had before it, whatever became of the others.
  */
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -123,10 +120,7 @@ async function openHeld(refused: readonly number[], template = SMALL) {
     backend,
     board,
     cardOf,
-    /**
-     * `Beta Gamma > done 1`: these cards go to a column, at a place in it, by their status or as
-     * named; with no place, where they are in the order.
-     */
+    /** `Beta Gamma > done 1`: to a column, at a place in it or as they are, by status or as named. */
     drop: (asked: string) => {
       const [titles = '', to = ''] = asked.split(' > ');
       const [optionId = '', index, by = STATUS] = to.split(' ');
@@ -140,6 +134,12 @@ async function openHeld(refused: readonly number[], template = SMALL) {
     /** The server does a drop, and its answer is under way until it is let. */
     serve: (no: number) => turns[no]?.serve(),
     answer: (no: number) => (turns[no]?.tell(), drops[no]),
+    /** Does the drop undone last again: its move is the next turn. */
+    redo: () => {
+      const done = workspace.undo.redo().then(Boolean, () => false);
+      drops.push(done);
+      return done;
+    },
     /** What is told of changes: it waits for `told`, where there is one. */
     news,
     other,
@@ -309,14 +309,8 @@ describe('a drop that is refused', () => {
   });
 
   it('is told apart from one that the server did, as one that moves nothing is', async () => {
-    const { board, cardOf, report } = await openHeld([]);
-    const [view] = board.views;
-    const alpha = {
-      viewId: view?.id ?? '',
-      cardIds: [cardOf('Alpha').id],
-      optionId: 'todo',
-      index: 0,
-    };
+    const { board, drop: dropped, report } = await openHeld([]);
+    const alpha = dropped('Alpha > todo 0');
     for (const drop of [alpha, { ...alpha, cardIds: [] }, { ...alpha, viewId: 'none' }]) {
       expect(await board.dropCards(drop)).toBe(false);
     }
@@ -342,11 +336,7 @@ describe('the undo of a drop', () => {
       'a V todo, b V done, c V doing',
       'a > todo 2, b > done 0, 0!, 1',
     ],
-    [
-      'one the server gave another place',
-      'a F todo, b V doing, c k todo',
-      'c > done 0, c > todo 3, 0, 1',
-    ],
+    ['one given another place', 'a F todo, b V doing, c k todo', 'c > done 0, c > todo 3, 0, 1'],
     [
       'two of its card, the first given another place',
       'a F todo, b V todo, c k doing',
@@ -382,11 +372,7 @@ describe('the undo of a drop', () => {
       'a F done, b V doing, c k todo',
       'b > doing 1, b > done 0, 1, b > doing, 2, 0, b > todo 2, 3',
     ],
-    [
-      'one of its card by another property',
-      'a F todo, b V todo, c k doing',
-      'a > done 0 stage, a > doing 1, 0, 1',
-    ],
+    ['one by another view', 'a F todo, b V todo, c k doing', 'a > done 0 stage, a > doing 1, 0, 1'],
     [
       'answers in another order than the server did them in',
       'a F doing, b V todo, c k todo',
@@ -433,11 +419,7 @@ describe('the undo of a drop', () => {
     ['where a refused one has it', 'a > done 1, ~a = -, news, a > todo 0, 0!, 1', 'a c todo'],
     ['told after the answer', 'a > done 0, ~a K doing, 0, news', 'a K doing'],
     ['read again before the answer', 'a > done 0, ~a K doing, read, 0', 'a K doing'],
-    [
-      'read before a refusal',
-      'a > done 0, b > todo, ~a K doing, read, 1!, 0., read, 0',
-      'a K doing',
-    ],
+    ['before a refusal', 'a > done 0, b > todo, ~a K doing, read, 1!, 0., read, 0', 'a K doing'],
     ['told out of turn', 'a > done 0, ~a K doing, ~a M doing, read, 0, news', 'a M doing'],
     ['between two', 'a > done 1, 0., ~a K todo, a > doing 0, 1, 0, news', 'a U todo'],
     ['of another value', 'a > done 0, a > doing 0, 1., ~a - - done, 0, 1, news', 'a U todo done'],
@@ -459,6 +441,21 @@ describe('the undo of a drop', () => {
       'over one done again below a refused one',
       'a > done 1, c > done 2, 0!, 1., ~c K todo, news, c > doing 0, 1, 2, undo',
       'c K todo',
+    ],
+    [
+      'when a later one is done again',
+      'a > doing, a > done, 1, 0, undo, redo, 2, undo, undo',
+      'a U todo',
+    ],
+    [
+      'when an earlier one is done again before news',
+      'a > doing, a > todo, 0, 1, undo, undo, redo, 2, undo',
+      'a U todo',
+    ],
+    [
+      'when one is refused as it is done again',
+      'a > doing, a > done, 1, 0, undo, redo, 2!, redo, 3, undo, undo',
+      'a U todo',
     ],
   ])('leaves what no drop did, %s', async (_, steps, left) => {
     const cards = 'a U todo, b V done, c k doing';
@@ -485,6 +482,7 @@ describe('the undo of a drop', () => {
       } else if (step === 'refuse') refused.write?.refuse(new BackendError(403));
       else if (step === 'news') waiting.answer(undefined);
       else if (step === 'undo') undone.push(undo.undo());
+      else if (step === 'redo') undone.push(scene.redo());
       else if (step === 'read') await board.refresh();
       else if (step.includes('>')) scene.drop(step);
       else if (step.endsWith('.')) await scene.serve(no);

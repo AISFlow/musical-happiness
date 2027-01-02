@@ -26,6 +26,7 @@ import type { BoardStore } from './board.svelte.ts';
 import {
   answerDrop,
   forgetAnswered,
+  keepUndone,
   showDrop,
   takeBackDrop,
   type PlannedCardDrop,
@@ -157,6 +158,7 @@ async function undoCardDrop(board: BoardStore, plan: PlannedCardDrop, did: DropD
     if (order !== undefined && !plan.targetIds.includes(cardId)) items.push({ cardId, order });
   }
   await revertCardsForUndo(board, items);
+  keepUndone(board);
 }
 
 /** The drops of a board that are not over yet, those that wait to be shown among them. */
