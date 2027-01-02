@@ -97,10 +97,10 @@ impl Client {
     pub(crate) async fn send(request: reqwest::RequestBuilder) -> ApiResponse {
         let (client, request) = request.build_split();
         let request = request.expect("the request is well formed");
-        let method = request.method().clone();
+        // Of the request, before a redirect the client follows leads elsewhere.
+        let (method, path) = (request.method().clone(), request.url().path().to_owned());
         let answered = client.execute(request).await;
         let response = answered.expect("the server answers");
-        let path = response.url().path().to_owned();
         let status = response.status();
         let headers = response.headers().clone();
         let body = response

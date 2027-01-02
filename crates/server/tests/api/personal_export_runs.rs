@@ -51,7 +51,8 @@ fn answered(client: &Client) -> JoinHandle<ApiResponse> {
 }
 
 /// The download that `start` starts, held at the `at`th read of the blocks of `kind` of
-/// a container; and what lets it go on.
+/// a container; and what lets it go on. A run that ends before it, or does not come to
+/// it in time, fails the test at once.
 async fn held_at<T>(
     ts: &TestServer,
     container_id: &str,
@@ -60,9 +61,18 @@ async fn held_at<T>(
     start: impl FnOnce() -> JoinHandle<T>,
 ) -> (JoinHandle<T>, Arc<Notify>) {
     let (waiting, go) = ts.app.pause_personal_export(container_id, kind, at);
-    let download = start();
-    waiting.notified().await;
-    (download, go)
+    let mut download = start();
+    let ended = tokio::time::timeout(Duration::from_secs(30), async {
+        tokio::select! {
+            () = waiting.notified() => None,
+            done = &mut download => Some(done.map(drop)),
+        }
+    });
+    match ended.await {
+        Ok(None) => (download, go),
+        Ok(Some(ended)) => panic!("the run ended before read {at} of {kind:?}: {ended:?}"),
+        Err(late) => panic!("the run comes to read {at} of {kind:?} in 30 seconds: {late}"),
+    }
 }
 
 /// What `reached` is once the run of `download` comes to it, which it does before it
@@ -96,9 +106,12 @@ pub(crate) fn exports_being_written(app: &App) -> Vec<String> {
     .collect()
 }
 
-/// Checks that the export of the member `user_id` and those of the server are free: a
-/// run that ended holds neither.
+/// Checks that the export of the member `user_id` and those of the server are free, and
+/// that no file of one is left: a run that ended holds none of them.
+#[track_caller]
 pub(crate) fn check_slots_free(ts: &TestServer, user_id: &str, other_id: &str) {
+    let left = exports_being_written(&ts.app);
+    assert!(left.is_empty(), "the run removed its archive: {left:?}");
     let mine = ts
         .app
         .start_export(user_id)
@@ -382,15 +395,9 @@ async fn bodies_heavier_together_than_a_page_are_read_over_more_pages() {
         .await
         .expect("the pages are stored");
 
-    let (waiting, go) = ts.app.pause_personal_export(&wiki, BlockType::Page, 2);
-    let mut download = downloading(&client);
-    tokio::select! {
-        () = waiting.notified() => go.notify_one(),
-        done = &mut download => panic!(
-            "the three bodies were read in one page: {:?}",
-            done.map(|entries| entries.len())
-        ),
-    }
+    // The three bodies are not read in one page: a second is read.
+    let (download, go) = held_at(&ts, &wiki, Page, 2, || downloading(&client)).await;
+    go.notify_one();
     let entries = download.await.expect("the download ends");
     let held = held_in(&entries, "wikis", "Heavy Wiki");
     assert_eq!(held.len(), 3, "{:?}", held.keys());
@@ -419,11 +426,6 @@ async fn a_run_past_its_time_is_given_up_and_gives_its_slots_back() {
         "the archive is open"
     );
     given_up(download, "the run is given up at its time").await;
-    assert_eq!(
-        exports_being_written(&ts.app),
-        Vec::<String>::new(),
-        "the archive written so far is removed"
-    );
     check_slots_free(&ts, &me, &other);
 
     ts.app.set_personal_export_run_time(Duration::from_mins(10));
@@ -504,7 +506,6 @@ async fn a_session_that_ends_while_the_archive_is_written_stops_it() {
     go.notify_one();
     let stopped = download.await.expect("the download ends");
     stopped.check_status(StatusCode::UNAUTHORIZED);
-    assert_eq!(exports_being_written(&ts.app), Vec::<String>::new());
     check_slots_free(&ts, &me, &other);
     ts.teardown().await;
 }
@@ -815,7 +816,6 @@ async fn a_run_given_up_during_a_blocked_write_answers_once_the_write_ended() {
     );
     go.send(Release::Go).expect("the write goes on");
     given_up(download, "the run answers once the write ended").await;
-    assert_eq!(exports_being_written(&ts.app), Vec::<String>::new());
     check_slots_free(&ts, &me, &other);
     ts.teardown().await;
 }
@@ -835,7 +835,6 @@ async fn a_run_past_its_time_while_its_archive_is_opened_again_is_given_up() {
     tokio::time::sleep(Duration::from_secs(4)).await;
     go.send(Release::Go).expect("the opening goes on");
     given_up(download, "the run answers").await;
-    assert_eq!(exports_being_written(&ts.app), Vec::<String>::new());
     check_slots_free(&ts, &me, &other);
     ts.teardown().await;
 }
@@ -854,11 +853,7 @@ async fn a_run_whose_archive_cannot_be_opened_again_removes_it_before_it_answers
     go.send(Release::Fail).expect("the opening fails");
     let failed = download.await.expect("the download ends");
     failed.check_status(StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(
-        exports_being_written(&ts.app),
-        Vec::<String>::new(),
-        "the archive is removed before the answer"
-    );
+    // Before the answer, not once it was given.
     check_slots_free(&ts, &me, &other);
     ts.teardown().await;
 }

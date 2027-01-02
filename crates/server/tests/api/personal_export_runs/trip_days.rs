@@ -6,7 +6,7 @@ use std::path::Path;
 use fvoci_model::BlockType;
 use serde_json::{Value, json};
 
-use super::{downloading, front_id, trip_with_a_day};
+use super::{downloading, front_id, held_at, trip_with_a_day};
 use crate::common::{Setup, TEST_WS};
 use crate::personal_export_kinds::{held_in, id_of, made};
 use crate::trash_valve_feedback::confirm_password;
@@ -20,9 +20,7 @@ async fn a_day_made_while_the_trip_is_written_is_named_by_its_place() {
     let client = confirm_password(&ts, &ts.client).await;
     let (trip, _) = trip_with_a_day(&client).await;
 
-    let (waiting, go) = ts.app.pause_personal_export(&trip, BlockType::Page, 1);
-    let download = downloading(&client);
-    waiting.notified().await;
+    let (download, go) = held_at(&ts, &trip, BlockType::Page, 1, || downloading(&client)).await;
     let late = json!({"title": "", "sectionKind": "day"});
     let late = made(&client, &format!("{TEST_WS}/trips/{trip}/notes"), &late).await;
     go.notify_one();
@@ -79,9 +77,7 @@ async fn days_reordered_while_the_trip_is_written_keep_their_order_and_place() {
     let first = id_of(&made(&client, &notes, &json!({"title": "", "sectionKind": "day"})).await);
     let second = id_of(&made(&client, &notes, &json!({"title": "", "sectionKind": "day"})).await);
 
-    let (waiting, go) = ts.app.pause_personal_export(&trip, BlockType::Page, 1);
-    let download = downloading(&client);
-    waiting.notified().await;
+    let (download, go) = held_at(&ts, &trip, BlockType::Page, 1, || downloading(&client)).await;
     client
         .patch(&format!("{notes}/{second}"), &json!({"after": ""}))
         .await
