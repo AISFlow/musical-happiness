@@ -13,7 +13,7 @@ import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import RoutinesPage from '../../../src/app/RoutinesPage.svelte';
 import { settle } from '../../state/support.ts';
-import { browserLocks, makeToday, stopClock } from '../today/support.ts';
+import { browserLocks, makeToday, NOON_IN_SEOUL, stopClock } from '../today/support.ts';
 
 const TITLE = 'Stretch in private';
 
@@ -162,8 +162,8 @@ describe('planning a routine for today', () => {
 
 describe('a wait for the turn at the plan', () => {
   const told = () => screen.getByTestId('routine-plan-wait').textContent.trim();
-  /** The screen whose routines are planned as the test says so; its timers wait for the test. */
-  async function waited() {
+  /** The screen whose routines are planned as the test says so; its timers wait for the test, or go on. */
+  async function waited({ isTimed = true } = {}) {
     const { workspace, workspaceId } = await world();
     const turns: (() => void)[] = [];
     const onPlanToday = () =>
@@ -175,7 +175,7 @@ describe('a wait for the turn at the plan', () => {
     const loop = { isPlannedToday: () => false, onPlanToday, onFocus: () => Promise.resolve(true) };
     const { unmount } = render(RoutinesScreen, { workspace, workspaceId, loop });
     await screen.findAllByTestId('routine-plan');
-    vi.useFakeTimers();
+    if (isTimed) vi.useFakeTimers();
     const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
     return { turns, pass, unmount };
   }
@@ -209,6 +209,39 @@ describe('a wait for the turn at the plan', () => {
     await pass(0);
     expect([told(), said()]).toEqual(['', m.today_plan_not_saved()]);
     expect(screen.getByTestId('routine-plan-wait')).toBe(region);
+  });
+
+  it('is told 300 ms after it began itself, where an older one is over before', async () => {
+    const { turns, pass } = await waited();
+    await fireEvent.click(planOf(TITLE));
+    await pass(140);
+    await fireEvent.click(planOf('Read'));
+    await pass(10);
+    turns[0]?.();
+    await pass(289);
+    expect(told()).toBe('');
+    await pass(1);
+    expect(told()).toBe(m.today_plan_updating());
+  });
+
+  it('is of the day it began on, and holds up nothing of the next', async () => {
+    const { turns } = await waited({ isTimed: false });
+    for (const [day, busy] of [
+      [0, 'true'],
+      [1, 'false'],
+    ] as const) {
+      await fireEvent.click(planOf(TITLE));
+      vi.setSystemTime(NOON_IN_SEOUL + day * 86_400_000 + 1000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await settle();
+      expect(planOf(TITLE)).toHaveAttribute('aria-busy', busy);
+    }
+    await fireEvent.click(planOf(TITLE));
+    expect(turns).toHaveLength(2);
+    // The one of the day before ends: the one of today goes on.
+    turns[0]?.();
+    await settle();
+    expect(planOf(TITLE)).toHaveAttribute('aria-busy', 'true');
   });
 
   it('leaves no timer behind where the page is gone before it is told', async () => {

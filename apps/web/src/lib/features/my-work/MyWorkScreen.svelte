@@ -9,7 +9,7 @@
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
   import { onDestroy, tick, untrack } from 'svelte';
   import { on } from 'svelte/events';
-  import { SvelteSet } from 'svelte/reactivity';
+  import { SvelteMap } from 'svelte/reactivity';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import {
@@ -17,6 +17,7 @@
     PageLoadingSkeleton,
     ProblemAlert,
   } from '$lib/components/page-chrome/index.ts';
+  import DelayedPoliteNotice from '$lib/components/wait-notice/DelayedPoliteNotice.svelte';
   import { focusAdrift } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
@@ -59,8 +60,6 @@
 
   /** How long what came of a press is said, in milliseconds. */
   const SAID_MS = 8000;
-  /** How long a turn at the plan is waited for before the reader is told so, in milliseconds. */
-  const WAIT_TOLD_MS = 300;
 
   // The screen is made anew for another workspace or reader (`MyWorkPage` keys it).
   // svelte-ignore state_referenced_locally
@@ -172,24 +171,21 @@
     await keepFocus(0);
   }
 
-  /** The cards that wait for their turn at the plan: another tab may be at it, for seconds even. */
-  const planningIds = new SvelteSet<string>();
-  const waiting = $derived(planningIds.size > 0);
-  let isWaitTold = $state(false);
-  $effect(() => {
-    if (!waiting) return;
-    const timer = setTimeout(() => {
-      isWaitTold = true;
-    }, WAIT_TOLD_MS);
-    return () => {
-      clearTimeout(timer);
-      isWaitTold = false;
-    };
-  });
+  /**
+   * When each card that waits for its turn at the plan was pressed, the oldest first: another
+   * tab may be at it, for seconds even. Each day has its own, as it has its own plan: a wait for
+   * the day before is none of today's.
+   */
+  const waitsOf = (_day: string) => new SvelteMap<string, number>();
+  // By itself: `date` is read anew each time the page is shown again, on the same day too.
+  const planDay = $derived(today.date);
+  const waits = $derived(waitsOf(planDay));
+  const planningIds = $derived(new Set(waits.keys()));
 
   async function planToday({ card }: WorkItem): Promise<void> {
-    if (planningIds.has(card.id)) return;
-    planningIds.add(card.id);
+    const begun = waits;
+    if (begun.has(card.id)) return;
+    begun.set(card.id, performance.now());
     // Taken away first: the same words said again are heard again.
     said = '';
     try {
@@ -204,7 +200,7 @@
         say(m.my_work_plan_added({ title, time }));
       }
     } finally {
-      planningIds.delete(card.id);
+      begun.delete(card.id);
     }
   }
 
@@ -242,16 +238,11 @@
 </script>
 
 <div class="screen" bind:this={scroller} {@attach escapes} data-testid="my-work-page">
-  <!-- There before it says anything, for it to be read out; to the eye the button pressed shows the wait. -->
-  <p
-    class="sr-only"
-    role="status"
-    aria-live="polite"
-    aria-atomic="true"
-    data-testid="my-work-plan-wait"
-  >
-    {isWaitTold ? m.today_plan_updating() : ''}
-  </p>
+  <DelayedPoliteNotice
+    since={waits.values().next().value}
+    message={m.today_plan_updating()}
+    testId="my-work-plan-wait"
+  />
   <div class="inner">
     <div class="above" bind:offsetHeight={above}>
       <header class="head">

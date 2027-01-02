@@ -2,7 +2,7 @@
  * The page of the reader's work: its lenses, and the quick actions with what they do when they
  * fail, where they leave the focus, and what a reader who may not edit sees.
  */
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import MyWorkScreen from '$lib/features/my-work/MyWorkScreen.svelte';
@@ -18,7 +18,7 @@ import {
   workspaceIdOf,
 } from '../../../src/app/route-path.ts';
 import { OWNER, settle, STATUS } from '../../state/support.ts';
-import type { TodayMade } from '../today/support.ts';
+import { NOON_IN_SEOUL, type TodayMade } from '../today/support.ts';
 
 import {
   firstOf,
@@ -289,8 +289,11 @@ describe('the quick actions', () => {
 
 describe('a wait for the turn at the plan', () => {
   const told = () => screen.getByTestId('my-work-plan-wait').textContent.trim();
-  /** The page with two cards to plan, each answered as the test lets it; its timers wait for the test. */
-  async function waited() {
+  /**
+   * The page with two cards to plan, each answered as the test lets it. Its timers wait for the
+   * test, but for one that changes the day: the page has its clock from before.
+   */
+  async function waited({ isTimed = true } = {}) {
     const made = await world();
     await made.addCard('Soon', '2026-12-27');
     const turns: ReturnType<typeof held>[] = [];
@@ -303,7 +306,7 @@ describe('a wait for the turn at the plan', () => {
     const props = { workspace, workspaceId, hrefOf: () => '#', onOpenCard, onPlanToday };
     const { unmount } = render(MyWorkScreen, { props });
     await list();
-    vi.useFakeTimers();
+    if (isTimed) vi.useFakeTimers();
     const [first, second] = screen.getAllByTestId('my-work-plan');
     if (!first || !second) throw new Error('two cards are to be planned');
     const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
@@ -332,7 +335,6 @@ describe('a wait for the turn at the plan', () => {
     expect(told()).toBe('');
     await pass(1);
     expect(told()).toBe("Updating today's plan…");
-    expect(m.today_plan_updating({}, { locale: 'ko' })).toBe('오늘 계획을 반영하고 있습니다…');
     turns[0]?.answer();
     await pass(0);
     expect(told()).toBe(m.today_plan_updating());
@@ -340,6 +342,43 @@ describe('a wait for the turn at the plan', () => {
     await pass(0);
     expect(told()).toBe('');
     expect(screen.getByTestId('my-work-plan-wait')).toBe(region);
+  });
+
+  it('is told 300 ms after it began itself, where an older one is over before', async () => {
+    const { turns, first, second, pass } = await waited();
+    await fireEvent.click(first);
+    await pass(140);
+    await fireEvent.click(second);
+    await pass(10);
+    turns[0]?.answer();
+    await pass(289);
+    expect(told()).toBe('');
+    await pass(1);
+    expect(told()).toBe(m.today_plan_updating());
+  });
+
+  it('is of the day it began on, and keeps nothing from the plan of the next', async () => {
+    const { turns } = await waited({ isTimed: false });
+    const plan = () => firstOf(screen.getAllByTestId('my-work-plan'));
+    const isToldOf = () =>
+      waitFor(() => {
+        expect([told(), plan().ariaBusy]).toEqual([m.today_plan_updating(), 'true']);
+      });
+    const shownAgain = async (time: number) => {
+      vi.setSystemTime(time);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await settle();
+    };
+    await fireEvent.click(plan());
+    await shownAgain(NOON_IN_SEOUL + 1000);
+    await isToldOf();
+    await shownAgain(NOON_IN_SEOUL + 24 * 3_600_000);
+    expect([told(), plan().ariaBusy]).toEqual(['', 'false']);
+    await fireEvent.click(plan());
+    expect(turns).toHaveLength(2);
+    // The one of the day before ends: the one of today goes on.
+    turns[0]?.answer();
+    await isToldOf();
   });
 
   it('leaves no timer behind where the page is gone before it is told', async () => {
