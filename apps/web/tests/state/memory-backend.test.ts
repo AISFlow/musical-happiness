@@ -320,13 +320,9 @@ describe('file blocks', () => {
   });
 
   it('stores a card body naming a file of the board, and refuses one of no board', async () => {
-    const { backend, boardId, byTitle } = await firstBoard();
+    const { backend, boardId, card, write } = await readCard('Alpha');
     const uploaded = await backend.upload(boardId, new File(['%PDF'], 'minutes.pdf'));
-    const card = await backend.card(boardId, byTitle('Alpha').id);
-    const written = await backend.writeCardBody(boardId, card.id, {
-      body: withFile(uploaded.fileId),
-      readAt: card.updatedAt,
-    });
+    const written = await write(withFile(uploaded.fileId));
     expect(written.body).toEqual(withFile(uploaded.fileId));
     const error = await rejection(
       backend.writeCardBody(boardId, card.id, {
@@ -468,13 +464,9 @@ describe('file blocks', () => {
   });
 
   it('gives a copy of the board files of its own for its file blocks, with the same bytes', async () => {
-    const { backend, workspaceId, boardId, byTitle } = await firstBoard();
+    const { backend, workspaceId, boardId, write } = await readCard('Alpha');
     const uploaded = await backend.upload(boardId, new File(['%PDF'], 'minutes.pdf'));
-    const card = await backend.card(boardId, byTitle('Alpha').id);
-    await backend.writeCardBody(boardId, card.id, {
-      body: withFile(uploaded.fileId),
-      readAt: card.updatedAt,
-    });
+    await write(withFile(uploaded.fileId));
     const copy = await backend.duplicateContainer(boardId, false, workspaceId);
     const copied = (await backend.cards(copy.id)).find((one) => one.title === 'Alpha');
     const body = (await backend.card(copy.id, copied?.id ?? '')).body;

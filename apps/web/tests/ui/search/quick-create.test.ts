@@ -44,10 +44,23 @@ async function loaded(): Promise<PaletteWorld & { places: Places }> {
   return { ...made, places };
 }
 
+/** A world whose reader is shown a board: not the sidebar's first, which is offered unshown. */
+async function onCalendar() {
+  const made = await loaded();
+  const board = made.workspace.containers.find((one) => one.title === 'Content calendar');
+  if (!board) throw new Error('the seed has no calendar');
+  made.router.go({ workspaceId: made.shared, boardId: board.id });
+  return { made, board };
+}
+
 const title = (): HTMLElement => screen.getByTestId('create-title');
 const value = (testId: string): string => screen.getByTestId<HTMLInputElement>(testId).value;
 const make = (): Promise<boolean> => press(title(), 'Enter');
 const offline = (): BackendError => new BackendError(0);
+
+/** Chooses the place the form writes in. */
+const choose = (id: string | undefined) =>
+  fireEvent.change(screen.getByTestId('create-target'), { target: { value: id } });
 
 /** Waits until the palette has closed. */
 const closed = () =>
@@ -119,13 +132,8 @@ async function onOpenBoard(patch?: ContainerPatch) {
 
 describe('a card', () => {
   it('goes to the board shown, with its due date, and is gone to from there', async () => {
-    const made = await loaded();
-    // Not the first of the sidebar, which would be offered without being shown.
-    const board = made.workspace.containers.find((one) => one.title === 'Content calendar');
-    if (!board) throw new Error('the seed has no calendar');
-    const create = vi.spyOn(made.backend, 'createCard');
-    made.router.go({ workspaceId: made.shared, boardId: board.id });
-    await formOf(made, 'card');
+    const { made, board } = await onCalendar();
+    const create = await cardForm(made);
     expect(value('create-target')).toBe(board.id);
     expect(title()).toHaveFocus();
     await typeIn('create-title', '  Call the lab ');
@@ -177,7 +185,7 @@ describe('a card', () => {
 
     // Another chosen, one only read: said at once, and nothing is sent.
     const other = readable.find((board) => board !== kept);
-    await fireEvent.change(screen.getByTestId('create-target'), { target: { value: other?.id } });
+    await choose(other?.id);
     expect(await screen.findByRole('alert')).toHaveTextContent('You can only read this one.');
     await typeIn('create-title', 'Nowhere');
     await make();
@@ -301,11 +309,10 @@ describe('an expense of a trip', () => {
     const zone = made.workspace.regional.timeZone;
     expect(value('create-date')).toBe(dateOfInstant(Date.now(), zone));
 
-    const target = screen.getByTestId('create-target');
-    await fireEvent.change(target, { target: { value: second.id } });
+    await choose(second.id);
     await currencyIs('EUR');
     await typeIn('create-currency', 'USD');
-    await fireEvent.change(target, { target: { value: trip.id } });
+    await choose(trip.id);
     await settle();
     expect(value('create-currency')).toBe('USD');
 
@@ -340,13 +347,11 @@ describe('an expense of a trip', () => {
     });
     await formOf(made, 'expense');
     await currencyIs('USD');
-    const choose = (id: string) =>
-      fireEvent.change(screen.getByTestId('create-target'), { target: { value: id } });
-    return { made, yen, dollars, slow, choose, add: vi.spyOn(trips, 'add') };
+    return { made, yen, dollars, slow, add: vi.spyOn(trips, 'add') };
   }
 
   it('is not written with the currency and the day of the trip chosen before', async () => {
-    const { made, yen, slow, choose, add } = await twoTrips();
+    const { made, yen, slow, add } = await twoTrips();
     await typeIn('create-title', 'Ramen');
     await typeIn('create-amount', '1200');
     await choose(yen.id);
@@ -371,7 +376,7 @@ describe('an expense of a trip', () => {
   });
 
   it('starts as the trip chosen last says, though another answers after it', async () => {
-    const { yen, dollars, slow, choose } = await twoTrips();
+    const { yen, dollars, slow } = await twoTrips();
     await choose(yen.id);
     await choose(dollars.id);
     await currencyIs('USD');
@@ -382,7 +387,7 @@ describe('an expense of a trip', () => {
   });
 
   it('keeps what was typed on another trip, though the trip before starts with the same', async () => {
-    const { made, yen, slow, choose, add } = await twoTrips();
+    const { made, yen, slow, add } = await twoTrips();
     await typeIn('create-title', 'Card fee');
     await typeIn('create-amount', '3');
     await typeIn('create-currency', 'USD');
@@ -508,10 +513,7 @@ describe('a form being sent', () => {
 
 describe('the place chosen, as it is changed by another meanwhile', () => {
   it('has the due date it has now: none once its column is gone', async () => {
-    const made = await loaded();
-    const board = made.workspace.containers.find((one) => one.title === 'Content calendar');
-    if (!board) throw new Error('the seed has no calendar');
-    made.router.go({ workspaceId: made.shared, boardId: board.id });
+    const { made, board } = await onCalendar();
     const create = await cardForm(made);
     await typeIn('create-title', 'Undated');
     await typeIn('create-date', '2026-12-30');
@@ -544,10 +546,7 @@ describe('the place chosen, as it is changed by another meanwhile', () => {
   });
 
   it('is said to be gone once it is deleted, and another is taken instead', async () => {
-    const made = await loaded();
-    const doomed = made.workspace.containers.find((one) => one.title === 'Content calendar');
-    if (!doomed) throw new Error('the seed has no calendar');
-    made.router.go({ workspaceId: made.shared, boardId: doomed.id });
+    const { made, board: doomed } = await onCalendar();
     const create = await cardForm(made);
     await typeIn('create-title', 'Moved');
     await made.backend.deleteContainer(doomed.id);
@@ -558,7 +557,7 @@ describe('the place chosen, as it is changed by another meanwhile', () => {
     expect(value('create-title')).toBe('Moved');
 
     const { value: next } = screen.getByTestId('create-target').querySelector('option') ?? {};
-    await fireEvent.change(screen.getByTestId('create-target'), { target: { value: next } });
+    await choose(next);
     expect(screen.queryByRole('alert')).toBeNull();
     await makeAndSee();
     expect(create.mock.calls.map(([id]) => id)).toEqual([next]);

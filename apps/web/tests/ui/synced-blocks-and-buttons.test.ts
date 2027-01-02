@@ -54,6 +54,23 @@ async function typeInSyncedBlock(value: string): Promise<void> {
   editor.view.dispatch(editor.state.tr.setSelection(end).insertText(value, end.from));
 }
 
+/** The first board open, and the id of its workspace. */
+async function openedBoard() {
+  const made = await openFirstBoard();
+  const wsId = made.workspace.info?.id;
+  if (!wsId) throw new Error('missing workspace id');
+  return { ...made, wsId };
+}
+type Made = Awaited<ReturnType<typeof openedBoard>>;
+type SyncedBlocks = Awaited<ReturnType<Made['backend']['syncedBlocks']>>;
+
+/** Has the next save of a synced block be refused with `problem`. */
+const refuseSave = (api: SyncedBlocks, problem: BackendError) =>
+  vi.spyOn(api, 'update').mockRejectedValueOnce(problem);
+
+/** What the server answers a large save it did not read. */
+const tooBusy = () => new BackendError(429, { reason: 'large_bodies_busy' });
+
 /** Waits until `store` holds version `version` of the block `id`. */
 const versionIs = (store: ReturnType<typeof syncedBlocksStore>, id: string, version: number) =>
   vi.waitFor(() => {
@@ -66,11 +83,25 @@ const calledOnce = (spy: MockInstance) =>
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
+/** Detaches the synced block on the page, and waits until `detach` has been called once. */
+async function detachOnce(detach: MockInstance): Promise<void> {
+  await fireEvent.click(screen.getByTestId('synced-block-detach'));
+  await calledOnce(detach);
+}
+
 /** Gives a block of the memory world `body`, as a save of it would. */
 function writeBody(world: World, blockId: string, body: DocNode): void {
   const block = world.blocks.get(blockId);
   if (!block) throw new Error(`no block ${blockId}`);
   block.body = body;
+}
+
+/** Has a card of the seed embed the synced block `id`, and gives that card's id. */
+function embedInCard(world: World, id: string): string {
+  const card = [...world.blocks.values()].find((block) => block.type === 'card');
+  if (!card) throw new Error('missing seeded card');
+  writeBody(world, card.id, embedding(id));
+  return card.id;
 }
 
 function fakeRouter(): { router: Router; go: ReturnType<typeof vi.fn> } {
@@ -86,10 +117,8 @@ function fakeRouter(): { router: Router; go: ReturnType<typeof vi.fn> } {
 
 describe('Synced Blocks store, isolation, and live UI', () => {
   it('syncs live updates, navigates readable usages, detaches cleanly, and recovers conflicts', async () => {
-    const { workspace, backend, world, board } = await openFirstBoard();
+    const { workspace, backend, world, board, wsId } = await openedBoard();
     const boardId = board.boardId;
-    const wsId = workspace.info?.id;
-    if (!wsId) throw new Error('missing workspace id');
 
     const wiki = await backend.wiki.createWiki(wsId, { title: 'Team Wiki', visibility: 'open' });
     const pageA = await backend.wiki.createPage(wiki.id, { title: 'Meeting Notes' });
@@ -175,11 +204,8 @@ describe('Synced Blocks store, isolation, and live UI', () => {
       bodyJson: docWithText('Version 3 remote edit'),
     });
     // Force stale version into a direct save to verify conflict UI path cleanly.
-    const spyUpdate = vi
-      .spyOn(api, 'update')
-      .mockRejectedValueOnce(
-        new BackendError(409, { detail: 'conflict', reason: 'version_conflict' }),
-      );
+    const conflict = new BackendError(409, { detail: 'conflict', reason: 'version_conflict' });
+    const spyUpdate = refuseSave(api, conflict);
     await syncedBlocksStore(workspace).save(created.id, docWithText('Stale edit'), 'other-token', {
       version: 3,
     });
@@ -197,15 +223,12 @@ describe('Synced Blocks store, isolation, and live UI', () => {
     });
 
     // 1-click detach replaces synced node with local body.
-    await fireEvent.click(screen.getByTestId('synced-block-detach'));
-    await calledOnce(detach);
+    await detachOnce(detach);
     expect(detach.mock.calls[0]?.[0]).toEqual(docWithText('Version 3 remote edit'));
   });
 
   it('refuses a diary source as nothing, blocks nested syncedBlock, and shows uniform unseen placeholder', async () => {
-    const { workspace, backend, world } = await openFirstBoard();
-    const wsId = workspace.info?.id;
-    if (!wsId) throw new Error('missing workspace id');
+    const { workspace, backend, world, wsId } = await openedBoard();
 
     const ownWs = workspace.workspaces.find((entry) => entry.kind === 'personal');
     const diaryWsId = ownWs?.id ?? wsId;
@@ -250,17 +273,8 @@ describe('Synced Blocks store, isolation, and live UI', () => {
 });
 
 describe('Synced Blocks saves, cache and bodies', () => {
-  async function shownBlock(): Promise<{
-    workspace: Awaited<ReturnType<typeof openFirstBoard>>['workspace'];
-    world: World;
-    wsId: string;
-    id: string;
-    api: Awaited<ReturnType<Awaited<ReturnType<typeof openFirstBoard>>['backend']['syncedBlocks']>>;
-    store: ReturnType<typeof syncedBlocksStore>;
-  }> {
-    const { workspace, backend, world } = await openFirstBoard();
-    const wsId = workspace.info?.id;
-    if (!wsId) throw new Error('missing workspace id');
+  async function shownBlock() {
+    const { workspace, backend, world, wsId } = await openedBoard();
     const wiki = await backend.wiki.createWiki(wsId, { title: 'Shared', visibility: 'open' });
     const api = await backend.syncedBlocks();
     const created = await api.create(wsId, {
@@ -320,25 +334,18 @@ describe('Synced Blocks saves, cache and bodies', () => {
     again();
   });
 
-  async function shownInView(detach?: (body: DocNode) => void): Promise<{
-    workspace: Awaited<ReturnType<typeof shownBlock>>['workspace'];
-    world: World;
-    store: Awaited<ReturnType<typeof shownBlock>>['store'];
-    wsId: string;
-    id: string;
-    api: Awaited<ReturnType<typeof shownBlock>>['api'];
-  }> {
-    const { workspace, world, wsId, id, api, store } = await shownBlock();
+  async function shownInView(detach?: (body: DocNode) => void) {
+    const made = await shownBlock();
     render(SyncedBlockView, {
       props: {
-        workspace,
+        workspace: made.workspace,
         router: fakeRouter().router,
-        syncedBlockId: id,
-        hostBlockId: world.newId(),
+        syncedBlockId: made.id,
+        hostBlockId: made.world.newId(),
         detachContext: { editable: true, ...(detach ? { detach } : {}) },
       },
     });
-    return { workspace, world, store, wsId, id, api };
+    return made;
   }
 
   it('detaches what it shows after another place saved, not what it saved before', async () => {
@@ -350,8 +357,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
     await vi.waitFor(() => {
       expect(screen.getByTestId('synced-block-body').textContent).toContain('from B');
     });
-    await fireEvent.click(screen.getByTestId('synced-block-detach'));
-    await calledOnce(detach);
+    await detachOnce(detach);
     expect(detach).toHaveBeenCalledWith(docWithText('from B'));
   });
 
@@ -369,9 +375,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
 
   it('opens its list as a disclosure, says how many places, and gives the focus back on Escape', async () => {
     const { world, id } = await shownInView();
-    const card = [...world.blocks.values()].find((block) => block.type === 'card');
-    if (!card) throw new Error('missing seeded card');
-    writeBody(world, card.id, embedding(id));
+    embedInCard(world, id);
     const toggle = await screen.findByTestId('synced-block-usages-toggle');
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     await fireEvent.click(toggle);
@@ -405,8 +409,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
     await vi.waitFor(() => {
       expect(store.entry(id).saving).toBe(true);
     });
-    await fireEvent.click(screen.getByTestId('synced-block-detach'));
-    await calledOnce(detach);
+    await detachOnce(detach);
     expect(detach).toHaveBeenCalledWith(docWithText('v1 typed here'));
     land?.();
   });
@@ -417,9 +420,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
       expect(screen.getByTestId('synced-block-usages-toggle').textContent).toContain('0');
     });
     // The page that embeds it is saved after the synced block was made, as `/동기화 블록` does.
-    const card = [...world.blocks.values()].find((block) => block.type === 'card');
-    if (!card) throw new Error('missing seeded card');
-    writeBody(world, card.id, embedding(id));
+    embedInCard(world, id);
     await fireEvent.click(screen.getByTestId('synced-block-usages-toggle'));
     await vi.waitFor(() => {
       expect(screen.getAllByTestId('synced-block-usage-item')).toHaveLength(1);
@@ -447,9 +448,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
 
   it('keeps what is typed when its save failed and another place saves', async () => {
     const { store, wsId, id, api } = await shownInView();
-    const failed = vi
-      .spyOn(api, 'update')
-      .mockRejectedValueOnce(new BackendError(503, { detail: 'busy' }));
+    const failed = refuseSave(api, new BackendError(503, { detail: 'busy' }));
     await typeInSyncedBlock(' typed here');
     await calledOnce(failed);
     await api.update(wsId, id, { expectedVersion: 1, bodyJson: docWithText('from B') });
@@ -459,9 +458,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
 
   it('keeps a large save the server did not read, and stores it when saved again', async () => {
     const { workspace, store, id, api } = await shownInView();
-    const refused = vi
-      .spyOn(api, 'update')
-      .mockRejectedValueOnce(new BackendError(429, { reason: 'large_bodies_busy' }));
+    const refused = refuseSave(api, tooBusy());
     await typeInSyncedBlock(' typed here');
     await calledOnce(refused);
     await vi.waitFor(() => {
@@ -476,9 +473,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
 
   it('keeps a large save the server did not read only while it is shown', async () => {
     const { workspace, api } = await shownInView();
-    const refused = vi
-      .spyOn(api, 'update')
-      .mockRejectedValueOnce(new BackendError(429, { reason: 'large_bodies_busy' }));
+    const refused = refuseSave(api, tooBusy());
     await typeInSyncedBlock(' typed here');
     await vi.waitFor(() => {
       expect(workspace.keptSaves.count).toBe(1);
@@ -497,7 +492,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
       () =>
         new Promise((_, refused) => {
           refuse = () => {
-            refused(new BackendError(429, { reason: 'large_bodies_busy' }));
+            refused(tooBusy());
           };
         }),
     );
@@ -535,20 +530,26 @@ describe('Synced Blocks saves, cache and bodies', () => {
     expect(kept.bodyJson).toBeNull();
     expect(kept.title).toBe('Named');
 
-    const page = [...world.blocks.values()].find((block) => block.type === 'card');
-    if (!page) throw new Error('missing seeded card');
-    writeBody(world, page.id, embedding(id));
-    expect((await api.get(wsId, id)).usages.map((usage) => usage.blockId)).toEqual([page.id]);
-    writeBody(world, page.id, docWithText('moved on'));
+    const pageId = embedInCard(world, id);
+    expect((await api.get(wsId, id)).usages.map((usage) => usage.blockId)).toEqual([pageId]);
+    writeBody(world, pageId, docWithText('moved on'));
     expect((await api.get(wsId, id)).usages).toEqual([]);
   });
 });
 
 describe('1-click declarative /button action block', () => {
+  const showButton = (
+    workspace: Made['workspace'],
+    config: ActionButtonConfig,
+    nodeContext: ActionButtonNodeContext,
+  ) =>
+    render(ActionButtonBlock, {
+      props: { workspace, router: fakeRouter().router, config, nodeContext },
+    });
+
   it('runs insert_blocks + create_card sequentially with double-submit lock and status feedback', async () => {
     const { workspace, backend, board } = await openFirstBoard();
     const boardId = board.boardId;
-    const { router } = fakeRouter();
     const inserted: { placement: string; nodes: readonly DocNode[] }[] = [];
 
     let releaseCard!: () => void;
@@ -583,9 +584,7 @@ describe('1-click declarative /button action block', () => {
       removeNode: vi.fn(),
     };
 
-    render(ActionButtonBlock, {
-      props: { workspace, router, config, nodeContext },
-    });
+    showButton(workspace, config, nodeContext);
 
     const runBtn = screen.getByTestId('action-button-run');
     // Double-click rapidly while in flight — double-submit lock must permit only one run!
@@ -620,9 +619,7 @@ describe('1-click declarative /button action block', () => {
         { type: 'open_target', targetKind: 'url', href: 'https://example.com/report' },
       ],
     };
-    render(ActionButtonBlock, {
-      props: { workspace, router: fakeRouter().router, config, nodeContext: { editable: false } },
-    });
+    showButton(workspace, config, { editable: false });
     const said = screen.getByTestId('action-button-destinations');
     expect(said.textContent).toContain(`Makes a card in ${shown.title}`);
     expect(said.textContent).toContain('Makes a card in a place you cannot open');
@@ -636,14 +633,7 @@ describe('1-click declarative /button action block', () => {
       label: 'Go',
       actions: [{ type: 'create_card', boardId: board.boardId, title: 'Card' }],
     };
-    render(ActionButtonBlock, {
-      props: {
-        workspace,
-        router: fakeRouter().router,
-        config,
-        nodeContext: { editable: true, updateConfig: vi.fn(), removeNode: vi.fn() },
-      },
-    });
+    showButton(workspace, config, { editable: true, updateConfig: vi.fn(), removeNode: vi.fn() });
     const gear = screen.getByTestId('action-button-configure');
     await fireEvent.click(gear);
     expect(gear.getAttribute('aria-expanded')).toBe('true');
@@ -656,7 +646,6 @@ describe('1-click declarative /button action block', () => {
 
   it('surfaces ProblemDetails error cleanly and allows editing button config via popover', async () => {
     const { workspace, world } = await openFirstBoard();
-    const { router } = fakeRouter();
     const updateConfig = vi.fn<NonNullable<ActionButtonNodeContext['updateConfig']>>();
 
     const config: ActionButtonConfig = {
@@ -665,14 +654,7 @@ describe('1-click declarative /button action block', () => {
       actions: [{ type: 'create_card', boardId: world.newId(), title: 'Should fail' }],
     };
 
-    render(ActionButtonBlock, {
-      props: {
-        workspace,
-        router,
-        config,
-        nodeContext: { editable: true, updateConfig, removeNode: vi.fn() },
-      },
-    });
+    showButton(workspace, config, { editable: true, updateConfig, removeNode: vi.fn() });
 
     await fireEvent.click(screen.getByTestId('action-button-run'));
     await vi.waitFor(() => {

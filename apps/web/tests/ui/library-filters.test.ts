@@ -67,6 +67,13 @@ const notesOn = (itemKeys: string[], nextCursor: string | null = null) => ({
 type ListItems = LibraryApi['listItems'];
 type ListAnnotations = NonNullable<LibraryApi['listAnnotations']>;
 
+/** What the server answers a request for some of `papers`: at most `size`, from where it asks. */
+const pageOf = (
+  papers: LibraryItemView[],
+  { offset = 0, limit = 100 }: Parameters<ListItems>[1] = {},
+  size = Math.min(limit, 200),
+) => Promise.resolve({ items: papers.slice(offset, offset + size), total: papers.length });
+
 /** The library's screen over `papers`, which the server gives as it is asked: at most 200 at a time. */
 async function opened(papers: LibraryItemView[], role?: 'guest') {
   const made = setup();
@@ -74,11 +81,7 @@ async function opened(papers: LibraryItemView[], role?: 'guest') {
   if (!shared) throw new Error('no shared workspace');
   await made.workspace.load(shared.id);
   if (role && made.workspace.info) made.workspace.info = { ...made.workspace.info, role };
-  const listItems = vi.fn<ListItems>((_, query = {}) => {
-    const from = query.offset ?? 0;
-    const items = papers.slice(from, from + Math.min(query.limit ?? 100, 200));
-    return Promise.resolve({ items, total: papers.length });
-  });
+  const listItems = vi.fn<ListItems>((_, query) => pageOf(papers, query));
   const listAnnotations = vi.fn<ListAnnotations>();
   render(LibraryScreen, {
     workspace: made.workspace,
@@ -106,6 +109,12 @@ const exported = (text: string) =>
   waitFor(() => {
     expect(screen.getByTestId('library-export-notice')).toHaveTextContent(text);
   });
+
+/** Exports the papers listed, and waits until the notice of it says `text`. */
+async function exportListed(text: string) {
+  await fireEvent.click(screen.getByTestId('library-export-filtered'));
+  await exported(text);
+}
 
 /** Waits until the count of the papers shown says `text`. */
 const counted = (text: string | RegExp) =>
@@ -255,8 +264,7 @@ describe('the list of the library', () => {
       papers.unshift(...papers.splice(210, 1));
       return Promise.resolve({ items, total: 230 });
     });
-    await fireEvent.click(screen.getByTestId('library-export-filtered'));
-    await exported('Exported 230 papers');
+    await exportListed('Exported 230 papers');
     expect(await saved.text()).toContain('{kim210,');
     expect(listItems.mock.calls.map(([, query]) => query?.offset)).toEqual([
       undefined,
@@ -273,8 +281,7 @@ describe('the list of the library', () => {
     await opened(papers);
     papers.splice(50, 1);
     papers.unshift(paper(500), paper(501));
-    await fireEvent.click(screen.getByTestId('library-export-filtered'));
-    await exported('Exported 131 papers');
+    await exportListed('Exported 131 papers');
     expect(screen.getByTestId('library-shown-count')).toHaveTextContent('131 of 131 papers');
     const text = await saved.text();
     expect(text).toContain('{kim500,');
@@ -385,17 +392,12 @@ describe('the list of the library', () => {
           : query.scope === 'shared'
             ? allPapers.filter((item) => item.visibility === 'workspace')
             : allPapers;
-      const from = query.offset ?? 0;
-      return Promise.resolve({
-        items: subset.slice(from, from + Math.min(query.limit ?? 100, 200)),
-        total: subset.length,
-      });
+      return pageOf(subset, query);
     });
 
     await choose('library-filter-year', '2026');
     expect(titles()).toEqual(['Personal 2026']);
-    await fireEvent.click(screen.getByTestId('library-export-filtered'));
-    await exported('fvoci-library.bib');
+    await exportListed('fvoci-library.bib');
     expect((await saved.text()).match(/^@misc\{.*$/gm)).toEqual(['@misc{key-b,']);
     // Already in scope: 'all' with the whole list loaded — zero extra listItems calls.
     expect(listItems).toHaveBeenCalledTimes(1);
@@ -403,8 +405,7 @@ describe('the list of the library', () => {
     await fireEvent.click(screen.getByTestId('library-filter-all'));
     await fireEvent.click(screen.getByTestId('library-scope-mine'));
     await listed(['Personal 2026']);
-    await fireEvent.click(screen.getByTestId('library-export-filtered'));
-    await exported('fvoci-library.bib');
+    await exportListed('fvoci-library.bib');
     expect(listItems).toHaveBeenLastCalledWith(
       expect.any(String),
       { scope: 'all', limit: 200, offset: 0 },
@@ -457,8 +458,7 @@ describe('the export of a library not read to its end', () => {
       expect(screen.getByTestId('library-export-filtered')).toBeEnabled();
     });
     expect(saved.names).toEqual([]);
-    await fireEvent.click(screen.getByTestId('library-export-filtered'));
-    await exported('Exported 130 papers');
+    await exportListed('Exported 130 papers');
   });
 });
 
@@ -470,11 +470,10 @@ describe('the bound of fifty requests', () => {
     before?: (request: number) => void,
   ): ListItems => {
     let requests = 0;
-    return (_, query = {}) => {
+    return (_, query) => {
       requests += 1;
       before?.(requests);
-      const from = query.offset ?? 0;
-      return Promise.resolve({ items: papers.slice(from, from + size), total: papers.length });
+      return pageOf(papers, query, size);
     };
   };
 
@@ -502,8 +501,7 @@ describe('the bound of fifty requests', () => {
         if (request === 40) papers.unshift(...papers.splice(135, 1));
       }),
     );
-    await fireEvent.click(screen.getByTestId('library-export-filtered'));
-    await exported('Exported 140 papers');
+    await exportListed('Exported 140 papers');
     expect(listItems.mock.calls.length).toBeGreaterThan(50);
     expect((await saved.text()).match(/^@/gm)).toHaveLength(140);
   });
