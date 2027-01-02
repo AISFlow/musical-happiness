@@ -8,6 +8,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import MyWorkScreen from '$lib/features/my-work/MyWorkScreen.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { cardProperty, type Card } from '$lib/logic/wire.ts';
+import type { PlannedNext } from '$lib/features/today/day-plan.svelte.ts';
 import { READ_ONLY_PERMISSIONS, type Backend } from '$lib/state/backend.ts';
 
 import {
@@ -32,6 +33,7 @@ import {
   press,
   refused,
   ROW,
+  said,
   titles,
   world,
 } from './support.ts';
@@ -290,17 +292,18 @@ describe('the quick actions', () => {
 describe('a wait for the turn at the plan', () => {
   const told = () => screen.getByTestId('my-work-plan-wait').textContent.trim();
   /**
-   * The page with two cards to plan, each answered as the test lets it. Its timers wait for the
-   * test, but for one that changes the day: the page has its clock from before.
+   * The page with two cards to plan, each answered as the test lets it, with `answers` in turn.
+   * Its timers wait for the test, but for one that changes the day: the page has its clock from
+   * before.
    */
-  async function waited({ isTimed = true } = {}) {
+  async function waited({ isTimed = true, answers = [] as PlannedNext[] } = {}) {
     const made = await world();
     await made.addCard('Soon', '2026-12-27');
     const turns: ReturnType<typeof held>[] = [];
-    const onPlanToday = (): Promise<'refused'> => {
+    const onPlanToday = (): Promise<PlannedNext> => {
       const turn = held();
-      turns.push(turn);
-      return turn.asked.then(() => 'refused');
+      const answer = answers[turns.push(turn) - 1] ?? 'refused';
+      return turn.asked.then(() => answer);
     };
     const { workspace, workspaceId } = made;
     const props = { workspace, workspaceId, hrefOf: () => '#', onOpenCard, onPlanToday };
@@ -358,7 +361,8 @@ describe('a wait for the turn at the plan', () => {
   });
 
   it('is of the day it began on, and keeps nothing from the plan of the next', async () => {
-    const { turns } = await waited({ isTimed: false });
+    const at = NOON_IN_SEOUL + 48 * 3_600_000;
+    const { turns } = await waited({ isTimed: false, answers: ['no-room', 'no-room', { at }] });
     const plan = () => firstOf(screen.getAllByTestId('my-work-plan'));
     const isToldOf = () =>
       waitFor(() => {
@@ -379,6 +383,18 @@ describe('a wait for the turn at the plan', () => {
     // The one of the day before ends: the one of today goes on.
     turns[0]?.answer();
     await isToldOf();
+    expect(said()).toBe('');
+
+    // And where it ends after the one of today, what is said of today stays.
+    await shownAgain(at);
+    await fireEvent.click(plan());
+    turns[2]?.answer();
+    await settle();
+    const added = said();
+    expect(added).toContain('planned today');
+    turns[1]?.answer();
+    await settle();
+    expect(said()).toBe(added);
   });
 
   it('leaves no timer behind where the page is gone before it is told', async () => {

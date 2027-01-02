@@ -136,6 +136,8 @@
     said = '';
     try {
       const planned = await onPlanToday(id);
+      // Said of the day it was asked on: what came of it is no news of the next one's plan.
+      if (begun !== waits) return;
       if (planned === 'no-room') say(m.today_plan_no_room({ title }));
       else if (planned === 'refused') say(m.today_plan_not_saved());
       else {

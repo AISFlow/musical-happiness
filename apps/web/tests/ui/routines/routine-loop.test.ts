@@ -5,7 +5,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DayPlan } from '$lib/features/today/day-plan.svelte.ts';
+import { DayPlan, type PlannedNext } from '$lib/features/today/day-plan.svelte.ts';
 import { focusSession } from '$lib/features/today/focus-session.svelte.ts';
 import RoutinesScreen from '$lib/features/routines/RoutinesScreen.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
@@ -163,13 +163,14 @@ describe('planning a routine for today', () => {
 describe('a wait for the turn at the plan', () => {
   const told = () => screen.getByTestId('routine-plan-wait').textContent.trim();
   /** The screen whose routines are planned as the test says so; its timers wait for the test, or go on. */
-  async function waited({ isTimed = true } = {}) {
+  async function waited({ isTimed = true, answers = [] as PlannedNext[] } = {}) {
     const { workspace, workspaceId } = await world();
     const turns: (() => void)[] = [];
     const onPlanToday = () =>
-      new Promise<'refused'>((resolve) => {
+      new Promise<PlannedNext>((resolve) => {
+        const answer = answers[turns.length] ?? 'refused';
         turns.push(() => {
-          resolve('refused');
+          resolve(answer);
         });
       });
     const loop = { isPlannedToday: () => false, onPlanToday, onFocus: () => Promise.resolve(true) };
@@ -225,15 +226,19 @@ describe('a wait for the turn at the plan', () => {
   });
 
   it('is of the day it began on, and holds up nothing of the next', async () => {
-    const { turns } = await waited({ isTimed: false });
+    const at = NOON_IN_SEOUL + 2 * 86_400_000;
+    const { turns } = await waited({ isTimed: false, answers: ['no-room', 'no-room', { at }] });
+    const shownAgain = async (day: number) => {
+      vi.setSystemTime(NOON_IN_SEOUL + day * 86_400_000 + 1000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await settle();
+    };
     for (const [day, busy] of [
       [0, 'true'],
       [1, 'false'],
     ] as const) {
       await fireEvent.click(planOf(TITLE));
-      vi.setSystemTime(NOON_IN_SEOUL + day * 86_400_000 + 1000);
-      document.dispatchEvent(new Event('visibilitychange'));
-      await settle();
+      await shownAgain(day);
       expect(planOf(TITLE)).toHaveAttribute('aria-busy', busy);
     }
     await fireEvent.click(planOf(TITLE));
@@ -242,6 +247,18 @@ describe('a wait for the turn at the plan', () => {
     turns[0]?.();
     await settle();
     expect(planOf(TITLE)).toHaveAttribute('aria-busy', 'true');
+    expect(said()).toBe('');
+
+    // And where it ends after the one of today, what is said of today stays.
+    await shownAgain(2);
+    await fireEvent.click(planOf(TITLE));
+    turns[2]?.();
+    await settle();
+    const added = said();
+    expect(added).toContain('planned today');
+    turns[1]?.();
+    await settle();
+    expect(said()).toBe(added);
   });
 
   it('leaves no timer behind where the page is gone before it is told', async () => {
