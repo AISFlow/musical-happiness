@@ -6,6 +6,7 @@ use reqwest::{Method, StatusCode};
 use serde::Serialize;
 use tokio_tungstenite::MaybeTlsStream;
 
+use super::response::LED_TO;
 use super::{ApiResponse, Carrier, Client, SESSION_COOKIE, TEST_WORKSPACE_ID, WebSocket};
 
 impl Client {
@@ -97,10 +98,13 @@ impl Client {
     pub(crate) async fn send(request: reqwest::RequestBuilder) -> ApiResponse {
         let (client, request) = request.build_split();
         let request = request.expect("the request is well formed");
-        // Of the request, before a redirect the client follows leads elsewhere.
-        let (method, path) = (request.method().clone(), request.url().path().to_owned());
+        let (method, mut path) = (request.method().clone(), request.url().path().to_owned());
         let answered = client.execute(request).await;
         let response = answered.expect("the server answers");
+        let answered_at = response.url().path();
+        if answered_at != path {
+            path = format!("{path}{LED_TO}{answered_at}");
+        }
         let status = response.status();
         let headers = response.headers().clone();
         let body = response

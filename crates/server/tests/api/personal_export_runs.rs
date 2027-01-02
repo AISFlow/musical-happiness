@@ -31,64 +31,55 @@ use crate::common::{
 use crate::fake_oidc::FakeProvider;
 use crate::oidc::{org_of, server_for, set_provider};
 use crate::personal_export_kinds::{
-    EXPORT, archive, course_with_units, doc, held_in, id_of, journal_with, json_entry, made,
-    trip_with_a_day,
+    EXPORT, archive, course_with_units, doc, entries_of, held_in, id_of, journal_with, json_entry,
+    made, trip_with_a_day,
 };
 use crate::sso::{Passwords, admin_through_provider, require_sso};
 use crate::trash_valve_feedback::confirm_password;
 
 /// The download `client` asks for, in a task of its own while the test changes what it
-/// reads.
-fn downloading(client: &Client) -> JoinHandle<BTreeMap<String, String>> {
-    let client = client.clone();
-    tokio::spawn(async move { archive(&client).await })
-}
-
-/// The download `client` asks for while the test changes what it reads, as it answers.
+/// reads, as it answers.
 fn answered(client: &Client) -> JoinHandle<ApiResponse> {
     let client = client.clone();
     tokio::spawn(async move { client.get(EXPORT).await })
 }
 
-/// The download that `start` starts, held at the `at`th read of the blocks of `kind` of
-/// a container; and what lets it go on. A run that ends before it, or does not come to
-/// it in time, fails the test at once.
-async fn held_at<T>(
+/// The download of `client`, held at the `at`th read of the blocks of `kind` of a
+/// container; and what lets it go on. As with [`reaches`], a run that ends before it
+/// fails the test at once, and one that does not come to it, after 30 seconds.
+async fn held_at(
     ts: &TestServer,
+    client: &Client,
     container_id: &str,
     kind: BlockType,
     at: usize,
-    start: impl FnOnce() -> JoinHandle<T>,
-) -> (JoinHandle<T>, Arc<Notify>) {
+) -> (JoinHandle<ApiResponse>, Arc<Notify>) {
     let (waiting, go) = ts.app.pause_personal_export(container_id, kind, at);
-    let mut download = start();
-    let ended = tokio::time::timeout(Duration::from_secs(30), async {
-        tokio::select! {
-            () = waiting.notified() => None,
-            done = &mut download => Some(done.map(drop)),
-        }
-    });
-    match ended.await {
-        Ok(None) => (download, go),
-        Ok(Some(ended)) => panic!("the run ended before read {at} of {kind:?}: {ended:?}"),
-        Err(late) => panic!("the run comes to read {at} of {kind:?} in 30 seconds: {late}"),
-    }
+    let mut download = answered(client);
+    let read = format!("read {at} of {kind:?}");
+    reaches(&mut download, waiting.notified(), &read).await;
+    (download, go)
 }
 
-/// What `reached` is once the run of `download` comes to it, which it does before it
-/// ends: `what` says where that is.
+/// What `reached` is once the run of `download` comes to it: `what` says where that is.
+/// A run that ends before it fails the test at once, with what it answered, and one that
+/// does not come to it, after 30 seconds.
 async fn reaches<T>(
     download: &mut JoinHandle<ApiResponse>,
     reached: impl Future<Output = T>,
     what: &str,
 ) -> T {
-    tokio::select! {
-        here = reached => here,
-        done = download => {
-            let status = done.map(|answer| answer.status);
-            panic!("the run ended before {what}: {status:?}")
+    let ended = tokio::select! {
+        here = reached => return here,
+        done = download => done,
+        () = tokio::time::sleep(Duration::from_secs(30)) => {
+            panic!("the run has not come to {what} in 30 seconds")
         }
-    }
+    };
+    let answer = ended.unwrap_or_else(|error| panic!("the run ended before {what}: {error}"));
+    // The body of a download is its archive, which is no text.
+    let refusal = (!answer.status.is_success()).then(|| answer.text());
+    panic!("the run ended before {what}: {} {refusal:?}", answer.status);
 }
 
 /// The temporary files of the exports of `app` being written.
@@ -222,7 +213,7 @@ async fn a_container_that_goes_to_the_trash_is_read_no_further() {
     )
     .await;
 
-    let (download, go) = held_at(&ts, &shared, JournalEntry, 1, || downloading(&first)).await;
+    let (download, go) = held_at(&ts, &first, &shared, JournalEntry, 1).await;
     for journal in [&shared, &later] {
         trash(&first, journal).await;
     }
@@ -238,7 +229,7 @@ async fn a_container_that_goes_to_the_trash_is_read_no_further() {
         .await
         .check_no_content();
     go.notify_one();
-    let entries = download.await.expect("the download ends");
+    let entries = entries_of(&download.await.expect("the download ends"));
 
     let paths: Vec<&String> = entries.keys().collect();
     assert!(
@@ -304,10 +295,10 @@ async fn a_container_stopped_partway_is_listed_as_held_in_part() {
     let shared = journal_with(&first, TEST_WS, "Shared Log", &titles).await;
 
     // The first page looks at 16 entries: the second read is of the 17th.
-    let (download, go) = held_at(&ts, &shared, JournalEntry, 2, || downloading(&first)).await;
+    let (download, go) = held_at(&ts, &first, &shared, JournalEntry, 2).await;
     trash(&first, &shared).await;
     go.notify_one();
-    let entries = download.await.expect("the download ends");
+    let entries = entries_of(&download.await.expect("the download ends"));
 
     let held = held_in(&entries, "journals", "Shared Log");
     assert_eq!(held.len(), 16, "the first page's: {:?}", held.keys());
@@ -335,10 +326,10 @@ async fn a_container_is_asked_for_again_before_anything_of_it_is_written() {
     let board = json!({"title": "Later Board", "visibility": "open"});
     let board = id_of(&made(&first, &format!("{TEST_WS}/boards"), &board).await);
 
-    let (download, go) = held_at(&ts, &journal, JournalEntry, 1, || downloading(&first)).await;
+    let (download, go) = held_at(&ts, &first, &journal, JournalEntry, 1).await;
     trash(&first, &board).await;
     go.notify_one();
-    let entries = download.await.expect("the download ends");
+    let entries = entries_of(&download.await.expect("the download ends"));
 
     let paths: Vec<&String> = entries.keys().collect();
     assert!(
@@ -396,9 +387,9 @@ async fn bodies_heavier_together_than_a_page_are_read_over_more_pages() {
         .expect("the pages are stored");
 
     // The three bodies are not read in one page: a second is read.
-    let (download, go) = held_at(&ts, &wiki, Page, 2, || downloading(&client)).await;
+    let (download, go) = held_at(&ts, &client, &wiki, Page, 2).await;
     go.notify_one();
-    let entries = download.await.expect("the download ends");
+    let entries = entries_of(&download.await.expect("the download ends"));
     let held = held_in(&entries, "wikis", "Heavy Wiki");
     assert_eq!(held.len(), 3, "{:?}", held.keys());
     ts.teardown().await;
@@ -481,7 +472,7 @@ async fn a_run_whose_session_ended_is_not_counted_against_the_member() {
     for _ in 0..4 {
         archive(&first).await;
     }
-    let (download, go) = held_at(&ts, &journal, JournalEntry, 1, || answered(&first)).await;
+    let (download, go) = held_at(&ts, &first, &journal, JournalEntry, 1).await;
     first.post_empty("/logout").await.check_no_content();
     go.notify_one();
     let ended = download.await.expect("the download ends");
@@ -501,7 +492,7 @@ async fn a_session_that_ends_while_the_archive_is_written_stops_it() {
     let (ts, first, me, other) = two_members().await;
     let journal = journal_with(&first, TEST_WS, "Signed Log", &["Signed words"]).await;
 
-    let (download, go) = held_at(&ts, &journal, JournalEntry, 1, || answered(&first)).await;
+    let (download, go) = held_at(&ts, &first, &journal, JournalEntry, 1).await;
     first.post_empty("/logout").await.check_no_content();
     go.notify_one();
     let stopped = download.await.expect("the download ends");
@@ -533,7 +524,7 @@ async fn a_session_the_organization_no_longer_takes_stops_the_run() {
     let first = confirm_password(&ts, &ts.client).await;
     let journal = journal_with(&first, TEST_WS, "Walled Log", &["Walled words"]).await;
 
-    let (download, go) = held_at(&ts, &journal, JournalEntry, 1, || answered(&first)).await;
+    let (download, go) = held_at(&ts, &first, &journal, JournalEntry, 1).await;
     require_sso(&admin, &org_id, &fake, Passwords::Refused)
         .await
         .check_ok();
@@ -618,7 +609,7 @@ async fn pages_past_a_first_page_gone_while_its_typing_was_stored_are_in_the_arc
         .expect("taken");
 
     // The first page's read again, once what was typed in it is stored: its 16 go.
-    let (download, go) = held_at(&ts, &wiki, Page, 2, || downloading(&client)).await;
+    let (download, go) = held_at(&ts, &client, &wiki, Page, 2).await;
     for page in &made_pages[..16] {
         client
             .delete(&format!("{pages}/{page}"))
@@ -626,7 +617,7 @@ async fn pages_past_a_first_page_gone_while_its_typing_was_stored_are_in_the_arc
             .check_no_content();
     }
     go.notify_one();
-    let entries = download.await.expect("the download ends");
+    let entries = entries_of(&download.await.expect("the download ends"));
     let held = held_in(&entries, "wikis", "Gone Wiki");
     assert!(held.contains_key("Page 16.md"), "{:?}", held.keys());
     ts.teardown().await;
@@ -640,7 +631,7 @@ async fn a_unit_made_while_the_course_is_written_is_in_its_outline_and_its_markd
     let client = confirm_password(&ts, &ts.client).await;
     let course = course_with_units(&client).await;
 
-    let (download, go) = held_at(&ts, &course, Unit, 1, || downloading(&client)).await;
+    let (download, go) = held_at(&ts, &client, &course, Unit, 1).await;
     let late = made(
         &client,
         &format!("{TEST_WS}/courses/{course}/units"),
@@ -648,7 +639,7 @@ async fn a_unit_made_while_the_course_is_written_is_in_its_outline_and_its_markd
     )
     .await;
     go.notify_one();
-    let entries = download.await.expect("the download ends");
+    let entries = entries_of(&download.await.expect("the download ends"));
 
     let held = held_in(&entries, "courses", "Rust Course");
     let outline = json_ids(&held, "course.json", "outline", |node| {
@@ -675,11 +666,11 @@ async fn a_note_made_while_the_trip_is_written_is_in_its_json_and_its_markdown()
 
     // Before the notes are read: a read of them made before this one (as `getTrip`
     // makes) would leave the late note out of one of the two.
-    let (download, go) = held_at(&ts, &trip, Page, 1, || downloading(&client)).await;
+    let (download, go) = held_at(&ts, &client, &trip, Page, 1).await;
     let late = json!({"title": "Late note", "sectionKind": "day", "dayDate": "2026-12-21"});
     let late = made(&client, &format!("{TEST_WS}/trips/{trip}/notes"), &late).await;
     go.notify_one();
-    let entries = download.await.expect("the download ends");
+    let entries = entries_of(&download.await.expect("the download ends"));
 
     let held = held_in(&entries, "trips", "Seoul Walk");
     let lines = json_ids(&held, "trip.json", "notes", |_| true);

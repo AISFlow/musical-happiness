@@ -6,12 +6,17 @@ use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+/// Between the path that was asked for and the one that a redirect led to, in
+/// [`ApiResponse::path`]. No path of a URL has a blank in it.
+pub(super) const LED_TO: &str = " -> ";
+
 /// What the server answered.
 #[derive(Clone, Debug)]
 pub(crate) struct ApiResponse {
     /// The method the request was sent with.
     pub(crate) method: Method,
-    /// The path the request was sent to, the server's base path first.
+    /// The path the request was sent to, the server's base path first; and where the
+    /// client followed a redirect, [`LED_TO`] and the path that answered.
     pub(crate) path: String,
     pub(crate) status: StatusCode,
     pub(crate) headers: reqwest::header::HeaderMap,
@@ -23,6 +28,12 @@ impl ApiResponse {
     /// written out only where a check fails.
     fn asked(&self) -> impl Display {
         fmt::from_fn(|f| write!(f, "{} {}", self.method, self.path))
+    }
+
+    /// The path that answered: the one asked for, or the one a redirect led to.
+    fn answered_at(&self) -> &str {
+        let led = self.path.rsplit_once(LED_TO);
+        led.map_or(&self.path, |(_, answered_at)| answered_at)
     }
 
     /// The values of the `Set-Cookie` headers of the answer.
@@ -243,10 +254,11 @@ impl ApiResponse {
             || of_status.to_owned(),
             |r| r.as_str().expect("reason").replace('_', "-"),
         );
+        let answered_at = self.answered_at();
         let base_path = ["/api/v1", "/problems"]
             .iter()
-            .find_map(|marker| self.path.find(marker))
-            .map_or("", |at| &self.path[..at]);
+            .find_map(|marker| answered_at.find(marker))
+            .map_or("", |at| &answered_at[..at]);
         assert_eq!(
             body["type"],
             format!("{base_path}/problems/{name}"),

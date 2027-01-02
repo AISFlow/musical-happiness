@@ -6,9 +6,9 @@ use std::path::Path;
 use fvoci_model::BlockType;
 use serde_json::{Value, json};
 
-use super::{downloading, front_id, held_at, trip_with_a_day};
+use super::{front_id, held_at, trip_with_a_day};
 use crate::common::{Setup, TEST_WS};
-use crate::personal_export_kinds::{held_in, id_of, made};
+use crate::personal_export_kinds::{entries_of, held_in, id_of, made};
 use crate::trash_valve_feedback::confirm_password;
 
 /// An untitled day made while the download writes a trip is named by its place among
@@ -20,11 +20,11 @@ async fn a_day_made_while_the_trip_is_written_is_named_by_its_place() {
     let client = confirm_password(&ts, &ts.client).await;
     let (trip, _) = trip_with_a_day(&client).await;
 
-    let (download, go) = held_at(&ts, &trip, BlockType::Page, 1, || downloading(&client)).await;
+    let (download, go) = held_at(&ts, &client, &trip, BlockType::Page, 1).await;
     let late = json!({"title": "", "sectionKind": "day"});
     let late = made(&client, &format!("{TEST_WS}/trips/{trip}/notes"), &late).await;
     go.notify_one();
-    let entries = download.await.expect("the download ends");
+    let entries = entries_of(&download.await.expect("the download ends"));
 
     let held = held_in(&entries, "trips", "Seoul Walk");
     let named: Vec<&String> = held
@@ -77,13 +77,13 @@ async fn days_reordered_while_the_trip_is_written_keep_their_order_and_place() {
     let first = id_of(&made(&client, &notes, &json!({"title": "", "sectionKind": "day"})).await);
     let second = id_of(&made(&client, &notes, &json!({"title": "", "sectionKind": "day"})).await);
 
-    let (download, go) = held_at(&ts, &trip, BlockType::Page, 1, || downloading(&client)).await;
+    let (download, go) = held_at(&ts, &client, &trip, BlockType::Page, 1).await;
     client
         .patch(&format!("{notes}/{second}"), &json!({"after": ""}))
         .await
         .check_ok();
     go.notify_one();
-    let entries = download.await.expect("the download ends");
+    let entries = entries_of(&download.await.expect("the download ends"));
 
     let held = held_in(&entries, "trips", "Seoul Walk");
     let heading_of = |note_id: &str| {

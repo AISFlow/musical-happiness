@@ -13,7 +13,7 @@ use fvoci_model::{
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::diaries::{a_diary, text_of, write_body, written};
 use crate::guests::guest_of_the_workspace;
 use crate::own_space::own_workspace;
@@ -30,7 +30,12 @@ pub(crate) async fn archive(client: &Client) -> BTreeMap<String, String> {
 /// The archive `client` downloads from `path` (the download, or a part of it), entry by
 /// entry.
 pub(crate) async fn archive_at(client: &Client, path: &str) -> BTreeMap<String, String> {
-    let exported = client.get(path).await;
+    entries_of(&client.get(path).await)
+}
+
+/// The entries of the archive that `exported` answers with.
+#[track_caller]
+pub(crate) fn entries_of(exported: &ApiResponse) -> BTreeMap<String, String> {
     exported.check_ok();
     read_zip_entries(&exported.body)
 }
