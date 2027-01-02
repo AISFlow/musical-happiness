@@ -65,7 +65,7 @@ it('brings back nothing that another tab has just taken off, to the last of it',
   const here = new DayPlan(PLACE);
   add(here, 'paper', 540);
   new DayPlan(PLACE).change((blocks) => removeBlock(blocks, blockKey(block('paper', 540))));
-  expect(kept()).toEqual([]);
+  expect(localStorage.getItem(KEY)).toBeNull();
   add(here, 'email', 600);
   expect(kept()).toEqual(['email']);
 });
@@ -92,6 +92,17 @@ it.each([
   // What could not be read is not written over, and the screen says that the plan is not kept.
   expect(here.kept).toBe(false);
   vi.restoreAllMocks();
+  expect(kept()).toEqual(['paper']);
+});
+
+it('writes over no plan that could not be read as this one was opened', () => {
+  add(new DayPlan(PLACE), 'paper', 540);
+  const read = vi.spyOn(Storage.prototype, 'getItem');
+  read.mockImplementation(failing(new DOMException('blocked', 'SecurityError')));
+  const here = new DayPlan(PLACE);
+  add(here, 'email', 600);
+  expect([planned(here), here.kept]).toEqual([['email'], false]);
+  read.mockRestore();
   expect(kept()).toEqual(['paper']);
 });
 

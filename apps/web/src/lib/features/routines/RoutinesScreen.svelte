@@ -15,11 +15,12 @@
   import './routine-hues.css';
 
   import { onDestroy, untrack } from 'svelte';
-  import { SvelteSet } from 'svelte/reactivity';
+  import { SvelteMap } from 'svelte/reactivity';
 
   import FileDownIcon from '@lucide/svelte/icons/file-down';
   import PlusIcon from '@lucide/svelte/icons/plus';
 
+  import DelayedPoliteNotice from '$lib/components/wait-notice/DelayedPoliteNotice.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { displayTime } from '$lib/logic/format.ts';
@@ -52,8 +53,6 @@
   const THREE_COLUMNS_AT = 1220;
   /** How long what came of a press is said, in milliseconds. */
   const SAID_MS = 8000;
-  /** How long a turn at the plan is waited for before the reader is told so, in milliseconds. */
-  const WAIT_TOLD_MS = 300;
 
   // The screen is made anew for another workspace or reader (`RoutinesPage` keys it).
   // svelte-ignore state_referenced_locally
@@ -116,31 +115,29 @@
     }, SAID_MS);
   }
 
-  /** The routines that wait for their turn at the plan: another tab may be at it, for seconds even. */
-  const planningIds = new SvelteSet<string>();
-  const waiting = $derived(planningIds.size > 0);
-  let isWaitTold = $state(false);
-  $effect(() => {
-    if (!waiting) return;
-    const timer = setTimeout(() => {
-      isWaitTold = true;
-    }, WAIT_TOLD_MS);
-    return () => {
-      clearTimeout(timer);
-      isWaitTold = false;
-    };
-  });
+  /**
+   * When each routine that waits for its turn at the plan was pressed, the oldest first: another
+   * tab may be at it, for seconds even. Each day has its own, as it has its own plan: a wait for
+   * the day before is none of today's.
+   */
+  const waitsOf = (_day: string) => new SvelteMap<string, number>();
+  // By itself: `date` is read anew each time the page is shown again, on the same day too.
+  const planDay = $derived(deviceToday.date);
+  const waits = $derived(waitsOf(planDay));
 
   async function planToday(
     { id, title }: RoutineView,
     { onPlanToday }: RoutineLoop,
   ): Promise<void> {
-    if (planningIds.has(id)) return;
-    planningIds.add(id);
+    const begun = waits; // the day's own, for this one to end there past midnight too
+    if (begun.has(id)) return;
+    begun.set(id, performance.now());
     // Taken away first: the same words said again are heard again.
     said = '';
     try {
       const planned = await onPlanToday(id);
+      // Said of the day it was asked on: what came of it is no news of the next one's plan.
+      if (begun !== waits) return;
       if (planned === 'no-room') say(m.today_plan_no_room({ title }));
       else if (planned === 'refused') say(m.today_plan_not_saved());
       else {
@@ -149,7 +146,7 @@
         say(m.my_work_plan_added({ title, time }));
       }
     } finally {
-      planningIds.delete(id);
+      begun.delete(id);
     }
   }
 
@@ -167,16 +164,11 @@
 </script>
 
 <div class="screen routine-hues" data-testid="routines-page">
-  <!-- There before it says anything, for it to be read out; to the eye the button pressed shows the wait. -->
-  <p
-    class="sr-only"
-    role="status"
-    aria-live="polite"
-    aria-atomic="true"
-    data-testid="routine-plan-wait"
-  >
-    {isWaitTold ? m.today_plan_updating() : ''}
-  </p>
+  <DelayedPoliteNotice
+    since={waits.values().next().value}
+    message={m.today_plan_updating()}
+    testId="routine-plan-wait"
+  />
   <div class="inner" bind:clientWidth={width}>
     <header class="head">
       <div>
@@ -259,7 +251,7 @@
                   timeZone={workspace.regional.timeZone}
                   loop={loop && {
                     planned: loop.isPlannedToday(routine.id),
-                    planning: planningIds.has(routine.id),
+                    planning: waits.has(routine.id),
                     onPlan: () => void planToday(routine, loop),
                     onFocus: () => void focusOn(routine, loop),
                   }}

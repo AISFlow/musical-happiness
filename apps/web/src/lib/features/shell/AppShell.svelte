@@ -324,8 +324,10 @@
       {containerHref}
       favoritePlaces={favoritePlaces && {
         href: favoritePlaces.href,
-        open: (favorite: Favorite) =>
-          void (favoritePlaces.open(favorite), (sidebar.drawerOpen = false)),
+        open: (favorite: Favorite) => {
+          favoritePlaces.open(favorite);
+          drawer.close();
+        },
       }}
       beside={layout.list === 'beside'}
       onOpenContainer={openContainer}

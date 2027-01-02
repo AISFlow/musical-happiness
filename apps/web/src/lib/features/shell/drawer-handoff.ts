@@ -48,7 +48,8 @@ export class DrawerHandoff {
 }
 
 /** Whether something other than the card's dialog is open over the page: what the drawer's
- * handoff (`AppShell`) waits for, and the shortcuts' dialog does not open over. */
+ * handoff (`SidebarDrawer`, `sidebar-drawer.svelte.ts`) waits for, and the shortcuts' dialog
+ * does not open over. */
 export function otherOverlayOpen(): boolean {
   const other =
     '[aria-modal="true"]:not([data-card-dialog], [data-state="closed"]), [role="alertdialog"]:not([data-state="closed"])';

@@ -77,6 +77,7 @@
     },
   );
 
+  /** The list of the tab shown. */
   let list = $state<HTMLElement>();
   let closer = $state<HTMLElement | null>(null);
 
@@ -88,10 +89,36 @@
     confirmPurgeId = $state<string | undefined>(undefined);
     confirmEmpty = $state(false);
     emptiedNotice = $state(false);
+    /** What had the focus last, and what the reader took it to last. */
+    #focused: EventTarget | null = null;
+    #taken: EventTarget | null = null;
 
     constructor(trash: Trash | undefined, files: DavTrash | undefined) {
       this.trash = trash;
       this.files = files;
+    }
+
+    /** The trash of the tab shown. */
+    get shown(): Trash | DavTrash | undefined {
+      return this.tab === 'files' ? this.files : this.trash;
+    }
+
+    /**
+     * Notes a move of the focus. One lost with a row that leaves, this or another, the dialog
+     * puts on its first button at once: no wish of the reader, and the only move that comes
+     * when what had the focus is no longer in the page.
+     */
+    moved(target: EventTarget | null): void {
+      const isLost = this.#focused instanceof Element && !this.#focused.isConnected;
+      if (!isLost) this.#taken = target;
+      this.#focused = target;
+    }
+
+    /** Whether the focus is on a control, and there by the reader. */
+    isWhereTaken(): boolean {
+      const focused = document.activeElement;
+      const control = 'button, a[href], input, [tabindex]:not([tabindex="-1"])';
+      return focused !== null && focused === this.#taken && focused.matches(control);
     }
 
     select(tab: 'items' | 'files'): void {
@@ -113,17 +140,25 @@
   // showed stays, however it was closed: Escape, "Close", back, or by its page.
   const opening = $derived(new Opening(trash, davTrash));
 
-  /** Brings one back; the focus, lost with its button, goes to the row in its place. */
-  async function restore(of: Trash, id: string): Promise<void> {
-    const at = of.items.findIndex((item) => item.id === id);
-    if (!(await of.restore(id))) return;
+  /**
+   * Brings one back; the focus, lost with its button, goes to the row in its place: to its
+   * own again where it could not be brought back. It stays where the reader took it meanwhile,
+   * and is left alone once the dialog is closed or shows its other tab.
+   */
+  async function restore(of: Trash | DavTrash, id: string): Promise<void> {
+    const mine = opening;
+    const ids = of.items.map((item) => item.id);
+    const above = ids.slice(0, ids.indexOf(id));
+    await of.restore(id);
     await tick();
-    // Unless the reader has gone on to another control meanwhile.
-    const focused = document.activeElement;
-    const control = 'button, a[href], input, [tabindex]:not([tabindex="-1"])';
-    if (focused?.isConnected && focused.matches(control)) return;
-    const buttons = list?.querySelectorAll<HTMLElement>('[data-restore]') ?? [];
-    (buttons[Math.min(at, buttons.length - 1)] ?? closer)?.focus();
+    if (!open || opening !== mine || mine.shown !== of || mine.isWhereTaken()) return;
+    // The rows, for one that asks about its deletion has no such button, and another may be off.
+    const rows = [...(list?.children ?? [])];
+    const at = above.filter((one) => of.items.some((item) => item.id === one)).length;
+    const next = [...rows.slice(at), ...rows.slice(0, at).reverse()]
+      .map((row) => row.querySelector<HTMLElement>('[data-restore]:not(:disabled)'))
+      .find((button) => button !== null);
+    (next ?? closer)?.focus();
   }
 
   const hasAnyItems = $derived(
@@ -135,6 +170,9 @@
 <Dialog.Root bind:open>
   <Dialog.Content
     data-testid={testId}
+    onfocusin={({ target }: FocusEvent) => {
+      opening.moved(target);
+    }}
     class="flex max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard))] flex-col gap-3"
   >
     <Dialog.Header>
@@ -187,7 +225,13 @@
     {/if}
 
     {#if opening.tab === 'files' && davTrash}
-      <TrashFiles trash={davTrash} {workspace} bind:confirming={opening.confirmPurgeId} />
+      <TrashFiles
+        trash={davTrash}
+        {workspace}
+        bind:confirming={opening.confirmPurgeId}
+        bind:list
+        onRestore={(id: string) => void restore(davTrash, id)}
+      />
     {:else if trash}
       <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {#if trash.items.length > 0}

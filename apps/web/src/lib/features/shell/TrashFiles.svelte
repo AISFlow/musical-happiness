@@ -16,9 +16,18 @@
     trash: DavTrash;
     workspace: Workspace;
     confirming: string | undefined;
+    /** The list, for the dialog to find the row the focus goes to (`onRestore`). */
+    list: HTMLElement | undefined;
+    onRestore: (id: string) => void;
   }
 
-  let { trash, workspace, confirming = $bindable() }: Props = $props();
+  let {
+    trash,
+    workspace,
+    confirming = $bindable(),
+    list = $bindable(),
+    onRestore,
+  }: Props = $props();
 </script>
 
 <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -30,7 +39,7 @@
     </p>
   {/if}
   {#if trash.items.length > 0}
-    <ul class="grid gap-1" data-testid="trash-dav-items">
+    <ul class="grid gap-1" data-testid="trash-dav-items" bind:this={list}>
       {#each trash.items as item (item.id)}
         <li
           class="flex min-h-8 items-center gap-2 roomy:min-h-touch"
@@ -51,7 +60,9 @@
             name={item.name}
             canPurge
             bind:confirming
-            onRestore={() => void trash.restore(item.id)}
+            onRestore={() => {
+              onRestore(item.id);
+            }}
           />
         </li>
       {/each}
