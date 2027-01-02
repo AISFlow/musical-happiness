@@ -194,11 +194,11 @@
     return undefined;
   });
 
-  /** The page the reader asked to delete, while it is asked whether to. */
   const citationPreviews = new LazyChunk(() => import('./CitationPreviews.svelte'));
   $effect(() => {
     if (workspace.backend.library) citationPreviews.load();
   });
+  /** The page the reader asked to delete, while it is asked whether to. */
   let deleting = $state.raw<WikiPage | undefined>(undefined);
   let deleteOpen = $state(false);
   let settingsOpen = $state(false);
