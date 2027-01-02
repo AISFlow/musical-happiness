@@ -32,9 +32,9 @@ allowedDeprecatedVersions:
   eslint: '9.39.5'
   openapi-typescript: '7.13.0'
 
-# js-yaml 4.3.3 is the first 4.x without GHSA-2xrw-5p2q-h55j. Two development tools take
-# an earlier one: @eslint/eslintrc (ESLint 9) names ^4.3.2, and @redocly/openapi-core
-# 1.34.24 (openapi-typescript) pins 4.3.2, which comes back if this goes too soon. Remove
+# js-yaml 4.3.3 is the first 4.x without GHSA-2xrw-5p2q-h55j. Two development tools allow
+# 4.3.2: @eslint/eslintrc (ESLint 9) names ^4.3.2, and @redocly/openapi-core 1.34.24
+# (openapi-typescript) pins 4.3.2 itself, which comes back if this goes too soon. Remove
 # this once @redocly/openapi-core is 1.34.25 or later, or openapi-typescript is replaced,
 # and ESLint resolves to 4.3.3 or later without it.
 #
