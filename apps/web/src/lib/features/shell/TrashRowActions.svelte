@@ -42,28 +42,35 @@
 </script>
 
 {#if confirming === id && canPurge}
-  <Button
-    variant="destructive"
-    size="sm"
-    class="roomy:min-h-touch"
-    data-confirm-purge
-    disabled={trash.purging.includes(id)}
-    onclick={() => {
-      confirming = undefined;
-      void trash.purge(id);
-    }}
+  <!-- Named, for what "Cancel" cancels to be said with it as it gets the focus. -->
+  <div
+    class="flex items-center gap-2"
+    role="group"
+    aria-label={m.shell_trash_purge_named({ title: name })}
   >
-    {m.shell_trash_purge_confirm()}
-  </Button>
-  <Button
-    bind:ref={cancel}
-    variant="ghost"
-    size="sm"
-    class="roomy:min-h-touch"
-    onclick={() => void takeBack()}
-  >
-    {m.shared_cancel()}
-  </Button>
+    <Button
+      variant="destructive"
+      size="sm"
+      class="roomy:min-h-touch"
+      data-confirm-purge
+      disabled={trash.purging.includes(id)}
+      onclick={() => {
+        confirming = undefined;
+        void trash.purge(id);
+      }}
+    >
+      {m.shell_trash_purge_confirm()}
+    </Button>
+    <Button
+      bind:ref={cancel}
+      variant="ghost"
+      size="sm"
+      class="roomy:min-h-touch"
+      onclick={() => void takeBack()}
+    >
+      {m.shared_cancel()}
+    </Button>
+  </div>
 {:else}
   <Button
     variant="outline"
