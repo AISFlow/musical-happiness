@@ -182,7 +182,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  js-yaml: 4.3.3
+  js-yaml@<4.3.3: 4.3.3
   katex: 0.19.1
   openapi-typescript>typescript:peer: ^5 || ^6
 
