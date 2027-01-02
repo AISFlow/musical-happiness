@@ -5,7 +5,8 @@
   together and names what they start (`RegisterUse.svelte`); the server's
   first account names one.
 
-  The two forms share the page: a link turns one into the other. An account
+  The two forms share the page (`account-form.svelte.ts` holds what is typed and
+  sends it): a link turns one into the other. An account
   signs in at its email address; making one asks no handle, which the server
   makes of the address. Making an account does not sign in on the server, so
   the page signs in right after with what was typed; if that fails, the page is
@@ -40,23 +41,21 @@
   this device (`PasskeySignIn.svelte`).
 -->
 <script lang="ts">
-  import { tick } from 'svelte';
-
   import PasswordInput from '$lib/components/password/PasswordInput.svelte';
   import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import type { Registered } from '$lib/state/account-types.ts';
-  import { isBackendError, type LoginOptions, type Registration } from '$lib/state/backend.ts';
+  import type { LoginOptions, Registration } from '$lib/state/backend.ts';
   import type { JoinWaitlistRequest } from '$lib/state/compliance-types.ts';
   import type { WaitingAccount } from '$lib/state/email-verification.ts';
   import type { PolicyReading } from '$lib/logic/legal-links.ts';
-  import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
   import { withRecoveryEmail } from '$lib/logic/recovery-links.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
 
+  import { AccountForm } from './account-form.svelte.ts';
   import { oidcProblemOf } from './oidc-problems.ts';
   import AccountFields from './AccountFields.svelte';
   import CheckMailPage from './CheckMailPage.svelte';
@@ -68,13 +67,6 @@
   import SignInProvider from './SignInProvider.svelte';
   import TermsConsent from './TermsConsent.svelte';
   import { TermsAgreement, type ConsentPolicy } from './terms-agreement.svelte.ts';
-  import {
-    accountFieldsUnder,
-    formProblemsOf,
-    problemOf,
-    type AccountField,
-    type FieldProblems,
-  } from './problems.ts';
 
   interface Props {
     /** Signs in at the email address. */
@@ -160,149 +152,17 @@
   /** What a registration agrees to, where the server has terms. */
   const terms = new TermsAgreement((reading?: PolicyReading) => legalOf?.(reading));
 
-  let mode = $state<'signIn' | 'register'>('signIn');
+  const form = new AccountForm(
+    terms,
+    () => ({ onSignIn, onRegister, onOidcStart, options }),
+    oidcError ? oidcProblemOf(oidcError) : undefined,
+  );
+  const { mode, working, fieldProblems } = $derived(form);
   nameWindow(() => [mode === 'signIn' ? m.account_sign_in_title() : m.account_register_title()]);
-  let login = $state('');
-  let organizationName = $state('');
-  /** The new account starts an organization, named `organizationName`; on its own otherwise. */
-  let together = $state(false);
-  let displayName = $state('');
-  let email = $state('');
-  let password = $state('');
-  let accountFields = $state.raw<PasswordConfirmHandle | null>(null);
-  let working = $state(false);
-  let problem = $state<string | undefined>(oidcError ? oidcProblemOf(oidcError) : undefined);
-
-  /** The address a registration's link went to, while the page waits for it. */
-  let waitingFor = $state<string | undefined>(undefined);
-  /** The address a sign-in was refused at, as not confirmed yet. */
-  let unconfirmed = $state<string | undefined>(undefined);
-
-  /** What is wrong with each field, where the server said so of the field. */
-  let fieldProblems = $state.raw<FieldProblems>({});
-
-  /**
-   * The field of each form that a member of its request is typed into, by the
-   * member's JSON Pointer.
-   */
-  const FIELDS: Record<'signIn' | 'register', Record<string, AccountField>> = {
-    signIn: { '/email': 'login', '/password': 'password' },
-    register: { ...accountFieldsUnder(''), '/organizationName': 'organizationName' },
-  };
-
-  /** Starts a sign-in through the organization's provider; says why it did not. */
-  async function startOidc(orgId: string): Promise<void> {
-    if (working || !onOidcStart) return;
-    working = true;
-    problem = undefined;
-    try {
-      // Started, the browser is leaving for the provider: the page stays busy,
-      // so that a second press starts no second sign-in in place of this one.
-      await onOidcStart(orgId);
-    } catch (error) {
-      problem =
-        isBackendError(error) && error.reason === 'oidc_unavailable'
-          ? m.account_oidc_failed()
-          : problemOf(error);
-      working = false;
-    }
-  }
 
   /** Back from the provider by the browser's back button, the page as it was left: no longer busy. */
   function onpageshow(event: PageTransitionEvent): void {
-    if (event.persisted) working = false;
-  }
-
-  async function submit(event: SubmitEvent): Promise<void> {
-    event.preventDefault();
-    if (working) return;
-    working = true;
-    terms.problem = undefined;
-    problem = undefined;
-    unconfirmed = undefined;
-    fieldProblems = {};
-    try {
-      if (mode === 'register') {
-        const required = (await options)?.organizationRequired === true;
-        const named = together || required;
-        const started = organizationName.trim();
-        // Blank, the server makes an account on its own: refused here when one chose to start
-        // an organization. The server's first account it refuses itself, with all else wrong.
-        if (together && !required && started === '') {
-          fieldProblems = { organizationName: m.account_field_required() };
-          await tick();
-          document.getElementById('account-organizationName')?.focus();
-          return;
-        }
-        if (accountFields && !(await accountFields.checkConfirm())) return;
-        if (!(await terms.check())) return;
-        if (accountFields && !(await accountFields.checkConfirm())) return;
-        const registered = await onRegister({
-          ...(named ? { organizationName: started } : {}),
-          // Trimmed by the server, as it counts white space.
-          displayName,
-          email: email.trim(),
-          password,
-          ...terms.consent,
-        });
-        if (registered === 'waiting') {
-          password = '';
-          accountFields?.resetConfirm();
-          waitingFor = email.trim();
-          return;
-        }
-        // The account is there now. Should signing in fail, the form to try
-        // again is the one to sign in with, the address filled in.
-        login = email.trim();
-        mode = 'signIn';
-        await onSignIn(login, password);
-      } else {
-        await onSignIn(login.trim(), password);
-      }
-    } catch (error) {
-      if (mode === 'signIn' && isBackendError(error) && error.reason === 'email_unverified') {
-        unconfirmed = login.trim();
-      }
-      // `mode` is the form the refused request was sent from: the link that
-      // turns one form into the other is off while a request is under way.
-      const said = formProblemsOf(error, FIELDS[mode]);
-      fieldProblems = said.fields;
-      problem = await terms.applyProblem(said.fields.consent, said.problem);
-      // The first field that is wrong is where to go on.
-      if (said.first !== undefined) {
-        await tick();
-        document.getElementById(`account-${said.first}`)?.focus();
-      }
-    } finally {
-      working = false;
-    }
-  }
-
-  function switchTo(next: 'signIn' | 'register'): void {
-    accountFields?.resetConfirm();
-    mode = next;
-    terms.problem = undefined;
-    problem = undefined;
-    unconfirmed = undefined;
-    fieldProblems = {};
-  }
-
-  /** The form turned into the other: the focus goes to its first field to type in. */
-  async function turnTo(next: 'signIn' | 'register'): Promise<void> {
-    switchTo(next);
-    await tick();
-    const first =
-      next === 'signIn'
-        ? document.getElementById('account-login')
-        : (document.getElementById('account-organizationName') ??
-          document.getElementById('account-email'));
-    first?.focus();
-  }
-
-  /** Back from waiting to the form, to register with another address: its first field. */
-  async function signUpAgain(): Promise<void> {
-    waitingFor = undefined;
-    await turnTo('register');
+    if (event.persisted) form.working = false;
   }
 </script>
 
@@ -321,12 +181,12 @@
   {/if}
 {/snippet}
 
-{#if waitingFor !== undefined}
-  {@const address = waitingFor}
+{#if form.waitingFor !== undefined}
+  {@const address = form.waitingFor}
   <CheckMailPage
     email={address}
     onResend={() => onResend?.({ email: address }) ?? Promise.resolve()}
-    onSignUpAgain={() => void signUpAgain()}
+    onSignUpAgain={() => void form.signUpAgain()}
   />
 {:else if heldFor !== undefined && onCarryOver && onStartAnew}
   {@const orgId = heldFor}
@@ -343,7 +203,7 @@
     <div class="grid w-full max-w-sm gap-4">
       <form
         class="grid gap-4"
-        onsubmit={(event) => void submit(event)}
+        onsubmit={(event) => void form.submit(event)}
         data-testid={mode === 'signIn' ? 'sign-in-form' : 'register-form'}
       >
         <div class="text-center">
@@ -357,7 +217,7 @@
           <SignInProvider
             {options}
             disabled={working}
-            onStart={onOidcStart && ((orgId: string) => void startOidc(orgId))}
+            onStart={onOidcStart && ((orgId: string) => void form.startOidc(orgId))}
             onRetry={() => (options = readOptions())}
           />
         {/if}
@@ -369,7 +229,7 @@
               id="account-login"
               type="email"
               name="email"
-              bind:value={login}
+              bind:value={form.login}
               autocomplete="email"
               autocapitalize="none"
               autocorrect="off"
@@ -386,7 +246,7 @@
             <PasswordInput
               id="account-password"
               name="password"
-              bind:value={password}
+              bind:value={form.password}
               autocomplete="current-password"
               required
               ariaInvalid={fieldProblems.password ? 'true' : undefined}
@@ -397,17 +257,17 @@
         {:else}
           {#await options then read}
             <RegisterUse
-              bind:together
-              bind:name={organizationName}
+              bind:together={form.together}
+              bind:name={form.organizationName}
               required={read?.organizationRequired === true}
               problem={fieldProblems.organizationName}
             />
           {/await}
           <AccountFields
-            bind:this={accountFields}
-            bind:displayName
-            bind:email
-            bind:password
+            bind:this={form.accountFields}
+            bind:displayName={form.displayName}
+            bind:email={form.email}
+            bind:password={form.password}
             problems={fieldProblems}
           />
           {#await options then read}
@@ -420,8 +280,8 @@
           <TermsConsent {terms} />
         {/if}
 
-        {#if problem}
-          <p class="text-sm text-destructive" role="alert">{problem}</p>
+        {#if form.problem}
+          <p class="text-sm text-destructive" role="alert">{form.problem}</p>
         {:else if leavingDays !== undefined && mode === 'signIn'}
           <p
             class="text-sm text-muted-foreground"
@@ -431,8 +291,8 @@
             {m.account_delete_asked({ days: leavingDays })}
           </p>
         {/if}
-        {#if unconfirmed !== undefined && onResend}
-          {@const named = unconfirmed}
+        {#if form.unconfirmed !== undefined && onResend}
+          {@const named = form.unconfirmed}
           <ResendLink onResend={() => onResend({ email: named })} />
         {/if}
 
@@ -451,7 +311,7 @@
           {#await options then read}
             {#if read?.mailEnabled}
               <a
-                href={withRecoveryEmail(forgotHref, login)}
+                href={withRecoveryEmail(forgotHref, form.login)}
                 class="text-center text-sm underline underline-offset-4"
                 data-testid="forgot-password"
               >
@@ -468,7 +328,7 @@
               variant="link"
               class="roomy:min-h-touch"
               disabled={working}
-              onclick={() => void turnTo(mode === 'signIn' ? 'register' : 'signIn')}
+              onclick={() => void form.turnTo(mode === 'signIn' ? 'register' : 'signIn')}
             >
               {mode === 'signIn' ? m.account_to_register() : m.account_to_sign_in()}
             </Button>

@@ -287,6 +287,7 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/features/ai/workspace-qa-session.svelte.ts',
   'src/lib/features/ai/citation-markdown.ts',
   'src/lib/features/ai/BoardAiAutofillDialog.svelte',
+  'src/lib/features/ai/autofill-report.ts',
   'src/lib/features/ai/SaveBriefing.svelte',
   'src/lib/features/ai/briefing-page.ts',
   'src/lib/features/ai/DraftsDialog.svelte',

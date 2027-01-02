@@ -1,33 +1,21 @@
 <!--
-  The sidebar: workspace switcher, the button of the search, categories with
-  their containers, and footer navigation/actions (`SidebarDialogs.svelte`
-  holds the dialogs). The search is the workspace's one (`onOpenSearch`):
-  beside the board a bar that names its keys, in a drawer a button at its
-  head, beside the one that closes it. As a drawer (a phone), its head also
-  names the space the reader is in: the top bar there keeps its room for the
-  title, and names no shared space. A phone's height is the list's: Today and
-  the graph stand side by side, and the tools of the workspace
-  (`SidebarTools`) end the list that scrolls, with only "Add", the workspaces
-  and the account pinned at the foot.
+  The sidebar: its head with the button of the search (`SidebarHead.svelte`),
+  categories with their containers, workspace switcher, and footer
+  navigation/actions (`SidebarDialogs.svelte` holds the dialogs). A phone's
+  height is the list's: Today and the graph stand side by side, and the tools
+  of the workspace (`SidebarTools`) end the list that scrolls, with only "Add",
+  the workspaces and the account pinned at the foot.
 
   The pointer coming over a board, a wiki, a course, a trip, a diary, Today or
   the graph, or the focus coming to it, fetches its page ahead (`onWarm`).
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import LockIcon from '@lucide/svelte/icons/lock';
-  import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
   import PlusIcon from '@lucide/svelte/icons/plus';
-  import SearchIcon from '@lucide/svelte/icons/search';
-  import XIcon from '@lucide/svelte/icons/x';
 
   import { loadModule } from '$lib/chunk-reload.svelte.ts';
-  import Avatar from '$lib/components/avatar/Avatar.svelte';
-  import BrandMark from '$lib/components/brand/BrandMark.svelte';
-  import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { shortcutKeys, shortcutLabel } from '$lib/keys.ts';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
   import type { Container } from '$lib/logic/wire.ts';
   import { isOwnSpace, type Category } from '$lib/state/backend.ts';
@@ -47,8 +35,10 @@
   import { openContainerOf } from './open-container.ts';
   import type { SidebarAsked } from './sidebar-actions.ts';
   import { PeopleOpener, peopleOpener } from './people-opener.svelte.ts';
+  import SidebarAccount from './SidebarAccount.svelte';
   import SidebarDialogs from './SidebarDialogs.svelte';
   import type { FavoritePlaces } from './favorite-places.ts';
+  import SidebarHead from './SidebarHead.svelte';
   import SidebarList from './SidebarList.svelte';
   import SidebarPages, { type NavPage } from './SidebarPages.svelte';
   import SidebarTools from './SidebarTools.svelte';
@@ -158,10 +148,6 @@
       : workspaceFavorites(workspace).list.find((one) => one.targetId === favorite)?.containerKind;
     if (kind) onWarm(kind);
   }
-
-  const myName = $derived(
-    (workspace.me && workspace.userName(workspace.me.id)) ?? m['centerPanel.unknown-user'](),
-  );
 
   /** What the store of the container on the page says the reader may do with it. */
   const opened = $derived(openContainerOf(workspace, containerId));
@@ -274,68 +260,14 @@
   }
 </script>
 
-<div class="flex shrink-0 items-center gap-1 px-2 pt-2 pb-1">
-  <div
-    data-testid="sidebar-brand"
-    translate="no"
-    class="flex min-w-0 flex-1 items-center gap-2 px-2 select-none"
-  >
-    <BrandMark class="size-6" />
-    <span class="min-w-0 truncate text-lg font-semibold tracking-tight">FVOCI</span>
-  </div>
-  {#if onOpenSearch && !beside}
-    <IconButton
-      label={m.search_open()}
-      data-testid="sidebar-open-search"
-      aria-haspopup="dialog"
-      aria-keyshortcuts={shortcutKeys('K')}
-      onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => {
-        onOpenSearch(event.currentTarget);
-      }}
-      onpointerenter={onWarmSearch}
-      onfocusin={onWarmSearch}
-    >
-      <SearchIcon />
-    </IconButton>
-  {/if}
-  <IconButton
-    label={beside ? m.shell_collapse_sidebar() : m.shell_close_sidebar()}
-    data-testid="close-sidebar"
-    onclick={onClose}
-  >
-    {#if beside}<PanelLeftCloseIcon />{:else}<XIcon />{/if}
-  </IconButton>
-</div>
-{#if !beside && shown}
-  <p
-    class="flex min-w-0 shrink-0 items-center gap-1.5 px-4 pb-1 text-sm text-muted-foreground"
-    data-testid="sidebar-space"
-  >
-    {#if ownSpace}<LockIcon class="size-4 shrink-0" aria-hidden="true" />{/if}
-    <span class="min-w-0 truncate" title={spaceShown}>{spaceShown}</span>
-  </p>
-{/if}
-
-{#if onOpenSearch && beside}
-  <div class="shrink-0 px-2 py-1">
-    <button
-      type="button"
-      data-testid="sidebar-open-search"
-      aria-haspopup="dialog"
-      aria-keyshortcuts={shortcutKeys('K')}
-      class="flex min-h-9 w-full items-center gap-2 rounded-lg border border-input-border bg-background px-2.5 text-left text-muted-foreground hover:bg-sidebar-accent roomy:min-h-touch"
-      onclick={(event) => {
-        onOpenSearch(event.currentTarget);
-      }}
-      onpointerenter={onWarmSearch}
-      onfocus={onWarmSearch}
-    >
-      <SearchIcon class="size-4 shrink-0" aria-hidden="true" />
-      <span class="min-w-0 flex-1 truncate">{m.search_open()}</span>
-      <kbd class="font-sans text-xs" aria-hidden="true">{shortcutLabel('K')}</kbd>
-    </button>
-  </div>
-{/if}
+<SidebarHead
+  {beside}
+  space={shown && spaceShown}
+  {ownSpace}
+  {onClose}
+  {onOpenSearch}
+  {onWarmSearch}
+/>
 
 <SidebarPages
   {workspace}
@@ -448,23 +380,7 @@
       />
     </div>
   {/if}
-  <button
-    type="button"
-    data-testid="open-settings"
-    aria-label={m.shell_account_of({ name: myName })}
-    aria-haspopup="dialog"
-    class="flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-sidebar-accent roomy:min-h-touch"
-    onclick={onOpenSettings}
-  >
-    <Avatar
-      name={myName}
-      colorKey={workspace.me?.id}
-      locale={workspace.locale}
-      decorative
-      class="size-5"
-    />
-    <span class="min-w-0 flex-1 truncate">{myName}</span>
-  </button>
+  <SidebarAccount {workspace} {onOpenSettings} />
 </div>
 
 <SidebarDialogs

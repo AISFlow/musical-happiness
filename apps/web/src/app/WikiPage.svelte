@@ -2,7 +2,7 @@
   One wiki: page tree and active page synchronized with route parameters.
   Handles missing/managed/open-wiki states, collaborative `CardBody`, comments,
   revisions (`BodyVersions`), optional `AiAssist`, and top-bar tools from
-  `wiki-page-tools.ts`.
+  `wiki-page-tools.ts`, which open the dialogs of `WikiPageDialogs.svelte`.
 -->
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
@@ -16,10 +16,7 @@
     pageVersions,
     VersionsReading,
   } from '$lib/features/card/body-versions.svelte.ts';
-  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
-  import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
-  import { wikiRevisionsDialogChunk } from './wiki-revisions-chunk.ts';
   import { bodyReferences } from '$lib/features/card/body-references.ts';
   import PagePropertiesBar from '$lib/features/card/knowledge/PagePropertiesBar.svelte';
   import CardBody from '$lib/features/card/CardBody.svelte';
@@ -30,21 +27,20 @@
   import WatchToggle from '$lib/features/card/WatchToggle.svelte';
   import PageMenu from '$lib/features/wiki/PageMenu.svelte';
   import WikiBacklinks from '$lib/features/wiki/WikiBacklinks.svelte';
-  import { wikiSettingsDialogChunk } from '$lib/features/wiki/dialog-chunks.ts';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
   import WikiLoadingSkeleton from '$lib/features/wiki/WikiLoadingSkeleton.svelte';
   import WikiScreen from '$lib/features/wiki/WikiScreen.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { holdSaveKey } from '$lib/editor/save-key.ts';
-  import { firstPage, withDescendants } from '$lib/logic/page-tree.ts';
+  import { firstPage } from '$lib/logic/page-tree.ts';
   import { isOwnSpace } from '$lib/state/backend.ts';
   import { embeddedBodyHosts } from '$lib/state/embedded-body-hosts.ts';
   import type { PageStore } from '$lib/state/page.svelte.ts';
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
   import { pageTrash, type Trash } from '$lib/state/trash.svelte.ts';
   import type { WikiPage } from '$lib/state/wiki-types.ts';
-  import { WikiStore, type WikiLooks } from '$lib/state/wiki.svelte.ts';
+  import { WikiStore } from '$lib/state/wiki.svelte.ts';
   import { workspaceFavorites } from '$lib/state/workspace-favorites.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -61,14 +57,13 @@
   import { referencePlaces } from './reference-places.ts';
   import type { Router } from './router.svelte.ts';
   import WikiCitationsButton from './WikiCitationsButton.svelte';
+  import WikiPageDialogs from './WikiPageDialogs.svelte';
   import WikiWorkbench from './WikiWorkbench.svelte';
   import {
     deleteWiki,
     offerWikiTools,
     type PageVersionsState,
     wikiDeleteCopy,
-    wikiDeletePageCopy,
-    wikiTrashCopy,
   } from './wiki-page-tools.ts';
 
   let { workspace, router }: { workspace: Workspace; router: Router } = $props();
@@ -206,8 +201,6 @@
   });
   let deleting = $state.raw<WikiPage | undefined>(undefined);
   let deleteOpen = $state(false);
-  /** How many pages are below the page to delete: they go with it. */
-  const below = $derived(deleting && wiki ? withDescendants(wiki.pages, deleting.id).size - 1 : 0);
   let settingsOpen = $state(false);
   let sharing = $state(false);
   let deleteWikiOpen = $state(false);
@@ -398,85 +391,19 @@
       </WikiScreen>
     </WikiWorkbench>
   </div>
-  <!-- Another page shown, the dialog of the one before goes with it. -->
-  {#if versions.reading && versions.wikiId && versions.pageId}
-    {@const activeWikiId = versions.wikiId}
-    {@const activePageId = versions.pageId}
-    {@const setVersionsOpen = (next: boolean) => {
-      versions = { ...versions, open: next };
-    }}
-    <LazyDialog chunk={wikiRevisionsDialogChunk} bind:open={() => versions.open, setVersionsOpen}>
-      {#snippet children(WikiRevisionsDialog)}
-        <WikiRevisionsDialog
-          bind:open={() => versions.open, setVersionsOpen}
-          reading={versions.reading}
-          container={wiki}
-          wikiId={activeWikiId}
-          pageId={activePageId}
-        />
-      {/snippet}
-    </LazyDialog>
-  {/if}
-  {@const title = deleting?.title || m.wiki_page_untitled()}
-  {@const days = workspace.trashRetentionDays}
-  <ConfirmDialog
-    bind:open={deleteOpen}
-    title={m.wiki_delete_page_title()}
-    description={wikiDeletePageCopy(days, title, below)}
-    confirmLabel={m.shared_delete()}
-    destructive
-    onConfirm={() => {
-      if (deleting) void store.deletePage(deleting.id);
-    }}
-    focusAfter={() =>
-      // The page's row is gone with it: the tree's place in the tab order instead.
-      document.querySelector<HTMLElement>(
-        '[data-testid="page-tree"] [role="treeitem"][tabindex="0"]',
-      )}
+  <WikiPageDialogs
+    {workspace}
+    {router}
+    {store}
+    bind:versions
+    {deleting}
+    bind:deleteOpen
+    {trash}
+    bind:trashOpen
+    bind:sharing
+    bind:settingsOpen
   />
-  {#if store.canEdit}
-    <LazyDialog chunk={trashDialogChunk} bind:open={trashOpen}>
-      {#snippet children(TrashDialog)}
-        <TrashDialog
-          bind:open={trashOpen}
-          {trash}
-          {workspace}
-          title={m.wiki_trash()}
-          description={wikiTrashCopy(days)}
-          untitled={m.wiki_page_untitled()}
-          testId="page-trash"
-        />
-      {/snippet}
-    </LazyDialog>
-  {/if}
-  {#if store.wiki}
-    {@const openStore = store}
-    <!-- Whoever reads the wiki sees its members; only its admins change them or share it. -->
-    <LazyDialog chunk={shareDialogChunk} bind:open={sharing}>
-      {#snippet children(ShareDialog)}
-        <ShareDialog
-          bind:open={sharing}
-          {workspace}
-          shareable={openStore}
-          membersOnly={!openStore.canShare}
-          readOnly={!openStore.shownPermissions.canManageRoles}
-          canManageVisibility={openStore.shownPermissions.canManageVisibility}
-          linkOf={(readToken: string) =>
-            new URL(router.href({ boardId: openStore.wikiId, readToken }), location.href).href}
-        />
-      {/snippet}
-    </LazyDialog>
-    {@const shownWiki = store.wiki}
-    <LazyDialog chunk={wikiSettingsDialogChunk} bind:open={settingsOpen}>
-      {#snippet children(WikiSettingsDialog)}
-        <WikiSettingsDialog
-          bind:open={settingsOpen}
-          wiki={shownWiki}
-          onSave={(looks: WikiLooks) => void store.changeWiki(looks)}
-        />
-      {/snippet}
-    </LazyDialog>
-  {/if}
+  {@const days = workspace.trashRetentionDays}
   <ConfirmDialog
     bind:open={deleteWikiOpen}
     title={m.shell_delete_wiki_title()}
