@@ -3,12 +3,15 @@
  * and sent again by themselves: never folded into a later write, never taken
  * back by another's refusal, sent a field a request as quiet as their write was,
  * not while a write of their field begun later is under way, and asked for
- * before the page is left until the server has stored them.
+ * before the page is left until the server has stored them. And what a refused
+ * write leaves of a block that is shown in a newer version than the one held.
  */
 import { describe, expect, it, vi } from 'vitest';
 
 import { BackendError } from '$lib/state/backend.ts';
 import { BlockWrites } from '$lib/state/board-writes.ts';
+
+import { held } from '../support/held.ts';
 
 interface Block {
   id: string;
@@ -38,7 +41,7 @@ type Send = (id: string, patch: Patch, own: unknown, quiet: boolean) => Promise<
 
 /** A card's writes, sent by `send`, with what keeps them recorded (`kept.keep`). */
 function writes(send: Send) {
-  let shown: Block = { id: 'c', updatedAt: 1, title: 'Card', properties: {} };
+  let shown: Block | undefined = { id: 'c', updatedAt: 1, title: 'Card', properties: {} };
   const kept = { keep: vi.fn(), saved: vi.fn() };
   const blocks = new BlockWrites<Block, Patch>('updatedProperties', 'deletedProperties', {
     shown: () => shown,
@@ -59,7 +62,20 @@ function writes(send: Send) {
       ? { again: how as () => Promise<void>, there: there as () => boolean }
       : (how as { again: () => Promise<void>; there: () => boolean });
   };
-  return { blocks, kept, keeper, shown: () => shown };
+  return {
+    blocks,
+    kept,
+    keeper,
+    shown: () => {
+      if (!shown) throw new Error('the card is gone');
+      return shown;
+    },
+    /** Another version comes on screen past the writes, or the card goes. */
+    replace: (change: (block: Block) => Block | undefined) => {
+      shown = shown && change(shown);
+    },
+    isShown: () => shown !== undefined,
+  };
 }
 
 /** A send that stores what it is given over the block as shown when it was sent. */
@@ -183,5 +199,63 @@ describe('a value kept unsaved', () => {
     stored();
     await again;
     expect(kept.saved).toHaveBeenCalledWith('c');
+  });
+});
+
+describe('a version older than the one shown, held while a write is under way', () => {
+  const change = { title: 'New', updatedProperties: { status: 'done' } };
+  const back = { title: 'Card', updatedProperties: { status: 'todo' } };
+  /** The card in version 5, a write of its title and status out, and version 3 told late. */
+  const scene = (send: Send) => {
+    const made = writes(send);
+    made.replace((card) => ({ ...card, updatedAt: 5, properties: { status: 'todo', stage: 'b' } }));
+    const done = made.blocks.write('c', change, back);
+    const late = { id: 'c', updatedAt: 3, title: 'Old', properties: { status: 'doing' } };
+    expect(made.blocks.receive(late)).toBe(false);
+    return { ...made, done };
+  };
+  const shownAs = (title: string, status: string, updatedAt = 5, stage = 'b'): Block => {
+    return { id: 'c', updatedAt, title, properties: { status, stage } };
+  };
+
+  it('does not take the place of it where the write is refused, which alone is taken back', async () => {
+    const { done, shown } = scene(() => Promise.reject(new BackendError(403)));
+    await expect(done).rejects.toThrow();
+    expect(shown()).toEqual(shownAs('Card', 'todo'));
+  });
+
+  it('nor of one that came meanwhile, whose own values stay', async () => {
+    const write = held<Block>();
+    const { done, replace, shown } = scene(() => write.promise);
+    replace((card) => ({
+      ...card,
+      updatedAt: 9,
+      title: 'Theirs',
+      properties: { status: 'done', stage: 'c' },
+    }));
+    write.refuse(new BackendError(403));
+    await expect(done).rejects.toThrow();
+    expect(shown()).toEqual(shownAs('Theirs', 'todo', 9, 'c'));
+  });
+
+  it('nor where the write is kept, nor where it is sent again and kept once more', async () => {
+    const { blocks, done, keeper, shown } = scene(() => Promise.reject(BUSY()));
+    await done;
+    expect(shown()).toEqual(shownAs('New', 'done'));
+    const again = keeper().again();
+    blocks.receive({ id: 'c', updatedAt: 4, title: 'Old', properties: {} });
+    await again;
+    expect(shown()).toEqual(shownAs('New', 'done'));
+  });
+
+  it('is shown where it is as new, and brings no card back that is gone', async () => {
+    const same = scene(() => Promise.reject(new BackendError(403)));
+    same.blocks.receive(shownAs('Told', 'doing'));
+    await expect(same.done).rejects.toThrow();
+    expect(same.shown()).toEqual(shownAs('Told', 'doing'));
+    const gone = scene(() => Promise.reject(new BackendError(404)));
+    gone.replace(() => undefined);
+    await expect(gone.done).rejects.toThrow();
+    expect(gone.isShown()).toBe(false);
   });
 });

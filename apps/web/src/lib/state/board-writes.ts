@@ -79,33 +79,38 @@ export class BoardWrites {
       );
     } finally {
       const latest = this.#pending.end(host.boardId, answer);
-      const shown = this.#shown();
+      // Read anew: it may be another one, or gone, by now.
+      const shown = this.#host.board;
       if (shown) {
         // Restore even if a held server version is older than a board put on screen directly.
-        const current = answer ? shown : this.#restore(shown, written, restore);
+        const current = answer
+          ? shown
+          : takenBack(propertyValues, applyContainerPatch, shown, written, restore);
         host.board = latest && latest.updatedAt >= current.updatedAt ? latest : current;
       }
     }
   }
+}
 
-  #shown(): Container | undefined {
-    return this.#host.board;
+/**
+ * `shown` without what a refused write (`written`) still shows of its own: that is as `restore`
+ * has it. Changes outside its writer may have replaced a value too: that one stays.
+ */
+function takenBack<T, P>(
+  values: InverseValues,
+  apply: (to: T, patch: P) => T,
+  shown: T,
+  written: P,
+  restore: P,
+): T {
+  const failed = values.read(written as Record<string, unknown>);
+  const own: Record<string, unknown> = {};
+  for (const [field, value] of values.read(restore as Record<string, unknown>)) {
+    const again: Record<string, unknown> = {};
+    values.put(again, field, failed.get(field));
+    if (sameValue(apply(shown, again as P), shown)) values.put(own, field, value);
   }
-
-  #restore(shown: Container, written: ContainerPatch, restore: ContainerPatch): Container {
-    // Changes outside this writer may have replaced a field too: keep those values.
-    const current = propertyValues.read({
-      ...shown,
-      updatedProperties: shown.properties,
-      updatedCardProperties: shown.cardProperties,
-    });
-    const failed = propertyValues.read(written as Record<string, unknown>);
-    const own: Record<string, unknown> = {};
-    for (const [key, value] of propertyValues.read(restore as Record<string, unknown>)) {
-      if (sameValue(current.get(key), failed.get(key))) propertyValues.put(own, key, value);
-    }
-    return applyContainerPatch(shown, own);
-  }
+  return apply(shown, own as P);
 }
 
 /** How the store shows and sends the writes of its cards, or of its views. */
@@ -261,7 +266,7 @@ export class BlockWrites<T extends { id: string; updatedAt: number }, P extends 
     } catch (error) {
       const latest = this.#pending.end(id);
       this.#fields.ended(id, [field], order, new Map([[field, value]]), quiet);
-      if (latest) this.#ways.show(this.over(latest));
+      this.#showHeld(latest);
       if (!keepsWhatWasWritten(error)) throw error;
       this.#settled(id, error);
       return false;
@@ -295,7 +300,7 @@ export class BlockWrites<T extends { id: string; updatedAt: number }, P extends 
     const order = this.begin(id, written);
     ways.show(ways.apply(current, written));
     this.#pending.begin(id);
-    let restore: P | undefined;
+    let restore = reverse;
     try {
       const answer = await this.#inverses.write(
         id,
@@ -312,14 +317,26 @@ export class BlockWrites<T extends { id: string; updatedAt: number }, P extends 
       this.#settled(id);
     } catch (error) {
       const latest = this.#pending.end(id);
-      if (this.refused(id, written, order, error, quiet)) {
-        if (latest) ways.show(this.over(latest));
-        return;
-      }
-      const shown = latest ?? ways.shown(id);
-      if (shown) ways.show(this.over(latest ?? ways.apply(shown, restore ?? reverse)));
+      const isKept = this.refused(id, written, order, error, quiet);
+      const shown = this.#showHeld(latest) ? undefined : ways.shown(id);
+      if (isKept) return;
+      // Another version may have come on screen past `receive`, with values of its own.
+      if (shown?.updatedAt === current.updatedAt) ways.show(this.over(ways.apply(shown, restore)));
+      else if (shown)
+        ways.show(this.over(takenBack(this.#values, ways.apply, shown, written, restore)));
       throw error;
     }
+  }
+
+  /**
+   * Shows the version held while writes of its block were under way; whether it did. Not where a
+   * newer one is shown (what was held is word that came late), nor where the block is gone.
+   */
+  #showHeld(held: T | undefined): boolean {
+    const shown = held && this.#ways.shown(held.id);
+    if (!shown || shown.updatedAt > held.updatedAt) return false;
+    this.#ways.show(this.over(held));
+    return true;
   }
 }
 
