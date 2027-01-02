@@ -69,6 +69,17 @@ function makeDavTrash(extra: Record<string, unknown> = {}): DavTrash {
   } as unknown as DavTrash;
 }
 
+const davFile = (name: string): DeletedDavItem => ({
+  id: `dav-${name}`,
+  name: `${name}.pdf`,
+  kind: 'resource',
+  size: 100,
+  below: 0,
+  deletedAt: Date.now() - 1000,
+  deletedBy: '',
+  parentDeleted: false,
+});
+
 describe('TrashDialog retention display', () => {
   it('renders finite days left from active org retention', async () => {
     const workspace = await makeWorkspace(14);
@@ -159,37 +170,16 @@ describe('the WebDAV trash: its scope, emptying it, and stale reads', () => {
     const workspace = new Workspace({ backend, locale: () => 'en' });
     await workspace.load();
     const workspaceId = workspace.info?.id ?? '';
-    const thesis: DeletedDavItem = {
-      id: 'dav-thesis',
-      name: 'thesis.docx',
-      kind: 'resource',
-      size: 100,
-      below: 0,
-      deletedAt: Date.now() - 1000,
-      deletedBy: readerId,
-      parentDeleted: false,
-    };
+    const thesis = { ...davFile('thesis'), deletedBy: readerId };
     world.deletedDavNodes.set(`personal:${readerId}`, [thesis]);
     const listed = await backend.deletedDavNodes(workspaceId, 'workspace');
-    expect(listed.map((item) => item.name)).toEqual(['thesis.docx']);
+    expect(listed.map((item) => item.name)).toEqual(['thesis.pdf']);
     await backend.restoreDeletedDavNode(workspaceId, thesis.id, 'workspace');
     expect(await backend.deletedDavNodes(workspaceId, 'personal')).toEqual([]);
   });
 
   it('filters out concurrently purged or restored items when an earlier read resolves', async () => {
     const workspace = await makeWorkspace(30);
-    const itemA: DeletedDavItem = {
-      id: 'dav-a',
-      name: 'a.pdf',
-      kind: 'resource',
-      size: 100,
-      below: 0,
-      deletedAt: Date.now() - 1000,
-      deletedBy: '',
-      parentDeleted: false,
-    };
-    const itemB: DeletedDavItem = { ...itemA, id: 'dav-b', name: 'b.pdf' };
-
     let resolveRead: ((items: DeletedDavItem[]) => void) | undefined;
     workspace.backend.deletedDavNodes = vi.fn(
       () =>
@@ -202,7 +192,7 @@ describe('the WebDAV trash: its scope, emptying it, and stale reads', () => {
     const dav = new DavTrash(workspace, 'workspace');
     const pendingRead = dav.read();
     await dav.purge('dav-a');
-    resolveRead?.([itemA, itemB]);
+    resolveRead?.([davFile('a'), davFile('b')]);
     await pendingRead;
 
     expect(dav.items.map((item) => item.id)).toEqual(['dav-b']);
@@ -307,5 +297,58 @@ describe('TrashDialog opened again (substitute review on #287, Major)', () => {
     await rerender({ ...opened(), open: false, workspace });
     await rerender({ ...opened(), workspace });
     expectFresh();
+  });
+});
+
+describe('the focus in the trash, which goes with the button pressed', () => {
+  /** The tab of the files, over a trash of these. */
+  async function filesShown(...names: string[]): Promise<void> {
+    const workspace = await makeWorkspace(30);
+    workspace.backend.deletedDavNodes = () => Promise.resolve(names.map(davFile));
+    workspace.backend.restoreDeletedDavNode = () => Promise.resolve();
+    render(TrashDialog, {
+      props: {
+        open: true,
+        trash: makeTrash(),
+        davTrash: new DavTrash(workspace, 'workspace'),
+        workspace,
+        title: 'Trash',
+        description: 'Desc',
+        untitled: '(Untitled)',
+        testId: 'board-trash',
+      },
+    });
+    await fireEvent.click(screen.getByTestId('trash-tab-files'));
+    await screen.findByTestId('trash-dav-items');
+  }
+  const button = (name: string) => screen.getByRole('button', { name });
+  async function press(name: string): Promise<void> {
+    button(name).focus();
+    await fireEvent.click(button(name));
+  }
+
+  it('is on the row in the place of a file brought back, and on "Close" after the last', async () => {
+    await filesShown('a', 'b', 'c');
+    await press('Restore b.pdf');
+    await waitFor(() => {
+      expect(button('Restore c.pdf')).toHaveFocus();
+    });
+    await press('Restore c.pdf');
+    await waitFor(() => {
+      expect(button('Restore a.pdf')).toHaveFocus();
+    });
+    await press('Restore a.pdf');
+    await waitFor(() => {
+      expect(document.activeElement?.closest('[data-slot="dialog-footer"]')).not.toBeNull();
+    });
+    expect(document.activeElement).toHaveTextContent('Close');
+  });
+
+  it('is on "Cancel" once a deletion for good is asked about, and back on the bin after it', async () => {
+    await filesShown('a', 'b');
+    await press('Delete permanently: b.pdf');
+    expect(button('Cancel')).toHaveFocus();
+    await press('Cancel');
+    expect(button('Delete permanently: b.pdf')).toHaveFocus();
   });
 });

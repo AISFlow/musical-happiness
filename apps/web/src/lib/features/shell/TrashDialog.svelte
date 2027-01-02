@@ -77,6 +77,7 @@
     },
   );
 
+  /** The list of the tab shown. */
   let list = $state<HTMLElement>();
   let closer = $state<HTMLElement | null>(null);
 
@@ -114,7 +115,7 @@
   const opening = $derived(new Opening(trash, davTrash));
 
   /** Brings one back; the focus, lost with its button, goes to the row in its place. */
-  async function restore(of: Trash, id: string): Promise<void> {
+  async function restore(of: Trash | DavTrash, id: string): Promise<void> {
     const at = of.items.findIndex((item) => item.id === id);
     if (!(await of.restore(id))) return;
     await tick();
@@ -187,7 +188,13 @@
     {/if}
 
     {#if opening.tab === 'files' && davTrash}
-      <TrashFiles trash={davTrash} {workspace} bind:confirming={opening.confirmPurgeId} />
+      <TrashFiles
+        trash={davTrash}
+        {workspace}
+        bind:confirming={opening.confirmPurgeId}
+        bind:list
+        onRestore={(id: string) => void restore(davTrash, id)}
+      />
     {:else if trash}
       <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {#if trash.items.length > 0}
