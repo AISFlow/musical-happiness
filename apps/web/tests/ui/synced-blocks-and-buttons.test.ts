@@ -13,7 +13,7 @@
 import type { Editor } from '@tiptap/core';
 import { Selection } from '@tiptap/pm/state';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import ActionButtonBlock from '../../src/app/embedded/ActionButtonBlock.svelte';
 import SyncedBlockView from '../../src/app/embedded/SyncedBlockView.svelte';
@@ -61,7 +61,7 @@ const versionIs = (store: ReturnType<typeof syncedBlocksStore>, id: string, vers
   });
 
 /** Waits until `spy` has been called once. */
-const calledOnce = (spy: unknown) =>
+const calledOnce = (spy: MockInstance) =>
   vi.waitFor(() => {
     expect(spy).toHaveBeenCalledTimes(1);
   });

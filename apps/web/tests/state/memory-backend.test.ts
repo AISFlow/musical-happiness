@@ -11,9 +11,14 @@ import { LIMITS } from '$lib/state/memory/backend.ts';
 
 import { loadTemplates, settle, setup, STATUS, text } from './support.ts';
 
-async function firstBoard(made = setup()) {
+async function firstWorkspace(made = setup()) {
   const [workspace] = await made.backend.workspaces();
-  const [board] = await made.backend.boards(workspace?.id ?? '');
+  return { ...made, workspaceId: workspace?.id ?? '' };
+}
+
+async function firstBoard() {
+  const made = await firstWorkspace();
+  const [board] = await made.backend.boards(made.workspaceId);
   if (!board) throw new Error('no board');
   const cards = await made.backend.cards(board.id);
   const byTitle = (title: string) => {
@@ -21,7 +26,17 @@ async function firstBoard(made = setup()) {
     if (!card) throw new Error(`no card ${title}`);
     return card;
   };
-  return { ...made, workspaceId: workspace?.id ?? '', boardId: board.id, cards, byTitle };
+  return { ...made, boardId: board.id, cards, byTitle };
+}
+
+/** A card of the first board as it is read, and the write of a body over what was read. */
+async function readCard(title: string) {
+  const made = await firstBoard();
+  const { backend, boardId } = made;
+  const card = await backend.card(boardId, made.byTitle(title).id);
+  const write = (body: DocNode) =>
+    backend.writeCardBody(boardId, card.id, { body, readAt: card.updatedAt });
+  return { ...made, card, write };
 }
 
 const rejection = async (promise: Promise<unknown>): Promise<BackendError> => {
@@ -58,8 +73,7 @@ describe('reading', () => {
   });
 
   it('hands out copies: changing an answer changes nothing stored', async () => {
-    const { backend, boardId, byTitle } = await firstBoard();
-    const card = await backend.card(boardId, byTitle('Alpha').id);
+    const { backend, boardId, card } = await readCard('Alpha');
     card.title = 'scribbled';
     card.fields.properties[STATUS] = 'done';
     const again = await backend.card(boardId, card.id);
@@ -80,24 +94,17 @@ describe('reading', () => {
 
 describe('writing a body', () => {
   it('stores it when the card is as the writer read it', async () => {
-    const { backend, boardId, byTitle } = await firstBoard();
-    const card = await backend.card(boardId, byTitle('Beta').id);
-    const stored = await backend.writeCardBody(boardId, card.id, {
-      body: text('hello'),
-      readAt: card.updatedAt,
-    });
+    const { card, write } = await readCard('Beta');
+    const stored = await write(text('hello'));
     expect(stored.body).toEqual(text('hello'));
     expect(stored.updatedAt).toBeGreaterThan(card.updatedAt);
     expect(stored.hasBody).toBe(true);
   });
 
   it('refuses a write based on an older version with 409', async () => {
-    const { backend, other, boardId, byTitle } = await firstBoard();
-    const card = await backend.card(boardId, byTitle('Alpha').id);
+    const { backend, other, boardId, card, write } = await readCard('Alpha');
     await other.writeCardBody(boardId, card.id, { body: text('theirs'), readAt: card.updatedAt });
-    const error = await rejection(
-      backend.writeCardBody(boardId, card.id, { body: text('mine'), readAt: card.updatedAt }),
-    );
+    const error = await rejection(write(text('mine')));
     expect(isConflict(error)).toBe(true);
     expect(error.status).toBe(409);
     // The server's stale write has no reason either: the status says it.
@@ -106,50 +113,35 @@ describe('writing a body', () => {
   });
 
   it('refuses a document that is not on the allow-list with 400 and the field', async () => {
-    const { backend, boardId, byTitle } = await firstBoard();
-    const card = await backend.card(boardId, byTitle('Alpha').id);
-    const error = await rejection(
-      backend.writeCardBody(boardId, card.id, {
-        body: { type: 'doc', content: [{ type: 'script' }] },
-        readAt: card.updatedAt,
-      }),
-    );
+    const { write } = await readCard('Alpha');
+    const error = await rejection(write({ type: 'doc', content: [{ type: 'script' }] }));
     expect(error.status).toBe(400);
     expect(error.errors).toEqual([{ pointer: '/body', reason: 'invalid' }]);
     expect(error.refusalAt('/body')?.reason).toBe('invalid');
   });
 
   it('refuses an image that names a file of no board, or of another one', async () => {
-    const { backend, boardId, byTitle } = await firstBoard();
-    const card = await backend.card(boardId, byTitle('Alpha').id);
+    const { write } = await readCard('Alpha');
     const image = { type: 'doc', content: [{ type: 'image', attrs: { fileId: 'nowhere' } }] };
-    const error = await rejection(
-      backend.writeCardBody(boardId, card.id, { body: image, readAt: card.updatedAt }),
-    );
+    const error = await rejection(write(image));
     expect(error.status).toBe(400);
   });
 
   it('refuses a body over the limit with 400 naming the body, as the server does', async () => {
-    const { backend, boardId, byTitle } = await firstBoard();
-    const card = await backend.card(boardId, byTitle('Alpha').id);
+    const { write } = await readCard('Alpha');
     const error = await rejection(
-      backend.writeCardBody(boardId, card.id, {
+      write(
         // Three bytes a letter: a letter past the limit.
-        body: text('가'.repeat(Math.floor(LIMITS.bodyBytes / 3) + 1)),
-        readAt: card.updatedAt,
-      }),
+        text('가'.repeat(Math.floor(LIMITS.bodyBytes / 3) + 1)),
+      ),
     );
     expect(error).toMatchObject({ status: 400, errors: [{ pointer: '/body' }] });
     expect(error.limit).toBe(LIMITS.bodyBytes);
   });
 
   it('stores an empty paragraph as no body', async () => {
-    const { backend, boardId, byTitle } = await firstBoard();
-    const card = await backend.card(boardId, byTitle('Alpha').id);
-    const stored = await backend.writeCardBody(boardId, card.id, {
-      body: { type: 'doc', content: [{ type: 'paragraph' }] },
-      readAt: card.updatedAt,
-    });
+    const { write } = await readCard('Alpha');
+    const stored = await write({ type: 'doc', content: [{ type: 'paragraph' }] });
     expect(stored.body).toBeNull();
     expect(stored.hasBody).toBe(false);
   });
@@ -289,6 +281,21 @@ describe('files', () => {
   });
 });
 
+/** An archive with each of its entries changed. */
+const rewritten = (
+  archive: string,
+  change: (type: string, data: Record<string, unknown>) => void,
+): string =>
+  archive
+    .trim()
+    .split('\n')
+    .map((line) => {
+      const entry = JSON.parse(line) as { type: string; data?: Record<string, unknown> };
+      if (entry.data) change(entry.type, entry.data);
+      return JSON.stringify(entry);
+    })
+    .join('\n');
+
 describe('file blocks', () => {
   const withFile = (fileId: string): DocNode => ({
     type: 'doc',
@@ -296,8 +303,7 @@ describe('file blocks', () => {
   });
 
   it('reads the name and size of a file of the board, and no file of another', async () => {
-    const made = setup();
-    const { backend, workspaceId, boardId } = await firstBoard(made);
+    const { backend, workspaceId, boardId } = await firstBoard();
     const uploaded = await backend.upload(boardId, new File(['%PDF'], 'minutes.pdf'));
     expect(await backend.fileDetails(boardId, uploaded.fileId)).toEqual({
       name: 'minutes.pdf',
@@ -379,9 +385,7 @@ describe('file blocks', () => {
   });
 
   it('takes a journal of an archive with its entries, and counts both, as the server does', async () => {
-    const { backend } = setup();
-    const [workspace] = await backend.workspaces();
-    const workspaceId = workspace?.id ?? '';
+    const { backend, workspaceId } = await firstWorkspace();
     const journals = await backend.journals();
     const journal = await journals.createJournal(workspaceId, { title: 'Lab log' });
     for (const title of ['Run 1', 'Run 2']) await journals.createEntry(journal.id, { title });
@@ -400,17 +404,9 @@ describe('file blocks', () => {
   it('clears deletedAt on containers and blocks imported from an archive', async () => {
     const { backend, workspaceId, boardId } = await firstBoard();
     const exported = await backend.exportContainer(boardId);
-    const stamped = (await exported.bytes.text())
-      .trim()
-      .split('\n')
-      .map((line) => {
-        const entry = JSON.parse(line) as { type: string; data?: Record<string, unknown> };
-        if ((entry.type === 'container' || entry.type === 'block') && entry.data) {
-          entry.data.deletedAt = 99_999;
-        }
-        return JSON.stringify(entry);
-      })
-      .join('\n');
+    const stamped = rewritten(await exported.bytes.text(), (type, data) => {
+      if (type === 'container' || type === 'block') data.deletedAt = 99_999;
+    });
     const beforeIds = new Set((await backend.boards(workspaceId)).map((b) => b.id));
     await backend.importArchive(workspaceId, new File([`${stamped}\n`], 'trashed.fvoci'));
     const imported = (await backend.boards(workspaceId)).find((b) => !beforeIds.has(b.id));
@@ -428,14 +424,10 @@ describe('file blocks', () => {
     try {
       const { backend, workspaceId, boardId } = await firstBoard();
       const exported = await backend.exportContainer(boardId);
-      const rawLines = (await exported.bytes.text()).trim().split('\n');
-      const legacy = rawLines
-        .map((line) => {
-          const entry = JSON.parse(line) as { type: string; data?: Record<string, unknown> };
-          if (entry.type === 'container' && entry.data) delete entry.data.kind;
-          return JSON.stringify(entry);
-        })
-        .join('\n');
+      const archive = await exported.bytes.text();
+      const legacy = rewritten(archive, (type, data) => {
+        if (type === 'container') delete data.kind;
+      });
 
       const beforeIds = new Set((await backend.boards(workspaceId)).map((b) => b.id));
       const summary = await backend.importArchive(
@@ -463,13 +455,9 @@ describe('file blocks', () => {
       backend.presence.setPresence(null);
       stop();
 
-      const invalidKind = rawLines
-        .map((line) => {
-          const entry = JSON.parse(line) as { type: string; data?: Record<string, unknown> };
-          if (entry.type === 'container' && entry.data) entry.data.kind = 'spreadsheet';
-          return JSON.stringify(entry);
-        })
-        .join('\n');
+      const invalidKind = rewritten(archive, (type, data) => {
+        if (type === 'container') data.kind = 'spreadsheet';
+      });
       const refused = await rejection(
         backend.importArchive(workspaceId, new File([`${invalidKind}\n`], 'bad-kind.fvoci')),
       );
@@ -595,9 +583,7 @@ describe('the seed made of the boards of `seed/`', () => {
   it('holds every English board as a live board the reader is on, plus localized built-in templates', async () => {
     const templates = await loadTemplates();
     expect(templates).toHaveLength(20);
-    const { backend, world } = setup(templates);
-    const [workspace] = await backend.workspaces();
-    const workspaceId = workspace?.id ?? '';
+    const { backend, world, workspaceId } = await firstWorkspace(setup(templates));
     const boards = await backend.boards(workspaceId);
     expect(boards).toHaveLength(7);
     const cards = (await Promise.all(boards.map((board) => backend.cards(board.id)))).flat();
@@ -618,9 +604,7 @@ describe('the seed made of the boards of `seed/`', () => {
     const spy = vi.spyOn(navigator, 'languages', 'get');
     try {
       spy.mockReturnValue(['ja']);
-      const { backend } = setup(await loadTemplates());
-      const [workspace] = await backend.workspaces();
-      const workspaceId = workspace?.id ?? '';
+      const { backend, workspaceId } = await firstWorkspace(setup(await loadTemplates()));
 
       // Unsupported browser language under 'auto' falls back to English.
       const enTemplates = await backend.templates(workspaceId);

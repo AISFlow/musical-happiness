@@ -17,6 +17,7 @@ import {
 } from '$lib/logic/doc-room.ts';
 
 const WHOLE = new Uint8Array([0, 0]);
+const STEP_1 = 0;
 const STEP_2 = 1;
 const UPDATE = 2;
 
@@ -51,6 +52,11 @@ class Harness {
     return this.take({ type: 'message', message: { type: 'docNack', doc, epoch: 7, reason } });
   }
 
+  /** A frame of the server about room `doc` of `epoch`. */
+  frame(doc: number, epoch: number, sync: number, payload = WHOLE): RoomEffect[] {
+    return this.take({ type: 'frame', frame: { doc, epoch, sync, payload } });
+  }
+
   /** The server lets the reader in as room `doc` of `epoch`: the whole document is yet to come. */
   admitted(doc: number, epoch = 7, mode: 'write' | 'read' = 'write'): void {
     this.take({ type: 'message', message: { type: 'docJoined', doc, epoch, mode } });
@@ -59,7 +65,7 @@ class Harness {
   /** Let in as room `doc` of `epoch`, and the whole document received. */
   rejoined(doc: number, epoch = 7, mode: 'write' | 'read' = 'write'): void {
     this.admitted(doc, epoch, mode);
-    this.take({ type: 'frame', frame: { doc, epoch, sync: STEP_2, payload: WHOLE } });
+    this.frame(doc, epoch, STEP_2);
   }
 
   /** Up, joined as room `doc` of `epoch`, and the whole document received. */
@@ -76,6 +82,22 @@ class Harness {
   }
 }
 
+/** A reader let in as room `doc` of `epoch`, who holds the whole document. */
+function joinedRoom(doc?: number, epoch?: number, mode?: 'write' | 'read'): Harness {
+  const room = new Harness();
+  room.joined(doc, epoch, mode);
+  return room;
+}
+
+/** One whose connection dropped and is back, a change written meanwhile: not let in again yet. */
+function backWithChange(): Harness {
+  const room = joinedRoom();
+  room.take({ type: 'down' });
+  room.write();
+  room.take({ type: 'up' });
+  return room;
+}
+
 describe('joining', () => {
   it('asks once the connection is there, and holds the server whole document first', () => {
     const room = new Harness();
@@ -90,13 +112,9 @@ describe('joining', () => {
     room.admitted(4, 2);
     expect(room.room.status.writable).toBe(false);
     // A frame of another room, then an update before the whole document: dropped.
-    expect(
-      room.take({ type: 'frame', frame: { doc: 5, epoch: 2, sync: STEP_2, payload: WHOLE } }),
-    ).toEqual([]);
-    expect(
-      room.take({ type: 'frame', frame: { doc: 4, epoch: 2, sync: UPDATE, payload: WHOLE } }),
-    ).toEqual([]);
-    room.take({ type: 'frame', frame: { doc: 4, epoch: 2, sync: STEP_2, payload: WHOLE } });
+    expect(room.frame(5, 2, STEP_2)).toEqual([]);
+    expect(room.frame(4, 2, UPDATE)).toEqual([]);
+    room.frame(4, 2, STEP_2);
     expect(room.of('fresh')).toEqual([{ type: 'fresh', update: WHOLE }]);
     expect(room.room.status).toMatchObject({
       phase: 'joined',
@@ -107,16 +125,14 @@ describe('joining', () => {
   });
 
   it('is read only when let in to read, and a change made then is never sent', () => {
-    const room = new Harness();
-    room.joined(1, 1, 'read');
+    const room = joinedRoom(1, 1, 'read');
     expect(room.room.status.writable).toBe(false);
     expect(room.write()).toEqual([]);
     expect(room.room.status.pending).toBe(false);
   });
 
   it('is refused for good when the card is not there for the reader, and its document let go', () => {
-    const room = new Harness();
-    room.joined();
+    const room = joinedRoom();
     room.take({ type: 'message', message: { type: 'docLeft', doc: 1, reason: 'not_found' } });
     expect(room.room.status).toMatchObject({
       phase: 'out',
@@ -146,17 +162,10 @@ describe('joining', () => {
 
 describe('the frames of a room', () => {
   it('drops those of an old epoch and of a room not known', () => {
-    const room = new Harness();
-    room.joined(1, 7);
-    expect(
-      room.take({ type: 'frame', frame: { doc: 1, epoch: 6, sync: UPDATE, payload: WHOLE } }),
-    ).toEqual([]);
-    expect(
-      room.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: UPDATE, payload: WHOLE } }),
-    ).toEqual([]);
-    expect(
-      room.take({ type: 'frame', frame: { doc: 1, epoch: 7, sync: UPDATE, payload: WHOLE } }),
-    ).toEqual([{ type: 'apply', update: WHOLE }]);
+    const room = joinedRoom(1, 7);
+    expect(room.frame(1, 6, UPDATE)).toEqual([]);
+    expect(room.frame(2, 7, UPDATE)).toEqual([]);
+    expect(room.frame(1, 7, UPDATE)).toEqual([{ type: 'apply', update: WHOLE }]);
     // Answers of a room left: dropped.
     expect(room.nack('update_refused', 2)).toEqual([]);
   });
@@ -164,8 +173,7 @@ describe('the frames of a room', () => {
 
 describe('gathering changes', () => {
   it('sends the changes of one wait as one frame, and the next frame after a pause', () => {
-    const room = new Harness();
-    room.joined();
+    const room = joinedRoom();
     const first = room.take({ type: 'local', update: update(3) });
     expect(first).toContainEqual({ type: 'timer', timer: 'flush', wait: FLUSH_WAIT });
     expect(room.take({ type: 'local', update: update(4) })).toEqual([]);
@@ -177,8 +185,7 @@ describe('gathering changes', () => {
   });
 
   it('cuts what is over the limit into frames under it, sent one a wait', () => {
-    const room = new Harness();
-    room.joined();
+    const room = joinedRoom();
     for (let index = 0; index < 6; index += 1) room.take({ type: 'local', update: update(300) });
     room.take({ type: 'timer', timer: 'flush' });
     const frames = [...room.sent()];
@@ -193,8 +200,7 @@ describe('gathering changes', () => {
   });
 
   it('cannot keep one change larger than the server takes: the document is received again and the loss said', () => {
-    const room = new Harness();
-    room.joined();
+    const room = joinedRoom();
     room.take({ type: 'local', update: update(2000) });
     room.take({ type: 'timer', timer: 'flush' });
     expect(room.sent()).toEqual([]);
@@ -205,8 +211,7 @@ describe('gathering changes', () => {
   });
 
   it('sends everything waiting at once when told to settle', () => {
-    const room = new Harness();
-    room.joined();
+    const room = joinedRoom();
     for (let index = 0; index < 6; index += 1) room.take({ type: 'local', update: update(300) });
     room.take({ type: 'settle' });
     expect(room.sent().length).toBeGreaterThan(1);
@@ -215,36 +220,31 @@ describe('gathering changes', () => {
 
 describe('receiving the document again', () => {
   it('docReset of a new epoch: the document is another, and changes not taken are said lost', () => {
-    const room = new Harness();
-    room.joined(1, 7);
+    const room = joinedRoom(1, 7);
     room.write();
     room.take({ type: 'message', message: { type: 'docReset', doc: 1, epoch: 8 } });
     expect(room.room.status).toMatchObject({ phase: 'receiving', writable: false });
     // The late answer of the change sent in epoch 7 is about the document dropped.
     expect(room.nack('update_refused')).toEqual([]);
-    expect(
-      room.take({ type: 'frame', frame: { doc: 1, epoch: 7, sync: UPDATE, payload: WHOLE } }),
-    ).toEqual([]);
-    room.take({ type: 'frame', frame: { doc: 1, epoch: 8, sync: STEP_2, payload: WHOLE } });
+    expect(room.frame(1, 7, UPDATE)).toEqual([]);
+    room.frame(1, 8, STEP_2);
     expect(room.of('discarded')).toEqual([{ type: 'discarded', why: 'document_reset' }]);
     expect(room.of('fresh')).toHaveLength(1);
     expect(room.room.status).toMatchObject({ phase: 'joined', pending: false, writable: true });
   });
 
   it('docReset of the same epoch: the whole is merged into the document held, nothing lost', () => {
-    const room = new Harness();
-    room.joined(1, 7);
+    const room = joinedRoom(1, 7);
     room.write();
     room.take({ type: 'message', message: { type: 'docReset', doc: 1, epoch: 7 } });
-    room.take({ type: 'frame', frame: { doc: 1, epoch: 7, sync: STEP_2, payload: WHOLE } });
+    room.frame(1, 7, STEP_2);
     expect(room.effects.map((effect) => effect.type)).toEqual(['apply']);
     room.take({ type: 'message', message: { type: 'docAck', doc: 1, epoch: 7 } });
     expect(room.room.status.pending).toBe(false);
   });
 
   it('docNack: joins once more, drops the document for the server, and says the change is lost', () => {
-    const room = new Harness();
-    room.joined(1, 7);
+    const room = joinedRoom(1, 7);
     room.write();
     room.write();
     room.nack('update_refused');
@@ -257,8 +257,7 @@ describe('receiving the document again', () => {
   });
 
   it('docNack out of step: waits for the docReset that explains it, then joins if none came', () => {
-    const room = new Harness();
-    room.joined(1, 7);
+    const room = joinedRoom(1, 7);
     room.write();
     room.nack('update_out_of_step');
     expect(room.of('timer')).toEqual([{ type: 'timer', timer: 'reset', wait: RESET_WAIT }]);
@@ -268,8 +267,7 @@ describe('receiving the document again', () => {
   });
 
   it('docNack document unavailable: the change is kept and offered again once let in', () => {
-    const room = new Harness();
-    room.joined(1, 7);
+    const room = joinedRoom(1, 7);
     room.write();
     room.nack('document_unavailable');
     expect(room.of('timer')).toEqual([{ type: 'timer', timer: 'retry', wait: PACE_WAIT }]);
@@ -285,8 +283,7 @@ describe('receiving the document again', () => {
   it.each([['too_many_frames'], ['connection_too_slow']])(
     'docLeft for %s: joins again after a pause, going on with the document held',
     (reason) => {
-      const room = new Harness();
-      room.joined(1, 7);
+      const room = joinedRoom(1, 7);
       room.take({ type: 'message', message: { type: 'docLeft', doc: 1, reason } });
       expect(room.room.status.phase).toBe('receiving');
       expect(room.of('timer')).toEqual([{ type: 'timer', timer: 'retry', wait: PACE_WAIT }]);
@@ -299,8 +296,7 @@ describe('receiving the document again', () => {
   it.each([['document_unavailable'], ['too_many_documents'], ['internal']])(
     'docLeft for %s: out, and tried again by itself',
     (reason) => {
-      const room = new Harness();
-      room.joined(1, 7);
+      const room = joinedRoom(1, 7);
       room.take({ type: 'message', message: { type: 'docLeft', doc: 1, reason } });
       expect(room.room.status).toMatchObject({ phase: 'out', reason, retrying: true, held: true });
       room.take({ type: 'timer', timer: 'retry' });
@@ -309,8 +305,7 @@ describe('receiving the document again', () => {
   );
 
   it('a dropped connection: read only until it is back, then joined again', () => {
-    const room = new Harness();
-    room.joined(1, 7);
+    const room = joinedRoom(1, 7);
     room.take({ type: 'down' });
     expect(room.room.status).toMatchObject({ phase: 'offline', writable: false, held: true });
     // Nothing can be sent while there is no connection.
@@ -323,20 +318,18 @@ describe('receiving the document again', () => {
   });
 
   it('a connection that came back names the document held, and answers the state vector of the server with what it lacks', () => {
-    const STEP_1 = 0;
     const theirs = new Uint8Array([1, 9, 3]);
-    const room = new Harness();
-    room.joined(1, 7);
+    const room = joinedRoom(1, 7);
     room.take({ type: 'down' });
     room.write();
     // The join says which document is held: the server may send what it lacks, not the whole.
     expect(room.take({ type: 'up' })).toContainEqual({ type: 'join', held: 7 });
     room.admitted(2);
     // The server's state vector first: nothing is done with it yet.
-    room.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_1, payload: theirs } });
+    room.frame(2, 7, STEP_1, theirs);
     expect(room.effects).toEqual([]);
     expect(room.room.status.phase).toBe('receiving');
-    room.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_2, payload: WHOLE } });
+    room.frame(2, 7, STEP_2);
     expect(room.of('apply')).toEqual([{ type: 'apply', update: WHOLE }]);
     expect(room.of('answer')).toEqual([{ type: 'answer', theirs }]);
     expect(room.of('offer')).toEqual([]);
@@ -353,14 +346,13 @@ describe('receiving the document again', () => {
     room.take({ type: 'down' });
     room.take({ type: 'up' });
     room.admitted(3);
-    room.take({ type: 'frame', frame: { doc: 3, epoch: 7, sync: STEP_1, payload: theirs } });
-    room.take({ type: 'frame', frame: { doc: 3, epoch: 7, sync: STEP_2, payload: WHOLE } });
+    room.frame(3, 7, STEP_1, theirs);
+    room.frame(3, 7, STEP_2);
     expect(room.of('answer')).toEqual([]);
     expect(room.room.status).toMatchObject({ phase: 'joined', writable: true, pending: false });
   });
 
   it('forgets the state vector of the server when the connection drops, or the document is sent anew, before what follows it', () => {
-    const STEP_1 = 0;
     const theirs = new Uint8Array([1, 9, 3]);
     const back = (room: Harness, doc: number): void => {
       room.take({ type: 'down' });
@@ -369,28 +361,20 @@ describe('receiving the document again', () => {
     };
     // Dropped between the two: the next room's whole is answered by the whole, not by a
     // state vector of the room before.
-    const room = new Harness();
-    room.joined(1, 7);
-    room.take({ type: 'down' });
-    room.write();
-    room.take({ type: 'up' });
+    const room = backWithChange();
     room.admitted(2);
-    room.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_1, payload: theirs } });
+    room.frame(2, 7, STEP_1, theirs);
     back(room, 3);
-    room.take({ type: 'frame', frame: { doc: 3, epoch: 7, sync: STEP_2, payload: WHOLE } });
+    room.frame(3, 7, STEP_2);
     expect(room.of('answer')).toEqual([]);
     expect(room.of('offer')).toEqual([{ type: 'offer', have: WHOLE }]);
 
     // The document made anew between the two: the whole of the new one, and the loss said.
-    const reset = new Harness();
-    reset.joined(1, 7);
-    reset.take({ type: 'down' });
-    reset.write();
-    reset.take({ type: 'up' });
+    const reset = backWithChange();
     reset.admitted(2);
-    reset.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_1, payload: theirs } });
+    reset.frame(2, 7, STEP_1, theirs);
     reset.take({ type: 'message', message: { type: 'docReset', doc: 2, epoch: 8 } });
-    reset.take({ type: 'frame', frame: { doc: 2, epoch: 8, sync: STEP_2, payload: WHOLE } });
+    reset.frame(2, 8, STEP_2);
     expect(reset.of('fresh')).toHaveLength(1);
     expect(reset.of('answer')).toEqual([]);
     expect(reset.of('discarded')).toEqual([{ type: 'discarded', why: 'document_reset' }]);
@@ -398,11 +382,7 @@ describe('receiving the document again', () => {
 
   it('let in to read after being away with changes: the whole says whether the server lacks them', () => {
     // The server sends who reads the whole, though they named their document.
-    const room = new Harness();
-    room.joined(1, 7);
-    room.take({ type: 'down' });
-    room.write();
-    room.take({ type: 'up' });
+    const room = backWithChange();
     room.rejoined(2, 7, 'read');
     expect(room.of('offer')).toEqual([{ type: 'offer', have: WHOLE }]);
     // The server had them all (only its answer was lost): nothing is said lost.
@@ -411,20 +391,14 @@ describe('receiving the document again', () => {
     expect(room.room.status).toMatchObject({ phase: 'joined', mode: 'read', pending: false });
 
     // The server lacks some: they cannot go any more, and that is said.
-    const lacks = new Harness();
-    lacks.joined(1, 7);
-    lacks.take({ type: 'down' });
-    lacks.write();
-    lacks.take({ type: 'up' });
+    const lacks = backWithChange();
     lacks.rejoined(2, 7, 'read');
     lacks.take({ type: 'missing', update: update() });
     expect(lacks.of('join')).toEqual([{ type: 'join', held: undefined }]);
   });
 
   it('names no document when the one held is to be dropped, and takes a state vector of another epoch for nothing', () => {
-    const STEP_1 = 0;
-    const room = new Harness();
-    room.joined(1, 7);
+    const room = joinedRoom(1, 7);
     room.write();
     // A change refused: the document is the reader's alone, and is not named.
     const refused = room.nack('update_refused');
@@ -433,19 +407,12 @@ describe('receiving the document again', () => {
     expect(new Harness().take({ type: 'up' })).toContainEqual({ type: 'join', held: undefined });
 
     // Made anew meanwhile: a state vector of the new epoch is no word about the one held.
-    const away = new Harness();
-    away.joined(1, 7);
-    away.take({ type: 'down' });
-    away.write();
-    away.take({ type: 'up' });
+    const away = backWithChange();
     away.admitted(2, 9);
-    away.take({
-      type: 'frame',
-      frame: { doc: 2, epoch: 9, sync: STEP_1, payload: new Uint8Array([0]) },
-    });
+    away.frame(2, 9, STEP_1, new Uint8Array([0]));
     // What follows a state vector is a difference, and one for another document than the one
     // held is no document: it is not taken for the whole, which is asked for, naming nothing.
-    away.take({ type: 'frame', frame: { doc: 2, epoch: 9, sync: STEP_2, payload: WHOLE } });
+    away.frame(2, 9, STEP_2);
     expect(away.of('fresh')).toEqual([]);
     expect(away.of('answer')).toEqual([]);
     expect(away.of('join')).toEqual([{ type: 'join', held: undefined }]);
@@ -455,17 +422,10 @@ describe('receiving the document again', () => {
 
     // The same for a document given up after it was named (a change too large to send, found
     // while an older join's answer was still on its way): the difference is not the document.
-    const gave = new Harness();
-    gave.joined(1, 7);
-    gave.take({ type: 'down' });
-    gave.write();
-    gave.take({ type: 'up' });
+    const gave = backWithChange();
     gave.admitted(2);
-    gave.take({
-      type: 'frame',
-      frame: { doc: 2, epoch: 7, sync: STEP_1, payload: new Uint8Array([0]) },
-    });
-    gave.take({ type: 'frame', frame: { doc: 2, epoch: 7, sync: STEP_2, payload: WHOLE } });
+    gave.frame(2, 7, STEP_1, new Uint8Array([0]));
+    gave.frame(2, 7, STEP_2);
     // What the server lacks is larger than it takes: the document is given up, joined anew.
     gave.take({ type: 'missing', update: update(2000) });
     expect(gave.take({ type: 'timer', timer: 'flush' })).toContainEqual({
@@ -474,19 +434,15 @@ describe('receiving the document again', () => {
     });
     // The answer of a join that named the document comes first: not taken for the whole.
     gave.admitted(3);
-    gave.take({
-      type: 'frame',
-      frame: { doc: 3, epoch: 7, sync: STEP_1, payload: new Uint8Array([0]) },
-    });
-    gave.take({ type: 'frame', frame: { doc: 3, epoch: 7, sync: STEP_2, payload: WHOLE } });
+    gave.frame(3, 7, STEP_1, new Uint8Array([0]));
+    gave.frame(3, 7, STEP_2);
     expect(gave.of('fresh')).toEqual([]);
     expect(gave.of('apply')).toEqual([]);
     expect(gave.room.status.phase).not.toBe('joined');
   });
 
   it('a dropped connection with the document made anew meanwhile: the change written is said lost', () => {
-    const room = new Harness();
-    room.joined(1, 7);
+    const room = joinedRoom(1, 7);
     room.write();
     room.take({ type: 'down' });
     room.take({ type: 'up' });
@@ -498,8 +454,7 @@ describe('receiving the document again', () => {
 
 describe('the way of writing', () => {
   it('docModeChanged read stops the sending; a change made meanwhile is the document no longer being the server, joined again on write', () => {
-    const room = new Harness();
-    room.joined(1, 7);
+    const room = joinedRoom(1, 7);
     room.take({ type: 'message', message: { type: 'docModeChanged', doc: 1, mode: 'read' } });
     expect(room.room.status.writable).toBe(false);
     room.take({ type: 'local', update: update() });
@@ -508,8 +463,7 @@ describe('the way of writing', () => {
   });
 
   it('a change refused as read only turns the room to reading and receives the document again', () => {
-    const room = new Harness();
-    room.joined(1, 7);
+    const room = joinedRoom(1, 7);
     room.write();
     room.nack('document_read_only');
     expect(room.room.status.mode).toBe('read');
@@ -519,8 +473,7 @@ describe('the way of writing', () => {
 
 describe('answers that come late, and joins that cross', () => {
   it('a change gathered when the room turns to reading is said lost, and the document received again', () => {
-    const room = new Harness();
-    room.joined(1, 7);
+    const room = joinedRoom(1, 7);
     room.take({ type: 'local', update: update() });
     room.take({ type: 'message', message: { type: 'docModeChanged', doc: 1, mode: 'read' } });
     expect(room.of('join')).toHaveLength(1);
@@ -543,8 +496,7 @@ describe('answers that come late, and joins that cross', () => {
   });
 
   it('sends what was written before a change too large, then receives the document again', () => {
-    const room = new Harness();
-    room.joined(1, 7);
+    const room = joinedRoom(1, 7);
     room.take({ type: 'local', update: update(10) });
     room.take({ type: 'local', update: update(2000) });
     room.take({ type: 'timer', timer: 'flush' });
@@ -553,15 +505,14 @@ describe('answers that come late, and joins that cross', () => {
   });
 
   it('does not count the late answer of a change given up as the answer of the one sent after it', () => {
-    const room = new Harness();
-    room.joined(1, 7);
+    const room = joinedRoom(1, 7);
     room.take({ type: 'local', update: update() });
     room.take({ type: 'settle' });
     room.take({ type: 'local', update: update() });
     room.take({ type: 'settle' });
     room.nack('update_out_of_step');
     room.take({ type: 'message', message: { type: 'docReset', doc: 1, epoch: 7 } });
-    room.take({ type: 'frame', frame: { doc: 1, epoch: 7, sync: STEP_2, payload: WHOLE } });
+    room.frame(1, 7, STEP_2);
     expect(room.of('offer')).toHaveLength(1);
     room.take({ type: 'missing', update: update() });
     room.take({ type: 'settle' });
@@ -574,8 +525,7 @@ describe('answers that come late, and joins that cross', () => {
   });
 
   it('offers nothing when the document held has nothing the server lacks', () => {
-    const room = new Harness();
-    room.joined(1, 7);
+    const room = joinedRoom(1, 7);
     room.write();
     room.take({ type: 'down' });
     room.take({ type: 'up' });
@@ -588,8 +538,7 @@ describe('answers that come late, and joins that cross', () => {
   });
 
   it('stays out after not_found when the connection comes back', () => {
-    const room = new Harness();
-    room.joined(1, 7);
+    const room = joinedRoom(1, 7);
     room.take({ type: 'message', message: { type: 'docLeft', doc: 1, reason: 'not_found' } });
     room.take({ type: 'down' });
     expect(room.take({ type: 'up' }).some((effect) => effect.type === 'join')).toBe(false);
@@ -600,8 +549,7 @@ describe('the carets of a room', () => {
   const CARET = new Uint8Array([1, 7, 1, 4, 110, 117, 108, 108]);
 
   it("takes in the others' of the document held, in the room it is in", () => {
-    const room = new Harness();
-    room.joined(4, 7);
+    const room = joinedRoom(4, 7);
     room.take({ type: 'carets', carets: { doc: 4, epoch: 7, update: CARET } });
     expect(room.of('carets')).toEqual([{ type: 'carets', update: CARET }]);
     // Of another room, and of another making of the document.
@@ -629,8 +577,7 @@ describe('the carets of a room', () => {
     room.take({ type: 'message', message: { type: 'docModeChanged', doc: 4, mode: 'read' } });
     room.take({ type: 'caret', update: CARET });
     expect(room.of('tell')).toEqual([]);
-    const reader = new Harness();
-    reader.joined(1, 7, 'read');
+    const reader = joinedRoom(1, 7, 'read');
     reader.take({ type: 'caret', update: CARET });
     expect(reader.of('tell')).toEqual([]);
     // What a reader is told of the others they take in.
@@ -639,12 +586,10 @@ describe('the carets of a room', () => {
   });
 
   it("lets go of the others' when the room is left: put out, joined again, the connection gone", () => {
-    const room = new Harness();
-    room.joined(4, 7);
+    const room = joinedRoom(4, 7);
     room.take({ type: 'message', message: { type: 'docLeft', doc: 4, reason: 'not_found' } });
     expect(room.of('unseen')).toHaveLength(1);
-    const dropped = new Harness();
-    dropped.joined(4, 7);
+    const dropped = joinedRoom(4, 7);
     dropped.take({ type: 'down' });
     expect(dropped.of('unseen')).toHaveLength(1);
     // Not in a room: nothing to let go of.

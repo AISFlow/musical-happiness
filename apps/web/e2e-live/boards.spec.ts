@@ -93,9 +93,13 @@ async function views(
  * not always which of them is heard first here, where they come within a moment of each
  * other. So nothing is judged as a reading ends: the write answered, the page is given its
  * turn (`heardOut`), by which whatever it reads again has begun, and the latest reading
- * begun is then the one it shows.
+ * begun, if it began once the write had set out and has ended, is then the one it shows.
  */
 function hiding(page: Page, workspaceId: string, boardId: string) {
+  // What the latest reading begun is to the write, as a wait that runs out says it: there is
+  // none; it began before the write set out; it has not ended, or another has begun since;
+  // it ended and does not say the board is hidden; it says so.
+  type Latest = 'no-reading' | 'before-write' | 'in-flight' | 'still-visible' | 'hidden';
   const reads = (request: Request): boolean =>
     request.method() === 'GET' &&
     new URL(request.url()).pathname === `/api/v1/w/${workspaceId}/entry`;
@@ -121,17 +125,21 @@ function hiding(page: Page, workspaceId: string, boardId: string) {
     .then((answer) => {
       expect(answer.status(), 'the answer to the write that hides the board').toBe(204);
     });
-  const shown = async (): Promise<boolean> => {
+  const shown = async (): Promise<Latest> => {
     await heardOut(page);
     const reading = last;
-    if (reading === undefined || !counted.has(reading) || !ended.has(reading)) return false;
+    if (reading === undefined) return 'no-reading';
+    if (!counted.has(reading)) return 'before-write';
+    if (!ended.has(reading)) return 'in-flight';
     const answer = await reading.response();
     if (!answer?.ok()) throw new Error(`the list read after the write: ${answer?.status()}`);
     const hidden = filed(filings(await answer.json()), boardId)?.hidden === true;
-    return hidden && reading === last;
+    if (reading !== last) return 'in-flight';
+    return hidden ? 'hidden' : 'still-visible';
   };
+  const message = 'what the latest reading of the list says of the board, its write answered';
   const reading = write
-    .then(() => expect.poll(shown, { timeout: 20_000 }).toBe(true))
+    .then(() => expect.poll(shown, { message, timeout: 20_000 }).toBe('hidden'))
     .finally(() => page.off('request', began).off('requestfinished', finished));
   return { write, reading };
 }
