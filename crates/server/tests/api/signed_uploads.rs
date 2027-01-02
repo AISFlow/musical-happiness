@@ -61,13 +61,16 @@ async fn open(client: &Client, board: &str, name: &str, size: u64) -> ApiRespons
         .await
 }
 
-async fn commit(client: &Client, upload_id: &str) -> ApiResponse {
-    client
-        .post(
-            &format!("{TEST_WS}/signed-uploads/{upload_id}/commit"),
-            &json!({"etags": []}),
-        )
-        .await
+/// The commit of `upload_id` with `etags`, for the test to await or to give a task of
+/// its own. It checks nothing: what it is answered is for the line that asks.
+fn commit(
+    client: &Client,
+    upload_id: &str,
+    etags: &[String],
+) -> impl Future<Output = ApiResponse> + use<> {
+    let commit = format!("{TEST_WS}/signed-uploads/{upload_id}/commit");
+    let request = client.request(Method::POST, &commit);
+    Client::send(request.json(&json!({"etags": etags})))
 }
 
 /// An upload of two parts whose parts the bucket holds.
@@ -109,17 +112,6 @@ async fn sent_in_parts(client: &Client, board: &str, name: &str, tail: &[u8]) ->
         etags,
         bytes,
     }
-}
-
-/// Sends the commit of `upload_id` with `etags` in a task of its own.
-fn committing(client: &Client, upload_id: &str, etags: &[String]) -> JoinHandle<ApiResponse> {
-    let request = client
-        .request(
-            Method::POST,
-            &format!("{TEST_WS}/signed-uploads/{upload_id}/commit"),
-        )
-        .json(&json!({"etags": etags}));
-    tokio::spawn(Client::send(request))
 }
 
 /// Waits until `met` answers true, asking every 50 ms for at most `seconds`.
@@ -171,11 +163,11 @@ async fn signed_upload_makes_the_file_the_bucket_was_sent_and_the_config_says_it
     assert_eq!(opened["partCount"], json!(1));
     assert!(send(&opened, b"hello").await.is_success());
     let id = opened["id"].as_str().expect("an id");
-    let made: Value = commit(&ts.client, id).await.ok_json();
+    let made: Value = commit(&ts.client, id, &[]).await.ok_json();
     let file_id = made["fileId"].as_str().expect("a file");
     assert_eq!(file_bytes(&ts, &board, file_id).await, b"hello");
     // Sent again after an answer that was lost: the same file.
-    let again: Value = commit(&ts.client, id).await.json();
+    let again: Value = commit(&ts.client, id, &[]).await.json();
     assert_eq!(again["fileId"], made["fileId"]);
     ts.teardown().await;
 }
@@ -189,14 +181,14 @@ async fn signed_upload_commit_refuses_another_length_and_an_object_never_uploade
         "the fake bucket takes it"
     );
     let id = longer["id"].as_str().expect("an id");
-    commit(&ts.client, id)
+    commit(&ts.client, id, &[])
         .await
         .check_status(StatusCode::CONFLICT);
-    commit(&ts.client, id).await.check_not_found();
+    commit(&ts.client, id, &[]).await.check_not_found();
 
     let never: Value = open(&ts.client, &board, "b.txt", 5).await.json();
     let id = never["id"].as_str().expect("an id");
-    commit(&ts.client, id)
+    commit(&ts.client, id, &[])
         .await
         .check_status(StatusCode::CONFLICT);
     ts.teardown().await;
@@ -239,7 +231,7 @@ async fn signed_upload_gives_no_url_to_a_member_who_may_not_write() {
     let urls = sign(&ts.client2, id).await;
     urls.check_forbidden();
     assert!(!urls.text().contains("X-Amz-Signature"), "no URL is given");
-    commit(&ts.client2, id).await.check_forbidden();
+    commit(&ts.client2, id, &[]).await.check_forbidden();
     assert!(row_of_user(&ts, id, &reader.id).await.closed_at.is_none());
     ts.teardown().await;
 }
@@ -257,8 +249,7 @@ async fn signed_upload_holds_the_storage_allowance_at_its_bound() {
     let first: Value = open(&ts.client, &board, "a.bin", 500).await.json();
     open(&ts.client, &board, "b.bin", 300).await.check_created();
     let full = open(&ts.client, &board, "c.bin", 1).await;
-    full.check_status(StatusCode::INSUFFICIENT_STORAGE);
-    assert_eq!(full.error_reason(), "storage_full");
+    full.check_reason(StatusCode::INSUFFICIENT_STORAGE, "storage_full");
     // Given up, the first upload no longer holds its 500 bytes.
     let id = first["id"].as_str().expect("an id");
     ts.client
@@ -316,7 +307,7 @@ async fn signed_upload_of_another_organization_is_not_found() {
         .open_signed_upload(&upload, 1 << 30, now + 7_200_000)
         .await
         .expect("an upload of the other organization");
-    commit(&ts.client, &upload.id).await.check_not_found();
+    commit(&ts.client, &upload.id, &[]).await.check_not_found();
     ts.client
         .post(
             &format!("{TEST_WS}/signed-uploads/{}/urls", upload.id),
@@ -332,7 +323,7 @@ async fn signed_upload_sweep_removes_what_was_never_committed_and_keeps_what_was
     let (s3, ts, board) = signed_server(|_| {}).await;
     let kept: Value = open(&ts.client, &board, "kept.txt", 4).await.json();
     assert!(send(&kept, b"kept").await.is_success());
-    let made: Value = commit(&ts.client, kept["id"].as_str().expect("an id"))
+    let made: Value = commit(&ts.client, kept["id"].as_str().expect("an id"), &[])
         .await
         .json();
     let left: Value = open(&ts.client, &board, "left.txt", 4).await.json();
@@ -355,7 +346,7 @@ async fn signed_upload_sweep_removes_what_was_never_committed_and_keeps_what_was
     );
     let file_id = made["fileId"].as_str().expect("a file");
     assert_eq!(file_bytes(&ts, &board, file_id).await, b"kept");
-    commit(&ts.client, left["id"].as_str().expect("an id"))
+    commit(&ts.client, left["id"].as_str().expect("an id"), &[])
         .await
         .check_not_found();
     ts.teardown().await;
@@ -400,18 +391,14 @@ async fn signed_upload_in_parts_becomes_the_object_its_first_commit_named() {
     completed_and_let_go(&ts, &sent).await;
 
     let others: Vec<String> = sent.etags.iter().rev().cloned().collect();
-    let refused = committing(&ts.client, &sent.id, &others)
-        .await
-        .expect("answered");
+    let refused = commit(&ts.client, &sent.id, &others).await;
     refused.check_status(StatusCode::CONFLICT);
     assert!(
         row_of(&ts, &sent.id).await.closed_at.is_none(),
         "open still"
     );
 
-    let made = committing(&ts.client, &sent.id, &sent.etags)
-        .await
-        .expect("answered");
+    let made = commit(&ts.client, &sent.id, &sent.etags).await;
     made.check_ok();
     let made: Value = made.json();
     let file_id = made["fileId"].as_str().expect("a file");
@@ -426,15 +413,12 @@ async fn signed_upload_in_parts_takes_no_object_its_parts_did_not_make() {
     let (s3, ts, board) = signed_server(|_| {}).await;
     let sent = sent_in_parts(&ts.client, &board, "long.txt", b"tail").await;
     s3.put_object(&sent.key, vec![b'z'; sent.bytes.len()]);
-    let refused = committing(&ts.client, &sent.id, &sent.etags)
-        .await
-        .expect("answered");
+    let refused = commit(&ts.client, &sent.id, &sent.etags).await;
     refused.check_status(StatusCode::CONFLICT);
     let closed = row_of(&ts, &sent.id).await;
     assert!(closed.closed_at.is_some() && closed.completed_file_id.is_empty());
-    committing(&ts.client, &sent.id, &sent.etags)
+    commit(&ts.client, &sent.id, &sent.etags)
         .await
-        .expect("answered")
         .check_not_found();
     ts.teardown().await;
 }
@@ -448,18 +432,15 @@ async fn signed_upload_commit_holds_its_upload_while_the_store_keeps_it_waiting(
     let (s3, ts, board) = signed_server(|_| {}).await;
     let sent = sent_in_parts(&ts.client, &board, "slow.txt", b"tail").await;
     s3.stall_requests();
-    let first = committing(&ts.client, &sent.id, &sent.etags);
+    let first = tokio::spawn(commit(&ts.client, &sent.id, &sent.etags));
     until(10, "the commit takes the upload", async || {
         row_of(&ts, &sent.id).await.commit_lease.is_some()
     })
     .await;
     let began = row_of(&ts, &sent.id).await.committing_since;
 
-    let second = committing(&ts.client, &sent.id, &sent.etags)
-        .await
-        .expect("answered");
-    second.check_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(second.error_reason(), "uploads_busy");
+    let second = commit(&ts.client, &sent.id, &sent.etags).await;
+    second.check_reason(StatusCode::TOO_MANY_REQUESTS, "uploads_busy");
     assert_ne!(second.header("retry-after"), "");
     let contract: Value = serde_json::from_str(include_str!("../../../../contracts/openapi.json"))
         .expect("the contract");
@@ -495,7 +476,7 @@ async fn signed_upload_commits_beyond_the_room_are_told_to_come_back() {
     s3.stall_requests();
     let mut reading = Vec::new();
     for id in &ids {
-        reading.push(committing(&ts.client, id, &[]));
+        reading.push(tokio::spawn(commit(&ts.client, id, &[])));
     }
     for id in &ids {
         until(10, "a commit takes its upload", async || {
@@ -506,7 +487,7 @@ async fn signed_upload_commits_beyond_the_room_are_told_to_come_back() {
     // Four read; twelve more may wait; of sixteen sent now, four find no room.
     let mut late = Vec::new();
     for id in ids.iter().cycle().take(16) {
-        late.push(committing(&ts.client, id, &[]));
+        late.push(tokio::spawn(commit(&ts.client, id, &[])));
     }
     until(
         10,
@@ -519,8 +500,7 @@ async fn signed_upload_commits_beyond_the_room_are_told_to_come_back() {
     assert_eq!((told.len(), waiting.len()), (4, 12));
     for commit in told {
         let answer = commit.await.expect("answered");
-        answer.check_status(StatusCode::TOO_MANY_REQUESTS);
-        assert_eq!(answer.error_reason(), "uploads_busy");
+        answer.check_reason(StatusCode::TOO_MANY_REQUESTS, "uploads_busy");
         assert_eq!(answer.header("retry-after"), "5");
     }
     s3.recover_requests();
@@ -648,7 +628,7 @@ async fn signed_upload_of_content_already_held_keeps_its_object_while_its_url_is
     for name in ["first.txt", "second.txt"] {
         let opened: Value = open(&ts.client, &board, name, 5).await.created_json();
         assert!(send(&opened, b"hello").await.is_success());
-        let file: Value = commit(&ts.client, opened["id"].as_str().expect("an id"))
+        let file: Value = commit(&ts.client, opened["id"].as_str().expect("an id"), &[])
             .await
             .ok_json();
         let file_id = file["fileId"].as_str().expect("a file").to_owned();
@@ -682,10 +662,7 @@ async fn signed_upload_sweep_knows_open_parts_by_their_key() {
     assert_eq!(s3.open_multipart_count(), 1, "the row's own is open still");
 
     let left = sent_in_parts(&ts.client, &board, "left.txt", b"left").await;
-    committing(&ts.client, &sent.id, &sent.etags)
-        .await
-        .expect("answered")
-        .check_ok();
+    commit(&ts.client, &sent.id, &sent.etags).await.check_ok();
     let aborts = s3.counts().multipart_aborts;
     ts.app
         .clean_up_uploads(now_millis() + TWO_HOURS)
@@ -892,7 +869,7 @@ async fn then_leave_the_bucket(ts: &TestServer, test: impl Future<Output = ()>) 
 /// Commits `upload_id` eight times at once, and once more: every answer is the one
 /// file, or the word to come back of a commit that met another at work.
 async fn one_file_of(ts: &TestServer, upload_id: &str, etags: &[String]) -> String {
-    let commits = (0..8).map(|_| committing(&ts.client, upload_id, etags));
+    let commits = (0..8).map(|_| tokio::spawn(commit(&ts.client, upload_id, etags)));
     let mut files = Vec::new();
     for commit in join_all(commits).await {
         let answer = commit.expect("answered");
@@ -901,8 +878,7 @@ async fn one_file_of(ts: &TestServer, upload_id: &str, etags: &[String]) -> Stri
             files.push(made["fileId"].as_str().expect("a file").to_owned());
         }
     }
-    let after = committing(&ts.client, upload_id, etags).await;
-    let after: Value = after.expect("answered").ok_json();
+    let after: Value = commit(&ts.client, upload_id, etags).await.ok_json();
     files.push(after["fileId"].as_str().expect("a file").to_owned());
     files.dedup();
     assert_eq!(files.len(), 1, "one file: {files:?}");
@@ -963,7 +939,7 @@ async fn on_the_real_bucket_the_sweep_ends_what_nobody_committed() {
         assert!(send(&kept, b"kept").await.is_success());
         let kept_id = kept["id"].as_str().expect("an id");
         let kept_path = row_of(&ts, kept_id).await.path;
-        let made: Value = commit(&ts.client, kept_id).await.ok_json();
+        let made: Value = commit(&ts.client, kept_id, &[]).await.ok_json();
         let left: Value = open(&ts.client, &board, "left.txt", 4).await.created_json();
         assert!(send(&left, b"left").await.is_success());
         let parts = sent_in_parts(&ts.client, &board, "left.bin", b"tail").await;

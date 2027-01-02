@@ -42,6 +42,11 @@ async fn accept_as(th: &TestServer, token: &str, username: &str) -> ApiResponse 
     th.anonymous().post("/invitations/accept", &body).await
 }
 
+/// What a guest is answered who comes onto the board or the wiki `id` by a link.
+fn onto(kind: &str, id: &str) -> Value {
+    json!({"workspaceId": ROOT_WORKSPACE_ID, "containerId": id, "containerKind": kind})
+}
+
 /// Lets a newcomer in by the link of `token`, and signs them in.
 async fn let_in(th: &TestServer, token: &str, username: &str) -> Client {
     accept_as(th, token, username).await.check_ok();
@@ -123,8 +128,7 @@ async fn a_server_takes_registrations_until_it_has_its_organization() {
     assert_eq!(options["registrationOpen"], json!(false), "{options}");
     assert_eq!(options["organization"]["name"], json!("The Firm"));
     let refused = register(&th, "second", "Another Firm").await;
-    refused.check_status(StatusCode::FORBIDDEN);
-    assert_eq!(refused.error_reason(), "invitation_required");
+    refused.check_reason(StatusCode::FORBIDDEN, "invitation_required");
     let kind = "/problems/invitation-required";
     assert_eq!(refused.problem_type(), kind, "a kind of its own");
     // Nobody registers after the first user, whatever they send: no word about the
@@ -235,8 +239,7 @@ async fn where_everybody_starts_an_organization_each_has_one_of_their_own() {
     taken["email"] = json!("other@sample.com");
     taken["organizationName"] = json!("Gamma");
     let taken = th.anonymous().post("/register", &taken).await;
-    taken.check_status(StatusCode::CONFLICT);
-    assert_eq!(taken.error_reason(), "username_taken");
+    taken.check_reason(StatusCode::CONFLICT, "username_taken");
     // The two organizations, the system's own, and the space of each of the two
     // accounts: the one that was refused has none.
     let organizations = rows(&th.app.store().system(), "organizations").await;
@@ -618,10 +621,7 @@ async fn a_guest_comes_in_by_a_link_onto_one_board() {
     let before = members_of_the_organization().await;
 
     let accepted: Value = accept_as(&th, token, "visitor").await.ok_json();
-    assert_eq!(
-        accepted,
-        json!({"workspaceId": ROOT_WORKSPACE_ID, "containerId": board.id, "containerKind": "board"})
-    );
+    assert_eq!(accepted, onto("board", &board.id));
     let visitor = th.login("visitor", PASSWORD).await;
     assert_eq!(role_in_the_root(&visitor).await, Some(WorkspaceRole::Guest));
     let after = members_of_the_organization().await;
@@ -833,10 +833,7 @@ async fn a_link_never_lowers_what_somebody_is_in_the_workspace() {
 
     // A member of the workspace accepts it: on the board, a member still.
     let accepted: Value = accept(&th.client2, token_of(&as_viewer)).await.ok_json();
-    assert_eq!(
-        accepted,
-        json!({"workspaceId": ROOT_WORKSPACE_ID, "containerId": board.id, "containerKind": "board"})
-    );
+    assert_eq!(accepted, onto("board", &board.id));
     check_roles(&th.client2, WorkspaceRole::Member, ContainerRole::Viewer).await;
 
     // A guest of the board accepts a link for members: a member, with the board.
@@ -947,10 +944,7 @@ async fn a_guest_comes_in_by_a_link_onto_one_wiki() {
     assert_eq!(shown["containerTitle"], json!("Handbook"));
     assert_eq!(shown["containerKind"], json!("wiki"));
     let accepted = accept_as(&th, token_of(&link), "wiki.guest").await;
-    assert_eq!(
-        accepted.ok_json::<Value>(),
-        json!({"workspaceId": ROOT_WORKSPACE_ID, "containerId": wiki, "containerKind": "wiki"})
-    );
+    assert_eq!(accepted.ok_json::<Value>(), onto("wiki", &wiki));
     let guest = th.login("wiki.guest", PASSWORD).await;
     assert_eq!(role_in_the_root(&guest).await, Some(WorkspaceRole::Guest));
     let wikis: Vec<Container> = guest.get(&format!("{ROOT_WS}/wikis")).await.ok_json();

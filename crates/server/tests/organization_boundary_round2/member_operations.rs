@@ -118,12 +118,18 @@ async fn made(client: &Client, path: &str, body: &Value) -> String {
     text(&made, "id")
 }
 
+/// A document whose one paragraph says `words`.
+fn saying(words: &str) -> Value {
+    let said = json!({"type": "text", "text": words});
+    json!({"type": "doc", "content": [{"type": "paragraph", "content": [said]}]})
+}
+
 /// The identifier of a comment that `founder` writes on `card` of `board`.
 async fn commented(founder: &Client, at: &str, board: &str, card: &Value) -> String {
     made(
         founder,
         &format!("{at}/boards/{board}/cards/{}/comments", text(card, "id")),
-        &json!({"body": {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "card comment"}]}]}}),
+        &json!({"body": saying("card comment")}),
     )
     .await
 }
@@ -139,7 +145,7 @@ async fn attached(founder: &Client, at: &str, board: &str, card: &Value, file: &
 }
 
 /// The operations the contract publishes: method, path and identifier, in its order.
-fn operations() -> Vec<(String, String, String)> {
+pub(super) fn published() -> Vec<(String, String, String)> {
     let contract: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../contracts/openapi.json"
@@ -153,6 +159,12 @@ fn operations() -> Vec<(String, String, String)> {
             }
         }
     }
+    operations
+}
+
+/// The operations the contract publishes, in the order the sweep asks them.
+fn operations() -> Vec<(String, String, String)> {
+    let mut operations = published();
     // What takes the member off the board, or a thing away, goes after the rest (a
     // catalog entry's cover before the entry, the entry before its catalog), then the
     // member's leaving the organization, whose session stays, and what ends the member's
@@ -204,26 +216,28 @@ fn operations() -> Vec<(String, String, String)> {
 }
 
 impl Named {
-    /// `template` with the container a link reads in it: the pages of a link are read by
-    /// the wiki's link, the units by the course's, a trip's and a journal's routes by their
-    /// own links, and its other routes by the board's (named later, as every board is).
-    fn linked(&self, template: &str) -> String {
-        let container = if template.starts_with("/api/v1/shared/{containerId}/pages") {
-            &self.wiki
-        } else if template.starts_with("/api/v1/shared/{containerId}/units") {
-            &self.course
-        } else if template.starts_with("/api/v1/shared/{containerId}/trip") {
-            &self.trip.trip
-        } else if template.starts_with("/api/v1/shared/{containerId}/journal") {
-            &self.journal
-        } else {
-            return template.to_owned();
-        };
-        template.replacen("{containerId}", container, 1)
+    /// The container a link reads by the route `template`, and the link's read token: the
+    /// pages of a link are read by the wiki's link, the units by the course's, a trip's and
+    /// a journal's routes by their own links, and its other routes by the board's.
+    fn link_of(&self, template: &str) -> Option<(&str, &str)> {
+        let route = template.strip_prefix("/api/v1/shared/")?;
+        [
+            ("{containerId}/pages", &self.wiki, &self.wiki_token),
+            ("{containerId}/units", &self.course, &self.course_token),
+            ("{containerId}/trip", &self.trip.trip, &self.trip_token),
+            ("{containerId}/journal", &self.journal, &self.journal_token),
+            ("", &self.board, &self.read_token),
+        ]
+        .into_iter()
+        .find(|(of_the_link, ..)| route.starts_with(of_the_link))
+        .map(|(_, container, token)| (container.as_str(), token.as_str()))
     }
 
     fn path(&self, template: &str) -> String {
-        let template = self.linked(template);
+        let template = match self.link_of(template) {
+            Some((container, _)) => template.replacen("{containerId}", container, 1),
+            None => template.to_owned(),
+        };
         let comment = if template.contains("/courses/") {
             &self.course_comment
         } else if template.contains("/trips/") {
@@ -376,18 +390,9 @@ impl Named {
                 !path.contains('{'),
                 "unfilled parameter of {operation}: {path}"
             );
-            let path = if template.starts_with("/api/v1/shared/{containerId}/pages") {
-                format!("{path}?readToken={}", self.wiki_token)
-            } else if template.starts_with("/api/v1/shared/{containerId}/units") {
-                format!("{path}?readToken={}", self.course_token)
-            } else if template.starts_with("/api/v1/shared/{containerId}/trip") {
-                format!("{path}?readToken={}", self.trip_token)
-            } else if template.starts_with("/api/v1/shared/{containerId}/journal") {
-                format!("{path}?readToken={}", self.journal_token)
-            } else if template.starts_with("/api/v1/shared/") {
-                format!("{path}?readToken={}", self.read_token)
-            } else {
-                path
+            let path = match self.link_of(&template) {
+                Some((_, token)) => format!("{path}?readToken={token}"),
+                None => path,
             };
             let mut request = member
                 .request(method.parse().expect("a method"), &path)
@@ -407,8 +412,7 @@ async fn write_a_body(founder: &Client, at: &str, card: &Value) {
     founder
         .patch(
             &format!("{at}/cards/{}", text(card, "id")),
-            &json!({"readAt": card["updatedAt"], "body": {"type": "doc", "content": [
-                {"type": "paragraph", "content": [{"type": "text", "text": "a body"}]}]}}),
+            &json!({"readAt": card["updatedAt"], "body": saying("a body")}),
         )
         .await
         .check_ok();
@@ -453,7 +457,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let workspace = text(&workspaces[0], "id");
     let org = text(&workspaces[0], "orgId");
     let at = format!("/w/{workspace}");
-    let board = open_board(&founder, &at, name).await;
+    let board = open_to_all(&founder, &at, "board", name).await;
     let (view, form, automation) = view_form_and_rule(&founder, &at, &board, name).await;
     let card = founder
         .post(
@@ -544,12 +548,13 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     }
 }
 
-/// The identifier of an open board that `founder` makes in the workspace at `at`.
-async fn open_board(founder: &Client, at: &str, name: &str) -> String {
+/// The identifier of what `founder` makes in the workspace at `at` for everybody in it: a
+/// board, a course or a trip, as `kind` says.
+async fn open_to_all(founder: &Client, at: &str, kind: &str, name: &str) -> String {
     made(
         founder,
-        &format!("{at}/boards"),
-        &json!({"title": format!("{name} board"), "visibility": "open"}),
+        &format!("{at}/{kind}s"),
+        &json!({"title": format!("{name} {kind}"), "visibility": "open"}),
     )
     .await
 }
@@ -598,12 +603,7 @@ async fn course_with_a_unit(
     at: &str,
     name: &str,
 ) -> (String, String, String, String, String) {
-    let course = made(
-        founder,
-        &format!("{at}/courses"),
-        &json!({"title": format!("{name} course"), "visibility": "open"}),
-    )
-    .await;
+    let course = open_to_all(founder, at, "course", name).await;
     let unit = founder
         .post(
             &format!("{at}/courses/{course}/units"),
@@ -611,12 +611,10 @@ async fn course_with_a_unit(
         )
         .await
         .value();
-    let said = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-        {"type": "text", "text": format!("{name} unit comment")}]}]});
+    let said = saying(&format!("{name} unit comment"));
     let at_unit = format!("{at}/courses/{course}/units/{}", text(&unit, "id"));
     let mut read_at = unit["updatedAt"].clone();
-    let again = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-        {"type": "text", "text": format!("{name} unit body again")}]}]});
+    let again = saying(&format!("{name} unit body again"));
     for body in [said.clone(), again] {
         let written = founder
             .patch(&at_unit, &json!({"readAt": read_at, "body": body}))
@@ -658,12 +656,7 @@ struct TripFixtures {
 }
 
 async fn trip_with_items(founder: &Client, at: &str, name: &str) -> TripFixtures {
-    let trip = made(
-        founder,
-        &format!("{at}/trips"),
-        &json!({"title": format!("{name} trip"), "visibility": "open"}),
-    )
-    .await;
+    let trip = open_to_all(founder, at, "trip", name).await;
     let base = format!("{at}/trips/{trip}");
     let post = async |suffix: &str, body: Value| -> Value {
         founder
@@ -684,15 +677,13 @@ async fn trip_with_items(founder: &Client, at: &str, name: &str) -> TripFixtures
     founder
         .patch(
             &format!("{base}/notes/{note_id}"),
-            &json!({"readAt": note["updatedAt"], "body": {"type": "doc", "content": [
-                {"type": "paragraph", "content": [{"type": "text", "text": "09:00 36.1069, -112.1129"}]}]}}),
+            &json!({"readAt": note["updatedAt"], "body": saying("09:00 36.1069, -112.1129")}),
         )
         .await
         .check_ok();
     let comment = post(
         &format!("notes/{note_id}/comments"),
-        json!({"body": {"type": "doc", "content": [
-            {"type": "paragraph", "content": [{"type": "text", "text": "a comment"}]}]}}),
+        json!({"body": saying("a comment")}),
     )
     .await;
     let expense = post(

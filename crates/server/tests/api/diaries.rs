@@ -24,7 +24,7 @@ pub(crate) async fn in_a_space() -> (TestServer, String) {
     (th, format!("/w/{own}"))
 }
 
-/// As [`in_a_space`], where the steps name the space `ws` and a diary of it `D`.
+/// As [`in_a_space`], where `ws` is the space, `D` a diary of it and `d` its identifier.
 async fn with_a_diary() -> (TestServer, Steps) {
     let (th, ws) = in_a_space().await;
     let mut steps = Steps::of(&th);
@@ -32,6 +32,7 @@ async fn with_a_diary() -> (TestServer, Steps) {
     steps.name("ws", ws);
     steps.name("most", DIARIES_PER_SPACE.to_string());
     steps.name("D", a_diary(&th.client, steps.named("ws")).await);
+    steps.name("d", last_of(steps.named("D")).to_owned());
     (th, steps)
 }
 
@@ -120,7 +121,6 @@ async fn a_day_has_one_entry_whoever_asks_for_it() {
     let (th, mut steps) = with_a_diary().await;
     let leap = r#"POST {D}/entries {"date": "2024-02-29", "mood": "good", "weather": "맑음", "place": "집"}"#;
     made_once(&mut steps, "e", leap).await;
-    steps.name("d", last_of(steps.named("D")).to_owned());
     let asked = r#"
 POST {D}/entries {"date": "2024-02-29", "mood": "awful", "weather": "비"} => 200
   | has {"mood": "good", "weather": "맑음", "place": "집"}
@@ -349,7 +349,6 @@ POST {D}/entries/{unknown}/restore {} => 404"#;
 /// Writes in the diary `D` the entries of two days, `e` with a body, and an entry in the
 /// trash, and returns its archive.
 async fn an_archived_diary(steps: &mut Steps) -> Vec<u8> {
-    steps.name("d", last_of(steps.named("D")).to_owned());
     let asked = r#"
 POST {D}/entries {"date": "2024-02-29", "mood": "good"} => 201 | e=/id | /updatedAt number | made=/updatedAt
 PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 보름달을 봤다}} => 200
@@ -575,7 +574,6 @@ async fn an_archive_with_diaries_a_workspace_does_not_take_stores_nothing() {
 #[tokio::test]
 async fn an_entry_is_searched_and_a_diary_is_counted_in_its_space() {
     let (th, mut steps) = with_a_diary().await;
-    steps.name("d", last_of(steps.named("D")).to_owned());
     let asked = r#"
 POST {D}/entries {"date": "2024-02-29"} => 201 | e=/id | /updatedAt number | made=/updatedAt
 PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 보름달을 봤다}} => 200"#;
