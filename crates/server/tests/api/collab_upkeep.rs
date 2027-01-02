@@ -6,18 +6,12 @@ use std::time::Instant;
 
 use fvoci_collab::testing::Editor;
 use fvoci_server::collab::DocChange;
-use serde_json::{Value, json};
 
-use crate::collab::{body_of, card, editing, joined};
+use crate::collab::{body_of, card, editing, editor_body, joined, told};
+use crate::collab_slow::{number, roomy};
+use crate::collab_written_past::stored;
 use crate::common::Setup;
-
-fn paragraphs(texts: &[&str]) -> Value {
-    let content: Vec<Value> = texts
-        .iter()
-        .map(|text| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]}))
-        .collect();
-    json!({"type": "doc", "content": content})
-}
+use crate::rooms::paragraphs;
 
 /// Whether the tests run in a debug build: the times they print are of that.
 fn profile() -> &'static str {
@@ -88,13 +82,13 @@ async fn a_thousand_updates_are_folded_into_the_state_and_the_document_stays_the
         taken.as_millis(),
         taken.as_micros() / 1050
     );
-    let wanted = editor.body().map(|body| body.document().0.clone());
+    let wanted = editor_body(&editor);
     assert_eq!(stored().await, (1000, 1050, 50), "folded at the thousandth");
 
     collab.abandon().await;
     let (again, _) = joined(collab, &e.app, &e.card_id, 102).await;
     assert_eq!(
-        again.body().map(|body| body.document().0.clone()),
+        editor_body(&again),
         wanted,
         "the folded state and the log after it"
     );
@@ -109,14 +103,9 @@ async fn a_thousand_updates_are_folded_into_the_state_and_the_document_stays_the
 /// an update made against the document before is out of step.
 #[tokio::test]
 async fn a_document_near_its_limit_is_made_again_from_its_body() {
-    let th = Setup::native()
-        // Large updates, so that few of them bring the document near its limit: every
-        // update is paid for by the size of the document.
-        .configure(|config| config.collab.collab_update_bytes = 1024 * 1024)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    // Large updates, so that few of them bring the document near its limit: every
+    // update is paid for by the size of the document.
+    let th = roomy().await;
     let e = editing(&th, &paragraphs(&["kept"])).await;
     let collab = e.app.collab();
     let mut events = collab.subscribe();
@@ -135,14 +124,8 @@ async fn a_document_near_its_limit_is_made_again_from_its_body() {
         (event.card_id, event.change),
         (e.card_id.clone(), DocChange::Remade)
     );
-    let wanted = editor.body().map(|body| body.document().0.clone());
-    let stored = e
-        .app
-        .store()
-        .get_body_doc(&e.card_id)
-        .await
-        .expect("read")
-        .expect("a document");
+    let wanted = editor_body(&editor);
+    let stored = stored(&e).await;
     // At most the paragraph of the round, not the megabytes that were deleted.
     assert!(
         stored.state.len() < 1024 * 1024,
@@ -159,19 +142,13 @@ async fn a_document_near_its_limit_is_made_again_from_its_body() {
         "written"
     );
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(again.body().map(|body| body.document().0.clone()), wanted);
+    assert_eq!(editor_body(&again), wanted);
     for (late, who) in [
         (&editor, "the editor that wrote"),
         (&idle, "an editor that did not"),
     ] {
-        let refused = collab
-            .take(
-                &e.app,
-                &e.card_id,
-                loaded.epoch,
-                &e.user1,
-                &late.append_paragraph("late"),
-            )
+        let refused = e
+            .writes(collab, loaded.epoch, &e.user1, late, "late")
             .await
             .expect_err("made against the document before");
         assert_eq!(
@@ -181,14 +158,8 @@ async fn a_document_near_its_limit_is_made_again_from_its_body() {
         );
     }
     for line in ["on", "and on", "and further"] {
-        let taken = collab
-            .take(
-                &e.app,
-                &e.card_id,
-                again_epoch,
-                &e.user1,
-                &again.append_paragraph(line),
-            )
+        let taken = e
+            .writes(collab, again_epoch, &e.user1, &again, line)
             .await
             .expect("an editor that loaded it again goes on");
         assert!(!taken.remade, "not made again at every update");
@@ -201,26 +172,15 @@ async fn a_document_near_its_limit_is_made_again_from_its_body() {
 /// room is told, and an editor that loads it again goes on.
 #[tokio::test]
 async fn a_document_of_many_clients_is_made_again_from_its_body() {
-    let th = Setup::native()
-        // Room for an update of thousands of clients.
-        .configure(|config| config.collab.collab_update_bytes = 1024 * 1024)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    // Room for an update of thousands of clients.
+    let th = roomy().await;
     let e = editing(&th, &paragraphs(&["kept"])).await;
     let collab = e.app.collab();
     let mut events = collab.subscribe();
     let loaded = collab.open(&e.app, &e.card_id).await.expect("opened");
     let editor = Editor::join(101, &loaded.state);
-    let first = collab
-        .take(
-            &e.app,
-            &e.card_id,
-            loaded.epoch,
-            &e.user1,
-            &editor.append_paragraph("a"),
-        )
+    let first = e
+        .writes(collab, loaded.epoch, &e.user1, &editor, "a")
         .await
         .expect("taken");
     assert!(!first.remade, "not made again for an editor");
@@ -238,33 +198,20 @@ async fn a_document_of_many_clients_is_made_again_from_its_body() {
     );
     assert!(crowded.remade, "made again");
     assert!(
-        std::iter::from_fn(|| events.try_recv().ok())
-            .any(|event| event.card_id == e.card_id && event.change == DocChange::Remade),
+        told(&mut events, &e.card_id, DocChange::Remade),
         "the room is told"
     );
-    let stored = e
-        .app
-        .store()
-        .get_body_doc(&e.card_id)
-        .await
-        .expect("read")
-        .expect("a document");
+    let stored = stored(&e).await;
     assert!(
         stored.state.len() < 1024,
         "a body of two lines: {} bytes",
         stored.state.len()
     );
-    let wanted = editor.body().map(|body| body.document().0.clone());
+    let wanted = editor_body(&editor);
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(again.body().map(|body| body.document().0.clone()), wanted);
-    let taken = collab
-        .take(
-            &e.app,
-            &e.card_id,
-            again_epoch,
-            &e.user1,
-            &again.append_paragraph("on"),
-        )
+    assert_eq!(editor_body(&again), wanted);
+    let taken = e
+        .writes(collab, again_epoch, &e.user1, &again, "on")
         .await
         .expect("an editor that loaded it again goes on");
     assert!(!taken.remade, "not made again at every update");
@@ -275,13 +222,6 @@ async fn a_document_of_many_clients_is_made_again_from_its_body() {
 /// after the change of the client before, the first after `after`: as the Y library
 /// writes an update (version 1).
 fn of_clients(after: (u64, u64), first: u64, count: u64) -> Vec<u8> {
-    fn number(out: &mut Vec<u8>, mut number: u64) {
-        while number >= 0x80 {
-            out.push(number.to_le_bytes()[0] | 0x80);
-            number >>= 7;
-        }
-        out.push(number.to_le_bytes()[0]);
-    }
     let mut out = Vec::new();
     number(&mut out, count);
     let mut left = after;
@@ -309,14 +249,8 @@ async fn rounds_until_remade(e: &crate::collab::Editing, editor: &Editor, epoch:
     let line = "z".repeat(480 * 1024);
     let mut remade = None;
     for round in 0..50 {
-        let added = collab
-            .take(
-                &e.app,
-                &e.card_id,
-                epoch,
-                &e.user1,
-                &editor.append_paragraph(&line),
-            )
+        let added = e
+            .writes(collab, epoch, &e.user1, editor, &line)
             .await
             .expect("taken");
         if added.remade {

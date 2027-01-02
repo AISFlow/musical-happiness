@@ -78,6 +78,19 @@ impl Bucket {
             .push((path.to_owned(), id.clone()));
         id
     }
+
+    /// The signed `PUT` of a new text of `length` bytes, from now on.
+    async fn sign_new(&self, path: &str, length: u64) -> Result<SignedRequest, StorageError> {
+        let now = SystemTime::now();
+        self.s3()
+            .sign_new_object(path, length, "text/plain", now)
+            .await
+    }
+}
+
+/// Makes the object `path` of `body`.
+async fn create(files: &FileBackend, path: &str, body: &'static [u8]) -> Result<(), StorageError> {
+    files.put_bytes(path, Bytes::from_static(body)).await
 }
 
 /// The variable `name`, which a run asks for.
@@ -287,15 +300,10 @@ impl HttpService for Losing {
 async fn a_second_create_of_one_key_is_refused() {
     with_bucket(|bucket| async move {
         let path = format!("blobs/{}", new_id());
-        bucket
-            .files
-            .put_bytes(&path, Bytes::from_static(b"one"))
+        create(&bucket.files, &path, b"one")
             .await
             .expect("the first");
-        let second = bucket
-            .files
-            .put_bytes(&path, Bytes::from_static(b"two"))
-            .await;
+        let second = create(&bucket.files, &path, b"two").await;
         assert!(
             matches!(second, Err(StorageError::AlreadyExists(_))),
             "{second:?}"
@@ -324,8 +332,7 @@ async fn a_create_whose_answer_was_lost_is_settled_by_what_the_bucket_holds() {
         // create again (a simulator just started took 13 s): it is not the one that is
         // lost.
         let first = format!("blobs/{}", new_id());
-        files
-            .put_bytes(&first, Bytes::from_static(b"the first request"))
+        create(&files, &first, b"the first request")
             .await
             .expect("a create is taken");
         drop(answers.take_answered());
@@ -333,8 +340,7 @@ async fn a_create_whose_answer_was_lost_is_settled_by_what_the_bucket_holds() {
         // A gateway's fault in the answer's place: the client sends the create again.
         let path = format!("blobs/{}", new_id());
         answers.lose_next(Lost::ToAGateway);
-        files
-            .put_bytes(&path, Bytes::from_static(b"sent once"))
+        create(&files, &path, b"sent once")
             .await
             .expect("the bucket holds what was sent: the write is done");
         let answered = answers.take_answered();
@@ -351,22 +357,17 @@ async fn a_create_whose_answer_was_lost_is_settled_by_what_the_bucket_holds() {
         // fails. Whoever sends it again is answered by what the bucket holds.
         let path = format!("blobs/{}", new_id());
         answers.lose_next(Lost::InTime);
-        let unanswered = files
-            .put_bytes(&path, Bytes::from_static(b"sent twice"))
-            .await;
+        let unanswered = create(&files, &path, b"sent twice").await;
         assert!(
             matches!(&unanswered, Err(error) if !matches!(error, StorageError::AlreadyExists(_))),
             "{unanswered:?}"
         );
-        let other = files
-            .put_bytes(&path, Bytes::from_static(b"other body"))
-            .await;
+        let other = create(&files, &path, b"other body").await;
         assert!(
             matches!(other, Err(StorageError::AlreadyExists(_))),
             "another body of the same length is not the write: {other:?}"
         );
-        files
-            .put_bytes(&path, Bytes::from_static(b"sent twice"))
+        create(&files, &path, b"sent twice")
             .await
             .expect("the same body is the write done");
         let answered = answers.take_answered();
@@ -420,11 +421,7 @@ async fn sixteen_creates_of_one_key_at_once_make_the_object_of_one() {
 async fn sixteen_puts_of_one_signed_url_at_once_leave_the_body_of_one() {
     with_bucket(|bucket| async move {
         let path = format!("blobs/{}", new_id());
-        let signed = bucket
-            .s3()
-            .sign_new_object(&path, 14, "text/plain", SystemTime::now())
-            .await
-            .expect("signed");
+        let signed = bucket.sign_new(&path, 14).await.expect("signed");
         let puts = (0..16).map(|number| {
             let signed = signed.clone();
             tokio::spawn(async move {
@@ -459,11 +456,7 @@ async fn sixteen_puts_of_one_signed_url_at_once_leave_the_body_of_one() {
 async fn a_signed_put_is_taken_once_and_only_at_its_length_and_type() {
     with_bucket(|bucket| async move {
         let path = format!("blobs/{}", new_id());
-        let signed = bucket
-            .s3()
-            .sign_new_object(&path, 5, "text/plain", SystemTime::now())
-            .await
-            .expect("signed");
+        let signed = bucket.sign_new(&path, 5).await.expect("signed");
         let (longer, _) = put(&signed, b"123456".to_vec(), &[]).await;
         assert!(!ok(longer), "another length is refused: {longer}");
         let (typed, _) = put(
@@ -662,9 +655,7 @@ async fn an_upload_in_parts_against_the_part_rules_is_refused_before_it_is_sent(
 async fn a_completion_over_an_object_is_refused_and_the_object_kept() {
     with_bucket(|bucket| async move {
         let path = format!("blobs/{}", new_id());
-        bucket
-            .files
-            .put_bytes(&path, Bytes::from_static(b"kept"))
+        create(&bucket.files, &path, b"kept")
             .await
             .expect("an object");
         let id = bucket.open_parts(&path).await;
@@ -721,17 +712,11 @@ async fn an_object_never_uploaded_is_not_found() {
 async fn what_was_never_committed_is_swept_and_what_was_is_kept() {
     with_bucket(|bucket| async move {
         let committed = format!("blobs/{}", new_id());
-        bucket
-            .files
-            .put_bytes(&committed, Bytes::from_static(b"file"))
+        create(&bucket.files, &committed, b"file")
             .await
             .expect("kept");
         let sent = format!("blobs/{}", new_id());
-        let signed = bucket
-            .s3()
-            .sign_new_object(&sent, 4, "text/plain", SystemTime::now())
-            .await
-            .expect("signed");
+        let signed = bucket.sign_new(&sent, 4).await.expect("signed");
         assert!(
             ok(put(&signed, b"sent".to_vec(), &[]).await.0),
             "sent, never committed"
@@ -825,11 +810,7 @@ async fn listing_and_deleting_reach_the_objects_under_the_prefix() {
     with_bucket(|bucket| async move {
         let (one, two) = (format!("blobs/{}", new_id()), format!("blobs/{}", new_id()));
         for path in [&one, &two] {
-            bucket
-                .files
-                .put_bytes(path, Bytes::from_static(b"x"))
-                .await
-                .expect("put");
+            create(&bucket.files, path, b"x").await.expect("put");
         }
         let listed = |bucket: Arc<Bucket>| async move {
             let paths: Vec<String> = bucket
@@ -843,9 +824,7 @@ async fn listing_and_deleting_reach_the_objects_under_the_prefix() {
         };
         // The same path under another prefix is another object, and nobody's here.
         let elsewhere = Arc::new(self::bucket());
-        elsewhere
-            .files
-            .put_bytes(&one, Bytes::from_static(b"theirs"))
+        create(&elsewhere.files, &one, b"theirs")
             .await
             .expect("put under the other prefix");
         let mut before = listed(Arc::clone(&bucket)).await;

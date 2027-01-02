@@ -1,31 +1,13 @@
 //! A card's body written whole while its document holds what editors typed: the
 //! editors' updates are never written over, nor is a body written past the document.
 
-use fvoci_server::collab::{DocChange, DocEvent};
-use serde_json::{Value, json};
-use tokio::sync::broadcast::Receiver;
+use fvoci_server::collab::DocChange;
+use serde_json::json;
 
-use crate::collab::{body_of, card, editing, joined};
+use crate::collab::{body_of, card, editing, editor_body, joined, told};
 use crate::common::Setup;
 use crate::common::TEST_WS;
-
-fn paragraphs(texts: &[&str]) -> Value {
-    let content: Vec<Value> = texts
-        .iter()
-        .map(|text| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]}))
-        .collect();
-    json!({"type": "doc", "content": content})
-}
-
-/// Whether the room was told `change` about the card, passing over the rest.
-fn told(events: &mut Receiver<DocEvent>, card_id: &str, change: DocChange) -> bool {
-    while let Ok(event) = events.try_recv() {
-        if event.card_id == card_id && event.change == change {
-            return true;
-        }
-    }
-    false
-}
+use crate::rooms::paragraphs;
 
 /// A title written to the card between the read of the card and the write of the
 /// document's body: the body is written all the same, with what the editors typed, and
@@ -59,7 +41,7 @@ async fn a_title_written_while_a_body_is_written_keeps_what_the_editors_typed() 
     assert_eq!(read.title, "renamed");
     assert_eq!(
         body_of(&read),
-        editor.body().map(|body| body.document().0.clone()),
+        editor_body(&editor),
         "what the editors typed"
     );
     assert!(!told(&mut events, &e.card_id, DocChange::Replaced));
@@ -113,10 +95,7 @@ async fn a_body_written_while_a_body_is_written_is_not_written_over() {
     );
     assert!(told(&mut events, &e.card_id, DocChange::Replaced));
     let (again, _) = joined(&collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(
-        again.body().map(|body| body.document().0.clone()),
-        Some(past)
-    );
+    assert_eq!(editor_body(&again), Some(past));
     th.teardown().await;
 }
 
@@ -136,7 +115,7 @@ async fn a_body_written_whole_over_a_log_not_written_yet_is_refused_until_read_a
     let read_before = card(&th.client, &e.card_id).await;
     assert_ne!(
         body_of(&read_before),
-        editor.body().map(|body| body.document().0.clone()),
+        editor_body(&editor),
         "not written yet"
     );
     let path = format!("{TEST_WS}/cards/{}", e.card_id);
@@ -151,7 +130,7 @@ async fn a_body_written_whole_over_a_log_not_written_yet_is_refused_until_read_a
     let read = card(&th.client, &e.card_id).await;
     assert_eq!(
         body_of(&read),
-        editor.body().map(|body| body.document().0.clone()),
+        editor_body(&editor),
         "the log was written first"
     );
     th.client
@@ -159,10 +138,7 @@ async fn a_body_written_whole_over_a_log_not_written_yet_is_refused_until_read_a
         .await
         .check_ok();
     let (again, _) = joined(collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(
-        again.body().map(|body| body.document().0.clone()),
-        Some(whole)
-    );
+    assert_eq!(editor_body(&again), Some(whole));
     th.teardown().await;
 }
 
@@ -221,7 +197,7 @@ async fn a_document_past_a_lowered_state_limit_is_written_before_it_is_made_agai
         stored.state.len(),
         stored.state_seq
     );
-    let wanted = editor.body().map(|body| body.document().0.clone());
+    let wanted = editor_body(&editor);
     assert_ne!(
         body_of(&card(&th.client, &e.card_id).await),
         wanted,
@@ -240,7 +216,7 @@ async fn a_document_past_a_lowered_state_limit_is_written_before_it_is_made_agai
     let collab = e.app.collab();
     let mut events = collab.subscribe();
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(again.body().map(|body| body.document().0.clone()), wanted);
+    assert_eq!(editor_body(&again), wanted);
     assert_eq!(body_of(&card(&th.client, &e.card_id).await), wanted);
     let stored = e
         .app
@@ -289,7 +265,7 @@ async fn an_unreadable_log_gives_way_to_the_card() {
         .expect("logged past the server");
     let (again, _) = joined(collab, &e.app, &e.card_id, 102).await;
     assert_eq!(
-        again.body().map(|body| body.document().0.clone()),
+        editor_body(&again),
         Some(paragraphs(&["first"])),
         "the card's body"
     );

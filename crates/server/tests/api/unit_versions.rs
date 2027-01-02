@@ -7,12 +7,9 @@ use serde_json::{Value, json};
 
 use crate::common::{Client, ROOT_WS, Setup, TEST_WORKSPACE_ID, TEST_WS, UNKNOWN_ID};
 use crate::files::{upload, uploaded_id};
+use crate::personal_export_kinds::id_of;
 use crate::rooms::{Peer, paragraphs};
 use crate::wiki_isolation::put_on;
-
-fn id(value: &Value) -> String {
-    value["id"].as_str().expect("an id").to_owned()
-}
 
 fn unit_path(at: &str, course: &str, unit: &str) -> String {
     format!("{at}/courses/{course}/units/{unit}")
@@ -41,18 +38,18 @@ async fn course_with_unit(client: &Client, course_type: &str) -> (String, String
         )
         .await;
     course.check_created();
-    let course = id(&course.value());
+    let course = id_of(&course.value());
     let units = format!("{TEST_WS}/courses/{course}/units");
     let chapter = client
         .post(&units, &json!({"kind": "chapter", "title": "Ch 1"}))
         .await;
     chapter.check_created();
-    let chapter = id(&chapter.value());
+    let chapter = id_of(&chapter.value());
     let unit = client
         .post(&units, &json!({"parentId": chapter, "title": "U 1"}))
         .await;
     unit.check_created();
-    (course, chapter, id(&unit.value()))
+    (course, chapter, id_of(&unit.value()))
 }
 
 /// Roles and open-course unjoined readers: readers list/get versions, editors/admins

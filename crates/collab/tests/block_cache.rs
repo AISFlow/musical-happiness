@@ -20,7 +20,7 @@ use fvoci_model::{
 use serde_json::json;
 use support::random::{self, Random};
 use support::wire::{Change, Content, Parent, Update, value};
-use support::{ROOMY, body_of, peer_edit};
+use support::{ROOMY, body_of, json_bytes, peer_edit};
 use yrs::types::Attrs;
 use yrs::{
     Any, Array as _, ArrayRef, ReadTxn as _, Text as _, Transact as _, TransactionMut, Xml,
@@ -36,10 +36,6 @@ fn expected_files(body: Option<&Body>) -> Vec<String> {
 
 fn expected_mentions(body: Option<&Body>) -> Vec<String> {
     body.map_or_default(|body| body.mention_ids().into_iter().map(str::to_owned).collect())
-}
-
-fn json_bytes(body: Option<&Body>) -> Option<Vec<u8>> {
-    body.map(|body| serde_json::to_vec(body.document()).expect("body is JSON"))
 }
 
 /// Applies `update` to both `held` (`BodyDoc::take_in_place`, incremental cache) and a
@@ -460,6 +456,7 @@ fn incremental_block_cache_matches_full_projection_across_rich_edit_sequences() 
                         .append_paragraph("exceeds tight body_bytes limit");
                     let tight = body_limit(5);
                     let before = held.state.clone();
+                    assert!(held.scratch_take(&grow).is_ok(), "{ctx}: taken with room");
                     held.step(&grow, &tight, &format!("{ctx} dirty-body-too-large"));
                     assert_eq!(held.state, before, "{ctx}: refused at 5 bytes");
                 }

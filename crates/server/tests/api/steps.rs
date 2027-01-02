@@ -236,9 +236,8 @@ impl Steps {
         redact(&body, &mut self.redacted);
         ApiResponse {
             path: self.hidden(answer.path.clone()),
-            status: answer.status,
-            headers: answer.headers.clone(),
             body: self.hidden(answer.text()).into_bytes(),
+            ..answer.clone()
         }
     }
 

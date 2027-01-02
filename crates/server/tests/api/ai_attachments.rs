@@ -21,10 +21,11 @@ use fvoci_store::{ApiKeyChange, OrgAiChange};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::ai::{Place, server_with, set};
+use crate::ai::{Place, server_with, stopped, turned_on};
 use crate::common::{Client, ROOT_WORKSPACE_ID, ROOT_WS, TestServer, UNKNOWN_ID};
 use crate::fake_anthropic::FakeAnthropic;
 use crate::files::{upload_in, uploaded_id};
+use crate::personal_export_kinds::id_of;
 
 fn body_with_files(text: &str, file_ids: &[&str]) -> Value {
     let mut content = vec![json!({
@@ -38,10 +39,6 @@ fn body_with_files(text: &str, file_ids: &[&str]) -> Value {
         }));
     }
     json!({"type": "doc", "content": content})
-}
-
-fn id_of(value: &Value) -> String {
-    value["id"].as_str().expect("id").to_owned()
 }
 
 fn last_user_prompt(fake: &FakeAnthropic) -> String {
@@ -242,9 +239,8 @@ async fn enable_in_store(ts: &TestServer, org_id: &str, actor_id: &str) {
 #[tokio::test]
 async fn card_and_wiki_ai_include_attachments_respect_toggle_and_drop_removed_files() {
     let fake = FakeAnthropic::start().await;
-    let (ts, org_id) = server_with(fake.settings()).await;
+    let (ts, _) = turned_on(fake.settings()).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
 
     let card = make_card_with_attachments(admin).await;
     let page = make_wiki_page_with_docx(admin).await;
@@ -273,16 +269,14 @@ async fn card_and_wiki_ai_include_attachments_respect_toggle_and_drop_removed_fi
     let named = msg.contains("[회의록.docx]\n") && msg.contains("DOCX_TOKEN");
     assert!(named, "{msg}");
 
-    ts.stop().await.expect("server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 #[tokio::test]
 async fn course_unit_quiz_uses_unit_and_attachments_while_non_units_are_refused() {
     let fake = FakeAnthropic::start().await;
-    let (ts, org_id) = server_with(fake.settings()).await;
+    let (ts, _) = turned_on(fake.settings()).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
 
     let card = make_card_with_attachments(admin).await;
     let page = make_wiki_page_with_docx(admin).await;
@@ -318,16 +312,14 @@ async fn course_unit_quiz_uses_unit_and_attachments_while_non_units_are_refused(
     let calls = fake.count();
     assert_eq!(calls, calls_before, "a refused quiz reaches no provider");
 
-    ts.stop().await.expect("server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 #[tokio::test]
 async fn attachment_context_caps_at_24kib_utf8_on_char_boundary_and_isolates_prompt_injection() {
     let fake = FakeAnthropic::start().await;
-    let (ts, org_id) = server_with(fake.settings()).await;
+    let (ts, _) = turned_on(fake.settings()).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
 
     let course_id = made(admin, &format!("{ROOT_WS}/courses"), "보안 강좌").await;
 
@@ -362,16 +354,14 @@ async fn attachment_context_caps_at_24kib_utf8_on_char_boundary_and_isolates_pro
     assert!(payload.contains(injection));
     assert!(!payload.contains("두번째첨부미포함토큰"));
 
-    ts.stop().await.expect("server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 #[tokio::test]
 async fn diary_body_and_diary_attachments_are_zero_percent_sent_to_external_ai() {
     let fake = FakeAnthropic::start().await;
-    let (ts, org_id) = server_with(fake.settings()).await;
+    let (ts, _) = turned_on(fake.settings()).await;
     let client = &ts.client;
-    set(client, &org_id, &json!({"enabled": true})).await;
 
     let org_card = make_card_with_attachments(client).await;
     let org_unit = make_course_unit_with_docs(client).await;
@@ -440,16 +430,14 @@ async fn diary_body_and_diary_attachments_are_zero_percent_sent_to_external_ai()
         }
     }
 
-    ts.stop().await.expect("server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 #[tokio::test]
 async fn cross_container_and_cross_org_attachments_never_mix_into_ai_context() {
     let fake = FakeAnthropic::start().await;
-    let (ts, org_id) = server_with(fake.settings()).await;
+    let (ts, _) = turned_on(fake.settings()).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
 
     let card_a = make_card_with_attachments(admin).await;
     let board_b_id = made(admin, &format!("{ROOT_WS}/boards"), "다른 보드").await;
@@ -480,16 +468,14 @@ async fn cross_container_and_cross_org_attachments_never_mix_into_ai_context() {
     }
     assert_eq!(fake.count(), 1);
 
-    ts.stop().await.expect("server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 #[tokio::test]
 async fn collaborative_attachment_removal_flushes_before_ai_context_read() {
     let fake = FakeAnthropic::start().await;
-    let (ts, org_id) = server_with(fake.settings()).await;
+    let (ts, _) = turned_on(fake.settings()).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
 
     let board_id = made(admin, &format!("{ROOT_WS}/boards"), "협업 보드").await;
     let docx = build_simple_docx(&["협업삭제기밀문서"]);
@@ -526,8 +512,7 @@ async fn collaborative_attachment_removal_flushes_before_ai_context_read() {
     assert!(!after.contains("협업삭제기밀문서"), "{after}");
     assert!(!after.contains("제거될첨부.docx"), "{after}");
 
-    ts.stop().await.expect("server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 #[tokio::test]
@@ -551,12 +536,10 @@ async fn personal_space_course_unit_quiz_with_hwpx_is_refused_as_ai_disabled() {
     let mut payload = asked(&course_id, &unit_id, "quiz");
     payload["includeAttachments"] = json!(true);
     let json_res = assist_payload(client, &own_ws, &payload).await;
-    json_res.check_status(StatusCode::FORBIDDEN);
-    assert_eq!(json_res.error_reason(), "ai_disabled");
+    json_res.check_reason(StatusCode::FORBIDDEN, "ai_disabled");
 
     let sse_res = assist_stream_payload(client, &own_ws, &payload).await;
-    sse_res.check_status(StatusCode::FORBIDDEN);
-    assert_eq!(sse_res.error_reason(), "ai_disabled");
+    sse_res.check_reason(StatusCode::FORBIDDEN, "ai_disabled");
 
     assert_eq!(
         fake.count(),
@@ -564,6 +547,5 @@ async fn personal_space_course_unit_quiz_with_hwpx_is_refused_as_ai_disabled() {
         "personal space unit quiz must never contact external AI"
     );
 
-    ts.stop().await.expect("server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }

@@ -3,8 +3,8 @@
 //! taking what they typed, and refused where the routes refuse it. How the steps of any
 //! test call a tool ([`tool_answer`], [`protocol_error`]) is here too.
 
-use reqwest::StatusCode;
 use reqwest::header::HeaderMap;
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::api_tokens::agent_writing;
@@ -35,9 +35,11 @@ pub(crate) fn told_by(tool: &str, result: &Value) -> (StatusCode, String) {
     (status, said.to_owned())
 }
 
-/// An answer that no route gives: it has no headers, and its path is a name.
+/// An answer that no route gives: it has no headers, and its path is a name. Tools are
+/// called by `POST`.
 pub(crate) fn plain(name: &str, (status, body): (StatusCode, String)) -> ApiResponse {
     ApiResponse {
+        method: Method::POST,
         path: name.to_owned(),
         status,
         headers: HeaderMap::new(),

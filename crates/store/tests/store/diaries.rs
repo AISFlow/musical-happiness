@@ -14,6 +14,7 @@ use serde_json::json;
 use tokio::sync::Barrier;
 use tokio::task::JoinSet;
 
+use crate::board_kinds::refusal as container_refusal;
 use crate::boards::{new_board, object};
 use crate::common::{self, TestStore};
 use fvoci_store::testing::time_sql;
@@ -49,7 +50,8 @@ async fn writer(test: &TestStore, username: &str) -> (String, Store, String, Str
     (user_id, own, workspace_id, made.diary.id)
 }
 
-fn day(text: &str) -> DiaryDate {
+#[track_caller]
+pub(crate) fn day(text: &str) -> DiaryDate {
     text.parse().expect("a day")
 }
 
@@ -95,19 +97,13 @@ pub(crate) async fn written(own: &Store, diary_id: &str, date: &str, user_id: &s
     made.entry
 }
 
+#[track_caller]
 fn block_refusal(result: Result<impl std::fmt::Debug, StoreError>) -> BlockError {
     match result {
         Err(StoreError::InvalidBlock { source, .. } | StoreError::NotRestorable { source, .. }) => {
             source
         }
         other => panic!("the block is refused: {other:?}"),
-    }
-}
-
-fn container_refusal(result: Result<impl std::fmt::Debug, StoreError>) -> ContainerError {
-    match result {
-        Err(StoreError::InvalidContainer(refused)) => refused,
-        other => panic!("the container is refused: {other:?}"),
     }
 }
 

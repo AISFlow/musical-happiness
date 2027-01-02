@@ -10,29 +10,11 @@ use fvoci_server::config::ai::AiSettings;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::ai::{ORG_KEY, server_with, set};
+use crate::ai::{ORG_KEY, server_with, set, stopped, turned_on};
 use crate::common::{ApiResponse, Client, ROOT_WS, UNKNOWN_ID};
 use crate::fake_anthropic::{ANSWERING_MODEL, FakeAnthropic};
-
-fn id_of(value: &Value) -> String {
-    value["id"].as_str().expect("an id").to_owned()
-}
-
-fn problem_shape(resp: &ApiResponse) -> Value {
-    let body: Value = serde_json::from_str(&resp.text()).expect("problem json");
-    json!({
-        "type": body["type"],
-        "title": body["title"],
-        "status": body["status"],
-        "detail": body["detail"],
-    })
-}
-
-fn body_of(text: &str) -> Value {
-    json!({"type": "doc", "content": [
-        {"type": "paragraph", "content": [{"type": "text", "text": text}]},
-    ]})
-}
+use crate::personal_export_kinds::id_of;
+use crate::rooms::paragraphs;
 
 async fn autofill(client: &Client, ws: &str, board_id: &str, payload: &Value) -> ApiResponse {
     let to = format!("{ws}/boards/{board_id}/ai-autofill");
@@ -109,7 +91,7 @@ async fn autofill_writes_text_and_multiselect_atomically_from_body_and_comments(
 
     // Add a recent comment on card1 and prove it is passed inside the fenced prompt.
     let comments = format!("{ROOT_WS}/boards/{board_id}/cards/{card1}/comments");
-    let comment = json!({"body": body_of("금요일 전까지 보안 리뷰 완료 필요")});
+    let comment = json!({"body": paragraphs(&["금요일 전까지 보안 리뷰 완료 필요"])});
     let posted = admin.post(&comments, &comment).await;
     posted.check_status(StatusCode::CREATED);
 
@@ -144,8 +126,7 @@ async fn autofill_writes_text_and_multiselect_atomically_from_body_and_comments(
     // MultiSelect autofill maps labels to option IDs and drops hallucinated tags.
     verify_multiselect_and_custom_autofill(&fake, admin, &board_id, &card1).await;
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 /// One autofill is bounded as a whole and in each answer: each card's request asks for
@@ -161,9 +142,8 @@ async fn autofill_bounds_each_answer_and_the_run_and_writes_the_cards_that_finis
         autofill_deadline: Duration::from_secs(3),
         ..fake.settings()
     };
-    let (ts, org_id) = server_with(settings).await;
+    let (ts, _) = turned_on(settings).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
 
     let board_id = create_autofill_board(admin, ROOT_WS, "private").await;
     let first = create_card(admin, ROOT_WS, &board_id, "첫 카드", "평범한 내용").await;
@@ -218,8 +198,7 @@ async fn autofill_bounds_each_answer_and_the_run_and_writes_the_cards_that_finis
     let tags_budget = fake.last().body["max_tokens"].as_u64().expect("max_tokens");
     assert!((1..=256).contains(&tags_budget), "{tags_budget}");
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 /// How many messages the fake was asked for.
@@ -243,9 +222,8 @@ async fn a_request_given_up_mid_run_writes_nothing_and_spends_no_turn_on_cards_n
         ai_requests_per_user_hour: 6,
         ..fake.settings()
     };
-    let (ts, org_id) = server_with(settings).await;
+    let (ts, _) = turned_on(settings).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
     let board_id = create_autofill_board(admin, ROOT_WS, "private").await;
     let mut cards = Vec::new();
     for n in 0..4 {
@@ -288,8 +266,7 @@ async fn a_request_given_up_mid_run_writes_nothing_and_spends_no_turn_on_cards_n
     let statuses: Vec<_> = statuses.collect();
     let limited = (Failed, Some("ai_rate_limited"));
     assert_eq!(statuses, [(Updated, None), (Updated, None), limited]);
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 async fn verify_multiselect_and_custom_autofill(
@@ -342,10 +319,9 @@ async fn verify_multiselect_and_custom_autofill(
 #[tokio::test]
 async fn autofill_enforces_edit_permissions_refuses_diary_and_preserves_visibility_uniformity() {
     let fake = FakeAnthropic::start().await;
-    let (ts, org_id) = server_with(fake.settings()).await;
+    let (ts, _) = turned_on(fake.settings()).await;
     let (owner, member) = (&ts.client, &ts.client2);
     let member_id = member.me().await.id;
-    set(owner, &org_id, &json!({"enabled": true})).await;
 
     let priv_board = create_autofill_board(owner, ROOT_WS, "private").await;
     let priv_card = create_card(owner, ROOT_WS, &priv_board, "비밀 작업", "내부 본문").await;
@@ -372,7 +348,7 @@ async fn autofill_enforces_edit_permissions_refuses_diary_and_preserves_visibili
     for target in [&priv_board, &wiki_id, &diary_id, "no-board"] {
         let resp = autofill(member, ROOT_WS, target, &payload).await;
         resp.check_status(StatusCode::NOT_FOUND);
-        let (shape, missing) = (problem_shape(&resp), problem_shape(&missing_resp));
+        let (shape, missing) = (resp.problem(), missing_resp.problem());
         assert_eq!(shape, missing, "uniform 404 for {target}");
     }
 
@@ -383,8 +359,7 @@ async fn autofill_enforces_edit_permissions_refuses_diary_and_preserves_visibili
     // Personal-space board is refused with 403 ai_disabled, and diary in own space is 404.
     let own_run = summary_of(&json!([own_card]));
     let own_refused = autofill(owner, &own_ws, &own_board, &own_run).await;
-    own_refused.check_status(StatusCode::FORBIDDEN);
-    assert_eq!(own_refused.error_reason(), "ai_disabled");
+    own_refused.check_reason(StatusCode::FORBIDDEN, "ai_disabled");
     let own_diary = autofill(owner, &own_ws, &diary_id, &payload).await;
     own_diary.check_status(StatusCode::NOT_FOUND);
 
@@ -403,8 +378,7 @@ async fn autofill_enforces_edit_permissions_refuses_diary_and_preserves_visibili
         "No refused request may ever contact the AI provider"
     );
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 /// The member of `(client, identifier)` asks about `(private board, card of another
@@ -434,7 +408,7 @@ async fn verify_board_role_and_card_uniformity(
         let bad = summary_of(&json!([bad_card]));
         let resp = autofill(member, ROOT_WS, priv_board, &bad).await;
         resp.check_status(StatusCode::NOT_FOUND);
-        let (shape, missing) = (problem_shape(&resp), problem_shape(&unknown_card_resp));
+        let (shape, missing) = (resp.problem(), unknown_card_resp.problem());
         assert_eq!(shape, missing, "uniform card 404 for {bad_card}");
     }
 }
@@ -446,9 +420,8 @@ async fn autofill_validates_bounds_property_types_empty_cards_and_rate_limits() 
         ai_requests_per_user_hour: 1,
         ..fake.settings()
     };
-    let (ts, org_id) = server_with(settings).await;
+    let (ts, _) = turned_on(settings).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
 
     let board_id = create_autofill_board(admin, ROOT_WS, "private").await;
     let card1 = create_card(admin, ROOT_WS, &board_id, "첫 번째 카드", "첫 번째 내용").await;
@@ -475,12 +448,10 @@ async fn autofill_validates_bounds_property_types_empty_cards_and_rate_limits() 
     // Next request immediately returns 429 ai_rate_limited.
     let again = summary_of(&json!([card2]));
     let limited = autofill(admin, ROOT_WS, &board_id, &again).await;
-    limited.check_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(limited.error_reason(), "ai_rate_limited");
+    limited.check_reason(StatusCode::TOO_MANY_REQUESTS, "ai_rate_limited");
     assert_eq!(fake.count(), 1);
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 async fn verify_invalid_autofill_requests(admin: &Client, board_id: &str, card1: &str) {
@@ -551,6 +522,5 @@ async fn autofill_writes_no_two_way_relation_and_keeps_the_pair_of_a_card_it_fil
     let paired = card_of(admin, &issue).await;
     assert_eq!(paired["properties"][&back][0]["card"], card, "{paired}");
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }

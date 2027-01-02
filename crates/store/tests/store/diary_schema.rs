@@ -12,6 +12,7 @@ use fvoci_store::Store;
 
 use crate::boards::new_board;
 use crate::common;
+use crate::diaries::day;
 
 /// The columns of a table, in their order.
 async fn columns_of(system: &Store, table: &str) -> Vec<String> {
@@ -31,10 +32,6 @@ async fn a_diary(own: &Store, workspace_id: &str, user_id: &str) -> String {
     };
     let made = own.create_diary(diary, user_id, DiaryMaking::Another).await;
     made.expect("made").diary.id
-}
-
-fn day(text: &str) -> DiaryDate {
-    text.parse().expect("a day")
 }
 
 fn of_day(date: DiaryDate) -> NewDiaryEntry {
