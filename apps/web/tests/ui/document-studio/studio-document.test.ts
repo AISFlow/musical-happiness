@@ -6,7 +6,7 @@
  * types back; a Hangul document where the server opens none; a document
  * nested too deep for a walk that recurses.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { setHangulSource } from '$lib/file-viewer/hangul.ts';
 import { StudioDocument } from '$lib/features/document-studio/studio-document.svelte.ts';
@@ -15,6 +15,7 @@ import { BackendError } from '$lib/state/backend.ts';
 import type { MemoryBackend } from '$lib/state/memory/backend.ts';
 
 import { setup } from '../../state/support.ts';
+import { holdNext } from '../../support/held.ts';
 import { hangulDocument, wordDocument, wordDocumentOf } from '../../support/studio-files.ts';
 
 beforeEach(() => {
@@ -306,6 +307,34 @@ describe('Hangul studio plan gating and fail-closed lease check', () => {
     expect(doc.canWrite).toBe(false);
     expect(doc.hwpPlanLimited).toBe(true);
     expect(doc.hwpPlanCheckFailed).toBe(false);
+  });
+
+  it('keeps the notice of a save the plan refused while an open asked of the plan', async () => {
+    const { backend, doc, file } = await opened('held.hwpx', hangulDocument('요금제 확인'));
+    const versions = backend.fileVersions;
+    const allowed = await versions.lease(file.containerId, file.fileId);
+    const [adds, leases] = [vi.spyOn(versions, 'add'), vi.spyOn(versions, 'lease')];
+    const [add, plan] = [holdNext(adds), holdNext(leases)];
+    doc.setBlock(0, '고친 글');
+    const saving = doc.save();
+    await vi.waitFor(() => {
+      expect(adds).toHaveBeenCalledOnce();
+    });
+    const opening = doc.open();
+    await vi.waitFor(() => {
+      expect(leases).toHaveBeenCalledOnce();
+    });
+    add.refuse(new BackendError(403, { reason: 'plan_limit' }));
+    await saving;
+    plan.answer(allowed);
+    await opening;
+    expect(doc.status).toEqual({ name: 'ready' });
+    expect(doc.saving).toEqual({ name: 'failed', reason: 'plan' });
+    expect([doc.hwpPlanLimited, doc.hwpPlanCheckFailed, doc.canWrite]).toEqual([
+      true,
+      false,
+      false,
+    ]);
   });
 });
 

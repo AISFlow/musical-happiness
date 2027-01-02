@@ -14,12 +14,14 @@ import {
 } from './backend.ts';
 import { BodyUploads } from './body-uploads.svelte.ts';
 import type { BoardStore } from './board.svelte.ts';
+import { attachToCard, deleteCardAttachment } from './card-attachments.ts';
+import { commentThreadOf } from './card-comments.ts';
 import type { CommentEdit } from './card-parts.ts';
 import { CollaborativeBodyState, SAVING_SHOWN } from './collab-body.svelte.ts';
-import { CommentThreadStore, type ThreadReactions } from './comment-thread.svelte.ts';
+import type { CommentThreadStore, ThreadReactions } from './comment-thread.svelte.ts';
 import type { Reaction, WithReactions } from './reaction-types.ts';
 import { byCreation } from './order.ts';
-import { UploadKept, type Transfer } from './transfers.svelte.ts';
+import type { Transfer } from './transfers.svelte.ts';
 import { authorIds } from './user-names.ts';
 import type { LoadStatus } from './workspace.svelte.ts';
 import { reread, take } from './write.ts';
@@ -87,40 +89,7 @@ export class CardStore {
         this.#catchUp();
       },
     });
-    this.#commentThread = new CommentThreadStore({
-      workspace: board.workspace,
-      parentId: cardId,
-      containerId: board.boardId,
-      joined: (write) => this.board.writeJoined(write),
-      role: () => this.board.role,
-      permissions: () => this.board.effectivePermissions,
-      joinable: () => this.board.joinable,
-      onDeleting: (commentId) => {
-        this.board.deleting(commentId, this.cardId);
-      },
-      onConflict: () => this.refresh(),
-      api: {
-        list: () => this.#backend.comments(this.#boardId, this.cardId),
-        create: (body) =>
-          this.board.writeJoined(() =>
-            this.#backend.createComment(this.#boardId, this.cardId, body),
-          ),
-        patch: (commentId, write) =>
-          this.board.writeJoined(() =>
-            this.#backend.patchComment(this.#boardId, commentId, write, this.cardId),
-          ),
-        remove: (commentId) =>
-          this.board.writeJoined(() =>
-            this.#backend.deleteComment(this.#boardId, this.cardId, commentId),
-          ),
-        restore: (commentId) =>
-          this.board.writeJoined(() =>
-            this.#backend.restoreComment(this.#boardId, this.cardId, commentId),
-          ),
-        versions: (commentId) =>
-          this.#backend.commentVersions(this.#boardId, commentId, this.cardId),
-      },
-    });
+    this.#commentThread = commentThreadOf(this);
   }
 
   get #backend(): BoardStore['workspace']['backend'] {
@@ -413,61 +382,13 @@ export class CardStore {
     return this.#commentThread.deleteComment(commentId);
   }
 
-  async deleteAttachment(attachmentId: string): Promise<void> {
-    const child = this.#attachments.find((existing) => existing.id === attachmentId);
-    try {
-      await this.board.workspace.undo.perform(
-        async () => {
-          this.board.deleting(attachmentId);
-          await this.board.writeJoined(() =>
-            this.#backend.deleteAttachment(this.#boardId, this.cardId, attachmentId),
-          );
-          this.forget([attachmentId]);
-        },
-        async () => {
-          await this.board.writeJoined(() =>
-            this.#backend.restoreAttachment(this.#boardId, this.cardId, attachmentId),
-          );
-          if (child) this.receive(child);
-        },
-        'deleteAttachment',
-      );
-    } catch (error) {
-      this.board.workspace.report('save', error);
-    }
+  deleteAttachment(attachmentId: string): Promise<void> {
+    return deleteCardAttachment(this, attachmentId);
   }
 
-  /** Attaches `file` to the card; where it is the reader's first write on an open board, once they have joined it. */
-  async attach(file: File): Promise<void> {
-    const board = this.board;
-    const { workspace, boardId } = board;
-    const { backend } = workspace;
-    const cardId = this.cardId;
-    const shown = (attachment: Attachment): void => {
-      const open = workspace.board?.openCard;
-      if (open?.cardId === cardId && open.board.boardId === boardId) open.receive(attachment);
-    };
-    await workspace.transfers.upload({
-      file,
-      card: cardId,
-      retryable: true,
-      async send(options) {
-        const uploaded = await board.writeJoined(() => backend.upload(boardId, file, options));
-        options.signal.throwIfAborted();
-        const attachment = await backend.createAttachment(boardId, cardId, uploaded);
-        if (!options.signal.aborted) {
-          shown(attachment);
-          return;
-        }
-        try {
-          await backend.deleteAttachment(boardId, cardId, attachment.id);
-        } catch (error) {
-          if (isBackendError(error) && error.status === 404) return;
-          shown(attachment);
-          throw new UploadKept(error);
-        }
-      },
-    }).done;
+  /** Attaches `file` to the card (`attachToCard`). */
+  attach(file: File): Promise<void> {
+    return attachToCard(this, file);
   }
 
   uploadFile(file: File): Promise<string> {

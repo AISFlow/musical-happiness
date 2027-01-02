@@ -2,6 +2,10 @@
  * The drops a board shows before the server answers them (`card-drop.ts`): what each changed of
  * which card, so that a refused one is taken off the board alone. What other drops, answers and
  * people did to it since stays.
+ *
+ * The board is no witness of what the server had before it did a drop: it shows drops that may
+ * be refused or done in another turn. So the versions of the cards there is word of meanwhile are
+ * kept beside it, and what the undo of a drop gives back is looked up in them (`settle`).
  */
 import { placeCardsAt } from '../logic/card-places.ts';
 import { manualComparator } from '../logic/sort.ts';
@@ -13,24 +17,25 @@ import {
   type PropertyValue,
 } from '../logic/wire.ts';
 
-import type { CardMovesInput, CardSummary } from './backend.ts';
+import { isCardBlock, type CardMovesInput, type CardSummary } from './backend.ts';
 import { withCardProperty, type CardDrop } from './board-parts.ts';
 import type { BoardStore } from './board.svelte.ts';
 
 /** A drop as it was worked out over the cards the board showed then. */
 export interface PlannedCardDrop {
+  /** Counts the drops as they are made, the order they are undone against. */
+  turn: number;
   viewId: string;
   targetIds: string[];
   groupBy: string | undefined;
   optionId: string | undefined;
-  /** The places of the moved cards before the drop (`''` for none), which its undo gives back. */
+  /**
+   * The places (`''` for none) its undo gives back to the moved cards and to those the server
+   * numbered anew for them: where it changed them, and what they were is known (`settle`).
+   */
   prevPlaces: Map<string, string>;
-  /** Their values of `groupBy`, likewise. */
+  /** The values of `groupBy` of the moved cards, likewise. */
   prevValues: Map<string, string>;
-  /** The version of each moved card both were read from. */
-  prevUpdatedAt: ReadonlyMap<string, number>;
-  /** Whether its undo gives the places back. */
-  needsOrderChange: boolean;
   needsGroupChange: boolean;
   forwardMove: CardMovesInput;
 }
@@ -48,17 +53,73 @@ interface ShownDrop {
   readonly places: ReadonlyMap<string, Change<string>>;
   /** The values of the property the cards are grouped by. */
   readonly groups: ReadonlyMap<string, Change<PropertyValue>>;
-  /** The server did it, and one shown before it has no answer yet. */
-  answered?: boolean;
+  /** The cards the server answered it with, by id: kept as long as the drops of the board are. */
+  answered?: ReadonlyMap<string, CardSummary>;
+  /** The versions (`<id>@<updatedAt>`) it was answered with each time before it was done again. */
+  readonly before?: ReadonlySet<string>;
 }
 
-/** The drops each board shows, in the order they were shown, from the first with no answer yet. */
-const unanswered = new WeakMap<BoardStore, Map<CardDrop, ShownDrop>>();
+/** What is kept of a board from the first drop shown to a while after the last answer. */
+interface UnderWay {
+  /**
+   * The drops shown since, in the order they were shown. A refused one is taken out; where it had
+   * been done before, it stays for its answers then (`before`).
+   */
+  readonly drops: Map<CardDrop, ShownDrop>;
+  /** Each card in the versions there was word of since, by their `updatedAt`. */
+  readonly versions: Map<string, Map<number, CardSummary>>;
+  readonly stopListening: () => void;
+  forgetting?: ReturnType<typeof setTimeout>;
+}
 
-function unansweredOn(board: BoardStore): Map<CardDrop, ShownDrop> {
-  const drops = unanswered.get(board) ?? new Map<CardDrop, ShownDrop>();
-  unanswered.set(board, drops);
-  return drops;
+const underWay = new WeakMap<BoardStore, UnderWay>();
+
+/** How long after the last answer there may be word of a change the server made before it, in ms. */
+const LATE = 2000;
+
+/**
+ * Hears what changes on the board while drops of it are under way. The board itself does not take
+ * a version older than the one it shows, nor keep one that another came after.
+ */
+function listenOn(board: BoardStore): UnderWay {
+  const versions: UnderWay['versions'] = new Map();
+  const stopListening = board.workspace.backend.watchContainer(board.boardId, (change) => {
+    if (change.kind !== 'blocks') return;
+    keepVersions(versions, change.blocks.filter(isCardBlock), true);
+    settle(kept);
+  });
+  const kept: UnderWay = { drops: new Map(), versions, stopListening };
+  underWay.set(board, kept);
+  return kept;
+}
+
+/**
+ * Keeps the versions of `cards`. One the server told of is as it has it; one the board shows may
+ * have a write of the reader over it that is not answered yet, and stands in for it until then.
+ */
+function keepVersions(
+  versions: UnderWay['versions'],
+  cards: readonly CardSummary[],
+  isTold: boolean,
+): void {
+  for (const card of cards) {
+    const kept = versions.get(card.id) ?? new Map<number, CardSummary>();
+    if (isTold || !kept.has(card.updatedAt)) kept.set(card.updatedAt, card);
+    versions.set(card.id, kept);
+  }
+}
+
+/**
+ * Keeps the versions the board shows, before a drop is shown over them or an answer takes their
+ * place: it has some the listener did not hear, as it was read again. Of all its cards only
+ * where a drop gives a place: any of them may be numbered anew for it.
+ */
+function keepShown(board: BoardStore, { drops, versions }: UnderWay): void {
+  const plans = [...drops.values()].map(({ plan }) => plan);
+  const isPlacing = plans.some(({ forwardMove }) => forwardMove.afterCardId !== undefined);
+  const moved = new Set(plans.flatMap(({ targetIds }) => targetIds));
+  const cards = isPlacing ? board.cards : board.cards.filter(({ id }) => moved.has(id));
+  keepVersions(versions, cards, false);
 }
 
 /** A drop the board shows, and those shown after it, in their turn. */
@@ -66,7 +127,7 @@ function shownFrom(
   board: BoardStore,
   drop: CardDrop,
 ): { shown: ShownDrop | undefined; later: [CardDrop, ShownDrop][] } {
-  const all = [...unansweredOn(board)];
+  const all = [...(underWay.get(board)?.drops ?? [])];
   const at = all.findIndex(([one]) => one === drop);
   return { shown: all[at]?.[1], later: at === -1 ? [] : all.slice(at + 1) };
 }
@@ -152,11 +213,17 @@ function withoutDrop(
 
 /** Shows a drop before the server answers, the board's cards changed once for all it moves. */
 export function showDrop(board: BoardStore, drop: CardDrop, plan: PlannedCardDrop): void {
-  const { cards, shown } = withDrop(board.cards, plan);
-  const drops = unansweredOn(board);
+  const kept = underWay.get(board) ?? listenOn(board);
+  clearTimeout(kept.forgetting);
+  const { cards, shown: fresh } = withDrop(board.cards, plan);
+  const old = kept.drops.get(drop);
+  const before = new Set(old?.before);
+  for (const { id, updatedAt } of old?.answered?.values() ?? []) before.add(`${id}@${updatedAt}`);
+  const shown: ShownDrop = before.size > 0 ? { ...fresh, before } : fresh;
   // Last of them, also where it is done again after an undo.
-  drops.delete(drop);
-  drops.set(drop, shown);
+  kept.drops.delete(drop);
+  kept.drops.set(drop, shown);
+  keepShown(board, kept);
   if (shown.places.size + shown.groups.size > 0) board.cards = cards;
 }
 
@@ -165,7 +232,7 @@ export function showDrop(board: BoardStore, drop: CardDrop, plan: PlannedCardDro
  * is gone or was changed again by a drop shown after it. Not while it waits its turn, nor once
  * the server sent one of them as it was without it.
  *
- * The columns read it in a `$derived`, and `unanswered` is not reactive. That is safe as all that
+ * The columns read it in a `$derived`, and `underWay` is not reactive. That is safe as all that
  * changes the answer for a drop writes `board.cards` too, but for the end of the drop itself,
  * which its columns are told of.
  */
@@ -192,30 +259,19 @@ export function showsDrop(board: BoardStore, drop: CardDrop): boolean {
   );
 }
 
-const textOf = (value: PropertyValue | undefined): string =>
-  typeof value === 'string' ? value : '';
-
 /**
  * The server never did some of what a drop changed (`undone`). The next of the `later` ones to
- * change such a card took it from there: what that one gives back, when it is refused and by its
- * undo, is what the card had before. Those after that one took the card from where it had it, and
- * one worked out over a newer version took it from where the server had it.
+ * change such a card took it from there: what that one leaves, when it is refused, is what the
+ * card had before. One that is done again knows it by itself, one under a write of the reader
+ * does not.
  */
 function giveBackEarlier<T extends PropertyValue>(
   undone: ReadonlyMap<string, Change<T>>,
-  later: readonly {
-    changes: ReadonlyMap<string, Change<T>>;
-    prev: Map<string, string>;
-    prevUpdatedAt: ReadonlyMap<string, number>;
-  }[],
+  later: readonly ReadonlyMap<string, Change<T>>[],
 ): void {
   for (const [id, { before, after, updatedAt }] of undone) {
-    const next = later.find(({ changes }) => changes.has(id))?.changes.get(id);
+    const next = later.find((changes) => changes.has(id))?.get(id);
     if (next?.updatedAt === updatedAt && next.before === after) next.before = before;
-    const plan = later.find((one) => one.prev.has(id));
-    if (plan?.prevUpdatedAt.get(id) === updatedAt && plan.prev.get(id) === textOf(after)) {
-      plan.prev.set(id, textOf(before));
-    }
   }
 }
 
@@ -224,26 +280,64 @@ function forgetUndone(
   { plan: { groupBy }, places, groups }: ShownDrop,
   later: readonly [CardDrop, ShownDrop][],
 ): void {
-  const placing = later.filter(([, { plan }]) => plan.forwardMove.afterCardId !== undefined);
-  const grouping = later.filter(
-    ([, { plan }]) => plan.needsGroupChange && plan.groupBy === groupBy,
-  );
+  const drops = later.map(([, shown]) => shown);
+  const alike = drops.filter(({ plan }) => plan.groupBy === groupBy);
   giveBackEarlier(
     places,
-    placing.map(([, { places: changes, plan }]) => ({
-      changes,
-      prev: plan.prevPlaces,
-      prevUpdatedAt: plan.prevUpdatedAt,
-    })),
+    drops.map((one) => one.places),
   );
   giveBackEarlier(
     groups,
-    grouping.map(([, { groups: changes, plan }]) => ({
-      changes,
-      prev: plan.prevValues,
-      prevUpdatedAt: plan.prevUpdatedAt,
-    })),
+    alike.map((one) => one.groups),
   );
+}
+
+/** Whether the server answered a drop with this version of a card, be it before it was done again. */
+const isOf = (drop: ShownDrop, { id, updatedAt }: CardSummary): boolean =>
+  drop.answered?.get(id)?.updatedAt === updatedAt ||
+  drop.before?.has(`${id}@${updatedAt}`) === true;
+
+/**
+ * Finds what the undo of each drop the server did gives back: the places and values it changed,
+ * as the last version of the card before to give one has it. Not one that a drop made after it
+ * gave, where the server did that one first: the undo of that one comes before, and gives it
+ * back. It is found anew with all there is word of, as there may be more of it.
+ */
+function settle({ drops, versions }: UnderWay): void {
+  const all = [...drops.values()].sort((one, other) => one.plan.turn - other.plan.turn);
+  for (const [at, { plan, answered }] of all.entries()) {
+    const later = all.slice(at + 1);
+    const placeOf = (card: Card) => cardPlace(card) ?? '';
+    const valueOf = (card: Card) => {
+      const value = plan.groupBy ? cardProperty(card, plan.groupBy) : undefined;
+      return typeof value === 'string' ? value : '';
+    };
+    const keep = (prev: Map<string, string>, id: string, was: string | undefined, now: string) => {
+      if (was === undefined || was === now) prev.delete(id);
+      else prev.set(id, was);
+    };
+    for (const card of answered?.values() ?? []) {
+      const { id, updatedAt } = card;
+      const earlier = [...(versions.get(id)?.values() ?? [])]
+        .filter((version) => version.updatedAt < updatedAt)
+        .sort((a, b) => a.updatedAt - b.updatedAt);
+      const isGiven = (of: (card: Card) => string, version: CardSummary) => {
+        const before = earlier[earlier.indexOf(version) - 1];
+        return !before || of(version) !== of(before);
+      };
+      const taken = earlier.filter((version) => !later.some((drop) => isOf(drop, version)));
+      const valued = taken.findLast((version) => isGiven(valueOf, version));
+      // Another who puts it in another column means it to be at its place there.
+      const placed = taken.findLast(
+        (version) =>
+          isGiven(placeOf, version) ||
+          (isGiven(valueOf, version) && !all.some((drop) => isOf(drop, version))),
+      );
+      keep(plan.prevValues, id, valued && valueOf(valued), valueOf(card));
+      if (plan.forwardMove.afterCardId === undefined) continue;
+      keep(plan.prevPlaces, id, placed && placeOf(placed), placeOf(card));
+    }
+  }
 }
 
 /**
@@ -253,13 +347,11 @@ function forgetUndone(
  */
 export function takeBackDrop(board: BoardStore, refused: CardDrop): void {
   const { shown: taken, later } = shownFrom(board, refused);
-  if (!taken) return;
+  const kept = underWay.get(board);
+  if (!taken || !kept) return;
+  const { drops } = kept;
+  keepShown(board, kept);
   forgetUndone(taken, later);
-  for (const [, { plan }] of later) {
-    // One that left the order as the refused one had it may have changed the server's.
-    plan.needsOrderChange ||= plan.forwardMove.afterCardId !== undefined;
-  }
-  const drops = unansweredOn(board);
   const again: [CardDrop, ShownDrop][] = [];
   let cards: readonly CardSummary[] = board.cards;
   for (const [drop, shown] of later.toReversed()) {
@@ -271,18 +363,23 @@ export function takeBackDrop(board: BoardStore, refused: CardDrop): void {
   cards = withoutDrop(cards, taken);
   for (const [drop, shown] of again) {
     const done = withDrop(cards, shown.plan, shown);
-    drops.set(drop, done.shown);
+    drops.set(drop, shown.before ? { ...done.shown, before: shown.before } : done.shown);
     cards = done.cards;
   }
   drops.delete(refused);
+  const { plan, before } = taken;
+  const none = new Map<string, never>();
+  // Refused as it was done again, it changed nothing. What it was answered with before is its own.
+  if (before) drops.set(refused, { plan, places: none, groups: none, answered: none, before });
   // Also where no card changes: `showsDrop` may answer otherwise for the drops before it.
   board.cards = [...cards];
 }
 
 /**
- * The server did a drop and answered these cards. The places it gave on the board to others are
- * taken back: the server had room there, and left them as they were. So are those it gave to
- * cards the server sent again after that answer, which the board takes no older version of.
+ * The server did a drop and answered these cards, which the board takes in. The places the drop
+ * gave on the board to others are taken back: the server had room there, and left them as they
+ * were. So are those it gave to cards the server sent again after that answer, which the board
+ * takes no older version of.
  */
 export function answerDrop(
   board: BoardStore,
@@ -290,23 +387,51 @@ export function answerDrop(
   answer: readonly CardSummary[],
 ): void {
   const { shown, later } = shownFrom(board, drop);
-  if (!shown) return;
-  shown.answered = true;
-  const sent = new Map(answer.map(({ id, updatedAt }) => [id, updatedAt]));
+  const kept = underWay.get(board);
+  if (!shown || !kept) {
+    board.receiveCards(answer);
+    return;
+  }
+  keepShown(board, kept);
+  keepVersions(kept.versions, answer, true);
+  shown.answered = new Map(answer.map((card) => [card.id, card]));
+  settle(kept);
+  const sent = shown.answered;
   const places = new Map(
-    [...shown.places].filter(([id, { updatedAt }]) => (sent.get(id) ?? -Infinity) < updatedAt),
+    [...shown.places].filter(([id, was]) => (sent.get(id)?.updatedAt ?? -Infinity) < was.updatedAt),
   );
   const unnamed: ShownDrop = { plan: shown.plan, places, groups: new Map() };
-  const cards = withoutDrop(board.cards, unnamed);
   forgetUndone(unnamed, later);
-  if (cards !== board.cards) board.cards = [...cards];
+  const { cards } = board;
+  const back = withoutDrop(cards, unnamed);
+  if (back === cards) {
+    board.receiveCards(answer);
+    return;
+  }
+  // Put among the cards there are, which taking the answer in copies: the board's are set once
+  // for both. They do not go in with the answer: one that is being written would be held as the
+  // server's own version, with what its write shows, and stay so where that is refused.
+  for (const [at, card] of back.entries()) cards[at] = card;
+  board.receiveCards(answer);
+  // It sets none where the answer has no card to show now: one is held while it is written.
+  if (board.cards === cards) board.cards = [...cards];
 }
 
-/** Forgets the drops that were answered, up to the first that was not: no other asks for them. */
+/** Keeps the versions an answered undo just left on the board, as the news of them may be late. */
+export function keepUndone(board: BoardStore): void {
+  const kept = underWay.get(board);
+  if (!kept) return;
+  keepShown(board, kept);
+  settle(kept);
+}
+
+/** Forgets the drops of a board a while after the last answer, unless one is shown until then. */
 export function forgetAnswered(board: BoardStore): void {
-  const drops = unansweredOn(board);
-  for (const [drop, { answered }] of drops) {
-    if (!answered) return;
-    drops.delete(drop);
-  }
+  const kept = underWay.get(board);
+  if (!kept || [...kept.drops.values()].some(({ answered }) => !answered)) return;
+  clearTimeout(kept.forgetting);
+  kept.forgetting = setTimeout(() => {
+    kept.stopListening();
+    underWay.delete(board);
+  }, LATE);
 }
