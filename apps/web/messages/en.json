@@ -7262,6 +7262,7 @@
   "today_plan_totals": "{planned} planned, {left} left today",
   "today_plan_over": "{over} more is planned than is left of the day.",
   "today_plan_not_saved": "This browser couldn't save that change, so your plan is as it was before.",
+  "today_plan_updating": "Updating today's plan…",
   "today_plan_morning": "Morning",
   "today_plan_afternoon": "Afternoon",
   "today_plan_evening": "Evening",

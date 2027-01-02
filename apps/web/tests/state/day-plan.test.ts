@@ -34,6 +34,9 @@ const add = (plan: DayPlan, refId: string, startMin: number): void => {
 /** An edit that adds at the first free half hour from nine on. */
 const adding = (refId: string) =>
   putIn({ kind: 'card', refId, durationMin: 30 }, (blocks) => freeStart(blocks, 30, 540));
+const failing = (error: Error) => (): never => {
+  throw error;
+};
 const planned = (plan: DayPlan): string[] => plan.blocks.map((one) => one.refId);
 /** What a tab opened now would show. */
 const kept = (): string[] => planned(new DayPlan(PLACE));
@@ -46,9 +49,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('adds to what another tab has just kept, before the browser tells of it', () => {
+it.each([
+  ['adds to what another tab has just kept, before the browser tells of it', false],
+  ['writes over nothing it was told of by an edit that came to nothing', true],
+])('%s', (_, isTold) => {
   const [here, there] = [new DayPlan(PLACE), new DayPlan(PLACE)];
   add(there, 'paper', 540);
+  if (isTold) here.change((blocks) => blocks);
   add(here, 'email', 600);
   expect(planned(here)).toEqual(['paper', 'email']);
   expect(kept()).toEqual(['paper', 'email']);
@@ -79,9 +86,7 @@ it.each([
 ])('goes on from the plan it shows where %s cannot be read any more', (_what, spied) => {
   const here = new DayPlan(PLACE);
   add(here, 'paper', 540);
-  spied().mockImplementation(() => {
-    throw new DOMException('blocked', 'SecurityError');
-  });
+  spied().mockImplementation(failing(new DOMException('blocked', 'SecurityError')));
   add(here, 'email', 600);
   expect(planned(here)).toEqual(['paper', 'email']);
   // What could not be read is not written over, and the screen says that the plan is not kept.
@@ -101,14 +106,6 @@ it('takes nothing out of the browser to learn that another tab has emptied the p
   expect(taken).not.toHaveBeenCalled();
 });
 
-it('writes over nothing it was told of by an edit that came to nothing', () => {
-  const [here, there] = [new DayPlan(PLACE), new DayPlan(PLACE)];
-  add(there, 'paper', 540);
-  here.change((blocks) => blocks);
-  add(here, 'email', 600);
-  expect(kept()).toEqual(['paper', 'email']);
-});
-
 it.each([
   [2, true, ['there-0', 'there-1', 'email']],
   // One that goes on changing the plan is not written over.
@@ -126,12 +123,7 @@ it.each([
 
 it('is said not to be in the plan where another tab has just filled the day', () => {
   const [here, there] = [new DayPlan(PLACE), new DayPlan(PLACE)];
-  there.change((blocks) =>
-    Array.from({ length: MAX_BLOCKS }, (_, at) => block(`card-${String(at)}`, 360)).reduce(
-      placeBlock,
-      blocks,
-    ),
-  );
+  for (let at = 0; at < MAX_BLOCKS; at += 1) add(there, `card-${String(at)}`, 360);
   const written = vi.spyOn(Storage.prototype, 'setItem');
   expect(here.change(adding('email'))).toBe(false);
   // The day that refused it is the one shown, and showing it writes nothing.
@@ -143,39 +135,27 @@ it('is said not to be in the plan where another tab has just filled the day', ()
   expect([here.kept, kept().length]).toEqual([true, MAX_BLOCKS - 1]);
 });
 
-describe('a plan the browser had no room for', () => {
-  /** A page whose `paper` was not kept; `full` says whether the browser is still full. */
-  function unkept() {
-    const here = new DayPlan(PLACE);
-    const browser = { full: true };
-    const write = localStorage.setItem.bind(localStorage);
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation((...what) => {
-      if (browser.full) throw new DOMException('full', 'QuotaExceededError');
-      write(...what);
-    });
-    add(here, 'paper', 540);
-    expect([here.kept, kept()]).toEqual([false, []]);
-    return { here, browser };
-  }
-
-  it('is kept with the next change once there is room again', () => {
-    const { here, browser } = unkept();
-    browser.full = false;
-    add(here, 'report', 660);
-    expect(here.kept).toBe(true);
-    expect(kept()).toEqual(['paper', 'report']);
+it.each([
+  ['is kept with the next change once there is room again', false, false, ['paper', 'report']],
+  ['leaves be what another tab keeps since (full again: true)', true, true, ['email']],
+  ['leaves be what another tab keeps since (full again: false)', true, false, ['email']],
+])('a plan the browser had no room for %s', (_, isOtherKept, isFullAgain, there) => {
+  const here = new DayPlan(PLACE);
+  let isFull = true;
+  const write = localStorage.setItem.bind(localStorage);
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation((...what) => {
+    if (isFull) throw new DOMException('full', 'QuotaExceededError');
+    write(...what);
   });
-
-  it.each([true, false])('leaves be what another tab keeps since (full again: %s)', (again) => {
-    const { here, browser } = unkept();
-    browser.full = false;
-    add(new DayPlan(PLACE), 'email', 600);
-    browser.full = again;
-    add(here, 'report', 660);
-    expect(here.kept).toBe(false);
-    expect(planned(here)).toEqual(['paper', 'report']);
-    expect(kept()).toEqual(['email']);
-  });
+  add(here, 'paper', 540);
+  expect([here.kept, kept()]).toEqual([false, []]);
+  isFull = false;
+  if (isOtherKept) add(new DayPlan(PLACE), 'email', 600);
+  isFull = isFullAgain;
+  add(here, 'report', 660);
+  expect(here.kept).toBe(!isOtherKept);
+  expect(planned(here)).toEqual(['paper', 'report']);
+  expect(kept()).toEqual(there);
 });
 
 describe('changes made in turn', () => {
@@ -205,9 +185,7 @@ describe('changes made in turn', () => {
     vi.useFakeTimers();
     return { hold, request, letGo, here, there };
   };
-  const full = (): never => {
-    throw new DOMException('full', 'QuotaExceededError');
-  };
+  const full = failing(new DOMException('full', 'QuotaExceededError'));
   /** From here on each tab reads a copy of the storage that is 90 ms behind, as Safari's is. */
   const fallBehind = (): void => {
     let copy = localStorage.getItem(KEY);
@@ -397,9 +375,7 @@ describe('changes made in turn', () => {
   ])('fail once and alone %s: the next one is made', async (_, prepare) => {
     prepare();
     const here = new DayPlan(PLACE);
-    const bug = vi.fn(() => {
-      throw new Error('a bug');
-    });
+    const bug = vi.fn(failing(new Error('a bug')));
     const broken = here.changeInTurn(bug);
     const next = addInTurn(here, 'paper');
     await expect(broken).rejects.toThrow('a bug');
