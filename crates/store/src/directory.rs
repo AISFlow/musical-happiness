@@ -17,11 +17,10 @@ use subtle::ConstantTimeEq as _;
 
 use crate::Store;
 use crate::container_kinds;
-use crate::db::{Id, Time};
+use crate::db::Id;
 use crate::entitlements::TrashCutoff;
 use crate::error::StoreError;
-use crate::loose_objects::LooseState;
-use crate::uploads::{OPEN_SESSIONS_AT, OpenUploads, UploadUsage};
+use crate::uploads::{OpenUploads, UploadUsage};
 pub(crate) use sight::push_seen;
 pub use sight::{Looking, Reach, Sight, WorkspaceAccess};
 
@@ -33,6 +32,8 @@ mod public_sites;
 mod session_taken;
 mod sight;
 mod sign_in;
+mod storage;
+mod trashed;
 
 pub use board_forms::OpenForm;
 pub use bootstrap::{AccountTodayWorkspace, AccountTodayWorkspaces, BootstrapRead};
@@ -340,18 +341,7 @@ impl Store {
     #[expect(clippy::disallowed_methods, reason = "counts server open uploads")]
     pub async fn open_uploads(&self, now: i64) -> Result<OpenUploads, StoreError> {
         self.system()
-            .with_conn(async |scope| {
-                let mut sql = scope.sql([
-                    "SELECT CAST(COUNT(*) AS BIGINT), CAST(COALESCE(SUM(size), 0) AS BIGINT)",
-                    OPEN_SESSIONS_AT,
-                ]);
-                sql.bind(Time(now));
-                let row = scope.fetch_optional(sql).await?.ok_or(StoreError::NoRows)?;
-                Ok(OpenUploads {
-                    sessions: row.int(0)?,
-                    bytes: row.int(1)?,
-                })
-            })
+            .with_conn(async |scope| storage::open_uploads_in(scope, now).await)
             .await
     }
 
@@ -370,21 +360,7 @@ impl Store {
     #[expect(clippy::disallowed_methods, reason = "counts user upload usage")]
     pub async fn upload_usage(&self, user_id: &str, now: i64) -> Result<UploadUsage, StoreError> {
         self.system()
-            .with_conn(async |scope| {
-                let mut sql = scope.sql("SELECT CAST(COALESCE(SUM(CASE WHEN user_id = ");
-                sql.bind(Id(user_id))
-                .push(" THEN 1 ELSE 0 END), 0) AS BIGINT), CAST(COALESCE(SUM(CASE WHEN user_id = ")
-                .bind(Id(user_id))
-                .push(" THEN size ELSE 0 END), 0) AS BIGINT), CAST(COALESCE(SUM(size), 0) AS BIGINT)")
-                .push(OPEN_SESSIONS_AT)
-                .bind(Time(now));
-                let row = scope.fetch_optional(sql).await?.ok_or(StoreError::NoRows)?;
-                Ok(UploadUsage {
-                    user_sessions: row.int(0)?,
-                    user_bytes: row.int(1)?,
-                    server_bytes: row.int(2)?,
-                })
-            })
+            .with_conn(async |scope| storage::upload_usage_in(scope, user_id, now).await)
             .await
     }
 
@@ -412,75 +388,16 @@ impl Store {
             .iter()
             .copied()
             .partition(|path| fvoci_model::is_storage_path(path));
-        let held: BTreeSet<String> = unknown.into_iter().map(str::to_owned).collect();
+        let mut held: BTreeSet<String> = unknown.into_iter().map(str::to_owned).collect();
         if paths.is_empty() {
             return Ok(held);
         }
-        let mut held = held;
-        self.system()
-            .with_conn(async |scope| {
-                let trashed_path = scope.json_element_text("f", "path");
-                let trashed_files = scope.json_elements("d.files", "f");
-                let mut sql = scope.sql("SELECT path FROM files WHERE path IN (");
-                sql.bind_list(paths.iter().copied())
-                    .push(") UNION SELECT ")
-                    .push(&trashed_path)
-                    .push(" FROM deleted_containers AS d, ")
-                    .push(&trashed_files)
-                    .push(" WHERE ")
-                    .push(&trashed_path)
-                    .push(" IN (")
-                    .bind_list(paths.iter().copied())
-                    .push(") UNION SELECT path FROM file_versions WHERE path IN (")
-                    .bind_list(paths.iter().copied())
-                    .push(") UNION SELECT path FROM loose_objects WHERE path IN (")
-                    .bind_list(paths.iter().copied())
-                    .push_bind(") AND state = ", LooseState::Writing.as_str())
-                    .push(" UNION SELECT path FROM signed_uploads WHERE path IN (")
-                    .bind_list(paths.iter().copied())
-                    .push(") UNION SELECT path FROM uploads WHERE path IN (")
-                    .bind_list(paths.iter().copied())
-                    .push(")");
-                if let Some(upload_id) = except_upload {
-                    sql.push_bind(" AND id <> ", Id(upload_id));
-                }
-                for row in scope.fetch_all(sql).await? {
-                    held.insert(row.text(0)?);
-                }
-                held.extend(crate::blobs::held_blob_paths(scope, &paths).await?);
-                Ok(held)
-            })
-            .await
-    }
-
-    /// The workspaces of every organization that were put in the trash before
-    /// `deleted_before`, by organization and identifier: what the housekeeping removes
-    /// for good, each in its organization ([`Store::purge_workspace`]).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the query fails.
-    pub async fn workspaces_to_purge(
-        &self,
-        deleted_before: i64,
-    ) -> Result<Vec<(String, String)>, StoreError> {
-        self.workspaces_to_purge_with(TrashCutoff::Before(deleted_before))
-            .await
-    }
-
-    /// As [`Store::workspaces_to_purge`], applying `default_retention_millis` when plans
-    /// are off or each organization's resolved `trash_retention_days` at `now` when on.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the query fails.
-    pub async fn workspaces_to_purge_due(
-        &self,
-        now: i64,
-        default_retention_millis: i64,
-    ) -> Result<Vec<(String, String)>, StoreError> {
-        let cutoff = TrashCutoff::observe(self, now, default_retention_millis).await?;
-        self.workspaces_to_purge_with(cutoff).await
+        let found = self
+            .system()
+            .with_conn(async |scope| storage::held_objects_in(scope, &paths, except_upload).await)
+            .await?;
+        held.extend(found);
+        Ok(held)
     }
 
     #[expect(clippy::disallowed_methods, reason = "lists trashed workspaces")]

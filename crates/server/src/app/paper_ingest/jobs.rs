@@ -70,7 +70,9 @@ pub(super) async fn run_extract_job(org_app: &App, job: &ClaimedIngestJob) -> Jo
     let raw = match read_blob_bounded(org_app, blob_id, node.size, max_input).await {
         Ok(bytes) => bytes,
         Err(ReadBlobErr::OverSize) => return JobResult::Skip(SkipReason::OverSize),
-        Err(ReadBlobErr::NotFound) => return JobResult::Stale,
+        // The etag is the file's now: its object is not seen yet, or is gone. Tried again,
+        // the job is stale if the file moved on, and a dead letter at the last attempt.
+        Err(ReadBlobErr::NotFound) => return JobResult::Retry(format!("blob {blob_id} not found")),
         Err(ReadBlobErr::Io(msg)) => return JobResult::Retry(msg),
     };
     let raw = match office::extract_if_office(org_app, job, &node, raw).await {
@@ -121,3 +123,6 @@ pub(super) async fn run_extract_job(org_app: &App, job: &ClaimedIngestJob) -> Jo
     }
     JobResult::Done(count)
 }
+
+#[cfg(test)]
+mod tests;

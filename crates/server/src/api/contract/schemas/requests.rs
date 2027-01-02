@@ -1,8 +1,11 @@
-//! The schemas of what a request carries, as [`super::SCHEMAS`] lists the others.
+//! The schemas of what a request carries, and with them the answers of the diary and the
+//! page that was deleted; [`super::SCHEMAS`] and the other tables list the rest.
 
 use super::Members;
 
-/// What a request carries.
+/// What a request carries, but for five that only an answer does: `DeletedPage`,
+/// `DiaryEntry`, `DiaryDay`, `DiaryRun` and `DeletedDiaryEntry`. `Mood` and the parts of an
+/// automation are in both.
 pub(super) const REQUESTS: &[(&str, Members)] = &[
     ("AcceptInvitation", Members::Only(&["token"])),
     ("AccountChange", Members::AsWritten),

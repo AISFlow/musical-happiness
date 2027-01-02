@@ -29,8 +29,10 @@ impl App {
             return Ok(None);
         }
         let reader = self.reader_at(user_id, device, now).await?;
-        let Some(template_id) = self.marked_template_for(reader.language, org_kind).await? else {
-            self.restock_templates_soon();
+        let Some(template_id) = self
+            .marked_or_restocked_template_for(reader.language, org_kind)
+            .await?
+        else {
             return Ok(None);
         };
         let (mut copies, board_id) = self

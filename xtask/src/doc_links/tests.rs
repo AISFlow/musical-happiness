@@ -141,11 +141,7 @@ fn allowlist_ignores_untracked_drafts_until_staged() {
     write(&root, "README.md", "# Repo\n");
     write(&root, "draft.md", "# Local draft\n");
     let run_git = |args: &[&str]| {
-        let ok = Command::new("git")
-            .args(args)
-            .current_dir(&root)
-            .status()
-            .expect("git");
+        let ok = git_in(&root).args(args).status().expect("git");
         assert!(ok.success(), "git {args:?} failed");
     };
     run_git(&["init", "-q"]);
@@ -160,4 +156,17 @@ fn allowlist_ignores_untracked_drafts_until_staged() {
         &found,
         &[("draft.md:1", "unapproved tracked .md/.txt file")],
     );
+}
+
+/// The variables git sets in a hook name the caller's repository, and none of them is
+/// handed on. Read from the command: the environment of this process is every test's.
+#[test]
+fn git_is_run_without_the_repository_of_the_caller() {
+    let git = git_in(Path::new("."));
+    let mut dropped: Vec<&str> = git
+        .get_envs()
+        .filter_map(|(name, value)| value.is_none().then(|| name.to_str()).flatten())
+        .collect();
+    dropped.sort_unstable();
+    assert_eq!(dropped, ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"]);
 }

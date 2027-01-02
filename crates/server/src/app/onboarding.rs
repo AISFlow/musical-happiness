@@ -272,8 +272,10 @@ impl App {
             OrgKind::Shared
         };
         let reader = self.reader_at(user_id, device, now).await?;
-        let Some(template_id) = self.marked_template_for(reader.language, org_kind).await? else {
-            self.restock_templates_soon();
+        let Some(template_id) = self
+            .marked_or_restocked_template_for(reader.language, org_kind)
+            .await?
+        else {
             return Ok(None);
         };
         let template = self.container(&template_id).await?;
@@ -349,6 +351,26 @@ impl App {
         self.marked_template_for(language, org_kind)
             .await?
             .ok_or_else(|| AppError::internal("the built-in templates hold no welcome board"))
+    }
+
+    /// The marked template of a board nobody asked for, stored first if the templates are
+    /// owed and the file storage takes their files by now. `None` leaves the account or the
+    /// workspace without its board. The callers run as tracked work, which no request waits
+    /// for longer than [`WELCOME_WAIT`].
+    async fn marked_or_restocked_template_for(
+        &self,
+        language: Language,
+        org_kind: OrgKind,
+    ) -> Result<Option<String>, AppError> {
+        let marked = self.marked_template_for(language, org_kind).await?;
+        if marked.is_some() || !self.owes_templates() {
+            return Ok(marked);
+        }
+        if self.restock_templates().await {
+            return self.marked_template_for(language, org_kind).await;
+        }
+        self.restock_templates_soon();
+        Ok(None)
     }
 
     async fn marked_template_for(
