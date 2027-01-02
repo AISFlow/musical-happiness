@@ -17,10 +17,9 @@ use fvoci_collab::testing::{Editor, cached_totals};
 use fvoci_collab::{
     BodyDoc, BodyTakeError, FIELD, UpdateLimits, from_state, state_counts, take_update,
 };
-use fvoci_model::Body;
 use serde_json::Value;
 use support::random::{self, Random};
-use support::{ROOMY, body_of};
+use support::{ROOMY, body_of, json_bytes, peer_edit};
 use yrs::types::Attrs;
 use yrs::types::text::YChange;
 use yrs::updates::decoder::Decode as _;
@@ -48,11 +47,6 @@ struct Held {
     doc: BodyDoc,
     state: Vec<u8>,
     changes: u64,
-}
-
-/// The JSON of a body, as it is stored.
-fn json_bytes(body: Option<&Body>) -> Option<Vec<u8>> {
-    body.map(|body| serde_json::to_vec(body.document()).expect("a body is JSON"))
 }
 
 /// The nodes of a JSON node and all it holds.
@@ -215,22 +209,6 @@ fn editor(state: &[u8], client: u64) -> Doc {
         .apply_update(Update::decode_v1(state).expect("a state"))
         .expect("the state applies");
     doc
-}
-
-/// What `client` sends after `edit` changed the root of its copy of `state`.
-fn edited(
-    state: &[u8],
-    client: u64,
-    edit: impl FnOnce(&mut TransactionMut<'_>, &XmlFragmentRef),
-) -> Vec<u8> {
-    let doc = editor(state, client);
-    let before = doc.transact().state_vector();
-    {
-        let root = doc.get_or_insert_xml_fragment(FIELD);
-        let mut txn = doc.transact_mut();
-        edit(&mut txn, &root);
-    }
-    doc.transact().encode_diff_v1(&before)
 }
 
 /// A mark with no attributes, as an editor writes one.
@@ -609,7 +587,7 @@ fn to_repair(random: &mut Random, txn: &mut TransactionMut<'_>, root: &XmlFragme
 /// One random edit of the root of `state` as `client` sends it.
 fn some_edit(random: &mut Random, state: &[u8], client: u64, seq: usize) -> Vec<u8> {
     let choice = random.below(16);
-    edited(state, client, |txn, root| match choice {
+    peer_edit(state, client, |txn, root| match choice {
         0..=2 => {
             let at = random.below(usize::try_from(root.len(txn) + 1).expect("fits"));
             put_block(

@@ -13,6 +13,7 @@ pub(in crate::api::contract) fn listed_schemas()
 -> impl Iterator<Item = &'static (&'static str, Members)> {
     SCHEMAS
         .iter()
+        .chain(super::requests::REQUESTS)
         .chain(words::WORDS)
         .chain(learning::LEARNING)
         .chain(library::LIBRARY)

@@ -183,8 +183,15 @@ pub(crate) fn body_of(document: &Value) -> Body {
         .unwrap_or_else(|| panic!("{document}: no body"))
 }
 
+/// The bytes of a body's JSON, as it is stored.
+pub(crate) fn json_bytes(body: Option<&Body>) -> Option<Vec<u8>> {
+    body.map(|body| serde_json::to_vec(body.document()).expect("a body is JSON"))
+}
+
 /// What a client that holds `doc` sends after it made the changes of `edit` to the
 /// root of its copy: the update of those changes alone, as the Y library writes them.
+/// The client is a random one: for when it does not matter who it is. `edit` takes the
+/// root, then the transaction, and [`peer_edit`] gives them the other way round.
 pub(crate) fn edited(
     doc: &Doc,
     edit: impl FnOnce(&XmlFragmentRef, &mut TransactionMut<'_>),
@@ -199,7 +206,9 @@ pub(crate) fn edited(
     client.transact().encode_diff_v1(&before)
 }
 
-/// Builds an editor update against `state` using client `client` that applies `edit`.
+/// As [`edited`], of a document given by its `state` and by the client named `client`:
+/// for edits of several clients, whose order is by their numbers, and for those that
+/// are the same on every run. `edit` takes the transaction, then the root.
 pub(crate) fn peer_edit(
     state: &[u8],
     client: u64,

@@ -20,15 +20,19 @@ import { BackendError, type NewAccount } from '$lib/state/backend.ts';
 
 import { signInWays } from '../../../src/app/sign-in-organizations.ts';
 import { serverBackend } from '../../state/support.ts';
-import { BOTH, AGREE, REQUIRED, fill, registering } from './terms-consent.support.ts';
+import {
+  ACCOUNT,
+  BOTH,
+  AGREE,
+  REQUIRED,
+  fillAccount,
+  registering,
+} from './terms-consent.support.ts';
 
 afterEach(() => {
   cleanup();
   void setLocale('en', { reload: false });
 });
-
-/** The account the forms are filled in with (`registering`), as they send it. */
-const ACCOUNT = { displayName: '', email: 'grace@example.test', password: 'a long password' };
 
 /** The box of a server that names the page of its terms alone. */
 const AGREE_TERMS = 'I am 14 or older, and I agree to the Terms of Service.';
@@ -476,9 +480,7 @@ describe('the pages of the terms on the page of an invitation', () => {
       'target',
       '_blank',
     );
-    await fill(/email/i, 'grace@example.test');
-    await fill(/^password$/i, 'a long password');
-    await fill(/^confirm password$/i, 'a long password');
+    await fillAccount();
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
     expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
     const box = screen.getByRole('checkbox', { name: AGREE });
@@ -501,9 +503,7 @@ describe('the pages of the terms on the page of an invitation', () => {
         .mockResolvedValue({ workspaceId: 'w1' }),
     );
     await screen.findByTestId('invite-summary');
-    await fill(/email/i, 'grace@example.test');
-    await fill(/^password$/i, 'a long password');
-    await fill(/^confirm password$/i, 'a long password');
+    await fillAccount();
     const box = await screen.findByRole('checkbox', {
       name: 'I am 14 or older, and I agree to the Privacy Policy.',
     });
@@ -532,9 +532,7 @@ describe('the pages of the terms on the page of an invitation', () => {
     const legalOf = vi.fn((_reading?: PolicyReading) => Promise.resolve(policy));
     const { accept, onJoined } = invited(legalOf);
     await screen.findByTestId('invite-summary');
-    await fill(/email/i, 'grace@example.test');
-    await fill(/^password$/i, 'a long password');
-    await fill(/^confirm password$/i, 'a long password');
+    await fillAccount();
     const box = await screen.findByRole('checkbox', { name: AGREE });
     await fireEvent.click(box);
     policy = v2;

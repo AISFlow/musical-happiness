@@ -51,6 +51,21 @@ const organizations = (): ServerOrganizations => new ServerOrganizations(new Htt
 const ADA = { userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' };
 const BEA = { userId: 'u2', username: 'bea', displayName: 'Bea', role: 'member' };
 
+/** What the server says of the reader's organizations: their role in One, and in Two if in it. */
+const inOrganizations = (one: string, two?: string): Answers => ({
+  'GET /api/v1/users/me/organizations': {
+    body: [
+      { id: 'o1', name: 'One', role: one },
+      ...(two === undefined ? [] : [{ id: 'o2', name: 'Two', role: two }]),
+    ],
+  },
+});
+
+/** A refusal, which says its status again and why. */
+const refusal = (status: number, reason: string) => ({ status, body: { status, reason } });
+/** The refusal of an organization that takes no session but one through its provider. */
+const CLOSED = { status: 401, body: { status: 401, reason: 'sso_required', orgId: 'o' } };
+
 /** What the screen of an open organization reads: no workspace, no record, and these members. */
 const openWith = (members: unknown[] = [], nextCursor: string | null = null): Answers => ({
   'GET /api/v1/org/o': { body: { id: 'o', name: 'Acme', publicLinks: true } },
@@ -90,20 +105,20 @@ function serveRoster(members: (url: URL) => Response | Promise<Response>): {
   return { asked };
 }
 
+/** The administration of the organization `o`, once it has read all it shows. */
+async function opened(hooks?: ConstructorParameters<typeof OrgAdmin>[2]): Promise<OrgAdmin> {
+  const admin = new OrgAdmin(organizations(), 'o', hooks);
+  await admin.load();
+  return admin;
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('the organization on the server', () => {
   it('finds the organization the reader administers in a single request, without probing /org/{id}', async () => {
-    const sent = serve({
-      'GET /api/v1/users/me/organizations': {
-        body: [
-          { id: 'o1', name: 'One', role: 'member' },
-          { id: 'o2', name: 'Two', role: 'admin' },
-        ],
-      },
-    });
+    const sent = serve(inOrganizations('member', 'admin'));
     const listed = [
       { id: 'w1', title: '', orgId: 'o1', role: 'member' },
       { id: 'w2', title: '', orgId: 'o2', role: 'admin' },
@@ -111,11 +126,7 @@ describe('the organization on the server', () => {
     expect(await organizations().administered(listed)).toBe('o2');
     expect(sent.map((one) => one.url)).toEqual(['/api/v1/users/me/organizations']);
 
-    serve({
-      'GET /api/v1/users/me/organizations': {
-        body: [{ id: 'o1', name: 'One', role: 'member' }],
-      },
-    });
+    serve(inOrganizations('member'));
     expect(await organizations().administered(listed.slice(0, 1))).toBeUndefined();
   });
 
@@ -131,11 +142,7 @@ describe('the organization on the server', () => {
       { id: 'w1', title: '', orgId: 'o1', kind: 'shared', role: 'member' },
       ...onlyPersonal,
     ] as const;
-    const sharedSent = serve({
-      'GET /api/v1/users/me/organizations': {
-        body: [{ id: 'o1', name: 'One', role: 'member' }],
-      },
-    });
+    const sharedSent = serve(inOrganizations('member'));
     expect(await organizations().administered(withShared)).toBeUndefined();
     expect(sharedSent.map((one) => one.url)).toEqual(['/api/v1/users/me/organizations']);
   });
@@ -145,14 +152,7 @@ describe('the organization on the server', () => {
       { id: 'w1', title: '', orgId: 'o1', role: 'admin', ssoRequired: true },
       { id: 'w2', title: '', orgId: 'o2', role: 'admin' },
     ] as const;
-    serve({
-      'GET /api/v1/users/me/organizations': {
-        body: [
-          { id: 'o1', name: 'One', role: 'admin' },
-          { id: 'o2', name: 'Two', role: 'admin' },
-        ],
-      },
-    });
+    serve(inOrganizations('admin', 'admin'));
     expect(await organizations().administered(mine)).toBe('o2');
 
     const onlyClosedSent = serve({});
@@ -213,15 +213,11 @@ describe('the organization screen', () => {
     serve({
       ...openWith([ADA]),
       'DELETE /api/v1/org/o/members/u2': { status: 204 },
-      'DELETE /api/v1/org/o/members/u1': {
-        status: 409,
-        body: { status: 409, reason: 'cannot_remove_self' },
-      },
+      'DELETE /api/v1/org/o/members/u1': refusal(409, 'cannot_remove_self'),
       'DELETE /api/v1/org/o/members/gone': { status: 404, body: { status: 404 } },
     });
     const evictOrg = vi.fn();
-    const admin = new OrgAdmin(organizations(), 'o', { report: vi.fn(), evictOrg });
-    await admin.load();
+    const admin = await opened({ report: vi.fn(), evictOrg });
     expect(await admin.removeMember('u2')).toBe(true);
     expect(admin.refusal).toBeUndefined();
     expect(evictOrg).toHaveBeenCalledExactlyOnceWith('o');
@@ -237,13 +233,9 @@ describe('the organization screen', () => {
   it('keeps a refusal to tell, and reads the lists again', async () => {
     serve({
       ...openWith(),
-      'POST /api/v1/org/o/workspaces': {
-        status: 409,
-        body: { status: 409, reason: 'workspace_name_taken' },
-      },
+      'POST /api/v1/org/o/workspaces': refusal(409, 'workspace_name_taken'),
     });
-    const admin = new OrgAdmin(organizations(), 'o');
-    await admin.load();
+    const admin = await opened();
     expect(admin.status).toBe('ready');
     expect(await admin.createWorkspace('Taken')).toBe(false);
     expect(admin.refusal).toBe('name_taken');
@@ -251,45 +243,37 @@ describe('the organization screen', () => {
   });
 
   it('asks for single sign-on where the organization takes no other session, at once or after a change', async () => {
-    const closed = { status: 401, body: { status: 401, reason: 'sso_required', orgId: 'o' } };
-    const answers = eachWith(closed);
+    const answers = eachWith(CLOSED);
     serve(answers);
-    const admin = new OrgAdmin(organizations(), 'o');
-    await admin.load();
+    const admin = await opened();
     expect(admin.status).toBe('sso');
 
     // Closed while the screen was open: the change is refused, and the screen says why.
     serve(openWith());
-    const open = new OrgAdmin(organizations(), 'o');
-    await open.load();
+    const open = await opened();
     expect(open.status).toBe('ready');
-    serve({ ...answers, 'PATCH /api/v1/org/o': closed });
+    serve({ ...answers, 'PATCH /api/v1/org/o': CLOSED });
     expect(await open.setPublicLinks(false)).toBe(false);
     expect(open.status).toBe('sso');
   });
 
   it('passes on a session that ended with a change, and not one the organization closed', async () => {
-    const ended = { status: 401, body: { status: 401, reason: 'unauthorized' } };
-    serve(eachWith(ended));
+    serve(eachWith(refusal(401, 'unauthorized')));
     const signedOut = vi.fn();
-    const admin = new OrgAdmin(organizations(), 'o', { report: signedOut });
-    await admin.load();
+    const admin = await opened({ report: signedOut });
     expect(admin.status).toBe('failed');
     expect(signedOut).toHaveBeenCalledExactlyOnceWith('load', expect.any(BackendError));
 
-    const closed = { status: 401, body: { status: 401, reason: 'sso_required', orgId: 'o' } };
-    serve(eachWith(closed));
+    serve(eachWith(CLOSED));
     const notice = vi.fn();
-    const walled = new OrgAdmin(organizations(), 'o', { report: notice });
-    await walled.load();
+    const walled = await opened({ report: notice });
     expect(walled.status).toBe('sso');
     expect(notice).not.toHaveBeenCalled();
   });
 
   it('is missing for whoever does not administer the organization', async () => {
     serve({});
-    const admin = new OrgAdmin(organizations(), 'o');
-    await admin.load();
+    const admin = await opened();
     expect(admin.status).toBe('missing');
   });
 
@@ -300,11 +284,6 @@ describe('the organization screen', () => {
     let resolveUsage2!: (value: Response) => void;
     let auditCalls = 0;
     let usageCalls = 0;
-    const jsonResp = (body: unknown) =>
-      new Response(JSON.stringify(body), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
     vi.stubGlobal('fetch', (url: string) => {
       if (url.includes('/audit')) {
         auditCalls += 1;
@@ -321,12 +300,12 @@ describe('the organization screen', () => {
         });
       }
       if (url.endsWith('/org/o')) {
-        return Promise.resolve(jsonResp({ id: 'o', name: 'Acme', publicLinks: true }));
+        return Promise.resolve(answerOf({ id: 'o', name: 'Acme', publicLinks: true }));
       }
       if (url.includes('/org/o/members')) {
-        return Promise.resolve(jsonResp({ members: [], nextCursor: null }));
+        return Promise.resolve(rosterPage([]));
       }
-      return Promise.resolve(jsonResp([]));
+      return Promise.resolve(answerOf([]));
     });
 
     const admin = new OrgAdmin(organizations(), 'o');
@@ -334,10 +313,10 @@ describe('the organization screen', () => {
     const reload = admin.reloadRecords();
     const newerRecord = { id: 'r-new', action: 'org_audit_exported', createdAt: 200 };
     const staleRecord = { id: 'r-old', action: 'workspace_created', createdAt: 100 };
-    resolveReloadRecords(jsonResp([newerRecord]));
+    resolveReloadRecords(answerOf([newerRecord]));
     await reload;
     expect(admin.records.map((r) => r.id)).toEqual(['r-new']);
-    resolveLoadRecords(jsonResp([staleRecord]));
+    resolveLoadRecords(answerOf([staleRecord]));
     await firstLoad;
     expect(admin.records.map((r) => r.id)).toEqual(['r-new']);
 
@@ -355,10 +334,10 @@ describe('the organization screen', () => {
     });
     const slowUsage = admin.usage();
     const fastUsage = admin.usage();
-    resolveUsage2(jsonResp(usagePayload(true)));
+    resolveUsage2(answerOf(usagePayload(true)));
     await fastUsage;
     expect(admin.canExportAuditLog).toBe(true);
-    resolveUsage1(jsonResp(usagePayload(false)));
+    resolveUsage1(answerOf(usagePayload(false)));
     await slowUsage;
     expect(admin.canExportAuditLog).toBe(true);
   });
@@ -400,28 +379,17 @@ describe('the organization screen', () => {
     serve(openWith([ADA], 'c1'));
     const report = vi.fn();
     const evictOrg = vi.fn();
-    const admin = new OrgAdmin(organizations(), 'o', { report, evictOrg });
-    await admin.load();
+    const admin = await opened({ report, evictOrg });
     expect(admin.status).toBe('ready');
 
-    serve({
-      'GET /api/v1/org/o/members': {
-        status: 401,
-        body: { status: 401, reason: 'sso_required', orgId: 'o' },
-      },
-    });
+    serve({ 'GET /api/v1/org/o/members': CLOSED });
     await admin.searchMembers('ada');
     expect(admin.status).toBe('sso');
     expect(evictOrg).toHaveBeenCalledExactlyOnceWith('o');
     expect(report).not.toHaveBeenCalled();
 
     // Real sign-out 401 still reports to shell and sets membersError.
-    serve({
-      'GET /api/v1/org/o/members': {
-        status: 401,
-        body: { status: 401, reason: 'unauthorized' },
-      },
-    });
+    serve({ 'GET /api/v1/org/o/members': refusal(401, 'unauthorized') });
     const other = new OrgAdmin(organizations(), 'o', { report, evictOrg });
     await other.searchMembers('ada');
     expect(other.membersError).toBe(true);
@@ -436,8 +404,7 @@ describe('the organization screen', () => {
       return searchParams.get('cursor') === 'c1' ? rosterPage([BEA]) : rosterPage([ADA], 'c1');
     });
 
-    const admin = new OrgAdmin(organizations(), 'o');
-    await admin.load();
+    const admin = await opened();
     expect(admin.members.map((m) => m.userId)).toEqual(['u1']);
     expect(admin.membersNextCursor).toBe('c1');
 
@@ -475,8 +442,7 @@ describe('the organization screen', () => {
       return rosterPage([ADA], 'c-unfiltered');
     });
 
-    const admin = new OrgAdmin(organizations(), 'o');
-    await admin.load();
+    const admin = await opened();
     expect(admin.membersNextCursor).toBe('c-unfiltered');
 
     // Search for "bob" fails on page 1: old cursor is cleared and loadMoreMembers is a no-op.
@@ -521,8 +487,7 @@ describe('the organization screen', () => {
       return rosterPage(slice, start + perPage < now.length ? slice.at(-1)?.userId : null);
     });
 
-    const admin = new OrgAdmin(organizations(), 'o');
-    await admin.load();
+    const admin = await opened();
     expect(admin.members.map((m) => m.userId)).toEqual(['u1']);
     await admin.loadMoreMembers();
     expect(admin.members.map((m) => m.userId)).toEqual(['u1', 'u2']);
@@ -537,8 +502,7 @@ describe('the organization screen', () => {
 
     // A failed full load must clear membersLoading (never stay stuck at true).
     serve({ 'GET /api/v1/org/o': { status: 500, body: { status: 500 } } });
-    const failing = new OrgAdmin(organizations(), 'o');
-    await failing.load();
+    const failing = await opened();
     expect(failing.status).toBe('failed');
     expect(failing.membersLoading).toBe(false);
     expect(failing.membersSearching).toBe(false);
@@ -592,8 +556,7 @@ describe('the organization screen', () => {
       return searchParams.get('q') === 'ada' ? rosterPage([ADA]) : reloaded.promise;
     });
 
-    const admin = new OrgAdmin(organizations(), 'o');
-    await admin.load();
+    const admin = await opened();
     const beforeRemove = admin.usageRevision;
 
     const removing = admin.removeMember('u2');
@@ -637,8 +600,7 @@ describe('the organization screen', () => {
       );
     });
 
-    const admin = new OrgAdmin(organizations(), 'o');
-    await admin.load(); // 600
+    const admin = await opened(); // 600
     await admin.loadMoreMembers(); // 1200
     expect(admin.members).toHaveLength(1200);
     expect(admin.membersNextCursor).toBe('c1199');

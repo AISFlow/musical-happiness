@@ -17,31 +17,30 @@
 
 mod counts;
 mod format;
+mod inline_comments;
 mod target;
+mod trip;
 
 use fvoci_model::{BlockType, ContainerKind, OrgKind};
 use fvoci_store::personal_export::{
     ExportedContainer, ExportedTrashedContainer, OWN_CONTAINER_PAGE_MAX, OwnBlocks, TrashedAt,
-    TrashedBlock, TrashedTripSnapshot,
+    TrashedBlock,
 };
 
 pub(super) use self::counts::TrashCounts;
-use self::format::{Line, begin_trashed, write_personal_trashed_trip_json};
+use self::format::{Line, begin_trashed};
 pub(super) use self::target::TrashContext;
 use self::target::{
     EntryStart, Maker, Place, ResolveOutcome, Target, TrashedWalk, next_after, written_types,
 };
 use super::Space;
 use super::frame::{Folders, Frame};
-use super::json::{ArrayEntry, write_item};
+use super::json::write_item;
 use super::manifest::ExportCounts;
 use super::pages::{BLOCK_EXPORT_PAGE_BYTES, FIRST_LOOK, Run, Weighed, Written, next_look};
 use crate::app::App;
 use crate::app::export::ArchiveWriter;
 use crate::error::AppError;
-
-/// Page size for streaming trashed-block inline comments.
-const TRASHED_INLINE_PAGE_SIZE: i64 = 500;
 
 impl App {
     /// Writes the member's own records in the trash of the workspace `space` into
@@ -235,68 +234,6 @@ impl App {
         })
     }
 
-    /// Writes `{folder}/trip.json` for a trashed trip in the member's personal space.
-    async fn write_personal_trashed_trip(
-        &self,
-        writer: &mut ArchiveWriter,
-        space: Space<'_>,
-        place: &mut Place<'_>,
-        target: &Target<'_>,
-        counts: &mut ExportCounts,
-    ) -> Result<Written<u64>, AppError> {
-        let Some((folder, head)) = target.head() else {
-            return Ok(Written {
-                count: 0,
-                whole: true,
-            });
-        };
-        if place
-            .held(self, space, target.container_id)
-            .await?
-            .is_none()
-        {
-            return Ok(Written {
-                count: 0,
-                whole: false,
-            });
-        }
-        let snapshot = match self
-            .store()
-            .personal_trashed_trip_snapshot((
-                space.run.user_id(),
-                space.reader.workspace_id,
-                target.container_id,
-            ))
-            .await?
-        {
-            TrashedTripSnapshot::Present(snapshot) => snapshot,
-            TrashedTripSnapshot::Empty => {
-                return Ok(Written {
-                    count: 0,
-                    whole: true,
-                });
-            }
-            TrashedTripSnapshot::Missing => {
-                return Ok(Written {
-                    count: 0,
-                    whole: false,
-                });
-            }
-        };
-        let (travelers, expenses) = write_personal_trashed_trip_json(
-            writer,
-            &format!("{folder}/trip.json"),
-            &head,
-            &snapshot,
-        )
-        .await?;
-        counts.trash.add_trip_snapshot(travelers, expenses);
-        Ok(Written {
-            count: 1,
-            whole: true,
-        })
-    }
-
     /// Writes `trashed.json` of `target`, paging in index order `(deleted_at DESC, id ASC)`
     /// with adaptive byte-cut lookahead while `place` still holds the container.
     async fn write_trashed(
@@ -427,71 +364,5 @@ impl App {
             counts.trash.add_block(target.kind, block_type);
         }
         Ok(true)
-    }
-
-    /// Streams `{folder}/inline-comments.json` for inline comment messages the member
-    /// wrote on trashed blocks of `target`, resolving `target` lazily on the first row.
-    async fn write_trashed_inline_comments(
-        &self,
-        writer: &mut ArchiveWriter,
-        space: Space<'_>,
-        (place, target): (&mut Place<'_>, &mut Target<'_>),
-        counts: &mut ExportCounts,
-    ) -> Result<Written<u64>, AppError> {
-        let mut entry: Option<ArrayEntry> = None;
-        let mut after: Option<String> = None;
-        let mut whole = true;
-        'pages: loop {
-            let Some(frame) = place.held(self, space, target.container_id).await? else {
-                whole = false;
-                break;
-            };
-            let page = self
-                .store()
-                .export_user_trashed_inline_comments_page(
-                    space.run.user_id(),
-                    target.container_id,
-                    after.as_deref(),
-                    TRASHED_INLINE_PAGE_SIZE,
-                )
-                .await?;
-            for message in &page {
-                if entry.is_none() {
-                    match target.resolve(self, space, place, frame).await? {
-                        ResolveOutcome::Ready => {}
-                        ResolveOutcome::Narrowed => target.resolve_withheld(space),
-                        ResolveOutcome::Stopped => {
-                            whole = false;
-                            break 'pages;
-                        }
-                    }
-                    if let Some((folder, _)) = target.head() {
-                        entry = Some(ArrayEntry::new(format!("{folder}/inline-comments.json")));
-                    }
-                }
-                if let Some(array) = &mut entry {
-                    array
-                        .push(writer, message, "trashed inline comment")
-                        .await?;
-                }
-            }
-            match page.last() {
-                Some(last)
-                    if i64::try_from(page.len()).is_ok_and(|n| n == TRASHED_INLINE_PAGE_SIZE) =>
-                {
-                    after = Some(last.id.clone());
-                }
-                _ => break,
-            }
-        }
-        let written = match entry {
-            Some(array) => array.close(writer).await?,
-            None => 0,
-        };
-        counts.trash.add_inline_comments(written);
-        Ok(Written {
-            count: u64::from(written > 0),
-            whole,
-        })
     }
 }

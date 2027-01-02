@@ -5,11 +5,10 @@ use std::time::Duration;
 
 use reqwest::{Method, StatusCode};
 
-use crate::common::TEST_WS;
-use crate::common::{Client, Setup, TestServer};
+use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 
 /// A server that keeps metrics and serves them at a free local port.
-async fn server_with_metrics() -> TestServer {
+pub(crate) async fn server_with_metrics() -> TestServer {
     Setup::native().metrics_at("127.0.0.1:0").start().await
 }
 
@@ -192,6 +191,19 @@ fn requests(body: &str, method: &str, route: &str, status: &str) -> Option<f64> 
     )
 }
 
+/// Checks that the histogram counted `times` requests of a route answered with 200.
+#[track_caller]
+fn check_answered(body: &str, method: &str, route: &str, times: f64) {
+    let counted = requests(body, method, route, "200");
+    assert_eq!(counted, Some(times), "{method} {route}: {body}");
+}
+
+/// An open board of the test workspace.
+async fn open_board(server: &TestServer) -> fvoci_model::Container {
+    let open = fvoci_model::ContainerVisibility::Open;
+    server.create_board(TEST_WORKSPACE_ID, open).await
+}
+
 #[tokio::test]
 async fn requests_are_counted_by_method_route_template_and_status() {
     let server = server_with_metrics().await;
@@ -202,16 +214,8 @@ async fn requests_are_counted_by_method_route_template_and_status() {
     let response = Client::send(server.client.raw_request(Method::GET, "/static/main.js")).await;
     assert_eq!(response.status, StatusCode::OK);
     let body = scrape(&server).await;
-    assert_eq!(
-        requests(&body, "GET", "/api/v1/ping", "200"),
-        Some(3.0),
-        "{body}"
-    );
-    assert_eq!(
-        requests(&body, "GET", "/static/{*path}", "200"),
-        Some(1.0),
-        "{body}"
-    );
+    check_answered(&body, "GET", "/api/v1/ping", 3.0);
+    check_answered(&body, "GET", "/static/{*path}", 1.0);
     assert_eq!(
         sample(&body, "fvoci_http_requests_in_flight", &[]),
         Some(0.0),
@@ -308,11 +312,7 @@ async fn the_base_path_is_not_part_of_the_route() {
     let response = server.client.get("/ping").await;
     assert_eq!(response.status, StatusCode::OK);
     let body = scrape(&server).await;
-    assert_eq!(
-        requests(&body, "GET", "/api/v1/ping", "200"),
-        Some(1.0),
-        "{body}"
-    );
+    check_answered(&body, "GET", "/api/v1/ping", 1.0);
     server.teardown().await;
 }
 
@@ -348,12 +348,7 @@ async fn websocket_connections_messages_and_disconnections_are_counted() {
     use futures_util::SinkExt as _;
     use tokio_tungstenite::tungstenite::Message;
 
-    let server = Setup::native()
-        .metrics_at("127.0.0.1:0")
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let server = server_with_metrics().await.init_basic().await;
     let user = server.client.me().await;
     let mut socket = server.client.connect_websocket().await;
     let mut other = server.client2.connect_websocket().await;
@@ -455,12 +450,7 @@ async fn open_uploads_become(server: &TestServer, want: (f64, f64)) {
 
 #[tokio::test]
 async fn the_pool_and_the_open_uploads_are_measured() {
-    let server = Setup::native()
-        .metrics_at("127.0.0.1:0")
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let server = server_with_metrics().await.init_basic().await;
     let counted = tokio::time::Instant::now();
     let body = scrape(&server).await;
     let max = sample(&body, "fvoci_db_pool_max_connections", &[]).expect("the pool's size");
@@ -473,17 +463,12 @@ async fn the_pool_and_the_open_uploads_are_measured() {
         "{body}"
     );
 
-    let board = server
-        .create_board(
-            crate::common::TEST_WORKSPACE_ID,
-            fvoci_model::ContainerVisibility::Open,
-        )
-        .await;
+    let board = open_board(&server).await;
     let mut uploads = Vec::new();
     for size in [10, 20] {
         let opened = crate::uploads::tus_create_file(
             &server.client,
-            crate::common::TEST_WORKSPACE_ID,
+            TEST_WORKSPACE_ID,
             &board.id,
             "a.txt",
             size,
@@ -508,13 +493,9 @@ async fn the_pool_and_the_open_uploads_are_measured() {
         );
     }
     open_uploads_become(&server, (2.0, 30.0)).await;
-    crate::uploads::tus_terminate(
-        &server.client,
-        crate::common::TEST_WORKSPACE_ID,
-        &uploads[0],
-    )
-    .await
-    .check_no_content();
+    crate::uploads::tus_terminate(&server.client, TEST_WORKSPACE_ID, &uploads[0])
+        .await
+        .check_no_content();
     open_uploads_become(&server, (1.0, 20.0)).await;
 
     server.teardown().await;
@@ -522,29 +503,14 @@ async fn the_pool_and_the_open_uploads_are_measured() {
 
 #[tokio::test]
 async fn the_archives_that_hold_their_place_are_counted() {
-    let server = Setup::native()
-        .metrics_at("127.0.0.1:0")
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let board = server
-        .create_board(
-            crate::common::TEST_WORKSPACE_ID,
-            fvoci_model::ContainerVisibility::Open,
-        )
-        .await;
+    let server = server_with_metrics().await.init_basic().await;
+    let board = open_board(&server).await;
     let export = server
         .client
         .get(&format!("{TEST_WS}/containers/{}/archive/export", board.id))
         .await;
     assert_eq!(export.status, StatusCode::OK);
-    let imported = crate::export::import(
-        &server.client,
-        crate::common::TEST_WORKSPACE_ID,
-        &export.body,
-    )
-    .await;
+    let imported = crate::export::import(&server.client, TEST_WORKSPACE_ID, &export.body).await;
     assert_eq!(imported.status, StatusCode::OK, "the archive is imported");
     let archives =
         |body: &str, work: &str| sample(body, "fvoci_archives_in_progress", &[("work", work)]);
@@ -582,16 +548,8 @@ async fn the_archives_that_hold_their_place_are_counted() {
     );
     let export_route = "/api/v1/w/{workspaceId}/containers/{containerId}/archive/export";
     let import_route = "/api/v1/w/{workspaceId}/archive/import";
-    assert_eq!(
-        requests(&body, "GET", export_route, "200"),
-        Some(1.0),
-        "{body}"
-    );
-    assert_eq!(
-        requests(&body, "POST", import_route, "200"),
-        Some(1.0),
-        "{body}"
-    );
+    check_answered(&body, "GET", export_route, 1.0);
+    check_answered(&body, "POST", import_route, 1.0);
     server.teardown().await;
 }
 
@@ -632,16 +590,11 @@ async fn the_boards_wikis_and_diaries_copied_whole_are_counted_by_work_and_kind(
             );
         }
     }
-    let board = server
-        .create_board(
-            crate::common::TEST_WORKSPACE_ID,
-            fvoci_model::ContainerVisibility::Open,
-        )
-        .await;
+    let board = open_board(&server).await;
     let wiki = crate::wiki_copies::wiki(client, "Counted").await;
     for (id, times) in [(&board.id, 1), (&wiki, 2)] {
         for _ in 0..times {
-            export_and_import_container(client, crate::common::TEST_WORKSPACE_ID, id).await;
+            export_and_import_container(client, TEST_WORKSPACE_ID, id).await;
         }
         client
             .post(
@@ -666,7 +619,7 @@ async fn the_boards_wikis_and_diaries_copied_whole_are_counted_by_work_and_kind(
         .await;
     course.check_created();
     let course = course.value()["id"].as_str().expect("its id").to_owned();
-    export_and_import_container(client, crate::common::TEST_WORKSPACE_ID, &course).await;
+    export_and_import_container(client, TEST_WORKSPACE_ID, &course).await;
     // The welcome board of a new account is counted apart from the copies people make.
     client
         .post_empty(&format!("{TEST_WS}/onboard"))

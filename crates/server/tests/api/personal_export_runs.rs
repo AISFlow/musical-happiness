@@ -13,14 +13,15 @@ mod trip_days;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
-use fvoci_model::{
-    Block, BlockType, Body, ContainerMember, ContainerRole, JsonMap, UserWorkspace, new_id,
-};
+use fvoci_model::BlockType::{self, JournalEntry, Page, Unit};
+use fvoci_model::{Block, Body, ContainerMember, ContainerRole, JsonMap, UserWorkspace, new_id};
 use fvoci_server::app::{App, ArchiveStep, Release};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use crate::collab::{editing_app, joined};
@@ -47,6 +48,37 @@ fn downloading(client: &Client) -> JoinHandle<BTreeMap<String, String>> {
 fn answered(client: &Client) -> JoinHandle<ApiResponse> {
     let client = client.clone();
     tokio::spawn(async move { client.get(EXPORT).await })
+}
+
+/// The download that `start` starts, held at the `at`th read of the blocks of `kind` of
+/// a container; and what lets it go on.
+async fn held_at<T>(
+    ts: &TestServer,
+    container_id: &str,
+    kind: BlockType,
+    at: usize,
+    start: impl FnOnce() -> JoinHandle<T>,
+) -> (JoinHandle<T>, Arc<Notify>) {
+    let (waiting, go) = ts.app.pause_personal_export(container_id, kind, at);
+    let download = start();
+    waiting.notified().await;
+    (download, go)
+}
+
+/// What `reached` is once the run of `download` comes to it, which it does before it
+/// ends: `what` says where that is.
+async fn reaches<T>(
+    download: &mut JoinHandle<ApiResponse>,
+    reached: impl Future<Output = T>,
+    what: &str,
+) -> T {
+    tokio::select! {
+        here = reached => here,
+        done = download => {
+            let status = done.map(|answer| answer.status);
+            panic!("the run ended before {what}: {status:?}")
+        }
+    }
 }
 
 /// The temporary files of the exports of `app` being written.
@@ -134,13 +166,7 @@ async fn given_up(download: JoinHandle<ApiResponse>, awaited: &str) {
         .await
         .expect(awaited)
         .expect("the download ends");
-    given_up.check_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        given_up.error_reason(),
-        "personal_export_too_long",
-        "{}",
-        given_up.text()
-    );
+    given_up.check_reason(StatusCode::SERVICE_UNAVAILABLE, "personal_export_too_long");
 }
 
 /// Trashes the container `container_id` as `client`, who may.
@@ -183,11 +209,7 @@ async fn a_container_that_goes_to_the_trash_is_read_no_further() {
     )
     .await;
 
-    let (waiting, go) = ts
-        .app
-        .pause_personal_export(&shared, BlockType::JournalEntry, 1);
-    let download = downloading(&first);
-    waiting.notified().await;
+    let (download, go) = held_at(&ts, &shared, JournalEntry, 1, || downloading(&first)).await;
     for journal in [&shared, &later] {
         trash(&first, journal).await;
     }
@@ -269,11 +291,7 @@ async fn a_container_stopped_partway_is_listed_as_held_in_part() {
     let shared = journal_with(&first, TEST_WS, "Shared Log", &titles).await;
 
     // The first page looks at 16 entries: the second read is of the 17th.
-    let (waiting, go) = ts
-        .app
-        .pause_personal_export(&shared, BlockType::JournalEntry, 2);
-    let download = downloading(&first);
-    waiting.notified().await;
+    let (download, go) = held_at(&ts, &shared, JournalEntry, 2, || downloading(&first)).await;
     trash(&first, &shared).await;
     go.notify_one();
     let entries = download.await.expect("the download ends");
@@ -304,11 +322,7 @@ async fn a_container_is_asked_for_again_before_anything_of_it_is_written() {
     let board = json!({"title": "Later Board", "visibility": "open"});
     let board = id_of(&made(&first, &format!("{TEST_WS}/boards"), &board).await);
 
-    let (waiting, go) = ts
-        .app
-        .pause_personal_export(&journal, BlockType::JournalEntry, 1);
-    let download = downloading(&first);
-    waiting.notified().await;
+    let (download, go) = held_at(&ts, &journal, JournalEntry, 1, || downloading(&first)).await;
     trash(&first, &board).await;
     go.notify_one();
     let entries = download.await.expect("the download ends");
@@ -398,13 +412,7 @@ async fn a_run_past_its_time_is_given_up_and_gives_its_slots_back() {
         .app
         .pause_personal_export(&journal, BlockType::JournalEntry, 1);
     let mut download = answered(&first);
-    tokio::select! {
-        () = waiting.notified() => {}
-        done = &mut download => panic!(
-            "the run ended before the journal's first read: {:?}",
-            done.map(|answer| answer.status)
-        ),
-    }
+    reaches(&mut download, waiting.notified(), "its first read").await;
     assert_eq!(
         exports_being_written(&ts.app).len(),
         1,
@@ -432,12 +440,9 @@ async fn a_run_past_its_time_is_given_up_and_gives_its_slots_back() {
 /// `personal_export_rate_limited`).
 async fn check_too_many(client: &Client, path: &str) {
     let refused = client.get(path).await;
-    refused.check_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(
-        refused.error_reason(),
+    refused.check_reason(
+        StatusCode::TOO_MANY_REQUESTS,
         "personal_export_rate_limited",
-        "{}",
-        refused.text()
     );
 }
 
@@ -474,11 +479,7 @@ async fn a_run_whose_session_ended_is_not_counted_against_the_member() {
     for _ in 0..4 {
         archive(&first).await;
     }
-    let (waiting, go) = ts
-        .app
-        .pause_personal_export(&journal, BlockType::JournalEntry, 1);
-    let download = answered(&first);
-    waiting.notified().await;
+    let (download, go) = held_at(&ts, &journal, JournalEntry, 1, || answered(&first)).await;
     first.post_empty("/logout").await.check_no_content();
     go.notify_one();
     let ended = download.await.expect("the download ends");
@@ -498,11 +499,7 @@ async fn a_session_that_ends_while_the_archive_is_written_stops_it() {
     let (ts, first, me, other) = two_members().await;
     let journal = journal_with(&first, TEST_WS, "Signed Log", &["Signed words"]).await;
 
-    let (waiting, go) = ts
-        .app
-        .pause_personal_export(&journal, BlockType::JournalEntry, 1);
-    let download = answered(&first);
-    waiting.notified().await;
+    let (download, go) = held_at(&ts, &journal, JournalEntry, 1, || answered(&first)).await;
     first.post_empty("/logout").await.check_no_content();
     go.notify_one();
     let stopped = download.await.expect("the download ends");
@@ -535,18 +532,13 @@ async fn a_session_the_organization_no_longer_takes_stops_the_run() {
     let first = confirm_password(&ts, &ts.client).await;
     let journal = journal_with(&first, TEST_WS, "Walled Log", &["Walled words"]).await;
 
-    let (waiting, go) = ts
-        .app
-        .pause_personal_export(&journal, BlockType::JournalEntry, 1);
-    let download = answered(&first);
-    waiting.notified().await;
+    let (download, go) = held_at(&ts, &journal, JournalEntry, 1, || answered(&first)).await;
     require_sso(&admin, &org_id, &fake, Passwords::Refused)
         .await
         .check_ok();
     go.notify_one();
     let stopped = download.await.expect("the download ends");
-    stopped.check_status(StatusCode::UNAUTHORIZED);
-    assert_eq!(stopped.error_reason(), "sso_required", "{}", stopped.text());
+    stopped.check_reason(StatusCode::UNAUTHORIZED, "sso_required");
     ts.teardown().await;
 }
 
@@ -625,9 +617,7 @@ async fn pages_past_a_first_page_gone_while_its_typing_was_stored_are_in_the_arc
         .expect("taken");
 
     // The first page's read again, once what was typed in it is stored: its 16 go.
-    let (waiting, go) = ts.app.pause_personal_export(&wiki, BlockType::Page, 2);
-    let download = downloading(&client);
-    waiting.notified().await;
+    let (download, go) = held_at(&ts, &wiki, Page, 2, || downloading(&client)).await;
     for page in &made_pages[..16] {
         client
             .delete(&format!("{pages}/{page}"))
@@ -649,9 +639,7 @@ async fn a_unit_made_while_the_course_is_written_is_in_its_outline_and_its_markd
     let client = confirm_password(&ts, &ts.client).await;
     let course = course_with_units(&client).await;
 
-    let (waiting, go) = ts.app.pause_personal_export(&course, BlockType::Unit, 1);
-    let download = downloading(&client);
-    waiting.notified().await;
+    let (download, go) = held_at(&ts, &course, Unit, 1, || downloading(&client)).await;
     let late = made(
         &client,
         &format!("{TEST_WS}/courses/{course}/units"),
@@ -686,9 +674,7 @@ async fn a_note_made_while_the_trip_is_written_is_in_its_json_and_its_markdown()
 
     // Before the notes are read: a read of them made before this one (as `getTrip`
     // makes) would leave the late note out of one of the two.
-    let (waiting, go) = ts.app.pause_personal_export(&trip, BlockType::Page, 1);
-    let download = downloading(&client);
-    waiting.notified().await;
+    let (download, go) = held_at(&ts, &trip, Page, 1, || downloading(&client)).await;
     let late = json!({"title": "Late note", "sectionKind": "day", "dayDate": "2026-12-21"});
     let late = made(&client, &format!("{TEST_WS}/trips/{trip}/notes"), &late).await;
     go.notify_one();
@@ -814,15 +800,10 @@ async fn a_run_given_up_during_a_blocked_write_answers_once_the_write_ended() {
     let (ts, first, me, other) = two_members().await;
 
     ts.app.set_personal_export_run_time(Duration::from_secs(3));
-    let (mut reached, go) = ts.app.pause_export_archive(ArchiveStep::Write);
+    let (reached, go) = ts.app.pause_export_archive(ArchiveStep::Write);
     let mut download = answered(&first);
-    tokio::select! {
-        here = &mut reached => here.expect("the first write is reached"),
-        done = &mut download => panic!(
-            "the run ended before its first write: {:?}",
-            done.map(|answer| answer.status)
-        ),
-    }
+    let here = reaches(&mut download, reached, "its first write").await;
+    here.expect("the first write is reached");
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert!(
         !download.is_finished(),
@@ -847,15 +828,10 @@ async fn a_run_past_its_time_while_its_archive_is_opened_again_is_given_up() {
     let (ts, first, me, other) = two_members().await;
 
     ts.app.set_personal_export_run_time(Duration::from_secs(3));
-    let (mut reached, go) = ts.app.pause_export_archive(ArchiveStep::Open);
+    let (reached, go) = ts.app.pause_export_archive(ArchiveStep::Open);
     let mut download = answered(&first);
-    tokio::select! {
-        here = &mut reached => here.expect("the opening is reached"),
-        done = &mut download => panic!(
-            "the run ended before the archive was opened again: {:?}",
-            done.map(|answer| answer.status)
-        ),
-    }
+    let here = reaches(&mut download, reached, "the archive was opened again").await;
+    here.expect("the opening is reached");
     tokio::time::sleep(Duration::from_secs(4)).await;
     go.send(Release::Go).expect("the opening goes on");
     given_up(download, "the run answers").await;
@@ -871,15 +847,10 @@ async fn a_run_past_its_time_while_its_archive_is_opened_again_is_given_up() {
 async fn a_run_whose_archive_cannot_be_opened_again_removes_it_before_it_answers() {
     let (ts, first, me, other) = two_members().await;
 
-    let (mut reached, go) = ts.app.pause_export_archive(ArchiveStep::Open);
+    let (reached, go) = ts.app.pause_export_archive(ArchiveStep::Open);
     let mut download = answered(&first);
-    tokio::select! {
-        here = &mut reached => here.expect("the opening is reached"),
-        done = &mut download => panic!(
-            "the run ended before the archive was opened again: {:?}",
-            done.map(|answer| answer.status)
-        ),
-    }
+    let here = reaches(&mut download, reached, "the archive was opened again").await;
+    here.expect("the opening is reached");
     go.send(Release::Fail).expect("the opening fails");
     let failed = download.await.expect("the download ends");
     failed.check_status(StatusCode::INTERNAL_SERVER_ERROR);

@@ -34,12 +34,29 @@ afterEach(() => {
   cleanup();
 });
 
+type DatedBoard = Awaited<ReturnType<typeof makeDatedBoard>>['board'];
+
+/** A card more on the board, due from one instant to another. */
+async function dueCard(board: DatedBoard, title: string, from: number, to: number) {
+  const made = await board.createCard({ title, properties: { due: { from, to } } });
+  if (!made) throw new Error(`card not created: ${title}`);
+  return made;
+}
+
+/** Lays the column of a day out in the corner of the window, 200 wide and a pixel a minute. */
+function layOut(column: HTMLElement): void {
+  const [x, y, width, height] = [0, 0, 200, 1440];
+  const edges = { top: y, left: x, right: width, bottom: height };
+  const rect = { x, y, width, height, ...edges, toJSON: () => ({}) };
+  vi.spyOn(column, 'getBoundingClientRect').mockReturnValue(rect);
+}
+
 /**
  * What a grid of a board's cards over `days` is given: the times of one day, the first of the
  * days today and chosen, used with a mouse by one who may edit. A test adds what it looks at.
  */
 function gridOf(
-  board: Awaited<ReturnType<typeof makeDatedBoard>>['board'],
+  board: DatedBoard,
   days: CalendarDate[],
   nowMs: number,
   regional: Regional = SEOUL,
@@ -70,16 +87,12 @@ function gridOf(
 describe('TimeGrid component', () => {
   it('renders 24 hours, initializes scroll to 08:00, pins all-day cards, packs overlapping timed cards, and draws the live now line', async () => {
     const { board } = await makeDatedBoard();
-    const extra = await board.createCard({
-      title: 'Overlap',
-      properties: {
-        due: {
-          from: at('Asia/Seoul', 2026, 11, 10, 9, 30),
-          to: at('Asia/Seoul', 2026, 11, 10, 11, 0),
-        },
-      },
-    });
-    if (!extra) throw new Error('card not created');
+    await dueCard(
+      board,
+      'Overlap',
+      at('Asia/Seoul', 2026, 11, 10, 9, 30),
+      at('Asia/Seoul', 2026, 11, 10, 11, 0),
+    );
 
     const days = [day('2026-11-10'), day('2026-11-11'), day('2026-11-12')];
     const onCreateTime = vi.fn<(date: CalendarDate, value: DateValue) => void>();
@@ -113,17 +126,7 @@ describe('TimeGrid component', () => {
     expect(nowBar).toHaveAttribute('data-minute', String(14 * 60 + 25));
 
     // Clicking an empty slot creates a 1-hour timed card snapped to 30-minute boundary.
-    vi.spyOn(col, 'getBoundingClientRect').mockReturnValue({
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      right: 200,
-      bottom: 1440,
-      width: 200,
-      height: 1440,
-      toJSON: () => ({}),
-    });
+    layOut(col);
     await fireEvent.click(col, { clientY: 11 * 60 + 20 });
     expect(onCreateTime).toHaveBeenCalledWith(day('2026-11-10'), {
       from: { instant: at('Asia/Seoul', 2026, 11, 10, 11, 0) },
@@ -201,16 +204,12 @@ describe('TimeGrid component', () => {
 
   it('formats DST fall-back repeated-hour labels from actual endpoint instants while preserving 60px visual height', async () => {
     const { board } = await makeDatedBoard();
-    const repeated = await board.createCard({
-      title: 'Fall-back',
-      properties: {
-        due: {
-          from: Date.UTC(2026, 10, 1, 5, 30), // 01:30 EDT
-          to: Date.UTC(2026, 10, 1, 6, 30), // 01:30 EST
-        },
-      },
-    });
-    if (!repeated) throw new Error('card not created');
+    const repeated = await dueCard(
+      board,
+      'Fall-back',
+      Date.UTC(2026, 10, 1, 5, 30), // 01:30 EDT
+      Date.UTC(2026, 10, 1, 6, 30), // 01:30 EST
+    );
 
     const nyRegional: Regional = { timeZone: 'America/New_York', weekStart: 7, hourCycle: 'h23' };
     const days = [day('2026-11-01')];
@@ -230,25 +229,18 @@ describe('TimeGrid component', () => {
 
   it('renders back-to-back 15-minute blocks with non-overlapping 15px geometry, compact resize handles, and Shift+F10 menu reachability', async () => {
     const { board } = await makeDatedBoard();
-    const first = await board.createCard({
-      title: 'Quick 1',
-      properties: {
-        due: {
-          from: at('Asia/Seoul', 2026, 11, 11, 9, 0),
-          to: at('Asia/Seoul', 2026, 11, 11, 9, 15),
-        },
-      },
-    });
-    const second = await board.createCard({
-      title: 'Quick 2',
-      properties: {
-        due: {
-          from: at('Asia/Seoul', 2026, 11, 11, 9, 15),
-          to: at('Asia/Seoul', 2026, 11, 11, 9, 30),
-        },
-      },
-    });
-    if (!first || !second) throw new Error('cards not created');
+    const first = await dueCard(
+      board,
+      'Quick 1',
+      at('Asia/Seoul', 2026, 11, 11, 9, 0),
+      at('Asia/Seoul', 2026, 11, 11, 9, 15),
+    );
+    const second = await dueCard(
+      board,
+      'Quick 2',
+      at('Asia/Seoul', 2026, 11, 11, 9, 15),
+      at('Asia/Seoul', 2026, 11, 11, 9, 30),
+    );
 
     const days = [day('2026-11-11')];
     const onChangeDate = vi.fn();
@@ -344,17 +336,7 @@ describe('CardMaker guards and TimeGridDrag TOCTOU/Escape', () => {
     root.append(allDayStrip, col);
     document.body.append(root);
 
-    vi.spyOn(col, 'getBoundingClientRect').mockReturnValue({
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      right: 200,
-      bottom: 1440,
-      width: 200,
-      height: 1440,
-      toJSON: () => ({}),
-    });
+    layOut(col);
     const origElementsFromPoint = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint');
     let pointerHits: Element[] = [blockEl, col, root];
     Object.defineProperty(document, 'elementsFromPoint', {
@@ -483,17 +465,7 @@ describe('CardMaker guards and TimeGridDrag TOCTOU/Escape', () => {
     root.append(col);
     document.body.append(root);
 
-    vi.spyOn(col, 'getBoundingClientRect').mockReturnValue({
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      right: 200,
-      bottom: 1440,
-      width: 200,
-      height: 1440,
-      toJSON: () => ({}),
-    });
+    layOut(col);
 
     const sendPointer = (
       target: EventTarget,
@@ -590,24 +562,24 @@ describe('undoable time-grid writes (write.ts)', () => {
     const { board, workspace } = await makeDatedBoard();
     const beta = board.realCards.find((c) => c.title === 'Beta');
     if (!beta) throw new Error('Beta missing');
-    const dueOf = () => {
-      const current = board.card(beta.id);
-      if (!current) throw new Error('Beta missing');
-      return cardProperty(current, 'due');
+    const current = () => {
+      const card = board.card(beta.id);
+      if (!card) throw new Error('Beta missing');
+      return card;
+    };
+    const dueOf = () => cardProperty(current(), 'due');
+    const moved = {
+      from: at('Asia/Seoul', 2026, 11, 12, 14, 15),
+      to: at('Asia/Seoul', 2026, 11, 12, 15, 45),
     };
 
     expect(
       await moveCardTime(board, beta, DUE, day('2026-11-12'), 14 * 60 + 15, 'Asia/Seoul'),
     ).toBe(true);
-    expect(dueOf()).toEqual({
-      from: at('Asia/Seoul', 2026, 11, 12, 14, 15),
-      to: at('Asia/Seoul', 2026, 11, 12, 15, 45),
-    });
+    expect(dueOf()).toEqual(moved);
 
-    const movedBeta = board.card(beta.id);
-    if (!movedBeta) throw new Error('Beta missing');
     expect(
-      await resizeCardTime(board, movedBeta, DUE, day('2026-11-12'), 17 * 60, 'Asia/Seoul'),
+      await resizeCardTime(board, current(), DUE, day('2026-11-12'), 17 * 60, 'Asia/Seoul'),
     ).toBe(true);
     expect(dueOf()).toEqual({
       from: at('Asia/Seoul', 2026, 11, 12, 14, 15),
@@ -615,27 +587,17 @@ describe('undoable time-grid writes (write.ts)', () => {
     });
 
     await workspace.undoLast();
-    expect(dueOf()).toEqual({
-      from: at('Asia/Seoul', 2026, 11, 12, 14, 15),
-      to: at('Asia/Seoul', 2026, 11, 12, 15, 45),
-    });
+    expect(dueOf()).toEqual(moved);
 
-    const resizedBeta = board.card(beta.id);
-    if (!resizedBeta) throw new Error('Beta missing');
-    expect(await moveCardToAllDay(board, resizedBeta, DUE, day('2026-11-13'), 'Asia/Seoul')).toBe(
+    expect(await moveCardToAllDay(board, current(), DUE, day('2026-11-13'), 'Asia/Seoul')).toBe(
       true,
     );
     expect(dueOf()).toEqual({ from: '2026-11-13' });
 
     await workspace.undoLast();
-    expect(dueOf()).toEqual({
-      from: at('Asia/Seoul', 2026, 11, 12, 14, 15),
-      to: at('Asia/Seoul', 2026, 11, 12, 15, 45),
-    });
+    expect(dueOf()).toEqual(moved);
 
-    const againBeta = board.card(beta.id);
-    if (!againBeta) throw new Error('Beta missing');
-    expect(await writeDateValue(board, againBeta, DUE, { from: { date: day('2026-11-12') } })).toBe(
+    expect(await writeDateValue(board, current(), DUE, { from: { date: day('2026-11-12') } })).toBe(
       true,
     );
     expect(dueOf()).toEqual({ from: '2026-11-12' });

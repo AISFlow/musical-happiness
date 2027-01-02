@@ -123,6 +123,14 @@ const untilFits = (onFitsAgain: () => void, about?: string) =>
     expect(onFitsAgain, about).toHaveBeenCalled();
   });
 
+/** A transaction whose one step replaced all that `before` holds with what `doc` does, valid or not. */
+function replacedWhole(before: ProseMirrorNode, doc: ProseMirrorNode): Transaction {
+  const [from, to] = [before.content.size, doc.content.size];
+  const steps = [new ReplaceStep(0, from, new Slice(doc.content, 0, 0))];
+  const mapping = new Mapping([new StepMap([0, from, to])]);
+  return { before, doc, steps, mapping } as unknown as Transaction;
+}
+
 /** The check of what a transaction changed, for the assertion that says what it throws. */
 const checking = (tr: Transaction) => (): void => {
   checkChangedContent(tr);
@@ -580,12 +588,7 @@ describe('checkChangedContent ProseMirror edge cases', () => {
     expect(checking(badTopTr)).toThrow('Invalid content for node doc');
 
     // Also test the incremental (non-fallback) uniform-doc child check directly with a ReplaceStep.
-    const badTopIncrementalTr = {
-      before: baseDoc,
-      doc: badTopDoc,
-      steps: [new ReplaceStep(0, baseDoc.content.size, new Slice(badTopDoc.content, 0, 0))],
-      mapping: new Mapping([new StepMap([0, baseDoc.content.size, badTopDoc.content.size])]),
-    } as unknown as Transaction;
+    const badTopIncrementalTr = replacedWhole(baseDoc, badTopDoc);
     expect(checking(badTopIncrementalTr)).toThrow('Invalid content for node doc');
 
     // 1b. Disallowed mark on a top-level block child (`doc` allows no marks on direct children).
@@ -593,22 +596,12 @@ describe('checkChangedContent ProseMirror edge cases', () => {
       .node('paragraph', null, [validatedSchema.text('marked')])
       .mark([validatedSchema.mark('nodeTag', { label: 'ok' })]);
     const markedTopDoc = validatedSchema.topNodeType.create(null, [markedTopBlock]);
-    const markedTopTr = {
-      before: baseDoc,
-      doc: markedTopDoc,
-      steps: [new ReplaceStep(0, baseDoc.content.size, new Slice(markedTopDoc.content, 0, 0))],
-      mapping: new Mapping([new StepMap([0, baseDoc.content.size, markedTopDoc.content.size])]),
-    } as unknown as Transaction;
+    const markedTopTr = replacedWhole(baseDoc, markedTopDoc);
     expect(checking(markedTopTr)).toThrow('Invalid content for node doc');
 
     // 2. Empty doc on `block+` (invalid end state), via incremental path (StepMap covering deletion).
     const emptyInvalidDoc = validatedSchema.topNodeType.create(null, Fragment.empty);
-    const emptyIncrementalTr = {
-      before: baseDoc,
-      doc: emptyInvalidDoc,
-      steps: [new ReplaceStep(0, baseDoc.content.size, Slice.empty)],
-      mapping: new Mapping([new StepMap([0, baseDoc.content.size, 0])]),
-    } as unknown as Transaction;
+    const emptyIncrementalTr = replacedWhole(baseDoc, emptyInvalidDoc);
     expect(checking(emptyIncrementalTr)).toThrow('Invalid content for node doc');
 
     // 3. Non-uniform doc content expression (`heading paragraph+`): missing leading heading fails.

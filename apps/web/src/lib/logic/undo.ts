@@ -29,6 +29,7 @@
  * `redo` and `undo` must not perform changes themselves.
  */
 
+import { joinedBy, splitFailed, takeOutEmpty } from './undo-entries.ts';
 import {
   abortGesture,
   call,
@@ -44,7 +45,6 @@ import {
   pruneGestureSteps,
   reaim,
   ready,
-  replaceCut,
   requested,
   runWithoutHistory,
   settled,
@@ -85,10 +85,6 @@ export class UndoManager {
 
   get #index(): number {
     return [...this.#requested().values()].lastIndexOf(true);
-  }
-
-  get #inForce(): number {
-    return this.#entries.map((entry) => entry.inForce && entry.steps.length > 0).lastIndexOf(true);
   }
 
   get #redoEntry(): Entry | undefined {
@@ -266,7 +262,7 @@ export class UndoManager {
     if (gesture?.aborted) return placeAbortedStep(gesture, groupId, step);
     const last = this.#entries[this.#index];
     let entry = gesture
-      ? this.#continued(gesture)
+      ? joinedBy(this.#entries, gesture)
       : groupId !== undefined && last?.groupId === groupId
         ? last
         : undefined;
@@ -295,23 +291,6 @@ export class UndoManager {
     gesture.entries.push(entry);
     entry.gesture = gesture;
     return entry;
-  }
-
-  /**
-   * The step a gesture's next change joins: its own, unless a change of the
-   * person was made after it (a step of another gesture that has changed
-   * nothing yet is none). That change came between: the rest of the gesture
-   * is a new change after it, so that undo and redo go in the order the
-   * changes were made, and it drops the undos and redos waiting as a new
-   * change does (asked of the steps in another order, carried out over it
-   * they would write values that never were).
-   */
-  #continued(gesture: Gesture): Entry | undefined {
-    const { entry } = gesture;
-    const at = entry ? this.#entries.indexOf(entry) : -1;
-    if (at === -1) return entry;
-    const between = this.#entries.slice(at + 1);
-    return between.some((other) => other.steps.length > 0 || !other.gesture) ? undefined : entry;
   }
 
   /**
@@ -361,21 +340,9 @@ export class UndoManager {
     reaim(this.#entries, this.#asks, reservedAt);
   }
 
-  /**
-   * A step left without changes (all refused, or a gesture that changed
-   * nothing) leaves the history. When it is still the last step, what could
-   * be redone before it was made comes back.
-   */
+  /** A step left without changes leaves the history (`takeOutEmpty`). */
   #forgetIfEmpty(entry: Entry): void {
-    if (entry.steps.length > 0 || entry.gesture) return;
-    const at = this.#entries.indexOf(entry);
-    if (at === -1) return;
-    this.#entries.splice(at, 1);
-    // What it cut comes back once nothing made after it stays: the step after it keeps it until then.
-    const next = this.#entries[at];
-    if (!next) this.#entries.push(...entry.cut.filter((other) => other.steps.length > 0));
-    else if (next.cut.length === 0) next.cut = entry.cut;
-    this.onStateDidChange?.();
+    if (takeOutEmpty(this.#entries, entry)) this.onStateDidChange?.();
   }
 
   /** Drops the undos and redos asked for and not yet begun. */
@@ -447,49 +414,14 @@ export class UndoManager {
   }
 
   /**
-   * An undo or redo of `entry` failed with its first `done` changes in force
-   * and the rest not. The step is split there and the history made to say
-   * what is in force; the undos and redos asked for after it are dropped,
-   * unless the step was undone and a newer change has taken its place.
+   * An undo or redo of `entry` failed with its first `done` changes in force and the rest not:
+   * the step is split there (`splitFailed`), and the undos and redos asked for after it are
+   * dropped, unless the step was undone and a newer change has taken its place.
    */
   #failed(entry: Entry, done: number): void {
-    const piece = (steps: Step[], inForce: boolean): Entry => ({
-      ...entry,
-      steps,
-      inForce,
-      reservedAt: undefined,
-      hidden: [],
-      making: new Set(),
-      carrying: undefined,
-      gesture: undefined,
-      cut: [],
-    });
-    const inForce = piece(entry.steps.slice(0, done), true);
-    const notInForce = piece(entry.steps.slice(done), false);
-    const at = this.#entries.indexOf(entry);
-    if (at === -1) {
-      // A change made while it was undone took its place (perhaps in what it cut in
-      // turn): what is still in force goes before the step of the history that holds it.
-      if (inForce.steps.length === 0) return;
-      const rest = notInForce.steps.length > 0 ? notInForce : undefined;
-      const host = this.#entries.findIndex((other) => replaceCut(other, entry, rest));
-      if (host === -1) return;
-      const asked = this.#index;
-      this.#entries.splice(host, 0, inForce);
-      // Undos asked for down to the newer change still hold; one asked for below it did not
-      // know that this step stays.
-      if (asked >= host - 1) {
-        this.onStateDidChange?.();
-        return;
-      }
-    } else if (this.#inForce > at) {
-      // A change made while it was redone comes after it: what is not in force is gone.
-      this.#entries.splice(at, 1, ...(inForce.steps.length > 0 ? [inForce] : []));
-    } else {
-      const pieces = [inForce, notInForce].filter((piece) => piece.steps.length > 0);
-      this.#entries.splice(at, 1, ...pieces);
-    }
-    this.#drop();
+    const split = splitFailed(this.#entries, entry, done, this.#index);
+    if (split === 'gone') return;
+    if (split === 'split') this.#drop();
     this.onStateDidChange?.();
   }
 }

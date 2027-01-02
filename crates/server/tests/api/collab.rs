@@ -10,16 +10,10 @@ use fvoci_server::collab::{Collab, DocChange, Taken};
 use fvoci_server::error::AppError;
 use serde_json::{Value, json};
 
+use crate::collab_written_past::stored;
 use crate::common::TEST_WS;
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TestServer};
-
-pub(crate) fn paragraphs(texts: &[&str]) -> Value {
-    let content: Vec<Value> = texts
-        .iter()
-        .map(|text| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]}))
-        .collect();
-    json!({"type": "doc", "content": content})
-}
+pub(crate) use crate::rooms::paragraphs;
 
 /// A card, with that body, on a board of the test workspace; and the application as a
 /// member of the workspace reaches it, and the identifiers of the two users.
@@ -65,25 +59,9 @@ pub(crate) async fn editing(th: &TestServer, body: &Value) -> Editing {
         )
         .await
         .created_json();
-    let user1 = th.client.me().await.id;
-    let user2 = th.client2.me().await.id;
-    let entered = th
-        .app
-        .enter_workspace(
-            &Session {
-                user_id: user1.clone(),
-                ..Session::default()
-            },
-            TEST_WORKSPACE_ID,
-        )
-        .await
-        .expect("the membership is read")
-        .expect("a member");
     Editing {
-        app: entered.app,
         card_id: card.id,
-        user1,
-        user2,
+        ..editing_app(th).await
     }
 }
 
@@ -107,6 +85,11 @@ pub(crate) async fn card(client: &Client, card_id: &str) -> Card {
 
 pub(crate) fn body_of(card: &Card) -> Option<Value> {
     card.body.as_ref().map(|body| body.document().0.clone())
+}
+
+/// The body the document of `editor` has.
+pub(crate) fn editor_body(editor: &Editor) -> Option<Value> {
+    editor.body().map(|body| body.document().0.clone())
 }
 
 /// Two editors that each write before they have the other's update: the document takes
@@ -144,10 +127,7 @@ async fn two_editors_converge_and_the_card_is_given_their_body() {
         editor.receive(&missing);
     }
     let merged = one.body().expect("a body").document().0.clone();
-    assert_eq!(
-        other.body().map(|body| body.document().0.clone()),
-        Some(merged.clone())
-    );
+    assert_eq!(editor_body(&other), Some(merged.clone()));
     assert_eq!(
         merged["content"].as_array().map(Vec::len),
         Some(3),
@@ -189,7 +169,7 @@ async fn the_body_is_written_a_little_after_the_last_update() {
     e.writes(collab, editor_epoch, &e.user1, &editor, "later")
         .await
         .expect("taken");
-    let wanted = editor.body().map(|body| body.document().0.clone());
+    let wanted = editor_body(&editor);
     let began = Instant::now();
     while body_of(&card(&th.client, &e.card_id).await) != wanted {
         assert!(
@@ -210,18 +190,11 @@ async fn a_server_killed_before_it_wrote_a_body_writes_it_when_it_starts_again()
     let collab = e.app.collab();
     let (editor, editor_epoch) = joined(collab, &e.app, &e.card_id, 101).await;
     for line in ["one", "two", "three"] {
-        collab
-            .take(
-                &e.app,
-                &e.card_id,
-                editor_epoch,
-                &e.user1,
-                &editor.append_paragraph(line),
-            )
+        e.writes(collab, editor_epoch, &e.user1, &editor, line)
             .await
             .expect("taken");
     }
-    let wanted = editor.body().map(|body| body.document().0.clone());
+    let wanted = editor_body(&editor);
     assert_ne!(
         body_of(&card(&th.client, &e.card_id).await),
         wanted,
@@ -252,7 +225,7 @@ async fn a_server_killed_before_it_wrote_a_body_writes_it_when_it_starts_again()
             .expect("opened")
             .state,
     );
-    assert_eq!(again.body().map(|body| body.document().0.clone()), wanted);
+    assert_eq!(editor_body(&again), wanted);
     th.teardown().await;
 }
 
@@ -279,10 +252,7 @@ async fn a_body_written_past_a_closed_document_makes_it_again() {
         .check_ok();
     let loaded = collab.open(&e.app, &e.card_id).await.expect("opened");
     let fresh = Editor::join(104, &loaded.state);
-    assert_eq!(
-        fresh.body().map(|body| body.document().0.clone()),
-        Some(paragraphs(&["written whole"]))
-    );
+    assert_eq!(editor_body(&fresh), Some(paragraphs(&["written whole"])));
     let event = events.try_recv().expect("an event");
     assert_eq!(
         (event.card_id, event.change),
@@ -314,13 +284,9 @@ async fn a_take_given_up_half_way_is_done_whole() {
     )
     .await;
     assert!(given_up.is_err(), "given up before it was done");
-    let wanted = editor.body().map(|body| body.document().0.clone());
+    let wanted = editor_body(&editor);
     let (held, _) = joined(collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(
-        held.body().map(|body| body.document().0.clone()),
-        wanted,
-        "in the document"
-    );
+    assert_eq!(editor_body(&held), wanted, "in the document");
     collab.close(&e.app, &e.card_id).await.expect("closed");
     assert_eq!(
         body_of(&card(&th.client, &e.card_id).await),
@@ -329,11 +295,7 @@ async fn a_take_given_up_half_way_is_done_whole() {
     );
     collab.abandon().await;
     let (again, _) = joined(collab, &e.app, &e.card_id, 103).await;
-    assert_eq!(
-        again.body().map(|body| body.document().0.clone()),
-        wanted,
-        "in the log"
-    );
+    assert_eq!(editor_body(&again), wanted, "in the log");
     th.teardown().await;
 }
 
@@ -379,7 +341,7 @@ async fn a_body_written_whole_makes_the_open_document_that_body() {
     let read = card(&th.client, &e.card_id).await;
     assert_eq!(
         body_of(&read),
-        editor.body().map(|body| body.document().0.clone()),
+        editor_body(&editor),
         "the editors' update was written first"
     );
     th.client
@@ -395,10 +357,7 @@ async fn a_body_written_whole_makes_the_open_document_that_body() {
         Some(whole.clone())
     );
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(
-        again.body().map(|body| body.document().0.clone()),
-        Some(whole.clone())
-    );
+    assert_eq!(editor_body(&again), Some(whole.clone()));
     let refused = e
         .writes(collab, editor_epoch, &e.user1, &editor, "late")
         .await
@@ -407,13 +366,7 @@ async fn a_body_written_whole_makes_the_open_document_that_body() {
         refused.reason().map(fvoci_server::error::Reason::as_str),
         Some("update_out_of_step")
     );
-    let stored = e
-        .app
-        .store()
-        .get_body_doc(&e.card_id)
-        .await
-        .expect("read")
-        .expect("a document");
+    let stored = stored(&e).await;
     assert_eq!(
         (stored.projected_seq, stored.state_seq, stored.updates.len()),
         (stored.log_end, stored.log_end, 0),
@@ -425,7 +378,7 @@ async fn a_body_written_whole_makes_the_open_document_that_body() {
     collab.close(&e.app, &e.card_id).await.expect("closed");
     assert_eq!(
         body_of(&card(&th.client, &e.card_id).await),
-        again.body().map(|body| body.document().0.clone())
+        editor_body(&again)
     );
     th.teardown().await;
 }
@@ -473,10 +426,7 @@ async fn a_body_written_past_an_open_document_is_not_written_over() {
     );
     assert!(told(&mut events, &e.card_id, DocChange::Replaced));
     let (again, _) = joined(collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(
-        again.body().map(|body| body.document().0.clone()),
-        Some(whole)
-    );
+    assert_eq!(editor_body(&again), Some(whole));
     th.teardown().await;
 }
 

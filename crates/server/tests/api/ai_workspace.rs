@@ -13,29 +13,11 @@ use fvoci_store::{ApiKeyChange, OrgAiChange};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::ai::{ORG_KEY, server_with, set, with_key};
+use crate::ai::{ORG_KEY, server_with, set, stopped, turned_on, with_key};
 use crate::common::{ApiResponse, Client, ROOT_WS, Setup, UNKNOWN_ID};
 use crate::fake_anthropic::{ANSWERING_MODEL, DELTAS, FakeAnthropic, Mode, OPERATOR_KEY};
-
-fn body_of(text: &str) -> Value {
-    json!({"type": "doc", "content": [
-        {"type": "paragraph", "content": [{"type": "text", "text": text}]},
-    ]})
-}
-
-fn id_of(value: &Value) -> String {
-    value["id"].as_str().expect("an id").to_owned()
-}
-
-fn problem_shape(resp: &ApiResponse) -> Value {
-    let body: Value = serde_json::from_str(&resp.text()).expect("problem json");
-    json!({
-        "type": body["type"],
-        "title": body["title"],
-        "status": body["status"],
-        "detail": body["detail"],
-    })
-}
+use crate::personal_export_kinds::{id_of, made};
+use crate::rooms::paragraphs;
 
 async fn ask(client: &Client, ws: &str, payload: &Value) -> ApiResponse {
     client.post(&format!("{ws}/ai/ask"), payload).await
@@ -48,11 +30,6 @@ async fn answer_to(client: &Client, question: &Value) -> WorkspaceAiAskResult {
 
 /// The identifiers of a container and of the block made in it.
 type Made = (String, String);
-
-/// What `client` makes at `path` of `body`.
-async fn made(client: &Client, path: &str, body: &Value) -> Value {
-    client.post(path, body).await.created_json()
-}
 
 /// A board of the root workspace and its one card, which says `text`: their identifiers.
 async fn a_card(client: &Client, visibility: &str, titles: [&str; 2], text: &str) -> Made {
@@ -71,7 +48,7 @@ async fn a_page(client: &Client, visibility: &str, titles: [&str; 2], text: &str
     let pages = format!("{ROOT_WS}/wikis/{wiki_id}/pages");
     let page = made(client, &pages, &json!({"title": titles[1]})).await;
     let page_id = id_of(&page);
-    let body = json!({"body": body_of(text), "readAt": page["updatedAt"]});
+    let body = json!({"body": paragraphs(&[text]), "readAt": page["updatedAt"]});
     let at = format!("{pages}/{page_id}");
     client.patch(&at, &body).await.check_ok();
     (wiki_id, page_id)
@@ -88,7 +65,7 @@ async fn a_unit(client: &Client, visibility: &str, titles: [&str; 2], text: &str
     let unit = json!({"kind": "unit", "parentId": id_of(&chapter), "title": titles[1]});
     let unit = made(client, &units, &unit).await;
     let unit_id = id_of(&unit);
-    let body = json!({"body": body_of(text), "readAt": unit["updatedAt"]});
+    let body = json!({"body": paragraphs(&[text]), "readAt": unit["updatedAt"]});
     let at = format!("{units}/{unit_id}");
     client.patch(&at, &body).await.check_ok();
     (course_id, unit_id)
@@ -135,9 +112,8 @@ fn cites_one(answer: &WorkspaceAiAskResult, id: &str, kind: WorkspaceAiKind, fil
 async fn workspace_qa_cites_readable_boards_wikis_and_courses_with_fenced_prompt() {
     let fake = FakeAnthropic::start().await;
     fake.set_answer("스테이징 배포는 5월 14일입니다 [1]. 마이그레이션 검증이 필요합니다 [2].");
-    let (ts, org_id) = server_with(fake.settings()).await;
+    let (ts, _) = turned_on(fake.settings()).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
 
     let text = "5월 14일 목요일에 스테이징 배포를 진행합니다.";
     let (board_id, card_id) = a_card(admin, "open", ["릴리스 보드", "배포 일정"], text).await;
@@ -178,8 +154,7 @@ async fn workspace_qa_cites_readable_boards_wikis_and_courses_with_fenced_prompt
 
     verify_workspace_qa_filters(admin, &board_id, &wiki_id, &course_id).await;
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 async fn verify_workspace_qa_filters(
@@ -228,9 +203,8 @@ async fn every_ask_takes_a_turn_before_its_sources_are_read_and_no_match_asks_no
         ai_requests_per_user_hour: 1,
         ..fake.settings()
     };
-    let (ts, org_id) = server_with(settings).await;
+    let (ts, _) = turned_on(settings).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
 
     let text = "화요일 오전 회의 안건";
     let _ = a_card(admin, "open", ["일반 보드", "주간 회의"], text).await;
@@ -248,13 +222,11 @@ async fn every_ask_takes_a_turn_before_its_sources_are_read_and_no_match_asks_no
     // anything is read, matching or not.
     for question in ["화요일 회의 안건", "존재하지않는초특수토큰xyz998877"] {
         let limited = ask(admin, ROOT_WS, &json!({ "question": question })).await;
-        limited.check_status(StatusCode::TOO_MANY_REQUESTS);
-        assert_eq!(limited.error_reason(), "ai_rate_limited");
+        limited.check_reason(StatusCode::TOO_MANY_REQUESTS, "ai_rate_limited");
     }
     assert_eq!(fake.count(), 0);
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 /// An ask reads the sources of the whole workspace as a search does, so it is counted
@@ -288,8 +260,7 @@ async fn asks_are_counted_with_the_users_searches() {
     }
     assert_eq!(fake.count(), 0);
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 /// Reading the sources is held to its deadline: a reading that is out of time reads
@@ -318,8 +289,7 @@ async fn a_reading_of_the_sources_out_of_time_reads_nothing() {
     let late = late.await.expect("no error, only no time");
     assert_eq!(late, None);
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 /// An ask whose reading of the sources is cut off at its time answers 503
@@ -346,13 +316,11 @@ async fn an_ask_cut_off_while_reading_gives_its_turn_back() {
     // One turn an hour: had the first ask kept it, the second would be refused (429).
     for _ in 0..2 {
         let cut = ask(admin, ROOT_WS, &json!({"question": "화요일 회의 안건"})).await;
-        cut.check_status(StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(cut.error_reason(), "search_unavailable");
+        cut.check_reason(StatusCode::SERVICE_UNAVAILABLE, "search_unavailable");
     }
     assert_eq!(fake.count(), 0, "the provider was not asked");
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 /// The answer is written within the deadline of a question: a provider that falls silent
@@ -365,9 +333,8 @@ async fn an_answer_not_done_by_the_deadline_is_what_was_written_marked_truncated
         ask_deadline: Duration::from_secs(2),
         ..fake.settings()
     };
-    let (ts, org_id) = server_with(settings).await;
+    let (ts, _) = turned_on(settings).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
     let _ = a_card(admin, "open", ["보드", "회의"], "화요일 회의 안건").await;
     fake.set_mode(Mode::Stall);
 
@@ -381,8 +348,7 @@ async fn an_answer_not_done_by_the_deadline_is_what_was_written_marked_truncated
     let closed = stall_closed(&fake).await;
     assert!(closed, "the request to the provider was closed");
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 /// An ask whose reader goes away (Stop, a dialog or tab closed) while the provider answers
@@ -394,9 +360,8 @@ async fn an_ask_given_up_while_it_is_answered_closes_the_request_to_the_provider
         ask_deadline: Duration::from_secs(60),
         ..fake.settings()
     };
-    let (ts, org_id) = server_with(settings).await;
+    let (ts, _) = turned_on(settings).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
     let _ = a_card(admin, "open", ["보드", "회의"], "화요일 회의 안건").await;
     fake.set_mode(Mode::Stall);
 
@@ -407,8 +372,7 @@ async fn an_ask_given_up_while_it_is_answered_closes_the_request_to_the_provider
         "the request to the provider was closed with its reader"
     );
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 /// A question given up while the provider answers keeps its turn of the hour spent, as
@@ -421,9 +385,8 @@ async fn an_ask_given_up_keeps_its_turn_spent() {
         ask_deadline: Duration::from_secs(60),
         ..fake.settings()
     };
-    let (ts, org_id) = server_with(settings).await;
+    let (ts, _) = turned_on(settings).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
     let _ = a_card(admin, "open", ["보드", "회의"], "화요일 회의 안건").await;
     fake.set_mode(Mode::Stall);
 
@@ -432,12 +395,10 @@ async fn an_ask_given_up_keeps_its_turn_spent() {
     assert!(stall_closed(&fake).await, "the question was given up");
 
     let again = ask(admin, ROOT_WS, &question).await;
-    again.check_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(again.error_reason(), "ai_rate_limited");
+    again.check_reason(StatusCode::TOO_MANY_REQUESTS, "ai_rate_limited");
     assert_eq!(fake.count(), 1, "the provider was asked once");
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 /// A question whose reader goes away while its sources are read ends there: the
@@ -452,9 +413,8 @@ async fn an_ask_given_up_while_its_sources_are_read_asks_no_provider() {
         ask_deadline: Duration::from_secs(60),
         ..fake.settings()
     };
-    let (ts, org_id) = server_with(settings).await;
+    let (ts, _) = turned_on(settings).await;
     let admin = &ts.client;
-    set(admin, &org_id, &json!({"enabled": true})).await;
     let _ = a_card(admin, "open", ["보드", "회의"], "화요일 회의 안건").await;
 
     let held = ts.app.hold_searches_of_the_database().await;
@@ -470,12 +430,10 @@ async fn an_ask_given_up_while_its_sources_are_read_asks_no_provider() {
     assert_eq!(fake.count(), 0, "the provider was not asked");
 
     let again = ask(admin, ROOT_WS, &question).await;
-    again.check_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(again.error_reason(), "ai_rate_limited");
+    again.check_reason(StatusCode::TOO_MANY_REQUESTS, "ai_rate_limited");
     assert_eq!(fake.count(), 0, "nor asked again");
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 /// Adversarial PG18 Diary Zero-Egress Proof:
@@ -487,10 +445,9 @@ async fn diary_canary_is_never_retrieved_or_sent_to_provider() {
     const CANARY: &str = "CANARY_DIARY_SECRET_991827";
 
     let fake = FakeAnthropic::start().await;
-    let (ts, org_id) = server_with(fake.settings()).await;
+    let (ts, _) = turned_on(fake.settings()).await;
     let client = &ts.client;
     let actor_id = client.me().await.id;
-    set(client, &org_id, &json!({"enabled": true})).await;
 
     let own = crate::own_space::own_workspace(client).await;
     let own_ws = format!("/w/{}", own.id);
@@ -526,12 +483,11 @@ async fn diary_canary_is_never_retrieved_or_sent_to_provider() {
     let scoped_unknown = ask(client, ROOT_WS, &of_none).await;
     scoped_diary.check_status(StatusCode::NOT_FOUND);
     scoped_unknown.check_status(StatusCode::NOT_FOUND);
-    assert_eq!(problem_shape(&scoped_diary), problem_shape(&scoped_unknown));
+    assert_eq!(scoped_diary.problem(), scoped_unknown.problem());
 
     // 3. Personal workspace ask is hard-refused with 403 `ai_disabled`.
     let own_ask = ask(client, &own_ws, &json!({"question": CANARY})).await;
-    own_ask.check_status(StatusCode::FORBIDDEN);
-    assert_eq!(own_ask.error_reason(), "ai_disabled");
+    own_ask.check_reason(StatusCode::FORBIDDEN, "ai_disabled");
 
     // 4. Direct PG18 SQL-level gate proof: even bypassing HTTP and querying personal org store,
     //    `retrieve_workspace_ai_snippets` enforces `o.kind <> 'personal'` and `c.kind <> 'diary'`.
@@ -556,8 +512,7 @@ async fn diary_canary_is_never_retrieved_or_sent_to_provider() {
     let asked = fake.count();
     assert_eq!(asked, 0, "Diary canary must NEVER reach the AI provider");
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 /// Adversarial PG18 Private Container Zero-Leak Proof:
@@ -569,10 +524,9 @@ async fn private_containers_without_membership_are_never_retrieved_or_leaked() {
     const BOARD_CANARY: &str = "OMEGAUNIQBOARD77221";
 
     let fake = FakeAnthropic::start().await;
-    let (ts, org_id) = server_with(fake.settings()).await;
+    let (ts, _) = turned_on(fake.settings()).await;
     let (owner, member) = (&ts.client, &ts.client2);
     let member_id = member.me().await.id;
-    set(owner, &org_id, &json!({"enabled": true})).await;
 
     let text = format!("내부 검토 코드 {WIKI_CANARY}");
     let titles = ["임원 비공개 위키", "인수 합병 기밀"];
@@ -595,7 +549,7 @@ async fn private_containers_without_membership_are_never_retrieved_or_leaked() {
     let of_none = json!({"question": WIKI_CANARY, "scopeContainerIds": [UNKNOWN_ID]});
     let unknown_scoped = ask(member, ROOT_WS, &of_none).await;
     priv_scoped.check_status(StatusCode::NOT_FOUND);
-    assert_eq!(problem_shape(&priv_scoped), problem_shape(&unknown_scoped));
+    assert_eq!(priv_scoped.problem(), unknown_scoped.problem());
 
     // Even promoting `member` to Workspace Admin (`MANAGES_ONLY`) must NOT grant read access!
     let membership = format!("{ROOT_WS}/members/{member_id}");
@@ -627,8 +581,7 @@ async fn private_containers_without_membership_are_never_retrieved_or_leaked() {
     assert_eq!(still_hidden.answer_markdown, "");
     assert_eq!(fake.count(), 1);
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }
 
 #[tokio::test]
@@ -642,14 +595,12 @@ async fn workspace_qa_uses_org_byok_key_and_refuses_guests_and_disabled_orgs() {
 
     // Disabled by default -> 403 ai_disabled.
     let disabled = ask(admin, ROOT_WS, &roadmap).await;
-    disabled.check_status(StatusCode::FORBIDDEN);
-    assert_eq!(disabled.error_reason(), "ai_disabled");
+    disabled.check_reason(StatusCode::FORBIDDEN, "ai_disabled");
 
     // Enabled without operator key or org key -> 503 ai_not_configured.
     set(admin, &org_id, &json!({"enabled": true})).await;
     let no_key = ask(admin, ROOT_WS, &roadmap).await;
-    no_key.check_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(no_key.error_reason(), "ai_not_configured");
+    no_key.check_reason(StatusCode::SERVICE_UNAVAILABLE, "ai_not_configured");
     assert_eq!(fake.count(), 0);
 
     // Store org BYOK key -> succeeds and sends org key.
@@ -668,6 +619,5 @@ async fn workspace_qa_uses_org_byok_key_and_refuses_guests_and_disabled_orgs() {
     guest_res.check_status(StatusCode::NOT_FOUND);
     assert_eq!(fake.count(), 1);
 
-    ts.stop().await.expect("the server stops");
-    fake.stop();
+    stopped(ts, fake).await;
 }

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DayPlan } from '$lib/features/today/day-plan.svelte.ts';
 import { focusSession } from '$lib/features/today/focus-session.svelte.ts';
+import RoutinesScreen from '$lib/features/routines/RoutinesScreen.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -35,9 +36,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function opened() {
+/** A workspace with two routines of the reader's. */
+async function world() {
   const made = await makeToday();
-  const { workspace, workspaceId } = made;
+  const { workspaceId } = made;
   const api = await made.backend.routines();
   const create = (title: string) =>
     api.create(workspaceId, {
@@ -51,9 +53,14 @@ async function opened() {
     });
   const routine = await create(TITLE);
   const read = await create('Read');
+  return { ...made, api, routine, read };
+}
+async function opened() {
+  const made = await world();
+  const { workspace, workspaceId } = made;
   const { unmount } = render(RoutinesPage, { workspace, workspaceId });
   await screen.findAllByTestId('routine-plan');
-  return { ...made, api, routine, read, unmount };
+  return { ...made, unmount };
 }
 
 const cardOf = (title: string) => {
@@ -150,6 +157,70 @@ describe('planning a routine for today', () => {
     await screen.findAllByTestId('routine-focus');
     expect(cardOf(routine.title).queryByTestId('routine-plan')).toBeNull();
     expect(planOf('Read')).toHaveTextContent(m.routine_planned_today());
+  });
+});
+
+describe('a wait for the turn at the plan', () => {
+  const told = () => screen.getByTestId('routine-plan-wait').textContent.trim();
+  /** The screen whose routines are planned as the test says so; its timers wait for the test. */
+  async function waited() {
+    const { workspace, workspaceId } = await world();
+    const turns: (() => void)[] = [];
+    const onPlanToday = () =>
+      new Promise<'refused'>((resolve) => {
+        turns.push(() => {
+          resolve('refused');
+        });
+      });
+    const loop = { isPlannedToday: () => false, onPlanToday, onFocus: () => Promise.resolve(true) };
+    const { unmount } = render(RoutinesScreen, { workspace, workspaceId, loop });
+    await screen.findAllByTestId('routine-plan');
+    vi.useFakeTimers();
+    const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    return { turns, pass, unmount };
+  }
+
+  it('is told to nobody where it is over in less than 300 ms', async () => {
+    const { turns, pass } = await waited();
+    await fireEvent.click(planOf(TITLE));
+    await pass(299);
+    expect(told()).toBe('');
+    turns[0]?.();
+    await pass(1000);
+    expect([told(), said()]).toEqual(['', m.today_plan_not_saved()]);
+  });
+
+  it('is told after 300 ms, whatever is pressed since, until the last of them is over', async () => {
+    const { turns, pass } = await waited();
+    const region = screen.getByTestId('routine-plan-wait');
+    expect(region).toHaveAttribute('aria-live', 'polite');
+    expect(region).toHaveAttribute('aria-atomic', 'true');
+    await fireEvent.click(planOf(TITLE));
+    await pass(200);
+    await fireEvent.click(planOf('Read'));
+    await pass(99);
+    expect(told()).toBe('');
+    for (const over of [() => undefined, turns[0]]) {
+      over?.();
+      await pass(1);
+      expect(told()).toBe(m.today_plan_updating());
+    }
+    turns[1]?.();
+    await pass(0);
+    expect([told(), said()]).toEqual(['', m.today_plan_not_saved()]);
+    expect(screen.getByTestId('routine-plan-wait')).toBe(region);
+  });
+
+  it('leaves no timer behind where the page is gone before it is told', async () => {
+    const { turns, pass, unmount } = await waited();
+    await fireEvent.click(planOf(TITLE));
+    await pass(1); // Svelte has a timer of its own, of no length, for a press.
+    expect(vi.getTimerCount()).toBe(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    turns[0]?.();
+    await pass(1000);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 

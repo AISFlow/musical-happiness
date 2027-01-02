@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use crate::api_tokens::agent_writing;
 use crate::body_versions::{lines, versions};
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::personal_export_kinds::id_of;
 use crate::rooms::paragraphs;
 
 /// The cause of each version, and the token named by it, the newest first.
@@ -113,13 +114,13 @@ async fn a_page_an_agent_writes_whole_is_kept_as_its_version() {
         .post(&format!("{TEST_WS}/wikis"), &json!({"visibility": "open"}))
         .await
         .created_json();
-    let wiki = format!("{TEST_WS}/wikis/{}", wiki["id"].as_str().expect("an id"));
+    let wiki = format!("{TEST_WS}/wikis/{}", id_of(&wiki));
     let made: Value = th
         .client
         .post(&format!("{wiki}/pages"), &json!({"title": "page"}))
         .await
         .created_json();
-    let page = format!("{wiki}/pages/{}", made["id"].as_str().expect("an id"));
+    let page = format!("{wiki}/pages/{}", id_of(&made));
     let made: Value = th
         .client
         .patch(
@@ -159,13 +160,9 @@ async fn a_card_to_comment_on(th: &TestServer) -> (String, Value, String) {
     let comments = format!(
         "{TEST_WS}/boards/{}/cards/{}/comments",
         board.id,
-        card["id"].as_str().expect("an id")
+        id_of(&card)
     );
     (board.id, card, comments)
-}
-
-fn id_of(comment: &Value) -> String {
-    comment["id"].as_str().expect("an id").to_owned()
 }
 
 /// Who writes a comment's text signs it: an agent by its token's name, a person by none.

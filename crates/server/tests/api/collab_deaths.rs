@@ -4,20 +4,13 @@
 use std::time::{Duration, Instant};
 
 use fvoci_collab::testing::Editor;
-use fvoci_server::collab::{Collab, DocChange};
+use fvoci_server::collab::{Collab, DocChange, Taken};
 use fvoci_server::error::{AppError, Reason};
 use serde_json::{Value, json};
 
-use crate::collab::{Editing, body_of, card, editing, joined};
+use crate::collab::{Editing, body_of, card, editing, editor_body, joined, told};
 use crate::common::{Setup, TestServer};
-
-fn paragraphs(texts: &[&str]) -> Value {
-    let content: Vec<Value> = texts
-        .iter()
-        .map(|text| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]}))
-        .collect();
-    json!({"type": "doc", "content": content})
-}
+use crate::rooms::paragraphs;
 
 fn reason_of(error: &AppError) -> Option<&'static str> {
     error.reason().map(Reason::as_str)
@@ -37,10 +30,25 @@ pub(crate) fn kill(pid: u32) {
     assert!(status.success(), "kill -KILL {pid}");
 }
 
-/// A server whose workers give up on a request after 5 s.
-async fn impatient() -> TestServer {
+/// A take of `update` from `user` into the document of `e`, which holds nothing of the
+/// test: for a task of its own.
+fn take_of(
+    collab: &Collab,
+    e: &Editing,
+    epoch: i64,
+    user: &str,
+    update: Vec<u8>,
+) -> impl Future<Output = Result<Taken, AppError>> + Send + use<> {
+    let (collab, app) = (collab.clone(), e.app.clone());
+    let (card_id, user) = (e.card_id.clone(), user.to_owned());
+    async move { collab.take(&app, &card_id, epoch, &user, &update).await }
+}
+
+/// A server whose workers give up on a request after `timeout`.
+async fn giving_up_after(timeout: Duration) -> TestServer {
+    let timeout = u64::try_from(timeout.as_millis()).expect("fits");
     Setup::native()
-        .configure(|config| config.collab.collab_worker_timeout_ms = 5000)
+        .configure(move |config| config.collab.collab_worker_timeout_ms = timeout)
         .start()
         .await
         .init_basic()
@@ -59,18 +67,11 @@ async fn a_killed_worker_leaves_the_server_answering_and_the_document_opens_agai
     let mut events = collab.subscribe();
     let (editor, editor_epoch) = joined(collab, &e.app, &e.card_id, 101).await;
     for line in ["one", "two"] {
-        collab
-            .take(
-                &e.app,
-                &e.card_id,
-                editor_epoch,
-                &e.user1,
-                &editor.append_paragraph(line),
-            )
+        e.writes(collab, editor_epoch, &e.user1, &editor, line)
             .await
             .expect("taken");
     }
-    let wanted = editor.body().map(|body| body.document().0.clone());
+    let wanted = editor_body(&editor);
     let killed = worker_pid(&e).await;
     kill(killed);
     // The server finds the worker gone (here: before the next request is asked of it,
@@ -82,7 +83,7 @@ async fn a_killed_worker_leaves_the_server_answering_and_the_document_opens_agai
     let read = card(&th.client, &e.card_id).await;
     assert_eq!(read.id, e.card_id, "the server answers");
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(again.body().map(|body| body.document().0.clone()), wanted);
+    assert_eq!(editor_body(&again), wanted);
     assert_ne!(worker_pid(&e).await, killed, "another worker");
     let event = events.try_recv().expect("an event");
     assert_eq!(
@@ -95,7 +96,7 @@ async fn a_killed_worker_leaves_the_server_answering_and_the_document_opens_agai
     collab.close(&e.app, &e.card_id).await.expect("closed");
     assert_eq!(
         body_of(&card(&th.client, &e.card_id).await),
-        again.body().map(|body| body.document().0.clone())
+        editor_body(&again)
     );
     th.teardown().await;
 }
@@ -106,7 +107,7 @@ async fn a_killed_worker_leaves_the_server_answering_and_the_document_opens_agai
 /// even if it was closed between them.
 #[tokio::test]
 async fn a_request_past_the_time_limit_ends_the_worker_and_is_refused() {
-    let th = impatient().await;
+    let th = giving_up_after(Duration::from_secs(5)).await;
     let e = editing(&th, &paragraphs(&["first"])).await;
     let other = editing(&th, &paragraphs(&["elsewhere"])).await;
     let collab = e.app.collab();
@@ -114,7 +115,7 @@ async fn a_request_past_the_time_limit_ends_the_worker_and_is_refused() {
     e.writes(collab, editor_epoch, &e.user1, &editor, "one")
         .await
         .expect("taken");
-    let wanted = editor.body().map(|body| body.document().0.clone());
+    let wanted = editor_body(&editor);
     let before = worker_pid(&e).await;
 
     let stalled = collab
@@ -125,7 +126,7 @@ async fn a_request_past_the_time_limit_ends_the_worker_and_is_refused() {
     let read = card(&th.client, &e.card_id).await;
     assert_eq!(read.id, e.card_id, "the server answers");
     let (again, _) = joined(collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(again.body().map(|body| body.document().0.clone()), wanted);
+    assert_eq!(editor_body(&again), wanted);
     assert_ne!(worker_pid(&e).await, before, "another worker");
     // Closed and opened again, it remembers the death.
     collab.close(&e.app, &e.card_id).await.expect("closed");
@@ -154,23 +155,14 @@ async fn a_request_past_the_time_limit_ends_the_worker_and_is_refused() {
 #[tokio::test]
 async fn an_update_that_ends_the_worker_is_not_kept_and_its_sender_is_held_back() {
     const TIMEOUT: Duration = Duration::from_secs(3);
-    let th = Setup::native()
-        .configure(|config| {
-            config.collab.collab_worker_timeout_ms =
-                u64::try_from(TIMEOUT.as_millis()).expect("fits");
-        })
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = giving_up_after(TIMEOUT).await;
     let e = editing(&th, &paragraphs(&["first"])).await;
     let other = editing(&th, &paragraphs(&["elsewhere"])).await;
     let collab = e.app.collab();
-    let body = |editor: &Editor| editor.body().map(|body| body.document().0.clone());
 
     // Past the time limit.
     let (editor, epoch) = joined(collab, &e.app, &e.card_id, 101).await;
-    let before = body(&editor);
+    let before = editor_body(&editor);
     let pid = worker_pid(&e).await;
     collab.stall_updates(&e.app, &e.card_id, 30_000);
     let ended = e
@@ -180,52 +172,39 @@ async fn an_update_that_ends_the_worker_is_not_kept_and_its_sender_is_held_back(
     assert_eq!(reason_of(&ended), Some("document_unavailable"));
     collab.take_updates(&e.app, &e.card_id);
     let (again, _) = joined(collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(body(&again), before, "in neither the document nor its log");
+    assert_eq!(
+        editor_body(&again),
+        before,
+        "in neither the document nor its log"
+    );
     assert_ne!(worker_pid(&e).await, pid, "another worker");
 
     let (elsewhere, elsewhere_epoch) = joined(collab, &other.app, &other.card_id, 103).await;
-    let held = collab
-        .take(
-            &other.app,
-            &other.card_id,
-            elsewhere_epoch,
-            &e.user1,
-            &elsewhere.append_paragraph("held"),
-        )
+    let held = other
+        .writes(collab, elsewhere_epoch, &e.user1, &elsewhere, "held")
         .await
         .expect_err("held back");
     assert_eq!(reason_of(&held), Some("document_unavailable"));
     let (by_another, by_another_epoch) = joined(collab, &other.app, &other.card_id, 104).await;
-    collab
-        .take(
-            &other.app,
-            &other.card_id,
+    other
+        .writes(
+            collab,
             by_another_epoch,
             &e.user2,
-            &by_another.append_paragraph("by another"),
+            &by_another,
+            "by another",
         )
         .await
         .expect("another user of the organization writes");
 
     // Broken: the worker is killed while it is on the update.
-    let before = body(&by_another);
+    let before = editor_body(&by_another);
     let pid = worker_pid(&other).await;
     collab.stall_updates(&other.app, &other.card_id, 30_000);
     let started = Instant::now();
-    let ending = tokio::spawn({
-        let (collab, app, card_id, user) = (
-            collab.clone(),
-            other.app.clone(),
-            other.card_id.clone(),
-            e.user2.clone(),
-        );
-        let update = by_another.append_paragraph("broken");
-        async move {
-            collab
-                .take(&app, &card_id, by_another_epoch, &user, &update)
-                .await
-        }
-    });
+    let update = by_another.append_paragraph("broken");
+    let ending = take_of(collab, &other, by_another_epoch, &e.user2, update);
+    let ending = tokio::spawn(ending);
     tokio::time::sleep(Duration::from_millis(500)).await;
     kill(pid);
     let ended = ending
@@ -239,15 +218,13 @@ async fn an_update_that_ends_the_worker_is_not_kept_and_its_sender_is_held_back(
     assert_eq!(reason_of(&ended), Some("document_unavailable"));
     collab.take_updates(&other.app, &other.card_id);
     let (again, again_epoch) = joined(collab, &other.app, &other.card_id, 105).await;
-    assert_eq!(body(&again), before, "in neither the document nor its log");
-    let held = collab
-        .take(
-            &other.app,
-            &other.card_id,
-            again_epoch,
-            &e.user2,
-            &again.append_paragraph("held"),
-        )
+    assert_eq!(
+        editor_body(&again),
+        before,
+        "in neither the document nor its log"
+    );
+    let held = other
+        .writes(collab, again_epoch, &e.user2, &again, "held")
         .await
         .expect_err("held back");
     assert_eq!(reason_of(&held), Some("document_unavailable"));
@@ -268,15 +245,7 @@ fn held_back(error: &AppError) -> bool {
 async fn the_updates_a_sender_sent_together_end_one_worker() {
     const TIMEOUT: Duration = Duration::from_secs(2);
     const CARDS: u64 = 4;
-    let th = Setup::native()
-        .configure(|config| {
-            config.collab.collab_worker_timeout_ms =
-                u64::try_from(TIMEOUT.as_millis()).expect("fits");
-        })
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = giving_up_after(TIMEOUT).await;
     let mut sent = Vec::new();
     for client in 0..CARDS {
         let e = editing(&th, &paragraphs(&["x"])).await;
@@ -291,14 +260,7 @@ async fn the_updates_a_sender_sent_together_end_one_worker() {
     let takes: Vec<_> = sent
         .iter()
         .map(|(e, epoch, update)| {
-            let (collab, app, card_id, user) = (
-                collab.clone(),
-                e.app.clone(),
-                e.card_id.clone(),
-                e.user1.clone(),
-            );
-            let (epoch, update) = (*epoch, update.clone());
-            tokio::spawn(async move { collab.take(&app, &card_id, epoch, &user, &update).await })
+            tokio::spawn(take_of(&collab, e, *epoch, &e.user1, update.clone()))
         })
         .collect();
     let mut refusals = Vec::new();
@@ -373,13 +335,7 @@ async fn the_updates_a_sender_sent_together_to_two_workers_end_one() {
     .into_iter()
     .map(|(e, epoch, update)| {
         collab.stall_updates(&e.app, &e.card_id, 30_000);
-        let (collab, app, card_id, user) = (
-            collab.clone(),
-            e.app.clone(),
-            e.card_id.clone(),
-            e.user1.clone(),
-        );
-        tokio::spawn(async move { collab.take(&app, &card_id, epoch, &user, &update).await })
+        tokio::spawn(take_of(&collab, e, epoch, &e.user1, update))
     })
     .collect();
     let mut refusals = Vec::new();
@@ -465,20 +421,9 @@ async fn others_are_taken_while_an_update_of_a_sender_ends_a_worker() {
     assert!(pids.iter().all(Option::is_some), "{pids:?}");
 
     collab.stall_updates(&ending.app, &ending.card_id, 100_000);
-    let take = tokio::spawn({
-        let (collab, app, card_id, user) = (
-            collab.clone(),
-            ending.app.clone(),
-            ending.card_id.clone(),
-            ending.user1.clone(),
-        );
-        let update = on_ending.append_paragraph("ending");
-        async move {
-            collab
-                .take(&app, &card_id, ending_epoch, &user, &update)
-                .await
-        }
-    });
+    let update = on_ending.append_paragraph("ending");
+    let take = take_of(&collab, &ending, ending_epoch, &ending.user1, update);
+    let take = tokio::spawn(take);
     until_someone_is_in_line(&collab).await;
     other
         .writes(&collab, other_epoch, &other.user2, &on_other, "by another")
@@ -539,13 +484,7 @@ async fn the_turn_of_a_sender_is_given_back_however_their_update_ends() {
     let (on_first, first_epoch) = joined(&collab, &first.app, &first.card_id, 201).await;
     let (on_second, second_epoch) = joined(&collab, &second.app, &second.card_id, 202).await;
     let take = |e: &Editing, epoch: i64, user: &str, update: Vec<u8>| {
-        let (collab, app, card_id, user) = (
-            collab.clone(),
-            e.app.clone(),
-            e.card_id.clone(),
-            user.to_owned(),
-        );
-        async move { collab.take(&app, &card_id, epoch, &user, &update).await }
+        take_of(&collab, e, epoch, user, update)
     };
 
     // Answered.
@@ -574,10 +513,8 @@ async fn the_turn_of_a_sender_is_given_back_however_their_update_ends() {
     )
     .await
     .expect("taken by the worker started again");
-    let reopened = std::iter::from_fn(|| events.try_recv().ok())
-        .any(|event| event.card_id == first.card_id && event.change == DocChange::Reopened);
     assert!(
-        reopened,
+        told(&mut events, &first.card_id, DocChange::Reopened),
         "the update found its worker gone and was sent again"
     );
     assert_eq!(collab.senders_in_line(), 0, "sent again");
@@ -647,12 +584,7 @@ async fn the_turn_of_a_sender_is_given_back_however_their_update_ends() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_death_put_down_to_a_sender_does_not_make_the_next_worker_wait_longer() {
-    let th = Setup::native()
-        .configure(|config| config.collab.collab_worker_timeout_ms = 2_000)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let th = giving_up_after(Duration::from_secs(2)).await;
     let e = editing(&th, &paragraphs(&["first"])).await;
     let collab = e.app.collab();
     let (editor, epoch) = joined(collab, &e.app, &e.card_id, 101).await;
@@ -710,13 +642,8 @@ fn lists_body() -> Value {
 #[cfg(unix)]
 #[tokio::test]
 async fn the_documents_that_take_the_most_memory_are_edited_by_a_worker_that_holds_its_share() {
-    let th = Setup::native()
-        // Time for a build without optimizations; the memory is as it comes.
-        .configure(|config| config.collab.collab_worker_timeout_ms = 120_000)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    // Time for a build without optimizations; the memory is as it comes.
+    let th = giving_up_after(Duration::from_mins(2)).await;
     let marked = editing(&th, &marked_body()).await;
     let collab = marked.app.collab();
     let (editor, epoch) = joined(collab, &marked.app, &marked.card_id, 101).await;

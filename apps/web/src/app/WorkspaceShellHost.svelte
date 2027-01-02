@@ -11,9 +11,6 @@
   const boardFormsChunk = new LazyChunk(
     () => import('$lib/features/forms/BoardFormsSection.svelte'),
   );
-  const orgDeletionBannerChunk = new LazyChunk(
-    () => import('$lib/features/organization/OrgDeletionBanner.svelte'),
-  );
   const secretNavChunk = new LazyChunk(() =>
     import.meta.env.STORYBOOK
       ? Promise.reject(new Error('unavailable'))
@@ -36,7 +33,6 @@
     withoutSettingsPartAsked,
     type SettingsPart,
   } from '$lib/features/account/collection-sources.ts';
-  import ReconsentBanner from '$lib/features/account/ReconsentBanner.svelte';
   import NextCardToast from '$lib/features/card/NextCardToast.svelte';
   import AppShell, { type PaneTools } from '$lib/features/shell/AppShell.svelte';
   import {
@@ -44,16 +40,12 @@
     type BoardShareSection,
   } from '$lib/features/shell/board-share-section.ts';
   import { provideMigrationOpener } from '$lib/features/shell/migration-opener.ts';
-  import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
-  import { agreementTo, reconsentStatusOf, type LegalPolicy } from '$lib/logic/legal-links.ts';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
-  import { confirmPassword, passwordChanged, recordReconsent } from '$lib/state/account.ts';
-  import type { OrgDeletion } from '$lib/state/security.ts';
+  import { passwordChanged } from '$lib/state/account.ts';
   import {
     isOwnSpace,
     type Account,
     type LinkedIdentity,
-    type PersonalPrivacy,
     type WorkspaceInfo,
   } from '$lib/state/backend.ts';
   import { isGuest } from '$lib/state/people.ts';
@@ -67,12 +59,12 @@
   import BookingShareSection from './BookingShareSection.svelte';
   import { forgetUser } from './last-workspace.ts';
   import LazyView from './LazyView.svelte';
-  import OfflineStatus from './OfflineStatus.svelte';
   import { browserLocale, followAccountLanguage, locales, shownLanguage } from './locale.ts';
   import { favoritePlaces } from './places.ts';
   import { warmPage } from './preload.ts';
   import Problems from './Problems.svelte';
   import { placeRoute, shownContainerId, type Router } from './router.svelte.ts';
+  import ShellBanners from './ShellBanners.svelte';
   import TopBarTools from './TopBarTools.svelte';
   import WorkspacePane from './WorkspacePane.svelte';
 
@@ -138,43 +130,13 @@
   const formUrl = (token: string): string =>
     new URL(router.href({ formToken: token }), location.href).href;
   const isOperatorAdmin = $derived(workspace.me?.isAdmin === true);
-  let legalPolicy = $state.raw<LegalPolicy | undefined>(undefined);
-  let policyGen = 0;
-
-  async function refreshLegalPolicy(
-    source: PersonalPrivacy | undefined,
-    meId: string | undefined,
-  ): Promise<void> {
-    const gen = ++policyGen;
-    if (!source || !meId) {
-      legalPolicy = undefined;
-      return;
-    }
-    try {
-      const loaded = await source.legalPolicy();
-      if (gen === policyGen) legalPolicy = loaded;
-    } catch {
-      if (gen === policyGen) legalPolicy = undefined;
-    }
-  }
 
   $effect(() => {
     signedInHere(workspace.me); // who the server says is signed in, for the ways of looking kept
-    const source = privacy;
-    const meId = workspace.me?.id;
-    if (policyRevision < 0) return;
-    void refreshLegalPolicy(source, meId);
-    return () => {
-      policyGen += 1;
-    };
   });
-
-  const reconsentStatus = $derived(reconsentStatusOf(legalPolicy, workspace.me));
   $effect.pre(() => {
     if (settingsOpen && privacy) accountSettingsChunk.ensure();
   });
-  /** The organizations the reader administers that wait to be deleted, read as the shell starts. */
-  let deletionsWaiting = $state.raw<readonly OrgDeletion[]>([]);
   /** The part the settings were opened at by name (the yearly privacy notice's link, say). */
   let partAsked = $state<SettingsPart | undefined>(undefined);
   onMount(() => {
@@ -187,20 +149,6 @@
       const address = withoutSettingsPartAsked(location.href);
       if (address !== undefined) history.replaceState(history.state, '', address);
     }
-    if (!account || workspace.me?.processingSuspendedAt !== undefined) return;
-    let alive = true;
-    const currentAccount = account;
-    signedIn(() => currentAccount.orgDeletionsWaiting()).then(
-      (waiting) => {
-        if (alive) deletionsWaiting = waiting;
-      },
-      () => {
-        if (alive) deletionsWaiting = [];
-      },
-    );
-    return () => {
-      alive = false;
-    };
   });
 
   // Drops any open or in-flight file viewer/editor when the workspace locks or leaves its container.
@@ -261,15 +209,6 @@
           },
         }
       : undefined;
-  async function agreeToPolicies(): Promise<void> {
-    if (!privacy || !legalPolicy) return;
-    const activePrivacy = privacy;
-    await recordReconsent(
-      workspace,
-      (request) => signedIn(() => activePrivacy.reconsent(request)),
-      agreementTo(legalPolicy),
-    );
-  }
   function closeSettings(open: boolean): void {
     const wasOpen = settingsOpen;
     settingsOpen = open;
@@ -332,35 +271,7 @@
 {/snippet}
 
 {#snippet banners()}
-  <OfflineStatus {workspace} {router} />
-  {#if account && deletionsWaiting.length > 0}
-    {@const accounts = account}
-    <LazyView chunk={orgDeletionBannerChunk} quiet>
-      {#snippet children(OrgDeletionBanner)}
-        <OrgDeletionBanner
-          waiting={deletionsWaiting}
-          locale={workspace.locale}
-          security={() => accounts.security()}
-          {signedIn}
-          confirmPassword={(password: string) =>
-            signedIn(() => confirmPassword(workspace, password))}
-          onCancelled={() => {
-            location.reload();
-          }}
-          {onProvider}
-          inert={paneCovered()}
-        />
-      {/snippet}
-    </LazyView>
-  {/if}
-  {#if legalPolicy && privacy && reconsentStatus.required}
-    <ReconsentBanner
-      policy={legalPolicy}
-      status={reconsentStatus}
-      onAgree={agreeToPolicies}
-      inert={paneCovered()}
-    />
-  {/if}
+  <ShellBanners {workspace} {router} {account} {privacy} {signedIn} {onProvider} {policyRevision} />
 {/snippet}
 
 {#snippet secretModuleNav(afterOpen: () => void)}

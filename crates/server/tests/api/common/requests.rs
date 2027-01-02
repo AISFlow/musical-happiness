@@ -95,7 +95,11 @@ impl Client {
 
     /// Sends a request and reads the whole answer.
     pub(crate) async fn send(request: reqwest::RequestBuilder) -> ApiResponse {
-        let response = request.send().await.expect("the server answers");
+        let (client, request) = request.build_split();
+        let request = request.expect("the request is well formed");
+        let method = request.method().clone();
+        let answered = client.execute(request).await;
+        let response = answered.expect("the server answers");
         let path = response.url().path().to_owned();
         let status = response.status();
         let headers = response.headers().clone();
@@ -105,6 +109,7 @@ impl Client {
             .expect("the answer has a body")
             .to_vec();
         ApiResponse {
+            method,
             path,
             status,
             headers,

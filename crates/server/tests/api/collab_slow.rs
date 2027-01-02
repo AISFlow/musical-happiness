@@ -18,15 +18,27 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
 use crate::body_versions::versions;
-use crate::collab::{Editing, body_of, card, editing, editing_app, joined, paragraphs};
+use crate::collab::{self, Editing, body_of, card, editing, editing_app, editor_body, joined};
 use crate::collab_written_past::stored;
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::notifications::{board_with_owner, card_with, give, kinds, told};
-use crate::rooms::Peer;
+use crate::rooms::{Peer, paragraphs};
 
 /// The client that types the list, and the one whose changes walk it.
 const TYPIST: u64 = 7;
 const WALKER: u64 = 1 << 40;
+
+/// The limits of an update taken before the clients and the steps were counted.
+const UNCOUNTED: UpdateLimits = UpdateLimits {
+    update_bytes: 1024 * 1024,
+    state_bytes: 16 * 1024 * 1024,
+    body_bytes: fvoci_model::BODY_MAX_BYTES,
+    placing_steps: None,
+    clients: None,
+    client_changes: None,
+    total_changes: None,
+    reading_steps: None,
+};
 
 pub(crate) fn number(out: &mut Vec<u8>, mut number: u64) {
     while number >= 0x80 {
@@ -143,8 +155,7 @@ fn steps_of(state: &[u8]) -> u64 {
 
 /// Whether `events` tell, so far, that the document of the card `card_id` was made again.
 fn told_remade(events: &mut broadcast::Receiver<DocEvent>, card_id: &str) -> bool {
-    std::iter::from_fn(|| events.try_recv().ok())
-        .any(|event| event.card_id == card_id && event.change == DocChange::Remade)
+    collab::told(events, card_id, DocChange::Remade)
 }
 
 /// Logs `updates` after the document of the card of `e` as `before` has it, past the
@@ -196,7 +207,7 @@ async fn a_document_that_takes_many_steps_to_read_is_made_again_from_its_body() 
     let made = stored(&e).await;
     assert_eq!(steps_of(&made.state), 0, "a body's own document");
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
-    let body = again.body().map(|body| body.document().0.clone());
+    let body = editor_body(&again);
     assert_eq!(paragraphs_of(body.as_ref()), 10_001);
     assert_eq!(body_of(&card(&th.client, &e.card_id).await), body);
     let on = e
@@ -235,7 +246,7 @@ async fn a_document_whose_update_is_past_its_steps_is_taken_and_made_again_from_
     assert_eq!(steps_of(&made.state), 0);
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
     assert_eq!(again_epoch, made.epoch, "rejoined at the remade epoch");
-    let body = again.body().map(|body| body.document().0.clone());
+    let body = editor_body(&again);
     assert_eq!(paragraphs_of(body.as_ref()), 10_001);
     assert_eq!(body_of(&card(&th.client, &e.card_id).await), body);
     let on = e
@@ -331,16 +342,6 @@ pub(crate) async fn stored_before(
     typed: Option<&[u8]>,
     left: &[u8],
 ) -> (Editing, Vec<u8>) {
-    let uncounted = UpdateLimits {
-        update_bytes: 1024 * 1024,
-        state_bytes: 16 * 1024 * 1024,
-        body_bytes: fvoci_model::BODY_MAX_BYTES,
-        placing_steps: None,
-        clients: None,
-        client_changes: None,
-        total_changes: None,
-        reading_steps: None,
-    };
     let e = editing(th, &paragraphs(&["first"])).await;
     let collab = e.app.collab();
     let loaded = collab.open(&e.app, &e.card_id).await.expect("opened");
@@ -357,10 +358,10 @@ pub(crate) async fn stored_before(
         before.projected_seq, before.log_end,
         "the card holds the list"
     );
-    let state = BodyDoc::from_state(&before.state, &uncounted)
+    let state = BodyDoc::from_state(&before.state, &UNCOUNTED)
         .expect("read")
         .doc
-        .take(left, &uncounted)
+        .take(left, &UNCOUNTED)
         .expect("taken before the steps were counted")
         .doc
         .state();
@@ -417,7 +418,7 @@ async fn a_stored_document_that_takes_many_steps_to_read_is_written_and_made_aga
         Some(worker),
         "the worker runs on"
     );
-    let body = again.body().map(|body| body.document().0.clone());
+    let body = editor_body(&again);
     assert_eq!(paragraphs_of(body.as_ref()), 20_002);
     assert_eq!(last_text(body.as_ref()), Some("typed late"));
     assert_eq!(body_of(&card(&th.client, &e.card_id).await), body);
@@ -449,7 +450,7 @@ async fn a_stored_document_past_the_steps_it_may_take_is_made_again_from_its_car
         Some(worker),
         "the worker runs on"
     );
-    let body = again.body().map(|body| body.document().0.clone());
+    let body = editor_body(&again);
     assert_eq!(paragraphs_of(body.as_ref()), 20_001, "the card's body");
     assert_eq!(body_of(&card(&th.client, &e.card_id).await), body);
     let made = stored(&e).await;
@@ -496,7 +497,7 @@ async fn logged_updates_that_leave_a_document_past_its_steps_are_kept_and_made_a
         Some(worker),
         "the worker runs on"
     );
-    let body = again.body().map(|body| body.document().0.clone());
+    let body = editor_body(&again);
     assert_eq!(
         paragraphs_of(body.as_ref()),
         20_001,
@@ -705,7 +706,7 @@ async fn logged_updates_after_one_past_reading_steps_fall_back_to_card_without_e
         Some(worker),
         "the worker runs on without being killed"
     );
-    let body = again.body().map(|body| body.document().0.clone());
+    let body = editor_body(&again);
     assert_eq!(
         paragraphs_of(body.as_ref()),
         1,
@@ -816,23 +817,13 @@ async fn recovering_after_projection_and_before_remake_dedups_mentions() {
     )
     .await;
     let after_log = stored(&edit_b).await;
-    let uncounted = UpdateLimits {
-        update_bytes: 1024 * 1024,
-        state_bytes: 16 * 1024 * 1024,
-        body_bytes: fvoci_model::BODY_MAX_BYTES,
-        placing_steps: None,
-        clients: None,
-        client_changes: None,
-        total_changes: None,
-        reading_steps: None,
-    };
-    let projected_body = BodyDoc::from_state(&before.state, &uncounted)
+    let projected_body = BodyDoc::from_state(&before.state, &UNCOUNTED)
         .expect("opened")
         .doc
-        .take(&typed, &uncounted)
+        .take(&typed, &UNCOUNTED)
         .expect("typed")
         .doc
-        .take(&heavy, &uncounted)
+        .take(&heavy, &UNCOUNTED)
         .expect("heavy")
         .repair
         .body;

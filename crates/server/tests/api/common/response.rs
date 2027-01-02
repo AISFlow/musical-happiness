@@ -1,12 +1,16 @@
 //! What a test server answered, and the checks of it.
 
-use reqwest::StatusCode;
+use std::fmt::{self, Display};
+
+use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 /// What the server answered.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct ApiResponse {
+    /// The method the request was sent with.
+    pub(crate) method: Method,
     /// The path the request was sent to, the server's base path first.
     pub(crate) path: String,
     pub(crate) status: StatusCode,
@@ -15,6 +19,12 @@ pub(crate) struct ApiResponse {
 }
 
 impl ApiResponse {
+    /// What was asked, as a failed check names it: `GET /api/v1/users/me`. It is
+    /// written out only where a check fails.
+    fn asked(&self) -> impl Display {
+        fmt::from_fn(|f| write!(f, "{} {}", self.method, self.path))
+    }
+
     /// The values of the `Set-Cookie` headers of the answer.
     pub(crate) fn set_cookies(&self) -> Vec<&str> {
         self.headers
@@ -45,7 +55,8 @@ impl ApiResponse {
     pub(crate) fn json<T: DeserializeOwned>(&self) -> T {
         serde_json::from_slice(&self.body).unwrap_or_else(|error| {
             panic!(
-                "the body is not the expected JSON ({error}): {}",
+                "{}: the body is not the expected JSON ({error}): {}",
+                self.asked(),
                 self.text()
             )
         })
@@ -142,6 +153,14 @@ impl ApiResponse {
         self.error_member("reason")
     }
 
+    /// Checks that the answer is the error with this status and this stable reason.
+    #[track_caller]
+    pub(crate) fn check_reason(&self, status: StatusCode, reason: &str) {
+        self.check_status(status);
+        let (asked, text) = (self.asked(), self.text());
+        assert_eq!(self.error_reason(), reason, "{asked}: the reason: {text}");
+    }
+
     #[track_caller]
     fn error_member(&self, member: &str) -> String {
         self.value()[member].as_str().unwrap_or_default().to_owned()
@@ -153,7 +172,8 @@ impl ApiResponse {
     pub(crate) fn check_error(&self, status: StatusCode, message: &str) {
         self.check_status(status);
         let body = self.check_problem();
-        assert_eq!(body["detail"], message, "the detail: {body}");
+        let asked = self.asked();
+        assert_eq!(body["detail"], message, "{asked}: the detail: {body}");
     }
 
     /// Checks that the answer is a problem of RFC 9457 as the API sends it, and returns
@@ -162,14 +182,19 @@ impl ApiResponse {
     /// request, which `instance` and the response header repeat.
     #[track_caller]
     pub(crate) fn check_problem(&self) -> Value {
+        let asked = self.asked();
         assert_eq!(
             self.header("content-type"),
             "application/problem+json",
-            "the content type of an error: {}",
+            "{asked}: the content type of an error: {}",
             self.text()
         );
         let body = self.value();
-        assert_eq!(body["status"], self.status.as_u16(), "the status: {body}");
+        assert_eq!(
+            body["status"],
+            self.status.as_u16(),
+            "{asked}: the status: {body}"
+        );
         let of_status = match self.status.as_u16() {
             400 => "bad-request",
             401 => "unauthorized",
@@ -186,7 +211,7 @@ impl ApiResponse {
             500 => "internal",
             503 => "service-unavailable",
             507 => "insufficient-storage",
-            other => panic!("status {other} is no error status of the API"),
+            other => panic!("{asked}: status {other} is no error status of the API"),
         };
         let name = body.get("reason").map_or_else(
             || of_status.to_owned(),
@@ -199,30 +224,36 @@ impl ApiResponse {
         assert_eq!(
             body["type"],
             format!("{base_path}/problems/{name}"),
-            "the type is of the reason, or else of the status: {body}"
+            "{asked}: the type is of the reason, or else of the status: {body}"
         );
         let kind = fvoci_server::problems::find(&name);
-        assert!(kind.is_some(), "a kind of problem the server lists: {body}");
+        assert!(
+            kind.is_some(),
+            "{asked}: a kind of problem the server lists: {body}"
+        );
         assert_eq!(
             body["title"],
             kind.map_or_default(|kind| kind.title),
-            "the title of the type: {body}"
+            "{asked}: the title of the type: {body}"
         );
-        assert!(body["detail"].is_string(), "the detail: {body}");
+        assert!(body["detail"].is_string(), "{asked}: the detail: {body}");
         let request_id = body["requestId"].as_str().unwrap_or_default();
-        assert!(!request_id.is_empty(), "the request identifier: {body}");
+        assert!(
+            !request_id.is_empty(),
+            "{asked}: the request identifier: {body}"
+        );
         assert_eq!(
             body["instance"],
             format!("urn:uuid:{request_id}"),
-            "the instance is the request: {body}"
+            "{asked}: the instance is the request: {body}"
         );
         assert_eq!(
             self.header("x-request-id"),
             request_id,
-            "the header repeats the identifier"
+            "{asked}: the header repeats the identifier"
         );
         for old in ["error", "message", "field", "request_id", "retry_after"] {
-            assert!(body.get(old).is_none(), "no member {old}: {body}");
+            assert!(body.get(old).is_none(), "{asked}: no member {old}: {body}");
         }
         self.refused_places();
         body
@@ -248,7 +279,8 @@ impl ApiResponse {
         assert_eq!(
             self.status,
             expected,
-            "unexpected status; body: {}",
+            "{}: unexpected status; body: {}",
+            self.asked(),
             self.text()
         );
         // Every error the API answers with is a problem, whatever the test is about.

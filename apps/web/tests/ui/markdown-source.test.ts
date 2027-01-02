@@ -8,7 +8,7 @@
  */
 import { Editor } from '@tiptap/core';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { createRawSnippet, tick } from 'svelte';
+import { createRawSnippet, tick, type ComponentProps } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { buildAttachmentLookup } from '$lib/editor/attachments-markdown.ts';
@@ -203,23 +203,40 @@ describe('what the text changed, beside what others changed meanwhile', () => {
   });
 });
 
+/** The editor as rich text, which the switch goes from and back to. */
+const children = createRawSnippet(() => ({ render: () => '<div data-testid="rich">rich</div>' }));
+
+/** Shows `editor` with the switch to its Markdown, with what else it is given. */
+const renderOver = (
+  editor: Editor,
+  more: Partial<ComponentProps<typeof MarkdownSourceEditor>> = {},
+) => render(MarkdownSourceEditor, { props: { editor, enabled: true, children, ...more } });
+
+/** Presses Ctrl+Shift+M there, or ⌘⇧M with `metaKey`. */
+async function pressSwitch(on: HTMLElement, modifier: KeyboardEventInit = { ctrlKey: true }) {
+  await fireEvent.keyDown(on, { key: 'M', code: 'KeyM', shiftKey: true, ...modifier });
+  await tick();
+}
+
+/** The Markdown, once it is shown. */
+const sourceArea = () => screen.findByTestId<HTMLTextAreaElement>('markdown-source');
+
+/** Goes from the rich text to the Markdown with the keys. */
+async function toSource(): Promise<HTMLTextAreaElement> {
+  await pressSwitch(screen.getByTestId('rich'));
+  return sourceArea();
+}
+
 describe('the switch between rich text and Markdown', () => {
   it('goes to the text and back with the keys, the change put in the body', async () => {
     const editor = create(BODY);
-    render(MarkdownSourceEditor, {
-      props: {
-        editor,
-        references: {
-          shown: (id: string) => ({ title: TITLES[id] ?? '', icon: '', kind: 'page' as const }),
-        },
-        enabled: true,
-        children: createRawSnippet(() => ({ render: () => '<div data-testid="rich">rich</div>' })),
+    renderOver(editor, {
+      references: {
+        shown: (id: string) => ({ title: TITLES[id] ?? '', icon: '', kind: 'page' as const }),
       },
     });
     const host = screen.getByTestId('rich');
-    await fireEvent.keyDown(host, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
-    await tick();
-    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
+    const area = await toSource();
     expect(area.value).toContain('![[Plan#Steps]]');
     expect(host.parentElement?.hidden).toBe(true);
 
@@ -227,8 +244,7 @@ describe('the switch between rich text and Markdown', () => {
       target: { value: area.value.replace('Mind it', 'Mind it well') },
     });
     await fireEvent.keyDown(area, { key: 'Tab', code: 'Tab' });
-    await fireEvent.keyDown(area, { key: 'M', code: 'KeyM', metaKey: true, shiftKey: true });
-    await tick();
+    await pressSwitch(area, { metaKey: true });
     expect(screen.queryByTestId('markdown-source')).toBeNull();
     const json = JSON.stringify(editor.getJSON());
     expect(json).toContain('Mind it well');
@@ -239,28 +255,16 @@ describe('the switch between rich text and Markdown', () => {
   it('puts the text in when the room is about to be left, and only while in the text', async () => {
     const editor = create(BODY);
     let flush: (() => void) | undefined;
-    render(MarkdownSourceEditor, {
-      props: {
-        editor,
-        enabled: true,
-        leaving: (given: () => void) => {
-          flush = given;
-          return () => {
-            flush = undefined;
-          };
-        },
-        children: createRawSnippet(() => ({ render: () => '<div data-testid="rich">rich</div>' })),
+    renderOver(editor, {
+      leaving: (given: () => void) => {
+        flush = given;
+        return () => {
+          flush = undefined;
+        };
       },
     });
     expect(flush).toBeUndefined();
-    await fireEvent.keyDown(screen.getByTestId('rich'), {
-      key: 'M',
-      code: 'KeyM',
-      ctrlKey: true,
-      shiftKey: true,
-    });
-    await tick();
-    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
+    const area = await toSource();
     await fireEvent.input(area, {
       target: { value: area.value.replace('Mind it', 'Mind it now') },
     });
@@ -269,31 +273,23 @@ describe('the switch between rich text and Markdown', () => {
     // Still in the text, nothing waiting: a second leave puts nothing in twice.
     flush?.();
     expect(JSON.stringify(editor.getJSON()).split('Mind it now')).toHaveLength(2);
-    await fireEvent.keyDown(area, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
-    await tick();
+    await pressSwitch(area);
     expect(flush).toBeUndefined();
   });
 
   it('rejects documents exceeding MAX_TRANSCLUSIONS on commit, exits source when enabled turns false, and scopes first Escape to textarea', async () => {
     const editor = create(BODY);
     const parentEsc = { count: 0 };
-    const { rerender } = render(MarkdownSourceEditor, {
-      props: {
-        editor,
-        references: {
-          shown: (id: string) => ({ title: TITLES[id] ?? '', icon: '', kind: 'page' as const }),
-        },
-        enabled: true,
-        children: createRawSnippet(() => ({ render: () => '<div data-testid="rich">rich</div>' })),
+    const { rerender } = renderOver(editor, {
+      references: {
+        shown: (id: string) => ({ title: TITLES[id] ?? '', icon: '', kind: 'page' as const }),
       },
     });
     const host = screen.getByTestId('rich');
     host.parentElement?.parentElement?.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') parentEsc.count += 1;
     });
-    await fireEvent.keyDown(host, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
-    await tick();
-    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
+    const area = await toSource();
 
     // First Escape unlocks Tab without closing an enclosing dialog; second Escape bubbles.
     await fireEvent.keyDown(area, { key: 'Escape', code: 'Escape' });
@@ -304,8 +300,7 @@ describe('the switch between rich text and Markdown', () => {
     // 21 transclusions fail `validateDoc` before dispatching to TipTap/Yjs.
     const tooMany = Array.from({ length: 21 }, () => `![[${PLAN}]]`).join('\n\n');
     await fireEvent.input(area, { target: { value: tooMany } });
-    await fireEvent.keyDown(area, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
-    await tick();
+    await pressSwitch(area);
     expect(screen.getByRole('alert')).toBeTruthy();
     expect(screen.getByTestId('markdown-source')).toBeTruthy();
 
@@ -333,13 +328,11 @@ describe('the switch between rich text and Markdown', () => {
       editor,
       enabled: true,
       suggesting: false,
-      children: createRawSnippet(() => ({ render: () => '<div data-testid="rich">rich</div>' })),
+      children,
     };
     const { rerender } = render(MarkdownSourceEditor, { props });
     const host = screen.getByTestId('rich');
-    await fireEvent.keyDown(host, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
-    await tick();
-    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
+    const area = await toSource();
     await fireEvent.input(area, { target: { value: 'Mind it well' } });
 
     // Suggesting starts with the text shown: it was written while editing.
@@ -352,8 +345,7 @@ describe('the switch between rich text and Markdown', () => {
 
     // While suggesting, neither the keys nor the switch goes to the text.
     expect(screen.queryByTestId('body-mode-source')).toBeNull();
-    await fireEvent.keyDown(host, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
-    await tick();
+    await pressSwitch(host);
     expect(screen.queryByTestId('markdown-source')).toBeNull();
   });
 
@@ -378,17 +370,10 @@ describe('the switch between rich text and Markdown', () => {
       editor,
       enabled: true,
       suggesting: false,
-      children: createRawSnippet(() => ({ render: () => '<div data-testid="rich">rich</div>' })),
+      children,
     };
     const { rerender } = render(MarkdownSourceEditor, { props });
-    await fireEvent.keyDown(screen.getByTestId('rich'), {
-      key: 'M',
-      code: 'KeyM',
-      ctrlKey: true,
-      shiftKey: true,
-    });
-    await tick();
-    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
+    const area = await toSource();
     // Text that cannot go in (21 transclusions) stays to be fixed when suggesting starts.
     const tooMany = Array.from({ length: 21 }, () => `![[${PLAN}]]`).join('\n\n');
     await fireEvent.input(area, { target: { value: tooMany } });
@@ -480,23 +465,16 @@ describe('CommonMark image and file attachments in Markdown source', () => {
           { type: 'file', attrs: { fileId: SPEC } },
         ],
       });
-      render(MarkdownSourceEditor, {
-        props: {
-          editor,
-          enabled: true,
-          loadAttachments: () =>
-            Promise.resolve([
-              { id: PHOTO_1, name: 'photo.jpg' },
-              { id: OSAKA, name: '오사카 첫날.jpg' },
-            ]),
-          children: createRawSnippet(() => ({
-            render: () => '<div data-testid="rich">rich</div>',
-          })),
-        },
+      renderOver(editor, {
+        loadAttachments: () =>
+          Promise.resolve([
+            { id: PHOTO_1, name: 'photo.jpg' },
+            { id: OSAKA, name: '오사카 첫날.jpg' },
+          ]),
       });
 
       await fireEvent.click(screen.getByTestId('body-mode-source'));
-      const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
+      const area = await sourceArea();
       expect(area.value).toBe(
         '![오사카](<attachments/오사카 첫날.jpg>)\n\n[spec\\_v1.pdf](attachments/spec_v1.pdf)',
       );
@@ -556,16 +534,11 @@ describe('CommonMark image and file attachments in Markdown source', () => {
 
   it('preserves dirty edits when clicking body-mode-source while already in source mode', async () => {
     const editor = create({ type: 'doc', content: [paragraph(text('Initial'))] });
-    render(MarkdownSourceEditor, {
-      props: {
-        editor,
-        enabled: true,
-        loadAttachments: () => Promise.resolve([{ id: PHOTO_1, name: 'photo.jpg' }]),
-        children: createRawSnippet(() => ({ render: () => '<div data-testid="rich">rich</div>' })),
-      },
+    renderOver(editor, {
+      loadAttachments: () => Promise.resolve([{ id: PHOTO_1, name: 'photo.jpg' }]),
     });
     await fireEvent.click(screen.getByTestId('body-mode-source'));
-    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
+    const area = await sourceArea();
     await fireEvent.input(area, { target: { value: 'Unsaved local draft' } });
 
     await fireEvent.click(screen.getByTestId('body-mode-source'));
@@ -580,17 +553,10 @@ describe('CommonMark image and file attachments in Markdown source', () => {
       type: 'doc',
       content: [paragraph(text('Line one')), paragraph(text('Line two'))],
     });
-    render(MarkdownSourceEditor, {
-      props: {
-        editor,
-        enabled: true,
-        loadAttachments: () => Promise.resolve([...files]),
-        children: createRawSnippet(() => ({ render: () => '<div data-testid="rich">rich</div>' })),
-      },
-    });
+    renderOver(editor, { loadAttachments: () => Promise.resolve([...files]) });
 
     await fireEvent.click(screen.getByTestId('body-mode-source'));
-    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
+    const area = await sourceArea();
 
     // Collaborator uploads a new file and appends it while we edit the first paragraph (non-conflicting).
     files = [...files, { id: REMOTE, name: 'collab.png' }];
